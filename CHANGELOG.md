@@ -266,6 +266,53 @@
   permitted. The Manage accounts window shows a `remove` stop whole instead of cutting it at 240
   characters. The architecture and the guide say what `remove` does in each case, and that no
   command it names clears a lock a program set on an entry whose access list denies you `readattr`.
+- Every name check now anchors its pattern at the very start and end of the name, so a name that
+  ends in a line break or a carriage return no longer passes as the name before it: a caller's
+  `env` name, a `launch.envNames` or `launch.settingsKeys` entry, a name in the default folder's
+  settings `env`, an inherited name a launcher recipe unsets, `--model`, `events --type` and a
+  window name in a probe reply. A config that lists such a name fails every command that loads
+  it, and `--model` with one exits 1; on some systems both used to pass. A probe entry whose
+  window name fails the check still has its usage and reset time checked, so a bad value there
+  fails the reply as `check_failed`, where it used to pass; one with good values is still dropped
+  and the reply still parses. A stored reading drops a window whose name fails the check when it
+  loads. A `jobs/` folder whose name is too long for a job id still keeps the launch files it
+  names from upkeep. The architecture states each pattern in its anchored form.
+- `launch.envNames` and a caller's `env` never take `SSLKEYLOGFILE`, `JAVA_TOOL_OPTIONS`,
+  `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS` or any `OPENSSL_*` name, or a `CLAUDE_*` name outside the
+  protected group that the installed `claude` uses to start a program, name a folder or file its
+  hooks, plugins, mods, skills or memory load from or write to, change permissions, route
+  requests, join another session or bill a project, or whose use a byte search of it could not
+  settle, such as `CLAUDE_DEV_MODS_DIR`, `CLAUDE_PTY_HOST_EXEC`, `CLAUDE_REMOTE_WORKFLOW_SCRIPT`
+  and the `CLAUDE_PLUGIN_*` family. A config that lists one, which used to load, now fails every
+  command that loads it. `CLAUDE_ROLE`, `CLAUDE_CLIENT` and names of your own still pass, and the
+  architecture lists every refused name and says why the other `CLAUDE_*` names pass.
+- The two typed strings follow one rule: `launchArgs` now takes only a launch file path that
+  passes the folder pattern, as `launchPrefix` does. Under a data folder whose path holds a
+  space, `$(` or a letter outside ASCII, a typed `pick` of a `login` or `token` account and
+  `run --print-command` of one, which used to go ahead, now refuse and exit 1, as for a `folder`
+  account. By then they may have written the probe's readings, the status, events and lock
+  files, but never a lease, a launch file or a `picks.log` line. `run` without the flag still
+  passes the launch file path to `claude` as one argument and starts it there. `pick` without
+  `--json` prints `launchPrefix` and `launchArgs` exactly as the JSON answer holds them, so the
+  prefix no longer shows in an extra pair of quotes. Outside a chat shell, `run --print-command`
+  refuses an argument that holds a newline, a tab or another control or non-display character
+  before it writes anything, where it used to print it in `$'...'` form; `run` without the flag
+  still passes such an argument to `claude`.
+- One rule judges a `CLAUDE_CODE_` name the tool does not list, whatever its length, in your shell
+  and in the default folder's settings `env`: a name that holds `SIMPLE`, `SAFE`, `RESTRICT` or
+  `HOOKS` may switch hooks off, except six names that `claude` 2.1.332 reads for something that
+  leaves hooks on, such as `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` and
+  `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT`. A typed `pick` or `run --print-command` from a shell that
+  holds one of the six now gets a line, and the refusal names the variable. A worded name outside
+  the six in the settings `env`, such as `CLAUDE_CODE_DISABLE_PERMISSION_PROMPT_NOTIFY_HOOKS`, which
+  stops the permission prompt's Notification hooks, skipped no account unless it was a listed name;
+  it now refuses as hooks off every account that reads that file, as `disableAllHooks` does: every
+  `login` and `token` account, and each linked `folder` account that shares it. A pick, a launcher's
+  included, chooses none of them and exits 2 when no other account is left. The scan reads a
+  settings `env` name of any length, so a credential name over 64 characters there counts as
+  `key_in_settings` too. The settings verdict that `run` and `link <label>` read moves to a new
+  schema, so after the update each refuses once with "Settings changed since the last check" until
+  `agent-balancer doctor` or another reader runs.
 
 ## 1.1.0
 

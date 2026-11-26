@@ -137,7 +137,9 @@ public enum SessionsReader {
         let jobNames = list(jobsFolder)
         if !jobNames.ok { clean = false }
         do {
-            for folder in jobNames.names where isValidId(folder) {
+            for folder in jobNames.names where hasIdCharacters(folder) {
+                // A name too long for an id makes the pass unclean; its launch files still count.
+                if !isValidId(folder) { clean = false }
                 let dir = jobsFolder.appendingPathComponent(folder, isDirectory: true)
                 let data: Data?
                 do {
@@ -228,6 +230,11 @@ public enum SessionsReader {
     /// letters, digits, dots, underscores or hyphens, starting with a letter or digit.
     static func isValidId(_ id: String) -> Bool {
         id.range(of: #"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z"#, options: .regularExpression) != nil
+    }
+
+    /// The characters of an id at any length, so a job folder is read whatever its length.
+    static func hasIdCharacters(_ name: String) -> Bool {
+        name.range(of: #"\A[A-Za-z0-9][A-Za-z0-9._-]*\z"#, options: .regularExpression) != nil
     }
 
     private static func cleanName(_ value: Any?) -> String? {

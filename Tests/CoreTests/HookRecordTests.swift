@@ -63,6 +63,8 @@ import Testing
             "CLAUDE_CODE_SUBAGENT_MODEL", "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
             "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS",
             "CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT", "CLAUDE_BG_AUTO_MEMORY_OFF",
+            "CLAUDE_CODE_RESUME_SESSIONSTART_HOOKS_WAIT_MS", "CLAUDE_CODE_HOOKS_SAME_THREAD",
+            "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS", "CLAUDE_CODE_FLEETVIEW_SIMPLE",
         ] {
             let facts = try HookRecord.parse(Data("{\"env\":{\"\(name)\":\"v\"}}".utf8))
             #expect(!facts.carriesKey, "\(name)")
@@ -85,6 +87,48 @@ import Testing
             Issue.record("a settings source in env must read as hooks off")
             return
         }
+    }
+
+    /// An unlisted `CLAUDE_CODE_` name of `length` characters, with a hooks-off word or without.
+    static func longName(_ length: Int, worded: Bool) -> String {
+        worded
+            ? "CLAUDE_CODE_" + String(repeating: "X", count: length - 22) + "_HOOKS_OFF"
+            : "CLAUDE_CODE_" + String(repeating: "X", count: length - 12)
+    }
+
+    /// The settings scan and a typed line judge every name by the one predicate.
+    @Test func theSettingsScanAndATypedLineJudgeEveryNameAlike() throws {
+        let names =
+            ProtectedEnv.behaviorNames + ProtectedEnv.settingsSourceNames
+            + ChildEnvironmentTests.namesThatLeaveHooksOn + [
+                "CLAUDE_CODE_DISABLE_PERMISSION_PROMPT_NOTIFY_HOOKS", "CLAUDE_CODE_NEW_HOOKS_X",
+                "CLAUDE_CODE_NEW_NAME_X", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SUBAGENT_MODEL",
+            ]
+            + [65, 69].flatMap {
+                [Self.longName($0, worded: true), Self.longName($0, worded: false)]
+            }
+        for name in names {
+            let facts = try HookRecord.parse(Data("{\"env\":{\"\(name)\":\"1\"}}".utf8))
+            let typed = PickService.AmbientState([name: "1"]).hooksOffName != nil
+            #expect(facts.hooksOffEnvNames == (ProtectedEnv.mayDisableHooks(name) ? [name] : []))
+            #expect(facts.hooksOff == typed, "\(name)")
+        }
+        // A name over 64 characters gets the rule a short one gets, in both places.
+        for length in [65, 69] {
+            for worded in [true, false] {
+                let name = Self.longName(length, worded: worded)
+                let facts = try HookRecord.parse(Data("{\"env\":{\"\(name)\":\"1\"}}".utf8))
+                #expect(name.count == length && facts.hooksOff == worded, "\(length) \(worded)")
+                #expect((PickService.AmbientState([name: "1"]).hooksOffName != nil) == worded)
+            }
+        }
+        let key = "CLAUDE_CODE_OAUTH_" + String(repeating: "X", count: 50)
+        let keyFacts = try HookRecord.parse(Data("{\"env\":{\"\(key)\":\"1\"}}".utf8))
+        #expect(key.count == 68 && keyFacts.keyEnvNames == [key] && keyFacts.carriesKey)
+        #expect(PickService.AmbientState([key: "1"]).key)
+        let worded = try HookRecord.parse(
+            Data(#"{"env":{"CLAUDE_CODE_NEW_HOOKS_X":"1"}}"#.utf8))
+        #expect(worded.hooksOffEnvNames == ["CLAUDE_CODE_NEW_HOOKS_X"])
     }
 
     @Test func signInKeysOtherThanTheKeyHelperAreNeverRead() throws {

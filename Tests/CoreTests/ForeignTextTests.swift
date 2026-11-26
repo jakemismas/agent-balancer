@@ -92,6 +92,22 @@ import Testing
         }
     }
 
+    /// A job folder of an id's characters but too long for an id is still read: its launch file
+    /// counts as named and the pass is unclean, so upkeep keeps the file.
+    @Test func aJobFolderTooLongForAnIdNamesItsFileAndIsUnclean() throws {
+        let t = try TestHome()
+        let file = try launchFile(t)
+        let folder = String(repeating: "j", count: 129)
+        try write(
+            try json(["state": "running", "args": ["--settings", file.path]]),
+            to: t.home.appendingPathComponent(".claude/jobs/\(folder)/state.json"))
+        let snapshot = SessionsReader.read(context: t.context, isAlive: { _ in true })
+        #expect(!snapshot.clean)
+        #expect(snapshot.named == [LaunchRef(label: "pool-a", leaseId: leaseId)])
+        #expect(upkeep(t, snapshot, keepDays: 60) == 0)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
     @Test func theRealIdShapeStaysClean() throws {
         let t = try TestHome()
         let id = "0f8fad5bd9cb-469f-a165-70867728950e"

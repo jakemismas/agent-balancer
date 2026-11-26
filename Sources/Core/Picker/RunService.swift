@@ -10,7 +10,8 @@ public struct RunLaunch: Sendable {
     /// first so nothing the person typed can take it or turn it into prompt text.
     public let arguments: [String]
     /// The literal launch line: `claude`, `launchArgs`, then the person's arguments. It names the
-    /// launch file and never holds a token.
+    /// launch file and never holds a token. Only `run --print-command` has one; it is empty for a
+    /// plain `run`.
     public let line: String
     /// The account folder to start `claude` in, for a folder account; nil for the other kinds.
     public let configDir: URL?
@@ -107,6 +108,16 @@ extension PickService {
         }
     }
 
+    /// The printed launch line is typed as a literal, so every argument must be plain or fit in
+    /// single quotes.
+    static func checkTypedArguments(_ arguments: [String]) throws {
+        if arguments.contains(where: { Display.safe($0, limit: Int.max) != $0 }) {
+            throw ToolError(
+                "An argument holds a control or other non-display character, so no line is printed for it. Run the command without --print-command to pass it to claude."
+            )
+        }
+    }
+
     private func checkedAccount(label: String, arguments: [String]) throws -> (Config, Account) {
         let config = try ConfigStore(context: context).loadRequired()
         guard ConfigValidator.isValidLabel(label),
@@ -139,6 +150,7 @@ extension PickService {
             try Self.checkHooksOff(ambient)
             try Self.checkStoredLogin(ambient)
             try Self.checkPrintableArguments(arguments)
+            try Self.checkTypedArguments(arguments)
             if ambient.key {
                 throw ToolError(
                     "A token or API key is set in this shell, so a line typed here would not use '\(label)'. Run `agent-balancer run \(label)` without --print-command."
@@ -197,7 +209,9 @@ extension PickService {
         var leases = try leaseStore.current(now: now, leaseMinutes: config.picker.leaseMinutes)
         let id = freshLeaseId(leases)
         let path = try LaunchFiles.fileURL(context: context, label: label, leaseId: id).path
-        let launchArgs = try Recipe.launchArgs(settingsPath: path)
+        // Only a printed line is typed into a shell; `claude` gets the path as one argument.
+        var launchArgs: String?
+        if printOnly { launchArgs = try Recipe.launchArgs(settingsPath: path) }
         do {
             _ = try LaunchFiles.create(
                 context: context, account: account, leaseId: id, caller: .none)
@@ -225,15 +239,16 @@ extension PickService {
         StatusBuilder.rebuildQuietly(context: context, observations: observations)
 
         var configDir: URL?
-        var prefix = ""
         if account.kind == Kind.folder {
-            let dir = try FolderPaths.configDir(context: context, label: label)
-            configDir = dir
-            prefix = try Recipe.launchPrefix(configDir: dir.path)
+            configDir = try FolderPaths.configDir(context: context, label: label)
         }
-        let line =
-            prefix
-            + (["claude", launchArgs] + arguments.map(Self.shellQuote)).joined(separator: " ")
+        var line = ""
+        if let launchArgs {
+            let prefix = try configDir.map { try Recipe.launchPrefix(configDir: $0.path) } ?? ""
+            line =
+                prefix
+                + (["claude", launchArgs] + arguments.map(Self.shellQuote)).joined(separator: " ")
+        }
         return RunLaunch(
             label: label, kind: account.kind, leaseId: id,
             arguments: ["--settings", path] + arguments, line: line, configDir: configDir)

@@ -54,7 +54,8 @@ import Testing
 
     @Test func runBuildsTheLineAndOneLaunchFileAndALease() throws {
         let (t, service) = try setUp([login()])
-        let launch = try service.prepareRun(label: "main", arguments: ["--model", "opus"])
+        let launch = try service.prepareRun(
+            label: "main", arguments: ["--model", "opus"], printOnly: true)
         let files = launchFiles(t)
         #expect(files.count == 1)
         let path = launch.arguments.dropFirst().first ?? ""
@@ -68,7 +69,8 @@ import Testing
     @Test func runKeepsSettingsAheadOfASecondDoubleDash() throws {
         let (t, service) = try setUp([login()])
         defer { withExtendedLifetime(t) {} }
-        let launch = try service.prepareRun(label: "main", arguments: ["foo", "--", "bar"])
+        let launch = try service.prepareRun(
+            label: "main", arguments: ["foo", "--", "bar"], printOnly: true)
         #expect(launch.arguments.first == "--settings")
         #expect(launch.arguments.suffix(3) == ["foo", "--", "bar"])
         #expect(launch.line.hasPrefix("claude --settings '"))
@@ -78,7 +80,8 @@ import Testing
     @Test func runQuotesArgumentsForTheLine() throws {
         let (t, service) = try setUp([login()])
         defer { withExtendedLifetime(t) {} }
-        let launch = try service.prepareRun(label: "main", arguments: ["it's here", "$HOME"])
+        let launch = try service.prepareRun(
+            label: "main", arguments: ["it's here", "$HOME"], printOnly: true)
         #expect(launch.line.hasPrefix("claude --settings '"))
         #expect(launch.line.hasSuffix(" 'it'\\''s here' '$HOME'"))
     }
@@ -87,8 +90,8 @@ import Testing
         let (t, service) = try setUp([token()])
         let secret = Canaries.oauth()
         _ = try TokenAccounts.install(context: t.context, label: "pool-a", token: secret)
-        let launch = try service.prepareRun(label: "pool-a", arguments: ["-c"])
-        #expect(!launch.line.contains(secret))
+        let launch = try service.prepareRun(label: "pool-a", arguments: ["-c"], printOnly: true)
+        #expect(launch.line.hasPrefix("claude --settings '") && !launch.line.contains(secret))
         #expect(!launch.arguments.joined(separator: " ").contains(secret))
         // The token sits in the launch file the line names, and nowhere else the call wrote.
         #expect(text(try #require(launchFiles(t).first)).contains(secret))

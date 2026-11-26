@@ -201,11 +201,10 @@ struct CLIHome {
     let exe: URL
     let fixtures = Support.root.appendingPathComponent("Tests/Fixtures")
 
-    init(installFake: Bool = true) throws {
+    init(installFake: Bool = true, folder: String = "ab-cli-\(UUID().uuidString)") throws {
         guard let exe = Support.builtBinary() else { throw MissingBinary() }
         self.exe = exe
-        home = Support.temporaryFolder
-            .appendingPathComponent("ab-cli-\(UUID().uuidString)")
+        home = Support.temporaryFolder.appendingPathComponent(folder)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         if installFake { try self.installFake() }
     }

@@ -326,6 +326,97 @@ import Testing
         #expect(leases.count == 1)
         #expect(cli.read("state/picks.log").split(separator: "\n").count == 2)
     }
+
+    /// The value after `key: ` on its own line of the text form.
+    static func textField(_ out: Support.Output, _ key: String) -> String? {
+        String(decoding: out.stdout, as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .first { $0.hasPrefix(key + ": ") }.map { String($0.dropFirst(key.count + 2)) }
+    }
+
+    /// The text with each lease id masked, since two picks never share one.
+    static func leaseMasked(_ text: String) -> String {
+        text.replacingOccurrences(
+            of: #"l-[0-9a-f]{8}"#, with: "l-<lease>", options: .regularExpression)
+    }
+
+    @Test func theTextFormPrintsTheTypedStringsAsTheJsonHoldsThem() throws {
+        let cli = try setUp([login()])
+        defer { cli.cleanup() }
+        let json = try cli.run(["pick", "--json"])
+        #expect(json.status == 0)
+        let answer = try object(json)
+        let prefix = try #require(answer["launchPrefix"] as? String)
+        let args = try #require(answer["launchArgs"] as? String)
+        let plain = try cli.run(["pick"])
+        #expect(plain.status == 0)
+        #expect(Self.textField(plain, "launch prefix") == prefix)
+        let printed = try #require(Self.textField(plain, "launch args"))
+        #expect(Self.leaseMasked(printed) == Self.leaseMasked(args))
+        #expect(printed.hasPrefix("--settings '/"))
+    }
+
+    @Test func runPrintCommandRefusesANewlineOrATabThatRunPassesToClaude() throws {
+        let cli = try setUp([login()])
+        defer { cli.cleanup() }
+        let context = ToolContext(home: cli.home, ambient: [:])
+        _ = try HookRecord(context: context).readSettings()
+        for argument in ["two\nlines", "a\ttab"] {
+            let out = try cli.run(["run", "--print-command", "main", "--", "-p", argument])
+            #expect(out.status == 1)
+            #expect(out.stdout.isEmpty)
+            let error = String(decoding: out.stderr, as: UTF8.self)
+            #expect(error.contains("non-display character"))
+        }
+        #expect(cli.read("state/leases.json").isEmpty && cli.read("state/picks.log").isEmpty)
+        try cli.fake("default.exit", "0")
+        let run = try cli.run(["run", "main", "--", "-p", "a\ttab"])
+        #expect(run.status == 0)
+        let started = try #require(cli.fakeRecord("args.log").split(separator: "\n").last)
+        #expect(started.hasPrefix("--settings ") && started.hasSuffix(" -p a\ttab"))
+    }
+
+    /// Under a home path outside the folder pattern, `run --print-command` gets no line, while
+    /// plain `run` hands `claude` the launch file path as one argument and goes ahead.
+    @Test func plainRunStartsUnderAHomePathOutsideTheFolderPattern() throws {
+        let cli = try CLIHome(folder: "ab-cli a b-\(UUID().uuidString)")
+        defer { cli.cleanup() }
+        try cli.fakeFixture("logged_in")
+        try cli.fakeProbe("ok.jsonl")
+        let context = ToolContext(home: cli.home, ambient: [:])
+        var config = Config(accounts: [login()])
+        config.fable.probe = false
+        try ConfigStore(context: context).save(config)
+        let hooks = HookRecord(context: context)
+        try hooks.record(.empty)
+        _ = try hooks.readSettings()
+        let printed = try cli.run(["run", "--print-command", "main"])
+        #expect(printed.status == 1 && printed.stdout.isEmpty)
+        let error = String(decoding: printed.stderr, as: UTF8.self)
+        #expect(error.contains("The launch file path cannot be written safely"))
+        #expect(cli.read("state/leases.json").isEmpty && cli.read("state/picks.log").isEmpty)
+        // The fake behind a wrapper that writes each argument on a line of its own.
+        let fake = cli.home.appendingPathComponent(".local/bin/claude-fake")
+        try FileManager.default.moveItem(at: cli.fakePath, to: fake)
+        let wrapper = [
+            "#!/bin/sh",
+            "for a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"$HOME/.ab-fake/argv.txt\"",
+            "exec \"$HOME/.local/bin/claude-fake\" \"$@\"",
+        ]
+        try (wrapper.joined(separator: "\n") + "\n").write(
+            to: cli.fakePath, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755], ofItemAtPath: cli.fakePath.path)
+        try cli.fake("default.exit", "0")
+        let run = try cli.run(["run", "main", "--", "-p", "hi"])
+        #expect(run.status == 0)
+        let argv = cli.fakeRecord("argv.txt").split(separator: "\n").map(String.init)
+        #expect(argv.count == 4 && argv.first == "--settings" && argv.suffix(2) == ["-p", "hi"])
+        let path = argv.dropFirst().first ?? ""
+        let lease = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+        let file = try LaunchFiles.fileURL(context: context, label: "main", leaseId: lease)
+        #expect(path == file.path && path.contains(" "))
+    }
 }
 
 final class PickOutputs: @unchecked Sendable {

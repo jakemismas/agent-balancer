@@ -343,6 +343,9 @@ extension LaunchFiles {
         var skipped = 0
         /// Names of the writer's temporary shape still in the label's folder after the delete.
         var temporariesLeft = 0
+        /// The files the writer refused to overwrite with a tombstone, each with its refusal. Each
+        /// may still hold a token, whatever it reads as.
+        var refused: [String: ToolError] = [:]
     }
 
     /// Deletes the temporary files the no-follow writer left in the label's folder when a write
@@ -368,11 +371,15 @@ extension LaunchFiles {
     /// Clears every launch file of `label` (docs/ARCHITECTURE.md section 4A.4, Removing). A file
     /// that a session record names, or whose lease in `leased` is open, or any file when the
     /// records cannot be read cleanly, becomes a tombstone and is kept; every other file is
-    /// deleted. The folder is listed again after each pass, so a file written meanwhile is handled
-    /// too. The writer's leftover temporary files go, entries the tool did not make are counted
-    /// and left alone, and the label's folder goes when nothing else is in it. A name of a launch
-    /// file's shape that `lstat` cannot check is not counted as one the tool did not make: it may
-    /// be a launch file, and the caller's read-back stops on it. Callers hold the pick lock.
+    /// deleted. A file that cannot be overwritten or deleted stays as it is for the caller's
+    /// read-back: one it could not overwrite is in `refused` with the writer's refusal, so the
+    /// read-back stops on it whatever it holds, and one it could not delete stops it unless it
+    /// reads as a tombstone. The folder is listed again after each pass, so a file written
+    /// meanwhile is handled too. The writer's leftover temporary files go, entries the tool did
+    /// not make are counted and left alone, and the label's folder goes when nothing else is in
+    /// it. A name of a launch file's shape that `lstat` cannot check is not counted as one the
+    /// tool did not make: it may be a launch file, and the caller's read-back stops on it. Callers
+    /// hold the pick lock.
     static func removeAll(
         context: ToolContext, label: String, snapshot: SessionsSnapshot, leased: Set<String>,
         keepModifiedAfter: Date? = nil
@@ -380,7 +387,7 @@ extension LaunchFiles {
         let writer = NoFollowWriter(root: context.dataRoot)
         var count = try clearFiles(
             context: context, label: label, snapshot: snapshot, leased: leased,
-            keepModifiedAfter: keepModifiedAfter, keepAll: false)
+            keepModifiedAfter: keepModifiedAfter, keepAll: false, readBack: true)
         count.temporariesLeft = try deleteWriterLeftovers(context: context, label: label)
         count.skipped = try strayCount(context: context, label: label, leavingOutUnchecked: true)
         try writer.removeEmptyFolder(parent: [folder], name: label)
@@ -389,10 +396,12 @@ extension LaunchFiles {
 
     /// The pass of `removeAll` over the launch files themselves: each is deleted or kept as a
     /// tombstone, and with `keepAll` every one is kept. The folder is listed again after each
-    /// pass, so a file written meanwhile is handled too.
+    /// pass, so a file written meanwhile is handled too. With `readBack`, a file the writer
+    /// refuses to overwrite with a tombstone stays as it is for the caller's read-back, and its
+    /// name goes in `refused` with the refusal; otherwise the error is thrown.
     private static func clearFiles(
         context: ToolContext, label: String, snapshot: SessionsSnapshot, leased: Set<String>,
-        keepModifiedAfter: Date?, keepAll: Bool
+        keepModifiedAfter: Date?, keepAll: Bool, readBack: Bool = false
     ) throws -> RemovalCount {
         let writer = NoFollowWriter(root: context.dataRoot)
         var count = RemovalCount()
@@ -413,8 +422,13 @@ extension LaunchFiles {
                 if keepAll || isNamed(name, label: label, snapshot: snapshot)
                     || leased.contains(String(name.dropLast(5))) || young
                 {
-                    try writeTombstone(context: context, label: label, name: name)
-                    count.tombstoned += 1
+                    do {
+                        try writeTombstone(context: context, label: label, name: name)
+                        count.tombstoned += 1
+                    } catch let error as ToolError where readBack {
+                        // The read-back stops on the file while it is there, whatever it holds.
+                        count.refused[name] = error
+                    }
                 } else if try writer.removeOwnRegularFile(
                     folders: folders(label: label), name: name)
                 {
@@ -585,6 +599,36 @@ extension LaunchFiles {
         let place = typedFolder(label: label)
         return
             "\(count) launch files of '\(label)' could not be checked and may hold a token.\(kept.sentence) Run `chmod -h -N \(place)`, and run `chmod -h -N` on each file directly in it, or `chmod -N` where that says Permission denied. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run `agent-balancer remove \(label)` again."
+    }
+
+    /// What `remove` stops with at its read-back when a launch file of `label` it can check is
+    /// still there and may hold a token: it could not be overwritten with a tombstone or deleted,
+    /// as a lock or an append-only flag on the label's launch folder or on the file, an entry that
+    /// denies you `delete_child` on the folder or `delete` on the file, or a folder at 0500 makes
+    /// it, or it cannot be read. A lock or an append-only flag keeps `chmod` off an entry, so
+    /// `chflags` goes first; the folder passed the folder checks, so `chmod -h -N` opens it. For
+    /// a file it could not overwrite, the text follows the writer's refusal
+    /// (`notOverwrittenForRemove`).
+    static func notClearedForRemoveText(label: String, kept: TokenAccounts.Kept) -> String {
+        let place = typedFolder(label: label)
+        return
+            "A launch file of '\(label)' could not be cleared.\(kept.sentence) Run `chflags -h nouchg,nouappnd \(place)` first if it is locked, and `chflags -h nouchg,nouappnd` on each file directly in it that is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and run `chmod -h -N` on each file directly in it, or `chmod -N` where that says Permission denied. Then run `agent-balancer remove \(label)` again."
+    }
+
+    /// What `remove` stops with at its read-back while a file of `refused`, which the writer
+    /// refused to overwrite with a tombstone, is still there, whatever it holds: the refusal of
+    /// the first such file by name with `notClearedForRemoveText` added, so a cause that text does
+    /// not list, such as a full disk, is named too. One that `lstat` cannot check counts as there.
+    /// Nil when each one is gone.
+    static func notOverwrittenForRemove(
+        context: ToolContext, label: String, refused: [String: ToolError],
+        kept: TokenAccounts.Kept
+    ) -> ToolError? {
+        let there = refused.keys.sorted().first {
+            presence(context: context, label: label, leaseId: String($0.dropLast(5))) != .missing
+        }
+        guard let there, let refusal = refused[there] else { return nil }
+        return ToolError.adding(notClearedForRemoveText(label: label, kept: kept), to: refusal)
     }
 }
 

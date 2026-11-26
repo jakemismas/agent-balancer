@@ -299,13 +299,20 @@ public enum TokenAccounts {
     /// deletes the registry entry while the lock is still held. A crash at any step leaves a state
     /// that a rerun finishes. Works for an account of any kind. First, before anything is written
     /// or deleted, the token file or a launch file of the label that the remove cannot check stops
-    /// it, since it may hold the token, and so does a token folder the folder checks refuse. Then
-    /// `before` runs, under the lock; when it throws, nothing is deleted. The launch files are
-    /// checked again at the read-back, and a token file still there after its delete, such as a
-    /// locked one, stops the remove before `finish`, so the account stays with it. Each of these
-    /// stops keeps the leases, so a rerun still keeps a recent pick's file as a tombstone.
-    /// `hasAccount` says, once `before` ran, whether the label has a registry entry, for the words
-    /// of a stop.
+    /// it, since it may hold the token, and so do a token folder or a launch folder the folder
+    /// checks refuse and a lease file that cannot be read. Then, when the label has leases, a
+    /// lease file the writer could not save stops it, and that check may leave an empty file in
+    /// `state/` that its text names. Then `before` runs, under the lock; when it throws, nothing
+    /// is deleted. The launch files are checked again at the read-back, which stops while a file
+    /// the writer refused to overwrite is there, whatever it holds, with that refusal first, and
+    /// on one it could not delete that is not a tombstone, and names the commands that let a rerun
+    /// clear them, and a token file still there after its delete, such as a locked one, stops the
+    /// remove before `finish`, so the account stays with it. Each of these stops keeps the
+    /// leases, so a rerun still keeps a recent pick's file as a tombstone. A lease save that fails
+    /// after its check passed, such as on a full disk, stops after the token file's delete, and
+    /// its text says what was deleted and kept and to run the remove again once the lease file can
+    /// be saved. `hasAccount` says, once `before` ran, whether the label has a registry entry, for
+    /// the words of a stop.
     public static func removeFiles(
         context: ToolContext, label: String,
         leaseMinutes: Int = PickerSettings().leaseMinutes, snapshot: SessionsSnapshot? = nil,
@@ -318,11 +325,15 @@ public enum TokenAccounts {
             context: context, label: label, kept: .nothingDeleted)
         try LaunchFiles.requireCheckedForRemove(
             context: context, label: label, kept: .nothingDeleted)
-        try before()
+        // Before `before`, which may write, so these stops delete nothing.
+        try LaunchFiles.requireOpenable(context: context, label: label)
         let now = Date()
         let leaseStore = LeaseStore(context: context)
         let leases = try leaseStore.current(now: now, leaseMinutes: 525_600)
         let span = Double(max(1, leaseMinutes)) * 60
+        let dropsLeases = leases.contains(where: { $0.label == label })
+        if dropsLeases { try leaseStore.requireSaveable() }
+        try before()
         // A recent pick's file is kept as a tombstone so its session can still start. A folder
         // account's files hold no token, so its remove drops them and the leases together.
         let open =
@@ -335,10 +346,14 @@ public enum TokenAccounts {
             tokenFile: TokenStore.isThere(context: context, label: label), account: hasAccount())
         // A tombstone written since may have taken an access list from its folder.
         try LaunchFiles.requireCheckedForRemove(context: context, label: label, kept: kept)
+        // A file the tombstone write could not replace may hold a token, whatever it reads as.
+        if let stop = LaunchFiles.notOverwrittenForRemove(
+            context: context, label: label, refused: launch.refused, kept: kept)
+        {
+            throw stop
+        }
         guard try LaunchFiles.filesHoldingAToken(context: context, label: label) == 0 else {
-            throw ToolError(
-                "A launch file of '\(Display.safe(label))' could not be cleared.\(kept.sentence) Run `agent-balancer remove \(label)` again."
-            )
+            throw ToolError(LaunchFiles.notClearedForRemoveText(label: label, kept: kept))
         }
         let temporaries = try TokenStore.deleteWriterLeftovers(context: context)
         let token = try TokenStore.delete(context: context, label: label)
@@ -346,8 +361,15 @@ public enum TokenAccounts {
         try TokenStore.requireDeletedForRemove(
             context: context, label: label, account: hasAccount())
         // Only now, so a stop above keeps a recent pick's file a tombstone on the rerun.
-        if leases.contains(where: { $0.label == label }) {
-            try leaseStore.save(leases.filter { $0.label != label })
+        if dropsLeases {
+            do {
+                try leaseStore.save(leases.filter { $0.label != label })
+            } catch {
+                // The check above passed, so this failure comes after the token file's delete.
+                throw ToolError.adding(
+                    leasesNotSavedText(label: label, tokenFile: token, account: hasAccount()),
+                    to: error)
+            }
         }
         try ReadingStore(context: context).delete(label: label)
         try finish()
@@ -355,6 +377,20 @@ public enum TokenAccounts {
             tokenFile: token, launchFiles: launch.deleted, launchFilesKept: launch.tombstoned,
             launchEntriesSkipped: launch.skipped,
             temporariesLeft: temporaries + launch.temporariesLeft)
+    }
+
+    /// What `remove` adds to the error of a lease save that failed after its check passed: what
+    /// it deleted and kept by then, and to run it again once the lease file can be saved.
+    static func leasesNotSavedText(label: String, tokenFile: Bool, account: Bool) -> String {
+        let done: String
+        switch (tokenFile, account) {
+        case (true, true): done = "The token file was deleted and the account was kept. "
+        case (true, false): done = "The token file was deleted. "
+        case (false, true): done = "The account was kept. "
+        case (false, false): done = ""
+        }
+        return done
+            + "Once the lease file can be saved, run `agent-balancer remove \(label)` again to finish the remove."
     }
 
     /// `remove`: everything `removeFiles` deletes, then the registry entry of `label`, dropped from

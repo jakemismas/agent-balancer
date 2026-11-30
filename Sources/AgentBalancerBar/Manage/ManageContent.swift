@@ -2,8 +2,9 @@ import Core
 import SwiftUI
 
 /// The inside of the Manage accounts window: the account list on the left, the panel for the
-/// selected account's kind on the right, and the bar with the last command at the bottom. The
-/// title bar belongs to the real window (and to the frame the render tool draws).
+/// selected account's kind on the right, and the bar with the last command at the bottom, each
+/// part on its own glass blocks with the aurora showing between them. The title bar belongs to
+/// the real window (and to the frame the render tool draws).
 struct ManageContent: View {
     let rows: [ManageListRow]
     let selection: String?
@@ -22,56 +23,62 @@ struct ManageContent: View {
     private var palette: Palette { Palette.of(scheme) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let offReason {
-                HStack(spacing: 8) {
-                    WarnTriangle(color: palette.crit).frame(width: 11, height: 10)
-                    Text(offReason).font(.ui(11.5)).foregroundStyle(palette.text1)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 14).padding(.vertical, 6)
-                .background(palette.errBg)
-            }
-            HStack(spacing: 0) {
+        VStack(spacing: Backing.gap) {
+            if let offReason { offStrip(offReason) }
+            HStack(alignment: .top, spacing: Backing.gap) {
                 sidebar.frame(width: 196)
-                Rectangle().fill(palette.sep).frame(width: 1)
                 detail.frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .frame(minHeight: 346)
             footer
         }
-        .background(palette.winBg)
+        .padding(Backing.gap)
+        .background(GlassSurface(services: Aurora.services(ofAccounts: rows.map(\.label))))
         .foregroundStyle(palette.text1)
+    }
+
+    private func offStrip(_ reason: String) -> some View {
+        HStack(spacing: 8) {
+            WarnTriangle(color: palette.crit, mark: palette.triangleMark)
+                .frame(width: 11, height: 10)
+            Text(reason).font(.ui(11.5)).foregroundStyle(palette.text1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: Backing.radius).fill(palette.errBg))
+        .backing(.alert)
     }
 
     // MARK: Sidebar
 
     private var sidebar: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: Backing.gap) {
             listBody
-            Spacer(minLength: 14)
-            HStack(spacing: 0) {
-                plusMinus("+", label: "Add account", enabled: canAdd, action: actions.openAdd)
-                plusMinus(
-                    "\u{2212}", label: "Remove account", enabled: removeEnabled,
-                    action: actions.openRemove)
-                Spacer(minLength: 0)
-            }
-            .overlay(alignment: .top) { Rectangle().fill(palette.sep).frame(height: 1) }
+            Spacer(minLength: 0)
+            tools
         }
-        .padding(.top, 8)
-        .background(palette.winSide)
+    }
+
+    /// The add and remove buttons under the list.
+    private var tools: some View {
+        HStack(spacing: 0) {
+            plusMinus("+", label: "Add account", enabled: canAdd, action: actions.openAdd)
+            plusMinus(
+                "\u{2212}", label: "Remove account", enabled: removeEnabled,
+                action: actions.openRemove)
+            Spacer(minLength: 0)
+        }
+        .backing(.list)
     }
 
     @ViewBuilder private var listBody: some View {
-        let list = VStack(spacing: 0) {
+        let list = VStack(spacing: Backing.gap) {
             ForEach(rows) { row in
                 AccountListRow(
                     row: row, selected: row.label == selection,
                     select: { actions.select(row.label) })
             }
         }
-        .padding(.horizontal, 6)
         if flat {
             list
         } else {
@@ -100,7 +107,8 @@ struct ManageContent: View {
                 panel: panel, endsDate: $endsDate, actions: actions, removeEnabled: removeEnabled)
         } else {
             Text(notice ?? "Pick an account.").font(.ui(12)).foregroundStyle(palette.text2)
-                .padding(18)
+                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                .backing(.section)
         }
     }
 
@@ -146,9 +154,8 @@ struct ManageContent: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14).padding(.vertical, 7)
-        .background(palette.winBar)
-        .overlay(alignment: .top) { Rectangle().fill(palette.sep).frame(height: 1) }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .backing(.footer)
         .help(bar?.text ?? "")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(barSpoken)
@@ -192,10 +199,12 @@ struct AccountListRow: View {
             .foregroundStyle(selected ? palette.onAccent : palette.text1)
             .padding(.horizontal, 8).padding(.vertical, 6)
             .background {
-                RoundedRectangle(cornerRadius: 7).fill(selected ? palette.accentRing : .clear)
-                RoundedRectangle(cornerRadius: 7).inset(by: 1)
+                RoundedRectangle(cornerRadius: Backing.radius)
+                    .fill(selected ? palette.accentRing : .clear)
+                RoundedRectangle(cornerRadius: Backing.radius).inset(by: 1)
                     .fill(selected ? palette.accent : .clear)
             }
+            .backing(.list)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -218,32 +227,10 @@ struct ManagePanelView: View {
     private var palette: Palette { Palette.of(scheme) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 7) {
-                Text(panel.label).font(.ui(16, .semibold))
-                SmallBadge(text: panel.roleBadge, main: panel.isMain)
-            }
-            HStack(spacing: 6) {
-                if let email = panel.emailLine {
-                    Text(email).font(.ui(12)).foregroundStyle(palette.text2)
-                }
-                if let tip = panel.emailTip { TipMark(text: tip, palette: palette) }
-            }
-            .padding(.top, 1).padding(.bottom, 10)
-
+        VStack(alignment: .leading, spacing: Backing.gap) {
+            heading
             group("Sign-in") { signIn }
-            if let problem = panel.problem {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(problem.title).font(.ui(11.5, .semibold)).foregroundStyle(palette.crit)
-                    Text(problem.text).font(.ui(11.5)).foregroundStyle(palette.text1)
-                        .fixedSize(horizontal: false, vertical: true)
-                    StepsView(steps: problem.steps, palette: palette, copy: actions.copy)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 9).padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: 8).fill(palette.errBg))
-                .padding(.bottom, 8)
-            }
+            problemBox
             if panel.kind == .token { group("Token") { token } }
             if panel.kind == .folder {
                 group("Folder") { folder }
@@ -255,7 +242,40 @@ struct ManagePanelView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 12)
+    }
+
+    /// The account's name, role and email.
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 7) {
+                Text(panel.label).font(.ui(16, .semibold))
+                SmallBadge(text: panel.roleBadge, main: panel.isMain)
+            }
+            HStack(spacing: 6) {
+                if let email = panel.emailLine {
+                    Text(email).font(.ui(12)).foregroundStyle(palette.text2)
+                }
+                if let tip = panel.emailTip { TipMark(text: tip, palette: palette) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .backing(.section)
+    }
+
+    @ViewBuilder private var problemBox: some View {
+        if let problem = panel.problem {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(problem.title).font(.ui(11.5, .semibold)).foregroundStyle(palette.crit)
+                Text(problem.text).font(.ui(11.5)).foregroundStyle(palette.text1)
+                    .fixedSize(horizontal: false, vertical: true)
+                StepsView(steps: problem.steps, palette: palette, copy: actions.copy)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: Backing.radius).fill(palette.errBg))
+            .backing(.alert)
+        }
     }
 
     private func group<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content)
@@ -266,8 +286,8 @@ struct ManagePanelView: View {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 9).padding(.bottom, 10)
-        .overlay(alignment: .top) { Rectangle().fill(palette.sep).frame(height: 1) }
+        .padding(10)
+        .backing(.section)
     }
 
     /// The state, then the button, or the command to run in Terminal on its own line so it is
@@ -393,8 +413,8 @@ struct ManagePanelView: View {
                 }
             }
         }
-        .padding(.top, 9).padding(.bottom, 2)
-        .overlay(alignment: .top) { Rectangle().fill(palette.sep).frame(height: 1) }
+        .padding(10)
+        .backing(.section)
     }
 }
 

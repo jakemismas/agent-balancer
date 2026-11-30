@@ -72,7 +72,7 @@ struct RadioDot: View {
         let palette = Palette.of(scheme)
         ZStack {
             Circle().fill(on ? palette.accent : palette.fieldBg)
-            Circle().stroke(on ? palette.accentRing : palette.fieldBorder, lineWidth: 1)
+            Circle().stroke(on ? palette.accentRing : palette.radioRing, lineWidth: 1)
             if on { Circle().fill(palette.onAccent).frame(width: 5.5, height: 5.5) }
         }
         .frame(width: 13, height: 13)

@@ -255,7 +255,7 @@ struct WindowFrame<Content: View>: View {
                 }
             }
             .frame(height: 38).frame(maxWidth: .infinity)
-            .background(palette.winBar)
+            .background(palette.winBg)
             .overlay(alignment: .bottom) { Rectangle().fill(palette.sep).frame(height: 1) }
             content
         }

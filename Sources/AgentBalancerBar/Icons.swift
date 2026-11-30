@@ -1,8 +1,23 @@
 import AppKit
 import SwiftUI
 
-/// The splitter tile of design/icons/splitter-tile-color.svg, drawn at any size.
+/// The splitter tile of design/icons/splitter-tile-color.svg, drawn at any size. Below 64 points
+/// the eyes and chevrons grow to stay visible: each eye grows inward from its outer edge, so it
+/// stays on the face.
 struct TileIcon: View {
+    /// The size, in points, from which the drawing is the design file's own.
+    static let opticalBelow: CGFloat = 64
+    /// The smallest eye across and chevron stroke below that size, in points.
+    static let smallestEye: CGFloat = 2
+    static let smallestChevron: CGFloat = 1.25
+
+    /// The eye radius and the chevron stroke at `points` across, in the 1024 units of the design.
+    static func ink(at points: CGFloat) -> (eye: CGFloat, stroke: CGFloat) {
+        guard points > 0, points < opticalBelow else { return (17, 26) }
+        let units = 1024 / points
+        return (max(17, smallestEye / 2 * units), max(26, smallestChevron * units))
+    }
+
     var body: some View {
         Canvas { ctx, size in
             let k = size.width / 1024
@@ -11,18 +26,29 @@ struct TileIcon: View {
                     roundedRect: CGRect(x: x * k, y: y * k, width: w * k, height: h * k),
                     cornerRadius: r * k, style: .continuous)
             }
-            let gradient = Gradient(colors: [Palette.rgb(0x7C3AED), Palette.rgb(0x2563EB)])
+            let tile = rr(100, 100, 824, 824, 185)
+            let gradient = Gradient(colors: [Palette.rgb(0xEE9A62), Palette.rgb(0xB4572B)])
             ctx.fill(
-                rr(100, 100, 824, 824, 185),
+                tile,
                 with: .linearGradient(
                     gradient, startPoint: CGPoint(x: 0, y: 100 * k),
                     endPoint: CGPoint(x: 0, y: 924 * k)))
-            let face = Palette.rgb(0xF5F3FF)
+            let shine = [Palette.rgb(0xFFFFFF, 0.18), Palette.rgb(0xFFFFFF, 0)]
+            ctx.fill(
+                tile,
+                with: .linearGradient(
+                    Gradient(colors: shine), startPoint: CGPoint(x: 0, y: 100 * k),
+                    endPoint: CGPoint(x: 0, y: 470 * k)))
+            var face = Path()
             for r in [
                 rr(290, 205, 150, 290, 34), rr(584, 205, 150, 290, 34),
                 rr(437, 560, 150, 260, 34), rr(262, 455, 500, 150, 48),
-            ] { ctx.fill(r, with: .color(face)) }
-            let ink = Palette.rgb(0x4F46E5)
+            ] { face.addPath(r) }
+            ctx.fill(face, with: .color(Palette.rgb(0xF5F5F7)))
+            // Grown chevron caps would reach past the posts at the smallest sizes.
+            ctx.clip(to: face)
+            let ink = Palette.rgb(0x2A2A2E)
+            let (eye, stroke) = Self.ink(at: size.width)
             for pts in [
                 [(325.0, 345.0), (365, 305), (405, 345)], [(619, 345), (659, 305), (699, 345)],
                 [(472, 745), (512, 705), (552, 745)],
@@ -33,15 +59,13 @@ struct TileIcon: View {
                 p.addLine(to: CGPoint(x: pts[2].0 * k, y: pts[2].1 * k))
                 ctx.stroke(
                     p, with: .color(ink),
-                    style: StrokeStyle(lineWidth: 26 * k, lineCap: .round, lineJoin: .round))
+                    style: StrokeStyle(lineWidth: stroke * k, lineCap: .round, lineJoin: .round))
             }
-            for c in [(315.0, 530.0), (709, 530)] {
-                let r = 17 * k
-                ctx.fill(
-                    Path(
-                        ellipseIn: CGRect(
-                            x: c.0 * k - r, y: c.1 * k - r, width: 2 * r, height: 2 * r)),
-                    with: .color(ink))
+            // The outer edges stay at 298 and 726, where the 17 unit eyes of the design end.
+            for x in [298 + eye, 726 - eye] {
+                let r = eye * k
+                let round = CGRect(x: x * k - r, y: 530 * k - r, width: 2 * r, height: 2 * r)
+                ctx.fill(Path(ellipseIn: round), with: .color(ink))
             }
         }
         .accessibilityHidden(true)

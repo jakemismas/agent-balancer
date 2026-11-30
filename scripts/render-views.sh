@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Draws each menu view with ImageRenderer at 2x, light and dark, into build/renders/. The panel
-# material is swapped for the flat token colors of design/render.html, so compare layout, tokens,
-# text and meter widths with design/screenshots/. Vibrancy and the real popover are checked only
-# in the manual smoke. The README's first picture shows the menu below a strip of menu bar on a
-# plain desktop: the strip and the desktop are framing the render draws, not the app. Then it
-# copies the README pictures this run drew into docs/media/ and runs the README check.
+# Draws each menu view with ImageRenderer at 2x, light and dark, into build/renders/. The aurora
+# stands still at its first phase, and each block draws its tint in place of the system glass.
+# Vibrancy and the real popover are checked only in the manual smoke. The README's first picture
+# shows the menu below a strip of menu bar on a plain desktop: the strip and the desktop are
+# framing the render draws, not the app. Then it copies the README pictures this run drew into
+# docs/media/ and runs the README check.
 set -euo pipefail
 
 # The real path: the app refuses an output path that names a link, and a checkout opened through

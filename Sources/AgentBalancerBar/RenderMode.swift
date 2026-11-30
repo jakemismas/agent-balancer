@@ -3,9 +3,10 @@ import Core
 import SwiftUI
 
 /// The render flags of the app binary, run by scripts/render-views.sh and scripts/build-app.sh.
-/// `--render <dir>` draws each view with `ImageRenderer` at 2x, light and dark, with the panel
-/// material swapped for the flat token colors, and the README's first picture below a strip of
-/// menu bar. `--iconset <dir>` draws the app icon sizes. Both
+/// `--render <dir>` draws each view with `ImageRenderer` at 2x, light and dark, with the aurora
+/// still at its first phase under the glass tint in place of the system glass, the README's first
+/// picture below a strip of menu bar, and the tile icon alone at eight sizes. `--iconset <dir>`
+/// draws the app icon sizes. Both
 /// write only into a folder that `RenderOutput` accepts (under the current folder's `build`
 /// folder, with no `..`, no link and no folder named `.claude` or `.agent-balancer` on its path
 /// below the current folder, and outside the home's `.claude` and `.agent-balancer` folders,
@@ -50,7 +51,32 @@ enum RenderMode {
         let renderer = ImageRenderer(content: styled)
         renderer.scale = scale
         guard let cg = renderer.cgImage else { return nil }
-        return NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
+        return NSBitmapImageRep(cgImage: opaque(cg) ?? cg).representation(
+            using: .png, properties: [:])
+    }
+
+    /// The image without its alpha channel when every pixel is opaque, which a PNG stores in
+    /// less space with nothing lost; nil when a pixel is see-through or it cannot be read.
+    static func opaque(_ image: CGImage) -> CGImage? {
+        let (width, height) = (image.width, image.height)
+        let count = width * height * 4
+        guard let space = image.colorSpace, count > 0,
+            let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            context.bytesPerRow == width * 4
+        else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let start = context.data else { return nil }
+        let bytes = Data(bytes: start, count: count)
+        for index in stride(from: 3, to: count, by: 4) where bytes[index] != 255 { return nil }
+        guard let provider = CGDataProvider(data: bytes as CFData) else { return nil }
+        return CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: width * 4, space: space,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
     @MainActor
@@ -89,6 +115,17 @@ enum RenderMode {
                 let suffix = scheme == .dark ? "dark" : "light"
                 try writer.put(data, name: "\(name)-\(suffix).png")
             }
+        }
+        // The tile alone, at 8x below 64 points so a test can measure its eyes and chevrons.
+        for (points, scale) in [
+            (16, 8), (18, 8), (22, 8), (27, 8), (32, 8), (48, 8), (64, 8), (1024, 1),
+        ] {
+            let side = CGFloat(points)
+            let tile = TileIcon().frame(width: side, height: side)
+            guard let data = png(tile, scheme: .light, scale: CGFloat(scale)) else {
+                throw ToolError("Could not draw the tile.")
+            }
+            try writer.put(data, name: "tile-\(points).png")
         }
         let bar = MenuBarStrip()
         for scheme in [ColorScheme.light, .dark] {

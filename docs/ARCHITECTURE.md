@@ -126,15 +126,21 @@ agent-balancer/
                    `status.json` and `StatusReader`, which reads it and checks `config.json` through
                    the no-follow reader), `MenuBuilder` (the row, header, banner and empty-state
                    models, the tip texts, the time and percent formats) and `MenuController`
-                   (launch refresh, the refresh timer, the `status --cached` poll, Refresh now)
+                   (launch refresh, the refresh timer, the `status --cached` poll, Refresh now),
+                   and `Aurora` (the table of services accounts sign in to, the one function
+                   that turns the accounts' services and the appearance into the aurora's
+                   colors, the aurora's fields and when it moves)
     agent-balancer/          CLI (swift-argument-parser)
       Commands/    one file per command: Init, Doctor, Config, Link, Refresh, Pick, Status, Events,
                    History, Add, Login, Remove, Run, Uninstall, and the `Shared` helper that ends a writing command with the status
                    rebuild
     AgentBalancerBar/        SwiftUI MenuBarExtra app (window style, LSUIElement): the views, the
-                             palette of design/render.html, the template icon, `UsagePage.swift`
+                             palette (design/render.html's tokens plus the glass tints), the
+                             template icon, `UsagePage.swift`
                              (the one http literal), and the render flags of the same binary:
-                             `--render <dir>` (each view at 2x, light and dark, flat materials) and
+                             `--render <dir>` (each view at 2x, light and dark, the aurora still
+                             and each block's tint in place of the system glass, and the tile
+                             icon alone at eight sizes) and
                              `--iconset <dir>` (the app icon sizes); both write through the
                              no-follow writer, into a folder under the current folder's
                              `build/` that is written without `..`, has no link on its path,
@@ -163,8 +169,9 @@ agent-balancer/
                              checks the rows of the two menu documents against the writer's
                              rules as it states them. The README's first picture shows the menu
                              below a strip of menu bar on a plain desktop; the render tool draws
-                             that strip and desktop, the app never does, and its flat panel
-                             color is the design's panel token over that plain desktop
+                             that strip and desktop, the app never does, and the panel draws
+                             its aurora at a fixed phase, with each block on its tint, over that
+                             plain desktop
   skill/agent-balancer/SKILL.md   the skill file for a user's Claude (4A.7)
   scripts/check.sh           the test command: typecheck, format lint, tests, the safety scan
                              (`scripts/check-safety.sh`), the README check, the release check
@@ -2705,7 +2712,11 @@ empty lists, and the events record keeps only each label's newest line.
 
 ## 11. Menu bar
 
-- **Icon:** the splitter tile. The app and README use `design/icons/splitter-tile-color.svg`; the
+- **Icon:** the splitter tile in copper: a tile from #EE9A62 to #B4572B with a soft top highlight,
+  the face #F5F5F7, the eyes and chevrons #2A2A2E. Below 64 points the app draws each
+  eye at least 2 points across and each chevron at least 1.25 points thick, so they stay visible
+  in the menu header and the window title. The app and README use
+  `design/icons/splitter-tile-color.svg`; the
   menu bar uses `design/icons/splitter-tile-menu.svg`, a template image (black plus alpha, 18
   points) with the same silhouette and two lamps and without the chevrons, which blur at that
   size.
@@ -2915,8 +2926,9 @@ empty lists, and the events record keeps only each label's newest line.
     Cancel and Esc are off on both sheets while their command runs, and the view model refuses to
     close a sheet then; a sheet replaced while a command runs keeps the new form and starts no
     sign-in.
-  - **Renders and the design frame:** the render scenes draw the window as design/render.html
-    does, with these forms kept. The login account's list row reads "Your login" in every frame,
+  - **Renders and the design frame:** the render scenes add the aurora and the blocks, which
+    design/render.html does not draw, and otherwise draw the window as design/render.html does,
+    with these forms kept. The login account's list row reads "Your login" in every frame,
     as the token frame has it, where the folder frame reads "Signed in". Once an account is
     added, the Add sheet dims its Kind and Ends choices and draws its Label and Email fields off,
     as the live sheet disables all four, where the frame draws them on. Every scene row is one
@@ -2932,8 +2944,25 @@ empty lists, and the events record keeps only each label's newest line.
     shape, and shows and copies a folder path it makes from the label and the data folder, never
     the status file's `configDir`. A signed-out account shows when the tool first saw it signed
     out (`stateSince`), as "Signed out at 12:40 PM" or "Signed out since today, 12:40 PM".
-- **Look:** system font, vibrancy material, macOS menu spacing, light and dark from the system,
-  hover highlight on rows, full keyboard navigation, VoiceOver labels on meters.
+- **Look:** system font, macOS menu spacing, light and dark from the system, hover highlight on
+  rows, full keyboard navigation, VoiceOver labels on meters. Behind the menu panel and the
+  Manage accounts window, an aurora of soft color fields drifts and turns on one clock, with no
+  cycle under 15 seconds, at full strength under a tint of at most 30 percent. Its colors come
+  from the services the accounts sign in to (Claude today: coral with a rose and an amber
+  companion), each at one OKLCH lightness and chroma per appearance, in hue order, with a
+  midpoint step in any gap over 90 degrees. It stands still with Reduce Motion on and stops while
+  the menu is closed and the window is hidden or minimized. Each block of text sits on its own
+  Liquid Glass on macOS 26 and later and on the standard translucent material on macOS 14 and 15,
+  8 points from the next, with the aurora showing between and around the blocks: in the menu the
+  header, the next launch box, each account and the two groups of menu items; in the window each
+  account in the list, the add and remove buttons, each section of the account's settings and the
+  last change bar. Each kind of block's glass tint is the lowest that keeps, over the aurora's
+  darkest and brightest colors, every text at full strength and every mark drawn in a text color
+  (a status dot, a warning triangle, a tip mark, the refresh mark) at 4.5:1 or more, and every
+  graphical mark (the bars, the estimate dashes, the radio and selection rings and the mark inside a
+  warning triangle) at 3:1 or more; as before, a stale row's dimmed lines read lower. The bars, the
+  main badge, the next launch box, the selected row and the radio controls are graphite; amber, red
+  and green keep their status meanings.
 - **Data:** reads `~/.agent-balancer/state/status.json` and checks whether `config.json` exists.
   A percent in `status.json` that is not a finite number from 0 to 100 reads as missing: a
   missing weekly share draws no meter, a missing Fable share no solid Fable meter, and an estimate

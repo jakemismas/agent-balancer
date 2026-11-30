@@ -192,7 +192,7 @@ struct StepMarker: View {
             Circle().fill(done ? palette.good : .clear)
             Circle().stroke(done ? Color.clear : palette.fieldBorder, lineWidth: 1)
             if done {
-                Text("\u{2713}").font(.ui(10, .bold)).foregroundStyle(.white)
+                Text("\u{2713}").font(.ui(10, .bold)).foregroundStyle(palette.triangleMark)
             } else {
                 Text("\(number)").font(.ui(10)).foregroundStyle(palette.text2)
             }

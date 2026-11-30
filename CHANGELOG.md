@@ -381,6 +381,25 @@
   test of a binary, the window lengths, the probe's arguments, Claude Code's variable names, the
   account kind families, the token and sign-in time limits and the scrubber's secret prefixes
   each have one named place, and every command, file, text and JSON field stays the same.
+- The tile icon keeps its two eyes and its chevrons at small sizes: below 64 points the app draws
+  each eye at least 2 points across and each chevron at least 1.25 points thick, so the menu header
+  and the Manage accounts window's title show the eyes the desktop icon has. From 64 points the
+  drawing is the design file's own.
+- The menu panel and the Manage accounts window show an aurora of soft color fields at full
+  strength that drifts slowly, with no cycle under 15 seconds, and each block of text in them sits
+  on its own Liquid Glass on macOS 26 and later and on the standard translucent material on macOS
+  14 and 15, with the aurora showing between and around the blocks. This replaces the violet to
+  blue scheme: the tile icon is copper, the usage bars, the main badge, the next launch box, the
+  selected account and the radio controls are neutral graphite, and the aurora carries the color,
+  coral with a rose and an amber companion for Claude, at one OKLCH lightness and chroma. The aurora
+  stands still with Reduce Motion on and stops while the menu is closed and the window is hidden
+  or minimized. Every text at full strength keeps 4.5:1 contrast or more on its block's glass, so
+  the second and third text grays, red and green are darker in light mode and lighter in dark mode,
+  and the amber warning text is darker in light mode. As before, a row greyed for a stale reading
+  reads lower. Amber, red and green keep their status meanings.
+- A usage bar in its amber warning color is darker in light mode, and the ring of an unselected
+  radio control is darker in light mode and lighter in dark mode, so each stands out at 3:1 or
+  more against its track or its background.
 
 ## 1.1.0
 

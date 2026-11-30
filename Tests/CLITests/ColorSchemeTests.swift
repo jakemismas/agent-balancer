@@ -1,3 +1,4 @@
+import Core
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -77,7 +78,8 @@ struct RGBA: CustomStringConvertible {
     }
 }
 
-/// The violet to blue scheme, read from the palette, the icon, the design file and drawn views.
+/// The graphite accent on Liquid Glass over the aurora, and the copper icon, read from the palette,
+/// the icon, the design file and drawn views.
 @Suite struct ColorSchemeTests {
     /// The accent and the tokens made from it, named so the amber warning is never held to them.
     static let accentTokens = [
@@ -85,14 +87,14 @@ struct RGBA: CustomStringConvertible {
         "barStart", "barEnd", "accentRing",
     ]
 
-    /// Hue from 10 to 50 degrees; under chroma 0.15 a color reads as a tinted gray, not orange.
-    static func isOrange(_ color: RGBA) -> Bool {
-        color.chroma >= 0.15 && color.hue >= 10 && color.hue <= 50
-    }
-
     /// Violet or blue: a hue from 200 to 290 degrees with a visible chroma.
     static func isVioletOrBlue(_ color: RGBA) -> Bool {
         color.chroma >= 0.15 && color.hue >= 200 && color.hue <= 290
+    }
+
+    /// Neutral graphite: a gray, or at most a faint cool tint, as the accents are.
+    static func isGraphite(_ color: RGBA) -> Bool {
+        color.chroma <= 0.03 && (color.chroma < 0.005 || (color.hue >= 220 && color.hue <= 270))
     }
 
     /// The warning, critical and good tokens, which keep their own hues.
@@ -102,11 +104,6 @@ struct RGBA: CustomStringConvertible {
     static func isCoolNeutral(_ color: RGBA) -> Bool {
         let s = color.saturation
         return s < 0.01 || (s <= 0.06 && color.hue >= 220 && color.hue <= 270)
-    }
-
-    static func hueDistance(_ x: RGBA, _ y: RGBA) -> Double {
-        let gap = abs(x.hue - y.hue)
-        return min(gap, 360 - gap)
     }
 
     /// The text between the parenthesis that ends `marker` and the one that closes it.
@@ -159,7 +156,7 @@ struct RGBA: CustomStringConvertible {
         try #require(tokens[name], "\(mode) has no \(name) token")
     }
 
-    @Test func noAccentTokenIsOrangeAndEveryNeutralIsCoolInEitherMode() throws {
+    @Test func everyAccentTokenIsGraphiteAndEveryNeutralIsCoolInEitherMode() throws {
         let declared = try Self.declaredTokens()
         let neutrals = declared.subtracting(Self.accentTokens).subtracting(Self.statusTokens)
         #expect(neutrals.count >= 16, "\(neutrals.sorted())")
@@ -170,42 +167,59 @@ struct RGBA: CustomStringConvertible {
                 let color = try Self.token(tokens, name, mode)
                 #expect(Self.isCoolNeutral(color), "\(mode) \(name) \(color) is not a cool neutral")
             }
+            // The bars, the main badge, the next pick, the selected row and the radios.
             for name in Self.accentTokens {
                 let color = try Self.token(tokens, name, mode)
-                #expect(!Self.isOrange(color), "\(mode) \(name) \(color) is orange")
-                #expect(Self.isVioletOrBlue(color), "\(mode) \(name) \(color)")
+                #expect(Self.isGraphite(color), "\(mode) \(name) \(color) is not graphite")
             }
-            // The gradient runs from violet to blue, on the bars and on the next pick's tint.
-            for (start, end) in [("barStart", "barEnd"), ("nextBg", "nextBgEnd")] {
-                let from = try Self.token(tokens, start, mode)
-                let to = try Self.token(tokens, end, mode)
-                #expect(from.hue >= 245, "\(mode) \(start) \(from)")
-                #expect(to.hue <= 235, "\(mode) \(end) \(to)")
-            }
+            // The bars run from lighter graphite to darker; the next pick's tint fades the same way.
+            let (start, end) = try (
+                Self.token(tokens, "barStart", mode), Self.token(tokens, "barEnd", mode)
+            )
+            #expect(start.luminance > end.luminance, "\(mode) bars \(start) to \(end)")
+            let (from, to) = try (
+                Self.token(tokens, "nextBg", mode), Self.token(tokens, "nextBgEnd", mode)
+            )
+            #expect(from.a > to.a, "\(mode) next pick \(from) to \(to)")
         }
     }
 
-    /// The tile's two gradient stops, then the face and the line work, as Icons.swift draws them.
+    /// The tile's two gradient stops, its highlight's two stops, then the face and the line work,
+    /// as Icons.swift draws them.
     static func tileColors() throws -> [UInt32] {
         let text = try AppSurfaceTests.source("Icons.swift")
         let tile = try #require(AppSurfaceTests.block(after: "struct TileIcon: View", in: text))
-        return try tile.matches(of: /Palette\.rgb\(0x([0-9A-Fa-f]{6})\)/).map {
+        return try tile.matches(of: /Palette\.rgb\(0x([0-9A-Fa-f]{6})(?:, [0-9.]+)?\)/).map {
             try #require(UInt32($0.output.1, radix: 16))
         }
     }
 
-    @Test func theIconTileRunsFromVioletToBlueInTheAppAndItsDesignFile() throws {
+    /// The shapes of the design file, which the icon's colors leave as they were.
+    static let tileShapes = [
+        #"<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>"#,
+        #"<rect x="290" y="205" width="150" height="290" rx="34"/>"#,
+        #"<rect x="584" y="205" width="150" height="290" rx="34"/>"#,
+        #"<rect x="437" y="560" width="150" height="260" rx="34"/>"#,
+        #"<rect x="262" y="455" width="500" height="150" rx="48"/>"#,
+        #"<polyline points="325,345 365,305 405,345"/>"#,
+        #"<polyline points="619,345 659,305 699,345"/>"#,
+        #"<polyline points="472,745 512,705 552,745"/>"#,
+        #"<circle cx="315" cy="530" r="17"/>"#, #"<circle cx="709" cy="530" r="17"/>"#,
+    ]
+
+    @Test func theIconTileIsCopperInTheAppAndItsDesignFile() throws {
         let colors = try Self.tileColors()
-        try #require(colors.count == 4, "\(colors)")
+        // The copper tile gradient, the soft top highlight in white, the face, the eyes and the
+        // chevrons.
+        #expect(
+            colors == [0xEE9A62, 0xB4572B, 0xFFFFFF, 0xFFFFFF, 0xF5F5F7, 0x2A2A2E], "\(colors)")
+        try #require(colors.count == 6)
         let (top, bottom) = (RGBA(hex: colors[0]), RGBA(hex: colors[1]))
-        let (face, ink) = (RGBA(hex: colors[2]), RGBA(hex: colors[3]))
-        for color in [top, bottom, face, ink] { #expect(!Self.isOrange(color), "\(color)") }
-        #expect(Self.isVioletOrBlue(top) && top.hue >= 245, "\(top)")
-        #expect(Self.isVioletOrBlue(bottom) && bottom.hue <= 235, "\(bottom)")
-        #expect(Self.isCoolNeutral(face), "\(face)")
-        // The line work reads as the tile seen through the face.
-        #expect(Self.isVioletOrBlue(ink), "\(ink)")
+        let (face, ink) = (RGBA(hex: colors[4]), RGBA(hex: colors[5]))
+        #expect(top.luminance > bottom.luminance)
         #expect(RGBA.contrast(ink, face) >= 3, "\(ink) on \(face)")
+        let icons = try AppSurfaceTests.source("Icons.swift")
+        #expect(icons.contains("Palette.rgb(0xFFFFFF, 0.18), Palette.rgb(0xFFFFFF, 0)"))
         let svg = try String(
             contentsOf: Support.root.appendingPathComponent("design/icons/splitter-tile-color.svg"),
             encoding: .utf8)
@@ -214,11 +228,17 @@ struct RGBA: CustomStringConvertible {
             let hex = try #require(UInt32(match.output.1, radix: 16))
             if !drawn.contains(hex) { drawn.append(hex) }
         }
-        #expect(drawn == colors, "the design file and Icons.swift differ")
-        // Every paint in the design file is one of those colors, the tile's gradient or none.
-        let allowed = Set(colors.map { String(format: "#%06X", $0) } + ["URL(#TILE)", "NONE"])
+        var unique: [UInt32] = []
+        for hex in colors where !unique.contains(hex) { unique.append(hex) }
+        #expect(drawn == unique, "the design file and Icons.swift differ")
+        #expect(svg.contains(##"<stop offset="0" stop-color="#FFFFFF" stop-opacity="0.18"/>"##))
+        #expect(svg.contains(##"<stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>"##))
+        for shape in Self.tileShapes { #expect(svg.contains(shape), "\(shape)") }
+        // Every paint in the design file is one of those colors, a gradient of the tile or none.
+        let allowed = Set(
+            unique.map { String(format: "#%06X", $0) } + ["URL(#TILE)", "URL(#SHINE)", "NONE"])
         let paints = svg.matches(of: /(fill|stroke|stop-color|color)\s*=\s*["']([^"']*)["']/)
-        #expect(paints.count >= 7)
+        #expect(paints.count >= 9)
         for paint in paints {
             let value = String(paint.output.2)
             #expect(allowed.contains(value.uppercased()), "\(paint.output.1)=\"\(value)\"")
@@ -276,12 +296,14 @@ struct RGBA: CustomStringConvertible {
             ("text-1", "text1"), ("text-2", "text2"),
             ("text-3", "text3"), ("sep", "sep"), ("hover", "hover"), ("badge-bg", "badgeBg"),
             ("panel-border", "panelBorder"), ("card-bg", "cardBg"), ("page-bg", "page"),
-            ("win-bg", "winBg"), ("win-side", "winSide"), ("win-bar", "winBar"),
-            ("field-bg", "fieldBg"), ("field-border", "fieldBorder"), ("btn-bg", "btnBg"),
+            ("win-bg", "winBg"), ("field-bg", "fieldBg"), ("field-border", "fieldBorder"),
+            ("btn-bg", "btnBg"), ("radio-ring", "radioRing"), ("warn", "warn"),
+            ("warn-ink", "warnInk"), ("crit", "crit"), ("good", "good"), ("err-bg", "errBg"),
+            ("triangle-mark", "triangleMark"),
         ]
         let pageOnly = [
             "page-text", "page-text-2", "menubar-bg", "menubar-text", "menubar-pressed",
-            "panel-bg", "line-mark",
+            "panel-bg", "line-mark", "win-side", "win-bar",
         ]
         for (mode, css) in [("light", light), ("dark", dark)] {
             let tokens = try Self.palette(mode)
@@ -296,11 +318,11 @@ struct RGBA: CustomStringConvertible {
                 let neutral = try color(property)
                 #expect(Self.isCoolNeutral(neutral), "\(mode) --\(property) \(neutral)")
             }
-            // The flat render's panel is the design's panel over its page, within one 8-bit step.
-            let flat = try color("panel-bg").over(color("page-bg"))
-            let panel = try Self.token(tokens, "flatPanel", mode)
-            let gap = [flat.r - panel.r, flat.g - panel.g, flat.b - panel.b].map { abs($0) * 255 }
-            #expect(gap.allSatisfy { $0 <= 1 }, "\(mode) flatPanel \(panel) against \(flat)")
+            // The design's panel, with its text straight on it, is the glass under each account.
+            let (panel, tint) = try (color("panel-bg"), Self.token(tokens, "rowGlass", mode))
+            let gap = [panel.r - tint.r, panel.g - tint.g, panel.b - tint.b, panel.a - tint.a]
+            #expect(
+                gap.allSatisfy { abs($0) < 0.001 }, "\(mode) rowGlass \(tint) against \(panel)")
             for (property, name) in shared {
                 let (design, app) = (try color(property), try Self.token(tokens, name, mode))
                 let off = [design.r - app.r, design.g - app.g, design.b - app.b, design.a - app.a]
@@ -377,10 +399,46 @@ struct RGBA: CustomStringConvertible {
         }
     }
 
-    @Test func theWarningCriticalAndGoodColorsKeepTheirHuesSixtyDegreesFromTheAccent() throws {
+    @Test func theDesignReferenceDrawsTheErrorBoxTheDotsHaloAndEachTriangleFromItsTokens() throws {
+        let light = try Self.cssTokens(":root")
+        let dark = light.merging(try Self.cssTokens(":root[data-theme=\"dark\"]")) { $1 }
+        // The app rings the in-use dot in its green at the opacity RowView gives it.
+        let row = try AppSurfaceTests.source("RowView.swift")
+        let found = try #require(row.firstMatch(of: /palette\.good\.opacity\(([0-9.]+)\)/))
+        let opacity = try #require(Double(found.output.1))
+        for (mode, css) in [("light", light), ("dark", dark)] {
+            let good = try Self.token(Self.palette(mode), "good", mode)
+            let value = try #require(css["dot-halo"], "\(mode) --dot-halo")
+            let halo = try Self.cssColors(value)
+            #expect(
+                halo.count == 1 && halo[0].isNear(good) && abs(halo[0].a - opacity) < 0.001,
+                "\(mode) --dot-halo \(value)")
+        }
+        let uses = [
+            (".err", "background: var(--err-bg)"),
+            (".dot", "box-shadow: 0 0 0 2px var(--dot-halo)"),
+            (".radio .rb", "border: 1px solid var(--radio-ring)"),
+            (".step .n.done", "color: var(--triangle-mark)"),
+        ]
+        for (selector, use) in uses {
+            let rule = try Self.cssRule(selector)
+            #expect(rule.contains(use + ";"), "\(selector): \(rule)")
+        }
+        // The error box's triangle fills from --crit, an end date's from --warn-ink, and each
+        // draws its mark in --triangle-mark.
+        let text = try String(
+            contentsOf: Support.root.appendingPathComponent("design/render.html"), encoding: .utf8)
+        let fills = text.matches(of: /warnIcon\("([^"]*)"\)/).map { String($0.output.1) }
+        #expect(fills == ["var(--warn-ink)", "var(--warn-ink)", "var(--crit)"], "\(fills)")
+        let icon = try #require(AppSurfaceTests.block(after: "function warnIcon(fill)", in: text))
+        #expect(icon.contains("Z\" style=\"fill: ' + fill + '\"/>"), "\(icon)")
+        #expect(icon.components(separatedBy: "style=\"fill: var(--triangle-mark)\"").count == 3)
+        #expect(!icon.contains("#") && !icon.contains("fill=\""), "\(icon)")
+    }
+
+    @Test func theWarningCriticalAndGoodColorsKeepTheirHuesAndStandAloneAmongTheGraphite() throws {
         for mode in ["light", "dark"] {
             let tokens = try Self.palette(mode)
-            let accents = try Self.accentTokens.map { try Self.token(tokens, $0, mode) }
             let bands: [(String, (Double) -> Bool)] = [
                 ("warn", { (35...50).contains($0) }), ("warnInk", { (35...50).contains($0) }),
                 ("endsBg", { (35...50).contains($0) }), ("crit", { $0 <= 10 || $0 >= 350 }),
@@ -389,59 +447,47 @@ struct RGBA: CustomStringConvertible {
             for (name, inBand) in bands {
                 let color = try Self.token(tokens, name, mode)
                 #expect(color.chroma >= 0.3 && inBand(color.hue), "\(mode) \(name) \(color)")
-                for (accent, accentName) in zip(accents, Self.accentTokens) {
-                    let distance = Self.hueDistance(color, accent)
-                    #expect(distance >= 60, "\(mode) \(name) is \(distance) from \(accentName)")
+            }
+            // No accent carries a hue, so amber, red and green are the only marks in color.
+            for name in Self.accentTokens {
+                let color = try Self.token(tokens, name, mode)
+                #expect(color.chroma <= 0.03, "\(mode) \(name) \(color)")
+            }
+        }
+    }
+
+    /// The aurora's colors today, as the app draws them.
+    static func aurora(_ mode: String) -> [RGBA] {
+        Aurora.colors(for: Aurora.services, in: mode == "dark" ? .dark : .light).map {
+            RGBA(r: $0.red, g: $0.green, b: $0.blue)
+        }
+    }
+
+    /// The darkest and the brightest color the aurora draws: each of its colors and every blend
+    /// of up to three of them, in steps of a twentieth.
+    static func auroraExtremes(_ mode: String) -> [(String, RGBA)] {
+        let colors = aurora(mode)
+        var mixes = colors
+        for i in colors.indices {
+            for j in colors.indices where j > i {
+                for k in colors.indices where k > j {
+                    for x in 0...20 {
+                        for y in 0...(20 - x) {
+                            let (u, v, w) = (
+                                Double(x) / 20, Double(y) / 20, Double(20 - x - y) / 20
+                            )
+                            let (p, q, r) = (colors[i], colors[j], colors[k])
+                            mixes.append(
+                                RGBA(
+                                    r: u * p.r + v * q.r + w * r.r, g: u * p.g + v * q.g + w * r.g,
+                                    b: u * p.b + v * q.b + w * r.b))
+                        }
+                    }
                 }
             }
         }
-    }
-
-    /// Each text on an accent surface, with the surface composited as the flat render draws it.
-    static func textOnAccent(_ mode: String) throws -> [(String, RGBA, RGBA)] {
-        let tokens = try palette(mode)
-        func t(_ name: String) throws -> RGBA { try token(tokens, name, mode) }
-        let panel = try t("flatPanel")
-        var pairs: [(String, RGBA, RGBA)] = []
-        // The main badge in a menu row, hovered or not, and in the window's list and header.
-        let unders = try [
-            ("panel", panel), ("hovered row", t("hover").over(panel)),
-            ("window list", t("winSide")), ("window", t("winBg")),
-        ]
-        for (place, under) in unders {
-            let badge = try t("badgeMainBg").over(under)
-            pairs.append(("main badge on the \(place)", try t("badgeMainInk"), badge))
-        }
-        // A stale row dims all but its main badge, which sits on the row's dimmed hover.
-        var hover = try t("hover")
-        hover.a *= try staleDim()
-        let staleBadge = try t("badgeMainBg").over(hover.over(panel))
-        pairs.append(("main badge on a hovered stale row", try t("badgeMainInk"), staleBadge))
-        // The next pick and the empty-state cards, along their gradient.
-        for step in 0...10 {
-            let tint = try t("nextBg").toward(t("nextBgEnd"), Double(step) / 10).over(panel)
-            for ink in ["text1", "text2"] {
-                pairs.append(("\(ink) on the next pick at \(step * 10)%", try t(ink), tint))
-            }
-        }
-        // A selected account, a primary button and a hovered action, and a selected main badge.
-        let accent = try t("accent").over(panel)
-        let badge = try t("onAccentBadge").over(accent)
-        try pairs.append(("text on the accent", t("onAccent"), accent))
-        try pairs.append(("second line on the accent", t("onAccentSoft"), accent))
-        try pairs.append(("selected main badge", t("onAccent"), badge))
-        return pairs
-    }
-
-    @Test func textOnEveryAccentSurfaceReadsAtFourAndAHalfToOneOrMore() throws {
-        for mode in ["light", "dark"] {
-            let pairs = try Self.textOnAccent(mode)
-            #expect(pairs.count == 30)
-            for (place, ink, surface) in pairs {
-                let ratio = RGBA.contrast(ink.over(surface), surface)
-                #expect(ratio >= 4.5, "\(mode) \(place): \(String(format: "%.2f", ratio)):1")
-            }
-        }
+        let sorted = mixes.sorted { $0.luminance < $1.luminance }
+        return [("darkest", sorted[0]), ("brightest", sorted[sorted.count - 1])]
     }
 
     /// The opacity RowView gives a row whose reading is stale.
@@ -451,39 +497,39 @@ struct RGBA: CustomStringConvertible {
         return try #require(Double(match.output.1))
     }
 
-    /// Each violet shape that marks a state or a control, with the surface it sits on.
+    /// Each shape that marks a state or a control, with the surface it sits on: the bars, rings
+    /// and triangle marks each block draws over the aurora's extremes, and on the opaque sheets
+    /// the radios' rings and the done step's check on its green.
     static func shapesOnSurfaces(_ mode: String) throws -> [(String, RGBA, RGBA)] {
         let tokens = try palette(mode)
-        func t(_ name: String) throws -> RGBA { try token(tokens, name, mode) }
-        let panel = try t("flatPanel")
         var pairs: [(String, RGBA, RGBA)] = []
-        // The ring of each control on the accent; on dark surfaces the fill inside reads under 3:1.
-        let surfaces = try [
-            ("the window's list", t("winSide")), ("the window and its sheets", t("winBg")),
-            ("the menu panel", panel),
-        ]
-        for (place, surface) in surfaces {
-            pairs.append(("accent ring on \(place)", try t("accentRing"), surface))
-        }
-        // The bars along their gradient, on the panel, on a hovered row and on their track.
-        let unders = try [
-            ("panel", panel), ("hovered row", t("hover").over(panel)),
-            ("track", t("track").over(panel)),
-        ]
-        for step in 0...10 {
-            let bar = try t("barStart").toward(t("barEnd"), Double(step) / 10)
-            for (place, under) in unders {
-                pairs.append(("bar at \(step * 10)% on the \(place)", bar, under))
+        for kind in GlassBlockTests.kinds {
+            for (extreme, glass) in try GlassBlockTests.glasses(kind, mode) {
+                for mark in try GlassBlockTests.marks(kind, on: glass, mode) where mark.floor == 3 {
+                    pairs.append(
+                        ("\(mark.place) on a \(kind) block, \(extreme)", mark.color, mark.surface))
+                }
             }
         }
-        pairs.append(("estimate dashes on the panel", try t("estimate"), panel))
+        for ring in ["accentRing", "radioRing"] {
+            try pairs.append(
+                (
+                    "the \(ring) on the sheets", token(tokens, ring, mode),
+                    token(tokens, "winBg", mode)
+                ))
+        }
+        try pairs.append(
+            (
+                "the done step's check", token(tokens, "triangleMark", mode),
+                token(tokens, "good", mode)
+            ))
         return pairs
     }
 
-    @Test func everyVioletShapeThatMarksAStateOrAControlReadsAtThreeToOneOrMore() throws {
+    @Test func everyShapeThatMarksAStateOrAControlReadsAtThreeToOneOrMore() throws {
         for mode in ["light", "dark"] {
             let pairs = try Self.shapesOnSurfaces(mode)
-            #expect(pairs.count == 37)
+            #expect(pairs.count == 129)
             for (place, shape, surface) in pairs {
                 let ratio = RGBA.contrast(shape.over(surface), surface)
                 #expect(ratio >= 3, "\(mode) \(place): \(String(format: "%.2f", ratio)):1")
@@ -669,17 +715,6 @@ struct PNGPixels {
             b: Double(bytes[i + 2]) / 255, a: Double(bytes[i + 3]) / 255)
     }
 
-    /// The `count` most common opaque colors, counting every seventh pixel.
-    func commonColors(_ count: Int) -> [RGBA] {
-        var tally: [UInt32: Int] = [:]
-        for i in stride(from: 0, to: bytes.count, by: 28) where bytes[i + 3] == 255 {
-            let key = UInt32(bytes[i]) << 16 | UInt32(bytes[i + 1]) << 8 | UInt32(bytes[i + 2])
-            tally[key, default: 0] += 1
-        }
-        let ranked = tally.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-        return ranked.prefix(count).map { RGBA(hex: $0.key) }
-    }
-
     /// Each drawn pixel with chroma of at least `floor`; grays are skipped in whole numbers.
     func colors(withChromaOf floor: Double) -> [RGBA] {
         let least = Int((floor * 255).rounded(.up))
@@ -694,70 +729,36 @@ struct PNGPixels {
 
 /// The drawn views, read back from the app's own render.
 extension ColorSchemeTests {
-    /// The next pick's tint: the rows it spans, and its hues at the left and the right.
-    struct Tint: CustomStringConvertible {
-        let top, bottom: Int
-        let left, right: Double
-        var description: String { "rows \(top) to \(bottom), hue \(left) to \(right)" }
+    /// The rose to amber of the aurora as the glass shows it: a warm hue with some chroma.
+    static func isAuroraWarm(_ color: RGBA) -> Bool {
+        color.chroma >= 0.06 && (color.hue >= 330 || color.hue <= 50)
+    }
 
-        /// Violet to blue with both ends capped, since faint orange on the bluish panel reads 345.
-        var runsVioletToBlue: Bool {
-            (245...290).contains(left) && (200...235).contains(right) && left - right >= 15
+    /// The lengths of each run of bar pixels 16 or more long, with the luminance one pixel in
+    /// from each end: graphite between the bar's two stops.
+    static func barRuns(_ picture: PNGPixels, from start: RGBA, to end: RGBA) -> [(
+        length: Int, first: Double, last: Double
+    )] {
+        let (high, low) = (max(start.luminance, end.luminance), min(start.luminance, end.luminance))
+        func isBar(_ c: RGBA) -> Bool {
+            isGraphite(c) && c.luminance >= low - 0.01 && c.luminance <= high + 0.01
         }
-    }
-
-    /// A run of fill along one row, with the hues one pixel in from its ends.
-    struct Run: CustomStringConvertible {
-        let row: Int
-        let start, end: Double
-        var description: String { "row \(row), hue \(start) to \(end)" }
-    }
-
-    /// A faint violet or blue, as the next pick's tint draws over the panel.
-    static func isTint(_ color: RGBA) -> Bool {
-        color.chroma >= 0.02 && color.hue >= 200 && color.hue <= 300
-    }
-
-    /// A strong violet or blue, as a bar's fill or the tile draws.
-    static func isFill(_ color: RGBA) -> Bool {
-        color.chroma >= 0.25 && color.hue >= 195 && color.hue <= 300
-    }
-
-    /// The first tinted block on `panel`, its edges where the panel color starts again.
-    static func nextPick(_ picture: PNGPixels, panel: RGBA) -> Tint? {
-        let center = picture.width / 2
-        func onPanel(_ x: Int, _ y: Int) -> Bool { picture.color(x, y).isNear(panel) }
-        guard let panelTop = (0..<picture.height).first(where: { onPanel(center, $0) }),
-            let top = (panelTop..<picture.height).first(where: {
-                !onPanel(center, $0) && isTint(picture.color(center, $0))
-            })
-        else { return nil }
-        let row = top + 4
-        var (left, right) = (center, center)
-        while left > 0 && !onPanel(left - 1, row) { left -= 1 }
-        while right < picture.width - 1 && !onPanel(right + 1, row) { right += 1 }
-        var bottom = row
-        while bottom < picture.height - 1 && !onPanel(left + 6, bottom + 1) { bottom += 1 }
-        return Tint(
-            top: top, bottom: bottom, left: picture.color(left + 4, row).hue,
-            right: picture.color(right - 4, row).hue)
-    }
-
-    /// Each run of fill at least 16 pixels long on the rows from `from` down.
-    static func fillRuns(_ picture: PNGPixels, from: Int) -> [Run] {
-        var runs: [Run] = []
-        for y in from..<picture.height {
+        var runs: [(length: Int, first: Double, last: Double)] = []
+        for y in 0..<picture.height {
             var x = 0
             while x < picture.width {
-                guard isFill(picture.color(x, y)) else {
+                guard isBar(picture.color(x, y)) else {
                     x += 1
                     continue
                 }
                 let first = x
-                while x + 1 < picture.width && isFill(picture.color(x + 1, y)) { x += 1 }
+                while x + 1 < picture.width && isBar(picture.color(x + 1, y)) { x += 1 }
                 if x - first + 1 >= 16 {
-                    let (start, end) = (picture.color(first + 1, y), picture.color(x - 1, y))
-                    runs.append(Run(row: y, start: start.hue, end: end.hue))
+                    runs.append(
+                        (
+                            x - first + 1, picture.color(first + 1, y).luminance,
+                            picture.color(x - 1, y).luminance
+                        ))
                 }
                 x += 1
             }
@@ -765,24 +766,7 @@ extension ColorSchemeTests {
         return runs
     }
 
-    /// The mean hue of the fill on the first three and the last three rows above `row`.
-    static func tileHues(_ picture: PNGPixels, above row: Int) -> (upper: Double, lower: Double)? {
-        var hues: [(Int, Double)] = []
-        for y in 0..<row {
-            for x in 0..<picture.width where isFill(picture.color(x, y)) {
-                hues.append((y, picture.color(x, y).hue))
-            }
-        }
-        let rows = Array(Set(hues.map(\.0))).sorted()
-        guard rows.count > 20 else { return nil }
-        func mean(_ wanted: ArraySlice<Int>) -> Double {
-            let picked = hues.filter { wanted.contains($0.0) }.map(\.1)
-            return picked.reduce(0, +) / Double(picked.count)
-        }
-        return (mean(rows.prefix(3)), mean(rows.suffix(3)))
-    }
-
-    @Test func theBarsTheNextPickTheEmptyCardAndTheIconTileDrawTheGradientInBothModes() throws {
+    @Test func theRenderDrawsTheAuroraUnderGraphiteBarsAndTheIconInCopper() throws {
         try AppSurfaceTests.withRenderRoot { root in
             let repo = root.appendingPathComponent("repo")
             let home = root.appendingPathComponent("home")
@@ -791,51 +775,67 @@ extension ColorSchemeTests {
                 try #require(status == 0, "\(flag)")
             }
             for mode in ["light", "dark"] {
-                let picture = try PNGPixels(
-                    repo.appendingPathComponent("build/r/menu-\(mode).png"))
-                let panel = try Self.token(Self.palette(mode), "flatPanel", mode)
-                let next = try #require(
-                    Self.nextPick(picture, panel: panel), "\(mode): no next pick tint")
-                #expect(next.bottom - next.top > 100, "\(mode) next pick \(next)")
-                #expect(next.runsVioletToBlue, "\(mode) next pick \(next)")
-                // The card an empty menu shows in the next pick's place runs the same way.
-                let empty = try PNGPixels(
-                    repo.appendingPathComponent("build/r/empty-first-run-\(mode).png"))
-                let card = try #require(
-                    Self.nextPick(empty, panel: panel), "\(mode): no empty card tint")
-                #expect(card.bottom - card.top > 100, "\(mode) empty card \(card)")
-                #expect(card.runsVioletToBlue, "\(mode) empty card \(card)")
-                // Each bar of normal use runs from violet at its start toward blue at its end.
-                let runs = Self.fillRuns(picture, from: next.bottom + 1)
-                #expect(runs.count >= 48, "\(mode): \(runs.count) bar rows")
-                for run in runs {
-                    #expect(run.start >= 240 && run.start - run.end >= 15, "\(mode) bar \(run)")
+                for scene in ["menu", "empty-first-run", "manage-token"] {
+                    let picture = try PNGPixels(
+                        repo.appendingPathComponent("build/r/\(scene)-\(mode).png"))
+                    // The aurora shows through the glass behind most of the surface.
+                    let warm = picture.colors(withChromaOf: 0.06).filter(Self.isAuroraWarm).count
+                    #expect(warm * 3 > picture.width * picture.height, "\(mode) \(scene): \(warm)")
+                    // Nothing of the violet and blue scheme is left.
+                    let cool = picture.colors(withChromaOf: 0.15).filter(Self.isVioletOrBlue).count
+                    #expect(cool == 0, "\(mode) \(scene): \(cool) violet or blue pixels")
                 }
-                #expect((runs.map(\.end).min() ?? 360) <= 225, "\(mode): no bar reaches blue")
-                // The header's tile is violet at its top and blue at its bottom.
-                let tile = try #require(Self.tileHues(picture, above: next.top), "\(mode) tile")
-                #expect(tile.upper >= 250 && tile.lower <= 230, "\(mode) header tile \(tile)")
+                // Each bar of normal use runs from lighter graphite at its start to darker.
+                let picture = try PNGPixels(repo.appendingPathComponent("build/r/menu-\(mode).png"))
+                let tokens = try Self.palette(mode)
+                let runs = try Self.barRuns(
+                    picture, from: Self.token(tokens, "barStart", mode),
+                    to: Self.token(tokens, "barEnd", mode))
+                #expect(runs.count >= 48, "\(mode): \(runs.count) bar rows")
+                for run in runs where run.length >= 60 {
+                    #expect(run.first > run.last, "\(mode) bar \(run)")
+                }
             }
             let icon = try PNGPixels(repo.appendingPathComponent("build/i/icon_512x512.png"))
-            // The tile's middle column, just inside its top and bottom edges.
+            // The tile's middle column inside its top and bottom edges, a face and an eye.
             let (top, bottom) = (icon.color(256, 60), icon.color(256, 452))
             #expect(top.a == 1 && bottom.a == 1 && icon.color(5, 5).a == 0)
-            #expect(top.hue >= 250 && bottom.hue <= 230, "icon \(top) to \(bottom)")
+            #expect(top.luminance > bottom.luminance, "icon \(top) to \(bottom)")
+            // The copper gradient at each row, with the white highlight over its top 370 units.
+            func tile(_ y: Int) -> RGBA {
+                let at = (Double(y) + 0.5) / 0.5 - 100
+                let copper = RGBA(hex: 0xEE9A62).toward(RGBA(hex: 0xB4572B), at / 824)
+                return RGBA(r: 1, g: 1, b: 1, a: max(0, 0.18 * (1 - at / 370))).over(copper)
+            }
+            for (y, seen) in [(60, top), (452, bottom)] {
+                let off = [seen.r - tile(y).r, seen.g - tile(y).g, seen.b - tile(y).b]
+                #expect(
+                    off.allSatisfy { abs($0) <= 3 / 255 }, "icon row \(y): \(seen), not \(tile(y))")
+            }
+            #expect(
+                icon.color(256, 320).isNear(RGBA(hex: 0xF5F5F7)), "face \(icon.color(256, 320))")
+            #expect(icon.color(157, 265).isNear(RGBA(hex: 0x2A2A2E)), "eye \(icon.color(157, 265))")
         }
     }
 
-    /// The longest run of `color` along one row: its row, first pixel and length.
-    static func longestRun(_ picture: PNGPixels, of color: RGBA) -> (y: Int, x: Int, length: Int)? {
+    /// The longest run along a row of the badge tint over the glass `lift` rows above: the
+    /// top of a badge, whatever the aurora under it.
+    static func tintedRun(_ picture: PNGPixels, tint: RGBA, lift: Int) -> (
+        y: Int, x: Int, length: Int
+    )? {
         var best: (y: Int, x: Int, length: Int)?
-        for y in 0..<picture.height {
+        func tinted(_ x: Int, _ y: Int) -> Bool {
+            tint.over(picture.color(x, y - lift)).isNear(picture.color(x, y))
+        }
+        for y in lift..<picture.height {
             var x = 0
             while x < picture.width {
-                guard picture.color(x, y).isNear(color) else {
+                guard tinted(x, y) else {
                     x += 1
                     continue
                 }
                 let first = x
-                while x + 1 < picture.width && picture.color(x + 1, y).isNear(color) { x += 1 }
+                while x + 1 < picture.width && tinted(x + 1, y) { x += 1 }
                 if x - first + 1 > (best?.length ?? 0) { best = (y, first, x - first + 1) }
                 x += 1
             }
@@ -855,49 +855,74 @@ extension ColorSchemeTests {
                 let picture = try PNGPixels(
                     repo.appendingPathComponent("build/r/menu-states-\(mode).png"))
                 let tokens = try Self.palette(mode)
-                let panel = try Self.token(tokens, "flatPanel", mode)
                 // The badge is found by its tint at full strength: a dimmed one does not match.
-                let tint = try Self.token(tokens, "badgeMainBg", mode).over(panel)
-                let run = try #require(Self.longestRun(picture, of: tint), "\(mode): no badge")
+                let tint = try Self.token(tokens, "badgeMainBg", mode)
+                let run = try #require(
+                    Self.tintedRun(picture, tint: tint, lift: 12), "\(mode): no badge")
                 try #require(run.length >= 40, "\(mode): no main badge at full strength, \(run)")
-                func inBadge(_ y: Int) -> Bool { picture.color(run.x + 6, y).isNear(tint) }
+                let column = run.x + 6
+                let fill = picture.color(column, run.y)
+                func inBadge(_ y: Int) -> Bool {
+                    let c = picture.color(column, y)
+                    return [c.r - fill.r, c.g - fill.g, c.b - fill.b].allSatisfy {
+                        abs($0) <= 3 / 255
+                    }
+                }
                 var (top, bottom) = (run.y, run.y)
                 while top > 0 && inBadge(top - 1) { top -= 1 }
                 while bottom < picture.height - 1 && inBadge(bottom + 1) { bottom += 1 }
-                var (ink, label) = (1.0, panel)
+                let text1 = try Self.token(tokens, "text1", mode)
+                var ink = 1.0
+                var label: (pixel: RGBA, glass: RGBA, ratio: Double)?
                 for y in top...bottom {
+                    let under = picture.color(column, y)
                     for x in run.x..<(run.x + run.length) {
-                        ink = max(ink, RGBA.contrast(picture.color(x, y), tint))
+                        ink = max(ink, RGBA.contrast(picture.color(x, y), under))
                     }
-                    for x in 0..<run.x
-                    where RGBA.contrast(picture.color(x, y), panel) > RGBA.contrast(label, panel) {
-                        label = picture.color(x, y)
+                    // Left of the badge the glass is the row's palest pixel in light mode and its
+                    // darkest in dark mode; the label's strongest pixel is read against it.
+                    let row = (40..<(run.x - 4)).map { picture.color($0, y) }
+                    let glass =
+                        mode == "light"
+                        ? row.max { $0.luminance < $1.luminance }
+                        : row.min { $0.luminance < $1.luminance }
+                    guard let glass else { continue }
+                    for pixel in row where RGBA.contrast(pixel, glass) > (label?.ratio ?? 0) {
+                        label = (pixel, glass, RGBA.contrast(pixel, glass))
                     }
                 }
                 #expect(ink >= 4.5, "\(mode) stale main badge: \(String(format: "%.2f", ink)):1")
                 // The label beside it is dimmed, so this is the stale row.
-                let text1 = try Self.token(tokens, "text1", mode)
-                let dimmed = RGBA(r: text1.r, g: text1.g, b: text1.b, a: dim).over(panel)
-                #expect(dim < 1 && label.isNear(dimmed), "\(mode) label \(label), not \(dimmed)")
+                let found = try #require(label, "\(mode): no label")
+                let dimmed = RGBA(r: text1.r, g: text1.g, b: text1.b, a: dim).over(found.glass)
+                let off = [
+                    found.pixel.r - dimmed.r, found.pixel.g - dimmed.g, found.pixel.b - dimmed.b,
+                ]
+                #expect(
+                    dim < 1 && off.allSatisfy { abs($0) <= 4 / 255 },
+                    "\(mode) label \(found.pixel), not \(dimmed)")
             }
         }
     }
 
-    /// The amber warning and the macOS minimize light sit at 39 to 41 degrees, so this stops at 35.
-    @Test func theReadmePicturesHoldNoOrangeAndNoWarmSurface() throws {
+    /// The amber warning sits at 39 to 41 degrees, inside the aurora's rose to amber, so the
+    /// pictures are held to the aurora's band and to no violet or blue.
+    @Test func theReadmePicturesShowTheAuroraOverAFixedBackdropAndNoVioletOrBlue() throws {
         let media = Support.root.appendingPathComponent("docs/media")
         var checked = 0
         for scene in ["hero", "menu", "manage-tokens", "manage-folders"] {
             for mode in ["light", "dark"] {
+                let page = try Self.token(Self.palette(mode), "page", mode)
                 let picture = try PNGPixels(media.appendingPathComponent("\(scene)-\(mode).png"))
-                let colored = picture.colors(withChromaOf: 0.15)
-                #expect(colored.count > 1000, "\(scene)-\(mode)")
-                let orange = colored.filter { $0.hue >= 10 && $0.hue < 35 }.count
-                #expect(orange == 0, "\(scene)-\(mode): \(orange) orange pixels")
-                // The two largest surfaces, the backdrop and the menu or window, carry no warm cast.
-                for color in picture.commonColors(2) {
-                    #expect(Self.isCoolNeutral(color), "\(scene)-\(mode): \(color) is warm")
-                }
+                let warm = picture.colors(withChromaOf: 0.06).filter(Self.isAuroraWarm).count
+                #expect(warm * 4 > picture.width * picture.height, "\(scene)-\(mode): \(warm)")
+                let cool = picture.colors(withChromaOf: 0.15).filter(Self.isVioletOrBlue).count
+                #expect(cool == 0, "\(scene)-\(mode): \(cool) violet or blue pixels")
+                // The plain backdrop the render draws shows at the bottom corner, a cool neutral.
+                let backdrop = picture.color(1, picture.height - 2)
+                #expect(
+                    Self.isCoolNeutral(backdrop) && backdrop.isNear(page),
+                    "\(scene)-\(mode): \(backdrop)")
                 checked += 1
             }
         }

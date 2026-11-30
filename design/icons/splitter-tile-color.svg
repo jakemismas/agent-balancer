@@ -2,23 +2,28 @@
   <title>agent-balancer icon: splitter tile (chosen)</title>
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#7C3AED"/>
-      <stop offset="1" stop-color="#2563EB"/>
+      <stop offset="0" stop-color="#EE9A62"/>
+      <stop offset="1" stop-color="#B4572B"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="100" x2="0" y2="470" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
   </defs>
   <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
-  <g fill="#F5F3FF">
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#shine)"/>
+  <g fill="#F5F5F7">
     <rect x="290" y="205" width="150" height="290" rx="34"/>
     <rect x="584" y="205" width="150" height="290" rx="34"/>
     <rect x="437" y="560" width="150" height="260" rx="34"/>
     <rect x="262" y="455" width="500" height="150" rx="48"/>
   </g>
-  <g fill="none" stroke="#4F46E5" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
+  <g fill="none" stroke="#2A2A2E" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
     <polyline points="325,345 365,305 405,345"/>
     <polyline points="619,345 659,305 699,345"/>
     <polyline points="472,745 512,705 552,745"/>
   </g>
-  <g fill="#4F46E5">
+  <g fill="#2A2A2E">
     <circle cx="315" cy="530" r="17"/>
     <circle cx="709" cy="530" r="17"/>
   </g>

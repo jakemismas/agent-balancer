@@ -15,33 +15,36 @@
     --menubar-bg: rgba(255, 255, 255, 0.28);
     --menubar-text: #1a1a1a;
     --menubar-pressed: rgba(0, 0, 0, 0.12);
-    --panel-bg: rgba(247, 247, 253, 0.86);
+    --panel-bg: rgba(245, 245, 247, 0.79);
     --panel-border: rgba(0, 0, 0, 0.14);
     --panel-shadow: 0 22px 60px rgba(25, 20, 60, 0.38), 0 2px 8px rgba(25, 20, 60, 0.18);
     --text-1: #19191a;
-    --text-2: #535358;
-    --text-3: #84848c;
+    --text-2: #505055;
+    --text-3: #58585d;
     --sep: rgba(0, 0, 0, 0.09);
     --hover: rgba(0, 0, 0, 0.055);
-    --accent: #7c3aed;
-    --track: rgba(124, 58, 237, 0.20);
-    --estimate: rgba(124, 58, 237, 0.75);
+    --accent: #3a3a3f;
+    --track: rgba(42, 42, 46, 0.14);
+    --estimate: rgba(42, 42, 46, 0.70);
     --line-mark: #252527;
-    --warn: #fab219;
-    --warn-ink: #8a5a00;
-    --crit: #d03b3b;
-    --good: #0ca30c;
+    --warn: #875d00;
+    --warn-ink: #7b5000;
+    --crit: #a11a1a;
+    --good: #0d6316;
+    --err-bg: rgba(161, 26, 26, 0.10);
+    --dot-halo: rgba(13, 99, 22, 0.18);
+    --triangle-mark: #fff;
     --badge-bg: rgba(0, 0, 0, 0.06);
-    --badge-main-bg: rgba(124, 58, 237, 0.15);
-    --badge-main-ink: #5b21b6;
-    --next-bg: rgba(124, 58, 237, 0.10);
-    --next-bg-end: rgba(37, 99, 235, 0.10);
-    --bar-start: #7c3aed;
-    --bar-end: #2563eb;
+    --badge-main-bg: rgba(42, 42, 46, 0.12);
+    --badge-main-ink: #2a2a2e;
+    --next-bg: rgba(42, 42, 46, 0.08);
+    --next-bg-end: rgba(42, 42, 46, 0.04);
+    --bar-start: #5a5a61;
+    --bar-end: #2a2a2e;
     --on-accent: #fff;
     --on-accent-soft: rgba(255, 255, 255, 0.88);
     --on-accent-badge: rgba(255, 255, 255, 0.12);
-    --accent-ring: #7c3aed;
+    --accent-ring: #3a3a3f;
     --focus: #2f6fdb;
   }
   :root[data-theme="dark"] {
@@ -54,27 +57,33 @@
     --menubar-bg: rgba(17, 17, 17, 0.30);
     --menubar-text: #f1f1fb;
     --menubar-pressed: rgba(255, 255, 255, 0.16);
-    --panel-bg: rgba(36, 36, 37, 0.84);
+    --panel-bg: rgba(28, 28, 29, 0.89);
     --panel-border: rgba(255, 255, 255, 0.13);
     --panel-shadow: 0 22px 60px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
     --text-1: #eeeffa;
-    --text-2: #b5b5c0;
-    --text-3: #87878f;
+    --text-2: #c4c4cc;
+    --text-3: #b0b0b7;
     --sep: rgba(255, 255, 255, 0.09);
     --hover: rgba(255, 255, 255, 0.07);
-    --accent: #7c3aed;
-    --track: rgba(167, 139, 250, 0.24);
-    --estimate: rgba(167, 139, 250, 0.85);
+    --accent: #5a5a61;
+    --track: rgba(255, 255, 255, 0.12);
+    --estimate: rgba(212, 212, 216, 0.85);
     --line-mark: #eeeffa;
+    --warn: #fab219;
     --warn-ink: #fab219;
+    --crit: #ff948c;
+    --good: #36cb5a;
+    --err-bg: rgba(255, 148, 140, 0.10);
+    --dot-halo: rgba(54, 203, 90, 0.18);
+    --triangle-mark: #19191a;
     --badge-bg: rgba(255, 255, 255, 0.08);
-    --badge-main-bg: rgba(167, 139, 250, 0.20);
-    --badge-main-ink: #c4b5fd;
-    --next-bg: rgba(167, 139, 250, 0.12);
-    --next-bg-end: rgba(96, 165, 250, 0.12);
-    --bar-start: #a78bfa;
-    --bar-end: #60a5fa;
-    --accent-ring: #a78bfa;
+    --badge-main-bg: rgba(255, 255, 255, 0.14);
+    --badge-main-ink: #e4e4e7;
+    --next-bg: rgba(255, 255, 255, 0.08);
+    --next-bg-end: rgba(255, 255, 255, 0.04);
+    --bar-start: #e4e4e7;
+    --bar-end: #b4b4bb;
+    --accent-ring: #a1a1a8;
     --focus: #6ea0ff;
   }
   @media (prefers-color-scheme: dark) {
@@ -156,7 +165,7 @@
   .badge.ends { background: rgba(250, 178, 25, 0.18); color: var(--warn-ink); display: inline-flex; align-items: center; gap: 3px; }
   .r1 .spacer { flex: 1; }
   .inuse { font-size: 11px; color: var(--text-2); display: inline-flex; align-items: center; gap: 5px; }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 2px rgba(12, 163, 12, 0.18); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 2px var(--dot-halo); }
   .r1 .email { color: var(--text-2); font-size: 11px; margin-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .meta { font-size: 10.5px; color: var(--text-3); margin: 4px 0 0 72px; }
   .mrow { display: grid; grid-template-columns: 64px 1fr 124px; align-items: center; gap: 8px; margin-top: 4px; }
@@ -174,7 +183,7 @@
   .meter .line { position: absolute; top: -4px; bottom: -4px; width: 2px; border-radius: 1px; background: var(--line-mark); }
   .meter .line::after { content: attr(data-cap); position: absolute; top: -13px; left: 50%; transform: translateX(-50%); font-size: 9.5px; color: var(--text-2); white-space: nowrap; }
   .mrow.has-line { margin-top: 15px; }
-  .err { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; padding: 7px 9px; border-radius: 8px; background: rgba(208, 59, 59, 0.10); }
+  .err { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; padding: 7px 9px; border-radius: 8px; background: var(--err-bg); }
   .err .t { font-size: 11.5px; }
   .err .t b { color: var(--crit); }
   .err .fix { margin-left: auto; font: inherit; font-size: 11px; border: 0.5px solid var(--panel-border); background: var(--card-bg); color: var(--text-1); border-radius: 6px; padding: 3px 8px; cursor: pointer; white-space: nowrap; }
@@ -191,12 +200,14 @@
 
   /* manage accounts window (frame only) */
   :root {
-    --win-bg: #f3f3fa; --win-side: #e6e7f2; --win-bar: #e3e4ef;
+    --win-bg: #f3f3fa; --win-side: rgba(255, 255, 255, 0.30); --win-bar: rgba(255, 255, 255, 0.45);
     --field-bg: #ffffff; --field-border: rgba(0, 0, 0, 0.17); --btn-bg: #ffffff;
+    --radio-ring: rgba(0, 0, 0, 0.44);
   }
   :root[data-theme="dark"] {
-    --win-bg: #272728; --win-side: #1f1f20; --win-bar: #313033;
+    --win-bg: #272728; --win-side: rgba(0, 0, 0, 0.18); --win-bar: rgba(0, 0, 0, 0.25);
     --field-bg: #1a1a1b; --field-border: rgba(255, 255, 255, 0.17); --btn-bg: #39393a;
+    --radio-ring: rgba(255, 255, 255, 0.41);
   }
   .manage h2 { font-size: 15px; margin: 28px 0 4px; }
   .manage .sub { color: var(--page-text-2); font-size: 12px; margin: 0 0 12px; max-width: 920px; }
@@ -259,7 +270,7 @@
   .mono { font: 11px/1.45 ui-monospace, "SF Mono", Menlo, monospace; }
   .path { background: var(--field-bg); border: 0.5px solid var(--field-border); border-radius: 5px; padding: 2px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .radio { display: flex; gap: 7px; align-items: baseline; padding: 2px 0; }
-  .radio .rb { width: 13px; height: 13px; border-radius: 50%; border: 1px solid var(--field-border); background: var(--field-bg); flex: none; position: relative; top: 2px; }
+  .radio .rb { width: 13px; height: 13px; border-radius: 50%; border: 1px solid var(--radio-ring); background: var(--field-bg); flex: none; position: relative; top: 2px; }
   .radio .rb.on { border-color: var(--accent-ring); background: radial-gradient(circle, #fff 0 2.5px, var(--accent) 3px); }
   .radio .d { color: var(--text-2); font-size: 11px; }
   .field { font: inherit; font-size: 12px; padding: 2px 7px; border-radius: 5px; border: 0.5px solid var(--field-border); background: var(--field-bg); color: var(--text-1); min-width: 0; }
@@ -276,7 +287,7 @@
   .steps { margin: 10px 0 0; padding: 9px 0 0; border-top: 1px solid var(--sep); display: grid; gap: 7px; }
   .step { display: grid; grid-template-columns: 18px 1fr auto; gap: 7px; align-items: start; font-size: 12px; }
   .step .n { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--field-border); font-size: 10px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-2); margin-top: 1px; }
-  .step .n.done { background: var(--good); border-color: transparent; color: #fff; }
+  .step .n.done { background: var(--good); border-color: transparent; color: var(--triangle-mark); }
   .step .d { color: var(--text-2); font-size: 11px; }
   .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
   .frame-tag { font-size: 10px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); margin-left: auto; }
@@ -612,19 +623,19 @@
       '<span class="mv est">' + esc(text) + '</span></div>';
   }
 
-  function warnIcon(color) {
-    return '<svg width="11" height="10" viewBox="0 0 11 10" aria-hidden="true"><path d="M5.5 0.8 L10.3 9.2 H0.7 Z" fill="' + color + '"/><rect x="5" y="3.6" width="1" height="3" rx="0.5" fill="#fff"/><circle cx="5.5" cy="7.7" r="0.6" fill="#fff"/></svg>';
+  function warnIcon(fill) {
+    return '<svg width="11" height="10" viewBox="0 0 11 10" aria-hidden="true"><path d="M5.5 0.8 L10.3 9.2 H0.7 Z" style="fill: ' + fill + '"/><rect x="5" y="3.6" width="1" height="3" rx="0.5" style="fill: var(--triangle-mark)"/><circle cx="5.5" cy="7.7" r="0.6" style="fill: var(--triangle-mark)"/></svg>';
   }
 
   function rowHtml(acct, now) {
     const kind = acct.kind === "main" ? '<span class="badge main">main</span>' : '<span class="badge">pool</span>';
-    const ends = acct.endsAt ? '<span class="badge ends">' + warnIcon("#c98a00") + 'ends ' + dayOnly(acct.endsAt) + '</span>'
-      : acct.endingSoon ? '<span class="badge ends">' + warnIcon("#c98a00") + 'ending soon</span>' : "";
+    const ends = acct.endsAt ? '<span class="badge ends">' + warnIcon("var(--warn-ink)") + 'ends ' + dayOnly(acct.endsAt) + '</span>'
+      : acct.endingSoon ? '<span class="badge ends">' + warnIcon("var(--warn-ink)") + 'ending soon</span>' : "";
     const inUse = acct.inUse && acct.inUse.count > 0
       ? '<span class="inuse" title="' + esc(acct.inUse.sessions.map((s) => s.name).join(", ")) + '"><span class="dot"></span>' + acct.inUse.count + ' in use</span>' : "";
     let body = "";
     if (acct.state === "error" || !acct.weekly) {
-      body = '<div class="err">' + warnIcon("#d03b3b") + '<div class="t"><b>' + esc(((acct.error && acct.error.code) || "error").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())) + '</b><br>' + esc(acct.error ? acct.error.text : "No reading yet.") + '</div><button class="fix" type="button">Show steps</button></div>';
+      body = '<div class="err">' + warnIcon("var(--crit)") + '<div class="t"><b>' + esc(((acct.error && acct.error.code) || "error").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())) + '</b><br>' + esc(acct.error ? acct.error.text : "No reading yet.") + '</div><button class="fix" type="button">Show steps</button></div>';
     } else {
       body = weeklyMeter(acct) + fableMeter(acct) +
         '<div class="meta">Resets ' + when(acct.weekly.resetsAt) + '</div>';

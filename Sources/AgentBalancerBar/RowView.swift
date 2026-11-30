@@ -5,11 +5,12 @@ private struct Badge: View {
     let text: String
     let background: Color
     let ink: Color
-    var warning = false
+    /// With a mark, the badge leads with a warning triangle in its ink.
+    var mark: Color?
 
     var body: some View {
         HStack(spacing: 3) {
-            if warning { WarnTriangle(color: ink).frame(width: 11, height: 10) }
+            if let mark { WarnTriangle(color: ink, mark: mark).frame(width: 11, height: 10) }
             Text(text.uppercased()).font(.ui(10, .semibold)).tracking(0.2)
         }
         .foregroundStyle(ink)
@@ -20,6 +21,7 @@ private struct Badge: View {
 
 struct WarnTriangle: View {
     let color: Color
+    let mark: Color
 
     var body: some View {
         Canvas { ctx, size in
@@ -35,11 +37,11 @@ struct WarnTriangle: View {
                 Path(
                     roundedRect: CGRect(x: 5 * sx, y: 3.6 * sy, width: 1 * sx, height: 3 * sy),
                     cornerRadius: 0.5),
-                with: .color(.white))
+                with: .color(mark))
             ctx.fill(
                 Path(
                     ellipseIn: CGRect(x: 4.9 * sx, y: 7.1 * sy, width: 1.2 * sx, height: 1.2 * sy)),
-                with: .color(.white))
+                with: .color(mark))
         }
         .accessibilityHidden(true)
     }
@@ -109,7 +111,8 @@ struct RowView: View {
                 .opacity(model.isMain ? 1 : dim)
                 if let end = model.endBadge {
                     Badge(
-                        text: end, background: palette.endsBg, ink: palette.warnInk, warning: true
+                        text: end, background: palette.endsBg, ink: palette.warnInk,
+                        mark: palette.triangleMark
                     )
                     .opacity(dim)
                 }
@@ -136,8 +139,10 @@ struct RowView: View {
         }
         .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 9)
         .background(
-            RoundedRectangle(cornerRadius: 8).fill(hovering ? palette.hover : .clear).opacity(dim)
+            RoundedRectangle(cornerRadius: Backing.radius).fill(hovering ? palette.hover : .clear)
+                .opacity(dim)
         )
+        .backing(.row)
         .onHover { hovering = $0 }
         .accessibilityElement(children: .contain)
     }
@@ -158,7 +163,8 @@ struct RowView: View {
         case .error(let e):
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .top, spacing: 8) {
-                    WarnTriangle(color: palette.crit).frame(width: 11, height: 10).padding(.top, 2)
+                    WarnTriangle(color: palette.crit, mark: palette.triangleMark)
+                        .frame(width: 11, height: 10).padding(.top, 2)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(e.title).font(.ui(11.5, .semibold))
                             .foregroundStyle(palette.crit)

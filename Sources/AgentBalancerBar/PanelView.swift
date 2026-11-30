@@ -15,8 +15,9 @@ private struct ContentHeight: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
-/// The popover content: header, next launch, rows and actions. It caps at the visible screen
-/// height minus 40 points and scrolls inside.
+/// The popover content: header, next launch, rows and actions, each on its own glass block
+/// with the aurora showing between them. It caps at the visible screen height minus 40 points
+/// and scrolls inside.
 struct PanelView: View {
     let screen: MenuScreen
     let refreshState: RefreshState
@@ -55,62 +56,50 @@ struct PanelView: View {
             }
             .onPreferenceChange(ContentHeight.self) { contentHeight = $0 }
             .frame(width: 404, height: contentHeight > 0 ? min(contentHeight, cap) : nil)
+            .background(GlassSurface(services: services))
         }
     }
 
+    /// The render tool's panel: the glass surface with the corners and edge of the menu window.
     private var panelBackground: some View {
-        RoundedRectangle(cornerRadius: 13).fill(palette.flatPanel)
+        GlassSurface(services: services).clipShape(RoundedRectangle(cornerRadius: 13))
             .overlay(RoundedRectangle(cornerRadius: 13).stroke(palette.panelBorder, lineWidth: 0.5))
     }
 
+    /// The services of the accounts the menu lists, whose colors the aurora draws.
+    private var services: [AuroraService] {
+        if case .accounts(let a) = screen {
+            return Aurora.services(ofAccounts: a.rows.map(\.label))
+        }
+        return Aurora.services(ofAccounts: [])
+    }
+
     private var content: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: Backing.gap) {
             header
-            switch refreshState {
-            case .running:
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
-                    Text("Refreshing...").font(.ui(11)).foregroundStyle(palette.text2)
-                }
-                .padding(.horizontal, 16).padding(.bottom, 6)
-            case .failed(let text):
-                Text(text).font(.ui(11)).foregroundStyle(palette.crit)
-                    .padding(.horizontal, 16).padding(.bottom, 6)
-                    .fixedSize(horizontal: false, vertical: true)
-            case .idle:
-                EmptyView()
-            }
             switch screen {
             case .accounts(let a):
                 if let banner = a.banner {
                     BannerView(model: banner, palette: palette, copy: actions.copy)
                 }
                 if let next = a.next { NextCard(model: next, palette: palette) }
-                separator
-                VStack(spacing: 0) {
-                    ForEach(a.rows) { row in
-                        RowView(
-                            model: row, palette: palette, copy: actions.copy,
-                            stepsOpen: stepsOpen.contains(row.label),
-                            manage: { label in
-                                actions.manage(label)
-                                ManageWindowGate.requested = true
-                                openWindow(id: ManageWindowID.value)
-                            })
-                    }
+                ForEach(a.rows) { row in
+                    RowView(
+                        model: row, palette: palette, copy: actions.copy,
+                        stepsOpen: stepsOpen.contains(row.label),
+                        manage: { label in
+                            actions.manage(label)
+                            ManageWindowGate.requested = true
+                            openWindow(id: ManageWindowID.value)
+                        })
                 }
             case .card(let card):
                 CardView(model: card, palette: palette, copy: actions.copy)
             }
-            separator
-            actionList
+            commands
+            appCommands
         }
-        .padding(.top, 10).padding(.horizontal, 6).padding(.bottom, 6)
-    }
-
-    private var separator: some View {
-        Rectangle().fill(palette.sep).frame(height: 1).padding(.horizontal, 10).padding(
-            .vertical, 6)
+        .padding(Backing.gap)
     }
 
     private var updatedText: String? {
@@ -118,25 +107,42 @@ struct PanelView: View {
         return nil
     }
 
+    /// The title line, with the refresh state under it while a refresh runs or after one fails.
     private var header: some View {
-        HStack(spacing: 9) {
-            TileIcon().frame(width: 27, height: 27)
-            Text("agent-balancer").font(.ui(13, .semibold))
-                .foregroundStyle(palette.text1)
-            Spacer(minLength: 0)
-            if let updated = updatedText {
-                Text(updated).font(.ui(11)).foregroundStyle(palette.text3)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 9) {
+                TileIcon().frame(width: 27, height: 27)
+                Text("agent-balancer").font(.ui(13, .semibold))
+                    .foregroundStyle(palette.text1)
+                Spacer(minLength: 0)
+                if let updated = updatedText {
+                    Text(updated).font(.ui(11)).foregroundStyle(palette.text3)
+                }
+                Button(action: actions.refresh) {
+                    Image(systemName: "arrow.clockwise").font(.ui(12, .semibold))
+                        .foregroundStyle(palette.text2).frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain).help("Refresh now").accessibilityLabel("Refresh now")
             }
-            Button(action: actions.refresh) {
-                Image(systemName: "arrow.clockwise").font(.ui(12, .semibold))
-                    .foregroundStyle(palette.text2).frame(width: 24, height: 24)
+            switch refreshState {
+            case .running:
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
+                    Text("Refreshing...").font(.ui(11)).foregroundStyle(palette.text2)
+                }
+            case .failed(let text):
+                Text(text).font(.ui(11)).foregroundStyle(palette.crit)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .idle:
+                EmptyView()
             }
-            .buttonStyle(.plain).help("Refresh now").accessibilityLabel("Refresh now")
         }
-        .padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 8)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .backing(.header)
     }
 
-    private var actionList: some View {
+    private var commands: some View {
         VStack(spacing: 0) {
             ActionRow(
                 title: "Refresh now", shortcut: "\u{2318}R", palette: palette, key: "r",
@@ -152,18 +158,26 @@ struct PanelView: View {
             ActionRow(
                 title: "Open usage page", shortcut: "\u{2197}", palette: palette,
                 action: { openURL(UsagePage.url) })
-            separator
+        }
+        .padding(4)
+        .backing(.menu)
+    }
+
+    private var appCommands: some View {
+        VStack(spacing: 0) {
             ActionRow(
                 title: "Open at login", shortcut: loginItemOn ? "\u{2713}" : "", palette: palette,
                 checked: loginItemOn, action: actions.toggleLogin)
             if let loginItemError {
                 Text(loginItemError).font(.ui(11)).foregroundStyle(palette.crit)
-                    .padding(.horizontal, 10).padding(.vertical, 2)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
             }
             ActionRow(
                 title: "Quit agent-balancer", shortcut: "\u{2318}Q", palette: palette, key: "q",
                 action: actions.quit)
         }
+        .padding(4)
+        .backing(.menu)
     }
 }
 
@@ -193,7 +207,7 @@ struct ActionRow: View {
                     .foregroundStyle(hovering ? palette.onAccentSoft : palette.text3)
             }
             .foregroundStyle(hovering ? palette.onAccent : palette.text1)
-            .padding(.horizontal, 10).padding(.vertical, 4)
+            .padding(.horizontal, 6).padding(.vertical, 4)
             .background {
                 RoundedRectangle(cornerRadius: 6).fill(hovering ? palette.accentRing : .clear)
                 RoundedRectangle(cornerRadius: 6).inset(by: 1)
@@ -231,8 +245,8 @@ struct NextCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 9).fill(palette.nextFill))
-        .padding(.horizontal, 6).padding(.bottom, 6)
+        .background(RoundedRectangle(cornerRadius: Backing.radius).fill(palette.nextFill))
+        .backing(.next)
     }
 }
 
@@ -244,7 +258,8 @@ struct BannerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 8) {
-                WarnTriangle(color: palette.crit).frame(width: 11, height: 10).padding(.top, 2)
+                WarnTriangle(color: palette.crit, mark: palette.triangleMark)
+                    .frame(width: 11, height: 10).padding(.top, 2)
                 Text(model.text).font(.ui(11.5)).foregroundStyle(palette.text1)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -263,8 +278,8 @@ struct BannerView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 9).fill(palette.errBg))
-        .padding(.horizontal, 6).padding(.bottom, 6)
+        .background(RoundedRectangle(cornerRadius: Backing.radius).fill(palette.errBg))
+        .backing(.alert)
     }
 }
 
@@ -298,7 +313,7 @@ struct CardView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10).padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 9).fill(palette.nextFill))
-        .padding(.horizontal, 6).padding(.bottom, 4)
+        .background(RoundedRectangle(cornerRadius: Backing.radius).fill(palette.nextFill))
+        .backing(.next)
     }
 }

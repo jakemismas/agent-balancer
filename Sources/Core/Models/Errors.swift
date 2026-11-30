@@ -439,6 +439,40 @@ public enum Messages {
             "The new token for '\(safe)' was not saved. Once the above is fixed, run `agent-balancer login \(safe)` again."
     }
 
+    /// What a command says when the stored reading of `label` is still there after its delete,
+    /// ahead of the refusal that names what keeps it. `place` is the readings folder.
+    public static func readingNotDeleted(_ label: String, in place: String) -> String {
+        "The stored reading of '\(Display.safe(label, limit: 32))' in `\(place)` could not be deleted."
+    }
+
+    /// What a rename adds when it saved the registry and could not then drop the old label's
+    /// lease entries: the label changed, every open pick counts for the new label, and the old
+    /// entries in `place`, the lease file, stay until their picks end.
+    public static func renamedLeasesNotDropped(old: String, new: String, place: String) -> String {
+        let from = Display.safe(old, limit: 32)
+        let to = Display.safe(new, limit: 32)
+        return
+            "The label changed from '\(from)' to '\(to)', and its open picks count for '\(to)', but their old entries under '\(from)' in `\(place)` were not dropped. Until those picks end, an account labelled '\(from)' counts them too."
+    }
+
+    /// What a refused rename adds when its undo could not take back the copies of the open leases
+    /// it wrote under `new` in `place`, the lease file: an account that takes `new` counts them
+    /// until their picks end, which fails closed for it.
+    static func renameLeaseCopiesLeft(new: String, place: String) -> String {
+        let to = Display.safe(new, limit: 32)
+        return
+            "The copies of its open picks under '\(to)' in `\(place)` were not taken back. Until those picks end, an account labelled '\(to)' counts them too."
+    }
+
+    /// What a refused rename adds when its undo could not delete the copy of the reading it saved
+    /// under `new` in `place`, the readings folder, which `add`, `init` and a rename onto `new`
+    /// delete before an account starts on that label.
+    static func renameReadingCopyLeft(new: String, place: String) -> String {
+        let to = Display.safe(new, limit: 32)
+        return
+            "The copy of its reading under '\(to)' in `\(place)` was not deleted. An `add`, `init` or rename that takes '\(to)' deletes it first."
+    }
+
     /// What a check before a write adds when the file or folder it made to test a folder stays
     /// there after the refusal, as an entry on the folder that denies deleting what is in it
     /// keeps it. It is empty, and its own access list is cleared unless that clear is what

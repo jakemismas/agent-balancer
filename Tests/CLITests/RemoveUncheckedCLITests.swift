@@ -811,7 +811,7 @@ extension ContractAndArchitectureTextTests {
             "with `chflags -h nouchg,nouappnd` first on either of them that is locked; when it can no longer check the token file or `"
                 + TokenPaths.folderName
                 + "/` by then, it stops with the text of the check before any delete;",
-            "(e) the label's leases and then the stored reading are deleted, and a lease save that fails after its check passed, such as on a full disk or after a change to `state/` made since the check, stops the remove there with a text that says what it deleted and kept by then, such as the token file and the account, and to run `agent-balancer remove <label>` again once the lease file can be saved;",
+            "(e) the stored reading and then the label's leases are deleted, and a lease save that fails after its check passed, such as on a full disk or after a change to `state/` made since the check, stops the remove there with a text that says what it deleted and kept by then, such as the token file and the account, and to run `agent-balancer remove <label>` again once the lease file can be saved;",
             "A `folder` account that was linked has its links forgotten just before (a) (5.1), so each stop from (a) on also says that they were forgotten and that `agent-balancer link <label>` records them again.",
             "A stop at (c) or (d) keeps the leases, so a rerun still keeps a recent pick's file as a tombstone, and its text says it kept the token file or the config entry only when that one is there.",
             "a name of a launch file's shape that `lstat` cannot check is not among them, since the remove stops on it",

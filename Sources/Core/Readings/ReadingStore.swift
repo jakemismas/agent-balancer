@@ -37,10 +37,66 @@ public struct ReadingStore: Sendable {
         try writer.put(data, folders: Layout.readingsFolders, name: Layout.readingName(label))
     }
 
-    /// Deletes the stored reading of `label` when it is a regular file made by the user.
+    /// Deletes the stored reading of `label`. A missing file counts as deleted, and so does an
+    /// entry that `load` never reads as a reading, such as a link. A file still there that `load`
+    /// reads, or cannot read now, throws a text that names the readings folder and, when the
+    /// writer's checks see it, what keeps the delete, so no change goes on as if the reading were
+    /// gone.
     public func delete(label: String) throws {
-        try writer.removeOwnRegularFile(
-            folders: Layout.readingsFolders, name: Layout.readingName(label))
+        let name = Layout.readingName(label)
+        if try writer.removeOwnRegularFile(folders: Layout.readingsFolders, name: name) { return }
+        guard stays(label: label, name: name) else { return }
+        let lead = Messages.readingNotDeleted(
+            label, in: NoFollowWriter.place(Layout.readingsFolders))
+        do {
+            try requireChangeable(labels: [label])
+        } catch {
+            // The writer's checks name what keeps the delete, with its fix.
+            let refusal = (error as? ToolError)?.message ?? error.localizedDescription
+            throw ToolError(lead + " " + refusal)
+        }
+        throw ToolError(lead)
+    }
+
+    /// `delete`, for a change that saves nothing when the delete throws: its text then also says
+    /// that nothing was changed.
+    public func deleteBeforeChange(label: String) throws {
+        do {
+            try delete(label: label)
+        } catch {
+            throw ToolError.adding("Nothing was changed.", to: error)
+        }
+    }
+
+    /// Whether what is at the reading's name, before a delete or after it, may be read as a
+    /// reading: one `load` reads, or a file of the user's or a name `lstat` cannot check that
+    /// `load` cannot read now, which may hold one.
+    private func stays(label: String, name: String) -> Bool {
+        do {
+            return try load(label: label) != nil
+        } catch {
+            do {
+                guard let left = try writer.checkedInfo(folders: Layout.readingsFolders, name: name)
+                else { return false }
+                return left.isRegularFile && left.ownedByUser
+            } catch {
+                return true
+            }
+        }
+    }
+
+    /// Throws, before a step that saves or deletes the readings of `labels`, the refusal that
+    /// step would meet: the writer's checks of `state/readings` and of each reading file there.
+    func requireChangeable(labels: [String]) throws {
+        try writer.requireWritable(
+            folders: Layout.readingsFolders, replacing: labels.map(Layout.readingName))
+    }
+
+    /// `requireChangeable` for a step that deletes the reading of `label`, when what is there may
+    /// be read as a reading, so a delete that would throw refuses before the step changes anything.
+    func requireDeletable(label: String) throws {
+        guard stays(label: label, name: Layout.readingName(label)) else { return }
+        try requireChangeable(labels: [label])
     }
 
     /// Merges a probe reading into the stored one and saves it. `callsHook` is true for a token

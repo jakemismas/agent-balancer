@@ -321,6 +321,28 @@
   after that check still keeps it out, whatever the clock read. A `state/token-rejections.json` that
   cannot be read is no longer written over by the next rebuild: it keeps every token account out of
   `pick` and `run`, and `run`'s refusal, `status` and `doctor` name it with its fix.
+- An email change on a `login` or `folder` account that the registry save refuses, a token save in
+  `login` whose token file write fails once it deleted the label's stored reading, and a `remove`
+  whose lease or registry save fails after that delete, now run the status rebuild with that reading
+  marked as dropped before they exit 1, so `events` no longer shows a `limit_cleared` for a limit
+  that did not clear. The architecture says what such a change keeps.
+- A stored reading that its delete leaves in place, as in a `state/readings` folder at 0500, on a
+  locked reading file or under an access list entry that denies delete, now stops the command with a
+  text that names the readings folder and its fix. `config set <label> email <new>`, `config set
+  <label> label <new>`, `add` and `init`, which went on as if the reading were gone and exited 0,
+  now save nothing and exit 1, and so does the token save in `login` when the delete fails after the
+  sign-in, so the old reading never judges the new email, label, token or account. `remove`, which
+  exited 0 and left the reading, now exits 1 before it deletes the registry entry, says what it
+  deleted and kept, and finishes on a rerun once the reading can be deleted. A missing reading, and
+  an entry that is not a regular file of yours, such as a link, still count as deleted.
+- `config set <label> label <new>` now moves the account's reading and copies its open leases to the
+  new label before it saves the registry, so a rename whose lease file cannot be written, as with
+  `state` at 0500, saves no new label and exits 1 with `The label was not changed.`, where it saved
+  the rename and left the open picks counting for the old label. A rename that the registry save
+  refuses keeps the account and its leases under the old label, with no reading. When the old
+  label's lease entries cannot be dropped after the save, it exits 1 with a text that says the label
+  changed and names those entries in `state/leases.json`, and every open pick still counts for the
+  new label. The architecture states the order and what each failure leaves.
 
 ## 1.1.0
 

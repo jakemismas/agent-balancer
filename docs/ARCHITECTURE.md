@@ -749,17 +749,22 @@ says, every time, that the old token may keep working until its year ends, becau
 cancel one is documented. Whether a new token ends the old one is not yet known; a manual check at
 the token-path checkpoint records the answer, and until then the text holds either way.
 
-Every token save, a first one included, deletes the label's stored reading, under the pick lock
-and the label's probe lock and before the token file is written, so the first check (step 3)
-stores a reading of the new token's reply alone, with nothing read under another token merged in
-(6.3). A first save after `add` finds none, since `add` deletes a reading left under the label. A
-first save after the token file went missing while the reading stayed, as after a restore from a
-backup that left out `tokens/`, which is excluded from backups (Where a token may be, below),
-deletes the old token's reading. When the first check works, its reading, which carries the
-stamp of the new token file, ends a probe's rejection of the token it replaced, whatever the
-reading times, at the first status rebuild that saves `state/current.json`, the check's own or a
-later one (4A.5). Only a replace writes
-`token_replaced`.
+Every token save, a first one included, deletes the label's stored reading, under the pick lock and
+the label's probe lock and before the token file is written, so the first check (step 3) stores a
+reading of the new token's reply alone, with nothing read under another token merged in (6.3). A
+first save after `add` finds none, since `add` deletes a reading left under the label. A first save
+after the token file went missing while the reading stayed, as after a restore from a backup that
+left out `tokens/`, which is excluded from backups (Where a token may be, below), deletes the old
+token's reading. A delete that leaves the reading there, as when `state/readings` stops taking
+deletes while the person signs in, stops the save before the token file is written: `login` exits 1
+with a text that names the readings folder and, when the writer's checks see it, what keeps the
+delete, and says that the new token was not saved (6.3). A token file write that fails after the
+delete, as when `tokens/` stops taking new files, runs the status rebuild with the reading marked as
+dropped before `login` exits 1, so no later rebuild records `limit_cleared` for a limit the deleted
+reading showed (6.3). When the first check works, its reading, which carries the stamp of the new
+token file, ends a probe's rejection of the token it replaced, whatever the reading times, at the
+first status rebuild that saves `state/current.json`, the check's own or a later one (4A.5). Only a
+replace writes `token_replaced`.
 
 Removing: `remove <label>` never refuses because a session still names a launch file. Removing
 the main account needs a person at a terminal (5.1): with standard input not a terminal, `remove`
@@ -797,7 +802,12 @@ When the label has leases, a lease file or a `state/` folder in which the writer
 such as a locked one, stops it before it deletes anything too, with the writer's refusal for it, and
 a `folder` account keeps its links there as well. That check makes and deletes an empty file in
 `state/`, and where it cannot delete that file, its text names it. So a refusal the check can see
-never comes after the token file is deleted; (e) says what a save that fails anyway says. Each of
+never comes after the token file is deleted; (e) says what a save that fails anyway says. When the
+label holds a stored reading, or a file of yours there that cannot be read now, a `state/readings`
+folder or a reading file in which the writer could not delete it, such as a folder at 0500 or a
+locked file, stops it before it deletes anything too, with the writer's refusal for it and `Nothing
+was deleted.`; that check makes and deletes an empty file in `state/readings`, which its text names
+where it cannot delete it, and (e) says what a delete that fails anyway says. Each of
 the writer's folder refusals that names a `chmod` names `chflags nouchg,nouappnd` first on the
 folder that `chmod` changes, if it is locked, since a lock or an append-only flag keeps `chmod` from
 changing it (section 13), except two that come only after the tool made an entry in that folder,
@@ -826,12 +836,19 @@ denies you `delete`, the remove stops, and its text names the token file and say
 -N` and `chmod -h 700` on `tokens/` and `chmod -h -N` on the file, or `chmod -N` if that says
 Permission denied, with `chflags -h nouchg,nouappnd` first on either of them that is locked; when it
 can no longer check the token file or `tokens/` by then, it stops with the text of the check before
-any delete; (e) the label's leases and then the stored reading are deleted, and a lease save that
+any delete; (e) the stored reading and then the label's leases are deleted, and a lease save that
 fails after its check passed, such as on a full disk or after a change to `state/` made since the
 check, stops the remove there with a text that says what it deleted and kept by then, such as the
 token file and the account, and to run `agent-balancer remove <label>` again once the lease file can
-be saved; (f) the config entry is deleted last, still under the pick lock, and the rebuild that
-follows writes the `account_removed` event. A `folder` account that was linked has its links
+be saved; a stored reading still there after its delete, as after a change to `state/readings` made
+since its check, stops it before the leases are dropped, so it keeps them and the config entry until
+a rerun deletes the reading, with the readings folder named and `agent-balancer remove <label>` to
+run again once the reading can be deleted; (f) the config entry is deleted last, still under the
+pick lock, and the rebuild that follows writes the `account_removed` event. A stop after the
+reading's delete, at the lease save or at a config save that refuses, such as while another folder
+account's folder is wider than 0700, runs the status rebuild with that reading marked as dropped
+before the remove exits 1, so no later rebuild records `limit_cleared` for the limit it showed (6.3)
+and the next probe reads the account anew. A `folder` account that was linked has its links
 forgotten just before (a) (5.1), so each stop from (a) on also says that they were forgotten and
 that `agent-balancer link <label>` records them again. A stop at (c) or (d) keeps the leases, so a
 rerun still keeps a recent pick's file as a tombstone, and its text says it kept the token file or
@@ -893,16 +910,35 @@ the new label. It refuses on a folder account the same way, because the account'
 for the label: "A folder account cannot be renamed: its folder is named for the label. Nothing was
 changed." On a `login` account it changes the label in the registry and, under the pick lock and
 both labels' probe locks (6.3), moves what the tool keeps for the account under its label: its
-stored reading goes to the new label, where it replaces a reading stored there before (none is
-left there when the account has none), and none stays under the old label, so the account is
-judged by its own newest reading or by none, a rename back included; and its open leases go to the
-new label, so a pick made before the rename counts for the account (7.2 rule 7). Before it saves
-the registry, it reads the reading and the leases and deletes a reading stored under the new
-label, which no account holds; it moves the reading and the leases only once the registry is
-saved, so a rename that the save refuses, such as while another folder account's folder is wider
-than 0700, exits 1 and moves nothing. A reading file that it cannot read stops it before it changes
-anything, and it prints the reader's refusal, such as `Refused to read main.json: it is not a
-regular file.` for a folder where `main.json` belongs. A launch file that a pick made before the
+stored reading goes to the new label, where it replaces a reading stored there before (none is left
+there when the account has none), and none stays under the old label, so the account is judged by
+its own newest reading or by none, a rename back included; and its open leases go to the new label,
+so a pick made before the rename counts for the account (7.2 rule 7). It runs in three steps. (1)
+Before the registry save, it reads the reading and the leases: a reading file that it cannot read
+stops it before it changes anything, and it prints the reader's refusal, such as `Refused to read
+main.json: it is not a regular file.` for a folder where `main.json` belongs. Then come the checks
+that can refuse a later step: those of `state/` and `state/leases.json` when the account has leases,
+and those of `state/readings` and both labels' reading files when either label holds a reading. Then
+it saves the reading under the new label, writes each open lease of the account again under the new
+label with the same id, the old entries staying, and deletes the old label's reading. A refusal or a
+failure at any of these takes back what the rename wrote, as far as it can, and exits 1 with the
+text of what refused, which names its folder or file, and `The label was not changed.`: a lease file
+that cannot be written, as with `state/` at 0500, or a reading that cannot be deleted, as with
+`state/readings` at 0500, changes nothing, and the account and its open leases stay under the old
+label. (2) The registry save. A save that refuses, such as while another folder account's folder is
+wider than 0700, takes back the copies under the new label and, since the old label's reading is
+gone by then, runs the status rebuild with that reading marked as dropped before it exits 1, so no
+later rebuild records `limit_cleared` for it (6.3): the account keeps its label and its open leases,
+and the next probe reads it anew. (3) After the save, it drops the old label's lease entries. When
+that fails, as on a full disk, the rename stays saved and every open lease still counts for the new
+label: `config set` prints the change, then exits 1 with the failure and a text that says the label
+changed and that the old entries in `~/.agent-balancer/state/leases.json` were not dropped; until
+those picks end, an account that takes the old label counts them too, which fails closed for it.
+What an undo cannot take back is a reading or a lease entry under the new label, which no account
+holds, and a refusal in (1) names each in its text: `add`, `init` and a rename onto that label
+delete such a reading before an account starts on it, the lease entries count for an account that
+takes that label, which fails closed for it, until they end with their picks after
+`picker.leaseMinutes`, and `remove <label>` deletes both. A launch file that a pick made before the
 rename stays where it was written while its lease is open, and a session started from it keeps the
 old label in its environment. A token saved later under the old label is never written into such
 a file, which carries none (Replacing, above), and `remove <old label>` keeps it as a tombstone
@@ -1650,11 +1686,12 @@ checks of 6.2, the merge and the age rule below, `pick` and `status`) reads the 
 account's current label. So each command that changes which account or sign-in a label stands
 for moves or deletes that reading under the locks it saves the change under. A rename (`config set
 <label> label <new>`, a `login` account only, 4A.4) moves the account's reading to its new label
-once the registry holds that label, where it replaces a reading stored there before (or deletes
+just before it saves the registry, where it replaces a reading stored there before (or deletes
 that one when the account has none), and leaves none under the old label, so the account is judged
 by its own newest reading or by none, a rename back included; a rename that the registry save
-refuses moves nothing, and only a reading stored earlier under the new label, which no account
-holds, is gone. `add` and `init` delete a reading another account left under the label they
+refuses takes back the copy under the new label and keeps the account under its old label with no
+reading, as an email change that the save refuses does (below). `add` and `init` delete a reading
+another account left under the label they
 give a new account, so its own replies set its reset times. `config set <label> email <new>` on a
 `login` or `folder` account deletes the label's reading when the new email differs from the
 stored one, compared without letter case as the sign-in check compares them, just before it saves
@@ -1666,6 +1703,22 @@ reading with the account, and `uninstall` deletes every reading (4A.4, 12). Noth
 deletes a reading: an email or label changed by a hand edit of `config.json`, or a token file put
 in place by hand, keeps the reading stored under the label, which then counts like any stored one
 (section 14, T16).
+
+A delete counts as done when no file is left at the reading's name that `load` would read: a missing
+file counts as deleted, and so does an entry that is not a regular file of yours, such as a link,
+which `load` never reads as a reading and which the delete leaves alone. A reading that the delete
+leaves, such as in a `state/readings` folder at mode 0500, which still opens and reads, on a reading
+file with the `uchg` flag (Finder's Locked) or under an access list entry that denies delete, or a
+file of yours there that `load` cannot read now, stops the command before it saves its change, and
+its text names `~/.agent-balancer/state/readings` and, when the writer's checks see it, what keeps
+the delete, with its fix. The email change, `add` and `init` then save nothing and say `Nothing was
+changed.`, the token save writes no token file and says the new token was not saved, and the rename
+changes nothing and says `The label was not changed.` (4A.4); each exits 1, so no reading taken for
+another sign-in, token or account judges the new email, token, label or account. `remove` checks
+first, before it deletes anything, and a readings folder or reading file that check refuses stops it
+there with `Nothing was deleted.`; a reading still there after its delete stops it once it deleted
+the token file and before the label's leases and the registry entry go, with a text that says what
+it deleted and kept, and a rerun once the reading can be deleted finishes it (4A.4).
 
 The email change, the token save, the rename, `add` and `init` each hold the pick lock and, for
 each label whose reading they move or delete, that label's probe lock
@@ -1703,10 +1756,16 @@ The rebuild that an email change or a token save runs records no `limit_cleared`
 whose reading it deleted, as a removed account's records none (10.3): that limit belonged to the
 old sign-in or token and did not clear. Another rebuild that runs while one of these commands
 works, such as one during the email change's own sign-in check or the token save's first check,
-does not know of the delete and can record one. So can the next rebuild after one of these
-commands stops once it has deleted the reading, such as an email change that the registry save
-refuses (12), because such a command runs no rebuild of its own. A rename moves the reading, so
-the account's state stays as it was.
+does not know of the delete and can record one. A command that stops once it has deleted the reading
+runs its own status rebuild with that reading marked as dropped before it exits 1: an email change
+or a rename that the registry save refuses (4A.4, 12), a token save whose token file write fails
+after the delete (4A.4), and a `remove` whose lease save or registry save fails after it (4A.4).
+Each keeps the account in the registry, with its email, plan, `noLimit` and label, and its token
+file unless `remove` deleted it, but with no stored reading, so the next probe reads the account
+anew, and no later rebuild records `limit_cleared` for the limit that reading showed. Only a command
+killed between its delete and that rebuild, or a rebuild of its own that does not run, as when the
+history lock stays held past its 30-second wait (section 13), leaves the next rebuild to record one.
+A rename that the save accepts moves the reading, so the account's state stays as it was.
 
 `status` shows the age; the menu greys a row whose
 reading is older than twice the refresh interval, all but the main badge, to keep its contrast.
@@ -2495,8 +2554,8 @@ The record of state changes. It answers "what changed since I last looked": the 
   that an email change or a token save runs writes no `limit_cleared` for the reading it deleted,
   as a removed account's writes none; another rebuild that runs during the command, such as during
   the email change's own sign-in check or the token save's first check, can write one, and so can
-  the next rebuild after a command that stopped once it had deleted the reading, such as an email
-  change that the registry save refused (6.3).
+  the next rebuild after a command that was killed between its delete and its own rebuild, or
+  whose own rebuild did not run, as when the history lock stayed held past its wait (6.3).
 - `seq` rises by one per event. A damaged record (a line in the middle that does not parse, a
   `seq` that does not rise, or a missing header) is set aside as `events-damaged-<time>.jsonl`,
   starts a new `recordId`, and `seq` restarts at 1; there is no counter file. A line with a value
@@ -2902,15 +2961,20 @@ empty lists, and the events record keeps only each label's newest line.
   the label's stored reading just before that write (6.3), under the pick lock and the label's
   probe lock. A change refused before that delete, such as one whose value is not an email address
   or one that cannot have the probe lock, and the same email again keep the plan, `noLimit` and
-  the reading. A change that the registry save refuses, such as while another folder account's
-  folder is wider than 0700, keeps the email, the plan and `noLimit` but has deleted the reading,
-  and it runs no status rebuild, so the next probe reads the account anew and the next rebuild
-  can record `limit_cleared` (6.3).
+  the reading. A delete that leaves the reading there, such as in a `state/readings` folder at
+  0500, saves nothing: the change exits 1 with a text that names `~/.agent-balancer/state/readings`
+  and its fix, and says `Nothing was changed.` (6.3). A change that the registry save refuses,
+  such as while another folder account's folder is wider than 0700, keeps the email, the plan and
+  `noLimit` but has deleted the reading, so it runs its status rebuild with that reading marked as
+  dropped before it exits 1: the next probe reads the account anew, and no later rebuild records
+  `limit_cleared` for it (6.3).
   Once the new email is saved, the
   old reading and plan are gone whatever the sign-in check that follows reports, and when that
   check places the new sign-in it records the new plan. A rename of a `login` account moves its
-  reading and its open leases to the new label once the registry is saved, so a rename that the
-  save refuses moves nothing (4A.4). The tool never logs in for the user.
+  reading and its open leases to the new label before the registry save and drops the old label's
+  lease entries after it, so a rename that the save refuses saves no new label and keeps the
+  account's open leases counted for it, and one whose drop fails after the save says that the
+  label changed (4A.4). The tool never logs in for the user.
 - **One account per folder, for good.** A folder is signed into one account and stays on it,
   because saved thinking from a model works only in the account that produced it, and a chat that
   meets a second sign-in loses it. `login <label>` runs only while the folder is logged out, or

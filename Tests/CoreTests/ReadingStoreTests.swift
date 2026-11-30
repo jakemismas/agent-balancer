@@ -362,6 +362,57 @@ import Testing
         #expect(loaded.fiveHour == nil)
     }
 
+    @Test func aDeleteThatLeavesAReadingThrowsWithItsFolderAndAMissingOneCountsAsDeleted()
+        throws
+    {
+        let t = try TestHome()
+        let store = ReadingStore(context: t.context)
+        try store.save(reading(week: 41, at: t0), label: "a")
+        let folder = t.context.dataRoot.appendingPathComponent("state/readings").path
+        let place = "~/.agent-balancer/state/readings"
+        func refusal(_ label: String = "a") -> String? {
+            do {
+                try store.delete(label: label)
+                return nil
+            } catch {
+                return (error as? ToolError)?.message ?? "\(error)"
+            }
+        }
+        // A folder at 0500 still opens and reads, and keeps the unlink from working.
+        #expect(chmod(folder, 0o500) == 0)
+        let byMode = refusal()
+        #expect(chmod(folder, 0o700) == 0)
+        #expect(
+            byMode?.hasPrefix(
+                "The stored reading of 'a' in `\(place)` could not be deleted. Refused `\(place)`:")
+                == true, "\(byMode ?? "nil")")
+        #expect(byMode?.contains("`chmod 700 \(place)`") == true, "\(byMode ?? "nil")")
+        #expect(try store.load(label: "a")?.sevenDay?.usedPercent == 41)
+
+        // A locked file names the `chflags` that clears it.
+        let file = folder + "/a.json"
+        #expect(chflags(file, UInt32(UF_IMMUTABLE)) == 0)
+        let byFlag = refusal()
+        #expect(chflags(file, 0) == 0)
+        #expect(
+            byFlag?.contains("`chflags nouchg \(place)/a.json`") == true, "\(byFlag ?? "nil")")
+        #expect(try store.load(label: "a") != nil)
+
+        try store.delete(label: "a")
+        #expect(try store.load(label: "a") == nil)
+        #expect(refusal() == nil)
+        // What `load` never reads as a reading may stay: a file that is not one, and a link.
+        try writeRaw(t, "garbage")
+        #expect(chmod(folder, 0o500) == 0)
+        let notReading = refusal()
+        #expect(chmod(folder, 0o700) == 0)
+        #expect(notReading == nil, "\(notReading ?? "")")
+        try FileManager.default.createSymbolicLink(
+            atPath: folder + "/b.json", withDestinationPath: file)
+        #expect(refusal("b") == nil)
+        #expect(FileManager.default.fileExists(atPath: file))
+    }
+
     @Test func aFileThatIsNotJSONLoadsAsNoReading() throws {
         let t = try TestHome()
         let store = ReadingStore(context: t.context)

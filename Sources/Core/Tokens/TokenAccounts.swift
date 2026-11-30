@@ -115,7 +115,9 @@ public enum TokenAccounts {
     /// are deleted. Every save, a first one included, also takes the label's probe lock and then
     /// deletes the label's stored reading before it writes the token file, so the next probe
     /// stores a reading of the new token alone, also when the token file went missing while the
-    /// reading stayed.
+    /// reading stayed. A reading the delete leaves stops the save before the token file is
+    /// written, and a token file write that fails after the delete runs the status rebuild with
+    /// the reading marked as dropped, once the pick lock is let go, before it throws.
     ///
     /// With `requireAccount`, what `login` passes, the registry must still hold `label` as a token
     /// account when the lock is held, right before the write; otherwise nothing is written, so a
@@ -163,7 +165,14 @@ public enum TokenAccounts {
         try LaunchFiles.requireOpenable(context: context, label: label)
         // A reading taken under another token would judge this one.
         try ReadingStore(context: context).delete(label: label)
-        try TokenStore.save(context: context, label: label, token: token)
+        do {
+            try TokenStore.save(context: context, label: label, token: token)
+        } catch {
+            // The reading is gone with no token saved, so a limit it showed did not clear.
+            lock.release()
+            rebuildWithReadingDropped(context: context, label: label)
+            throw error
+        }
         var unfinished: [String] = []
         func reason(_ error: Error) -> String {
             (error as? ToolError)?.message ?? "a file could not be used."
@@ -295,24 +304,28 @@ public enum TokenAccounts {
     /// records cannot be read cleanly, else deleted, listed again until no new file shows up) and
     /// the writer's leftover temporary files in the label's launch folder, a read-back that no
     /// launch file of the label holds a token, the writer's leftover temporary files in `tokens/`,
-    /// the token file, the label's leases, the stored reading, and last `finish`, where the caller
+    /// the token file, the stored reading, the label's leases, and last `finish`, where the caller
     /// deletes the registry entry while the lock is still held. A crash at any step leaves a state
     /// that a rerun finishes. Works for an account of any kind. First, before anything is written
     /// or deleted, the token file or a launch file of the label that the remove cannot check stops
     /// it, since it may hold the token, and so do a token folder or a launch folder the folder
     /// checks refuse and a lease file that cannot be read. Then, when the label has leases, a
     /// lease file the writer could not save stops it, and that check may leave an empty file in
-    /// `state/` that its text names. Then `before` runs, under the lock; when it throws, nothing
-    /// is deleted. The launch files are checked again at the read-back, which stops while a file
-    /// the writer refused to overwrite is there, whatever it holds, with that refusal first, and
-    /// on one it could not delete that is not a tombstone, and names the commands that let a rerun
-    /// clear them, and a token file still there after its delete, such as a locked one, stops the
-    /// remove before `finish`, so the account stays with it. Each of these stops keeps the
-    /// leases, so a rerun still keeps a recent pick's file as a tombstone. A lease save that fails
-    /// after its check passed, such as on a full disk, stops after the token file's delete, and
-    /// its text says what was deleted and kept and to run the remove again once the lease file can
-    /// be saved. `hasAccount` says, once `before` ran, whether the label has a registry entry, for
-    /// the words of a stop.
+    /// `state/` that its text names, and when a reading may be stored under the label, so does a
+    /// readings folder or reading file in which the writer could not delete it. Then `before`
+    /// runs, under the lock; when it throws, nothing is deleted. The launch files are checked
+    /// again at the read-back, which stops while a file the writer refused to overwrite is there,
+    /// whatever it holds, with that refusal first, and on one it could not delete that is not a
+    /// tombstone, and names the commands that let a rerun clear them, and a token file still
+    /// there after its delete, such as a locked one, stops the remove before `finish`, so the
+    /// account stays with it. A stored reading still there after its delete stops it the same
+    /// way, so the registry entry stays until a rerun can delete the reading. Each of these stops
+    /// keeps the leases, so a rerun still keeps a recent pick's file as a tombstone. A lease save
+    /// that fails after its check passed, such as on a full disk, stops after the token file's and
+    /// the reading's delete, and its text says what was deleted and kept and to run the remove
+    /// again once the lease file can be saved. That stop, and a `finish` that throws, run the
+    /// status rebuild with the reading marked as dropped once the lock goes. `hasAccount` says,
+    /// once `before` ran, whether the label has a registry entry, for the words of a stop.
     public static func removeFiles(
         context: ToolContext, label: String,
         leaseMinutes: Int = PickerSettings().leaseMinutes, snapshot: SessionsSnapshot? = nil,
@@ -333,6 +346,12 @@ public enum TokenAccounts {
         let span = Double(max(1, leaseMinutes)) * 60
         let dropsLeases = leases.contains(where: { $0.label == label })
         if dropsLeases { try leaseStore.requireSaveable() }
+        let readings = ReadingStore(context: context)
+        do {
+            try readings.requireDeletable(label: label)
+        } catch {
+            throw ToolError.adding("Nothing was deleted.", to: error)
+        }
         try before()
         // A recent pick's file is kept as a tombstone so its session can still start. A folder
         // account's files hold no token, so its remove drops them and the leases together.
@@ -360,19 +379,34 @@ public enum TokenAccounts {
         // A token file still there keeps the token, so the account stays with it.
         try TokenStore.requireDeletedForRemove(
             context: context, label: label, account: hasAccount())
-        // Only now, so a stop above keeps a recent pick's file a tombstone on the rerun.
-        if dropsLeases {
-            do {
-                try leaseStore.save(leases.filter { $0.label != label })
-            } catch {
-                // The check above passed, so this failure comes after the token file's delete.
-                throw ToolError.adding(
-                    leasesNotSavedText(label: label, tokenFile: token, account: hasAccount()),
-                    to: error)
-            }
+        do {
+            try readings.delete(label: label)
+        } catch {
+            // The leases and the registry entry stay, so a rerun finds the account and finishes.
+            throw ToolError.adding(
+                stoppedText(
+                    label: label, tokenFile: token, account: hasAccount(),
+                    once: "the reading can be deleted"), to: error)
         }
-        try ReadingStore(context: context).delete(label: label)
-        try finish()
+        do {
+            // Only now, so a stop above keeps a recent pick's file a tombstone on the rerun.
+            if dropsLeases {
+                do {
+                    try leaseStore.save(leases.filter { $0.label != label })
+                } catch {
+                    // The check above passed, so this comes after the token file's delete.
+                    throw ToolError.adding(
+                        leasesNotSavedText(label: label, tokenFile: token, account: hasAccount()),
+                        to: error)
+                }
+            }
+            try finish()
+        } catch {
+            // The account may stay without its reading, so a limit it showed did not clear.
+            lock.release()
+            rebuildWithReadingDropped(context: context, label: label)
+            throw error
+        }
         return Removed(
             tokenFile: token, launchFiles: launch.deleted, launchFilesKept: launch.tombstoned,
             launchEntriesSkipped: launch.skipped,
@@ -382,6 +416,16 @@ public enum TokenAccounts {
     /// What `remove` adds to the error of a lease save that failed after its check passed: what
     /// it deleted and kept by then, and to run it again once the lease file can be saved.
     static func leasesNotSavedText(label: String, tokenFile: Bool, account: Bool) -> String {
+        stoppedText(
+            label: label, tokenFile: tokenFile, account: account,
+            once: "the lease file can be saved")
+    }
+
+    /// What `remove` adds to the error of a step after the token file's delete that failed: what
+    /// it deleted and kept by then, and to run it again `once` its cause is gone.
+    static func stoppedText(label: String, tokenFile: Bool, account: Bool, once: String)
+        -> String
+    {
         let done: String
         switch (tokenFile, account) {
         case (true, true): done = "The token file was deleted and the account was kept. "
@@ -390,7 +434,7 @@ public enum TokenAccounts {
         case (false, false): done = ""
         }
         return done
-            + "Once the lease file can be saved, run `agent-balancer remove \(label)` again to finish the remove."
+            + "Once \(once), run `agent-balancer remove \(label)` again to finish the remove."
     }
 
     /// `remove`: everything `removeFiles` deletes, then the registry entry of `label`, dropped from
@@ -431,44 +475,102 @@ public enum TokenAccounts {
             })
     }
 
-    /// What a rename moves from a `login` account's old label to its new one, under the pick lock
-    /// and both labels' probe locks the caller holds: its stored reading, which replaces any
-    /// reading stored earlier under the new label (none is left there when the account has none),
-    /// and its leases, so its open picks count for it. No reading stays under the old label. A
-    /// launch file stays where its pick wrote it. This call reads the reading and the leases, so a
-    /// file that cannot be read stops the rename before anything changes, and deletes a reading
-    /// stored earlier under the new label, which no account holds. The step it returns moves
-    /// them; the caller runs it once the registry holds the new label, so a refused save moves
-    /// nothing.
-    public static func moveLabel(context: ToolContext, from old: String, to new: String) throws
-        -> () throws -> Void
+    /// What a rename of a `login` account moves from its old label to its new one, under the pick
+    /// lock and both labels' probe locks the caller holds, in the order of docs/ARCHITECTURE.md
+    /// section 4A.4. `moveLabel` runs every step that comes before the registry save: it reads
+    /// the reading and the leases, so a file that cannot be read stops the rename before anything
+    /// changes; it runs every check that can refuse a later step; then it saves the reading under
+    /// the new label, where it replaces a reading stored there before (or deletes that one when
+    /// the account has none), writes each open lease of the old label again under the new label
+    /// with the same id, the old entries staying, and deletes the old label's reading. A step
+    /// that fails takes back what the rename wrote, as far as it can, and throws, naming what it
+    /// could not take back, so the registry is not saved. A launch file stays where its pick
+    /// wrote it.
+    struct LabelMove {
+        /// Whether the old label's reading was deleted.
+        let droppedReading: Bool
+        /// Takes back the new label's copies, for a registry save that was refused, and returns
+        /// what it could not take back, as sentences.
+        let undo: () -> [String]
+        /// Drops the old label's lease entries, once the registry holds the new label.
+        let finish: () throws -> Void
+    }
+
+    /// Test seam: runs in a rename once the registry holds the new label, before the old label's
+    /// lease entries are dropped, by the data folder's path.
+    static let afterRenameSave = NoFollowWriter.WriteHook()
+
+    static func moveLabel(context: ToolContext, from old: String, to new: String) throws
+        -> LabelMove
     {
         let store = ReadingStore(context: context)
         let reading = try store.load(label: old)
         let leases = LeaseStore(context: context)
         let all = try leases.current(now: Date(), leaseMinutes: 525_600)
-        try store.delete(label: new)
-        return {
-            if let reading { try store.save(reading, label: new) }
-            try store.delete(label: old)
-            guard all.contains(where: { $0.label == old }) else { return }
-            try leases.save(
-                all.map { lease in
-                    var moved = lease
-                    if moved.label == old { moved.label = new }
-                    return moved
-                })
+        let copies = all.filter { $0.label == old }.map { lease -> Lease in
+            var copy = lease
+            copy.label = new
+            return copy
         }
+        var savedReading = false
+        var savedCopies = false
+        // What an undo cannot take back is a copy under a label no account holds.
+        let undo = { () -> [String] in
+            var left: [String] = []
+            if savedCopies, (try? leases.save(all)) == nil {
+                let place = NoFollowWriter.place(Layout.stateFolders + [Layout.leasesName])
+                left.append(Messages.renameLeaseCopiesLeft(new: new, place: place))
+            }
+            if savedReading, (try? store.delete(label: new)) == nil {
+                let place = NoFollowWriter.place(Layout.readingsFolders)
+                left.append(Messages.renameReadingCopyLeft(new: new, place: place))
+            }
+            return left
+        }
+        do {
+            if !copies.isEmpty { try leases.requireSaveable() }
+            if reading != nil || (try? store.load(label: new)) != nil {
+                try store.requireChangeable(labels: [old, new])
+            }
+            if let reading {
+                try store.save(reading, label: new)
+                savedReading = true
+            } else {
+                try store.delete(label: new)
+            }
+            if !copies.isEmpty {
+                try leases.save(all + copies)
+                savedCopies = true
+            }
+            try store.delete(label: old)
+        } catch {
+            let left = undo()
+            throw ToolError.adding(
+                (["The label was not changed."] + left).joined(separator: " "), to: error)
+        }
+        return LabelMove(
+            droppedReading: reading != nil, undo: undo,
+            finish: {
+                guard !copies.isEmpty else { return }
+                try afterRenameSave.run(context.dataRoot.path)
+                try leases.save(
+                    all.map { lease in
+                        var moved = lease
+                        if moved.label == old { moved.label = new }
+                        return moved
+                    })
+            })
     }
 
     /// Loads the config under the pick lock, applies `change`, saves the result and then runs
     /// `afterSave` before the lock goes, so two commands that edit the registry at once never
-    /// save over each other. With no config it throws before taking the lock, so nothing is made
-    /// before `init`. Returns the config as saved.
+    /// save over each other. A save that is refused runs `notSaved`, still under the lock, before
+    /// it throws. With no config it throws before taking the lock, so nothing is made before
+    /// `init`. Returns the config as saved.
     @discardableResult
     public static func updateConfig(
         context: ToolContext, backup: Bool = false, _ change: (inout Config) throws -> Void,
-        afterSave: () throws -> Void = {}
+        afterSave: () throws -> Void = {}, notSaved: () -> Void = {}
     ) throws -> Config {
         let store = ConfigStore(context: context)
         _ = try store.loadRequired()
@@ -477,10 +579,108 @@ public enum TokenAccounts {
             defer { lock.release() }
             var config = try store.loadRequired()
             try change(&config)
-            try store.save(config, backup: backup)
+            do {
+                try store.save(config, backup: backup)
+            } catch {
+                notSaved()
+                throw error
+            }
             try afterSave()
             return config
         }
+    }
+
+    /// What `config set` changed, for the steps that follow its registry save.
+    public struct AccountChange {
+        /// The registry as saved.
+        public let config: Config
+        /// The probe locks the change took, which the caller lets go once it is done with them.
+        public let probeLocks: [FileLock]
+        /// The label whose stored reading went because its sign-in changed, or nil.
+        public let signInChanged: String?
+        /// What a step after the save could not finish, with what it leaves, or nil.
+        public let unfinished: String?
+    }
+
+    /// `config set`'s registry change, under the pick lock like every registry writer: `change`
+    /// edits the registry as loaded under the lock, and `label` names the account it changes. An
+    /// edit that gives a `login` or `folder` account an email its sign-in check reads as another
+    /// one deletes the label's stored reading under its probe lock before the save, so no reading
+    /// of the old sign-in stands under the new email, and a delete that fails saves nothing. An
+    /// edit that renames a `login` account runs `moveLabel` under both labels' probe locks before
+    /// the save and drops the old label's lease entries after it; a drop that fails leaves the
+    /// rename saved and says so in `unfinished`. A save that is refused takes the rename's copies
+    /// back and, once a reading was deleted, runs the status rebuild with that reading marked as
+    /// dropped before it throws, so a limit it showed does not read as cleared (docs/ARCHITECTURE.md
+    /// sections 4A.4 and 6.3).
+    public static func changeAccount(
+        context: ToolContext, label: String?, _ change: (inout Config) throws -> Void
+    ) throws -> AccountChange {
+        var probeLocks: [FileLock] = []
+        var dropped: String?
+        var signInChanged: String?
+        var move: (step: LabelMove, old: String, new: String)?
+        var saved = false
+        var unfinished: String?
+        do {
+            let config = try updateConfig(context: context, backup: true) { config in
+                let before = config.accounts.first { $0.label == label }
+                try change(&config)
+                guard let before,
+                    let after = config.accounts.first(where: { $0.accountKey == before.accountKey })
+                else { return }
+                if changesSignIn(from: before, to: after) {
+                    probeLocks = try takeProbeLocks(
+                        context: context, labels: [before.label], config: config)
+                    // A reading taken for the old email would judge the new sign-in.
+                    try ReadingStore(context: context).deleteBeforeChange(label: before.label)
+                    dropped = before.label
+                    signInChanged = before.label
+                } else if after.label != before.label {
+                    probeLocks = try takeProbeLocks(
+                        context: context, labels: [before.label, after.label], config: config)
+                    let step = try moveLabel(context: context, from: before.label, to: after.label)
+                    move = (step, before.label, after.label)
+                    if step.droppedReading { dropped = before.label }
+                }
+            } afterSave: {
+                saved = true
+                guard let move else { return }
+                do {
+                    try move.step.finish()
+                } catch {
+                    unfinished =
+                        ((error as? ToolError)?.message ?? error.localizedDescription) + " "
+                        + Messages.renamedLeasesNotDropped(
+                            old: move.old, new: move.new,
+                            place: NoFollowWriter.place(Layout.stateFolders + [Layout.leasesName]))
+                }
+            } notSaved: {
+                _ = move?.step.undo()
+            }
+            return AccountChange(
+                config: config, probeLocks: probeLocks, signInChanged: signInChanged,
+                unfinished: unfinished)
+        } catch {
+            if !saved, let dropped { rebuildWithReadingDropped(context: context, label: dropped) }
+            for lock in probeLocks { lock.release() }
+            throw error
+        }
+    }
+
+    /// Whether a change gives a `login` or `folder` account an email its sign-in check reads as
+    /// another one: it compares emails without letter case.
+    public static func changesSignIn(from before: Account, to after: Account) -> Bool {
+        [Kind.login, Kind.folder].contains(before.kind)
+            && before.email?.lowercased() != after.email?.lowercased()
+    }
+
+    /// The status rebuild of a change that stopped once it deleted the reading of `label`: the
+    /// reading is marked as dropped, so a limit it showed does not read as cleared.
+    static func rebuildWithReadingDropped(context: ToolContext, label: String) {
+        var observations = StatusObservations()
+        observations.readingDropped = [label]
+        StatusBuilder.rebuildQuietly(context: context, observations: observations)
     }
 
     /// `init`'s save, under the pick lock like every other registry writer: `make` gets the

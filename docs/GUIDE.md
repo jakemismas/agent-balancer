@@ -227,7 +227,9 @@ why and names each copy that is still there.
   an access list or a folder mode keeps it from deleting the token file or clearing a launch file,
   it stops, keeps the token file and the account, and names the commands that let it finish. When
   the lease file still cannot be saved after the token file is deleted, such as on a full disk, it
-  says that the token file was deleted and the account was kept. Run the commands it names, then run
+  says that the token file was deleted and the account was kept. A stored reading it cannot delete,
+  as in a `state/readings` folder at 0500, stops it before it deletes anything, and one still there
+  once the token file is deleted stops it the same way. Run the commands it names, then run
   `agent-balancer remove <label>` again. The Manage accounts window shows its whole text. Those
   commands cannot clear a lock that a program set on a file or folder whose access list keeps you
   from reading its attributes.

@@ -431,7 +431,7 @@ extension SignInChangeReadingCLITests {
 }
 
 extension FolderAccountsCLITests {
-    @Test func aRenameRefusedAtItsSaveMovesNoReadingAndNoLease() throws {
+    @Test func aRenameRefusedAtItsSaveSavesNoLabelAndItsLeaseStillCounts() throws {
         let cli = try setUp()
         defer { cli.cleanup() }
         try cli.fake(
@@ -462,11 +462,14 @@ extension FolderAccountsCLITests {
         #expect(chmod(dir, 0o700) == 0)
         #expect(rename.status == 1)
         #expect(try SignInState.saved(cli, "main").label == "main")
-        #expect(try store.load(label: "main")?.sevenDay?.usedPercent == 88)
+        // The reading went before the save, and its copy under the new label went back.
+        #expect(try store.load(label: "main") == nil)
         #expect(try store.load(label: "primary") == nil)
         let leases = try LeaseStore(context: SignInState.context(cli))
             .current(now: Date(), leaseMinutes: 10)
         #expect(leases.map(\.label) == ["main"])
+        // The next pick reads the account anew, and its open lease still counts for it.
+        try SignInSwitch.reply(cli, week: 0.88, now: now)
         #expect(SignInState.reason(try SignInState.pick(cli), "main") == line)
     }
 }

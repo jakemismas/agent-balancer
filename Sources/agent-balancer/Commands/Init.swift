@@ -63,7 +63,7 @@ struct InitCommand: ParsableCommand {
             // A reading another account left under this label never starts this one.
             probeLocks = try TokenAccounts.takeProbeLocks(
                 context: context, labels: [chosen], config: current)
-            try ReadingStore(context: context).delete(label: chosen)
+            try ReadingStore(context: context).deleteBeforeChange(label: chosen)
             config.accounts.append(registered)
             if current == nil { config.probe.safeMode = true }
             return config

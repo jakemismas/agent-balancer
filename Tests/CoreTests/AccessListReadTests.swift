@@ -127,7 +127,7 @@ import Testing
         let place = tokensPlace + "/pool-a.json"
         #expect(
             DoctorChecks.accessListProblems(context: t.context) == [
-                "`\(place)` cannot be checked, so its token is not used, and another user may have read it. Run `chmod -h -N \(place)`, or `chmod -N \(place)` if that says Permission denied, to use it again."
+                "`\(place)` cannot be checked, so its token is not used, and another user may have read it. Run `chmod -h -N \(place)` to use it again. \(OwnList.one)"
             ])
         #expect(try chmodRun(["-N", file.path]) == 0)
         #expect(usable(t))

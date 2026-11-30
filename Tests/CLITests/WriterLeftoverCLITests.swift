@@ -14,13 +14,13 @@ extension PersonCommandsCLITests {
     /// What a write adds about its temporary file `name` in the folder `place` that it could not
     /// delete and that may hold the token of 'pool-a'.
     static func temporaryKept(_ place: String, _ name: String) -> String {
-        "Its temporary file `\(place)/\(name)` could not be deleted and may hold the token of 'pool-a'. Run `chflags -h nouchg,nouappnd` first on `\(place)` and on that file if either is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on that file `chmod -h -N`, or `chmod -N` if that says Permission denied. Then run `agent-balancer refresh`, which deletes it."
+        "Its temporary file `\(place)/\(name)` could not be deleted and may hold the token of 'pool-a'. Run `chflags -h nouchg,nouappnd` first on `\(place)` and on that file if either is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on that file `chmod -h -N`. Then run `agent-balancer refresh`, which deletes it. \(OwnList.one)"
     }
 
     /// What `doctor` says about the temporary file `name` in the folder `place` that the upkeep
     /// cannot delete.
     static func temporaryStuck(_ place: String, _ name: String) -> String {
-        "1 temporary file the writer left in `\(place)` may hold a token, and `agent-balancer refresh` cannot delete it: `\(place)/\(name)`. Run `chflags -h nouchg,nouappnd` first on `\(place)` and on that file if either is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on that file `chmod -h -N`, or `chmod -N` if that says Permission denied. Then run `agent-balancer refresh`, which deletes it."
+        "1 temporary file the writer left in `\(place)` may hold a token, and `agent-balancer refresh` cannot delete it: `\(place)/\(name)`. Run `chflags -h nouchg,nouappnd` first on `\(place)` and on that file if either is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on that file `chmod -h -N`. Then run `agent-balancer refresh`, which deletes it. \(OwnList.one)"
     }
 
     static var tokenPlace: String { "~/.agent-balancer/" + TokenPaths.folderName }

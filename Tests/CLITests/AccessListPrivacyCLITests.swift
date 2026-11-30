@@ -106,7 +106,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
     /// The `chmod` commands a text names in backticks, each as its arguments, with `~` as the
     /// home and a launch file pattern given the names it matches.
     func chmodCommands(_ said: String, _ cli: CLIHome) -> [[String]] {
-        said.split(separator: "`", omittingEmptySubsequences: false)
+        OwnList.cut(said).split(separator: "`", omittingEmptySubsequences: false)
             .enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
             .filter { $0.hasPrefix("chmod ") }
             .map { command in
@@ -222,7 +222,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         let listed = text(files.stdout)
         #expect(
             listed.contains(
-                "Error: Launch files in `\(place)` have an access list that lets another user or group in, or that cannot be read. Run `chmod -N \(place)/l-*.json` in Terminal."
+                "Error: Launch files in `\(place)` have an access list that lets another user or group in, or that cannot be read. Run `chmod -h -N \(place)/l-*.json` in Terminal. \(OwnList.each)"
             ))
         #expect(!listed.contains(old))
         for command in chmodCommands(listed, cli) {

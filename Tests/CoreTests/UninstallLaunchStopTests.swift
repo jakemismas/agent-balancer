@@ -12,7 +12,7 @@ extension UninstallTests {
     static let launchStop =
         "A launch file could not be cleared, so the token files were kept. On each label's folder in `~/.agent-balancer/"
         + LaunchFiles.folder
-        + "/` that is not a link, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on each file directly in it, or `chmod -N` where that says Permission denied. Run `chflags -h nouchg` first on any of them that is locked. Then run `agent-balancer uninstall` again."
+        + "/` that is not a link, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on each file directly in it. Run `chflags -h nouchg` first on any of them that is locked. Then run `agent-balancer uninstall` again. \(OwnList.each)"
 
     /// Adds an access list entry on `url` that denies its owner `rights`.
     func denyOwner(_ rights: String, _ url: URL) throws {
@@ -60,8 +60,8 @@ extension UninstallTests {
         }
     }
 
-    /// Does what the stop text says, on what it names. Returns how many files needed the
-    /// command it names for Permission denied, or nil when it names no fix.
+    /// Does what the stop text says, on what it names. Returns how many files its file command
+    /// said Permission denied on, or nil when it names no fix.
     @discardableResult
     func followLaunchStop(_ said: String, _ t: TestHome) throws -> Int? {
         guard let fix = namedFix(said) else { return nil }
@@ -69,12 +69,14 @@ extension UninstallTests {
         return try follow(fix, folders: folders, files: files)
     }
 
-    @Test func aLaunchFileThatCannotBeOverwrittenOrDeletedStopsWithItsFixAndARerunFinishes()
+    @Test
+    func aLaunchFileThatCannotBeOverwrittenOrDeletedStopsWithItsFixAndARerunFinishesOrStaysRefused()
         throws
     {
         // An old launch file is deleted and a young one is overwritten with a tombstone; each
         // stop is an access list entry on the file or its folder, a lock, or a folder that is
-        // not writable. A file whose list denies its owner `read` needs the plain `chmod -N`.
+        // not writable. No command named clears a file's list that also denies its owner `read`,
+        // so that stop stays.
         let cases: [(young: Bool, onFolder: Bool, mark: String, denied: Int)] = [
             (false, false, "delete", 0), (false, true, "delete_child", 0),
             (false, false, "readattr", 0), (false, false, "read,readattr", 1),
@@ -112,6 +114,11 @@ extension UninstallTests {
                 continue
             }
             #expect(denied == item.denied, "\(name)")
+            if denied > 0 {
+                #expect(stopText(t) == said, "\(name)")
+                #expect(exists(try tokenFile(t)), "\(name)")
+                continue
+            }
             let done = try run(t)
             #expect(done.tokenFiles == 1 && done.tokenFilesLeft == 0, "\(name)")
             #expect(done.launchFiles + done.launchFilesKept == 1, "\(name)")
@@ -163,7 +170,8 @@ extension UninstallTests {
             #expect(done.tokenFiles == 1 && done.launchFilesKept == 1, "hidden \(hidden)")
             #expect(done.temporariesLeft == (hidden ? 0 : 1), "hidden \(hidden)")
             if !hidden {
-                let temporaries = try #require(namedFix(TokenAccounts.undeletedTemporariesText(1)))
+                let temporaries = try #require(
+                    namedFix(TokenAccounts.undeletedTemporariesText(done.temporaryPathsLeft)))
                 #expect(try follow(temporaries, folders: [folder], files: left) == 0)
                 #expect(try run(t).temporariesLeft == 0)
             }

@@ -55,28 +55,34 @@ import Testing
         let launch = LaunchFiles.folder
         for phrase in [
             "how many entries in `\(launch)/` where a label's folder belongs `lstat` cannot check, such as a label's folder whose access list denies its owner",
-            "says to run `chmod -h -N` on each entry there, or `chmod -N` where that says Permission denied, then run `agent-balancer uninstall` again.",
+            "says to run `chmod -h -N` on each entry there, then run `agent-balancer uninstall` again.",
             "Such an entry may be a link with an access list of its own, and `-h` makes `chmod` act on the link itself, not on the folder it points to.",
-            "`chmod -h -N` opens the entry, so it says Permission denied where the access list also denies its owner `read` (`list` on a folder); plain `chmod -N` does not open the entry and clears that list.",
+            "`chmod -h -N` opens the entry, so it says Permission denied where the access list also denies its owner `read` (`list` on a folder); the text then names no other command and says so, since plain `chmod -N` would act on what a link points to.",
             "an entry `lstat` cannot check, or a folder wider than 0700 or one the user cannot open or search, such as one at 0600 or one whose access list denies its owner `list` or `search`)",
-            "`chmod 700` on a folder wider than 0700, `chmod -N` and then `chmod 700` on one that cannot be opened or searched, or, on an entry `lstat` cannot check, such as one whose access list denies its owner `readattr`, `chmod -h -N`, or `chmod -N` if that says Permission denied, and then `chmod -h 700`.",
+            "`chmod 700` on a folder wider than 0700, `chmod -N` and then `chmod 700` on one that cannot be opened or searched, each after `chflags nouchg,nouappnd` on the folder if it is locked, since a lock or an append-only flag keeps `chmod` from changing it, or, on an entry `lstat` cannot check, such as one whose access list denies its owner `readattr`, `chmod -h -N` and then `chmod -h 700`.",
             "`chmod -N` removes an access list, which `chmod 700` leaves in place.",
             "A folder wider than 0700 or one that cannot be opened or searched is one `lstat` showed as a real folder, never a link, so its commands need no `-h`, and plain `chmod -N` clears its list without opening it.",
-            "An entry `lstat` cannot check may be a link, so `-h` makes each command act on the link itself; `-N` comes first because `chmod -h 700` fails as long as `lstat` cannot check the entry, and `chmod -h -N` opens the entry, so where the access list also denies its owner `read` it says Permission denied and plain `chmod -N` clears the list.",
-            "Neither clears the access list of a link whose own list denies its owner `read`: `chmod -h -N` cannot open it, and `chmod -N` acts on what it points to, so the rerun stops again. Only a `chmod -h +a` on the link itself makes such a link, since a new link takes no entry from its folder.",
+            "An entry `lstat` cannot check may be a link, so `-h` makes each command act on the link itself; `-N` comes first because `chmod -h 700` fails as long as `lstat` cannot check the entry.",
+            "`chmod -h -N` opens the entry, so where the entry's own access list also denies its owner `read` it says Permission denied, and no text names a command for that case: the only `chmod` that clears such a list without opening the entry is plain `chmod -N`, which acts on what a link points to.",
+            "The text says so, and such an entry, a link or not, stays refused until whoever set that list clears it; each rerun stops with the same text.",
+            "An append-only flag (`chflags uappnd`) on a token, temporary or launch file, or on `\(tokens)/` or a label's folder that holds one, keeps the file from being deleted, and the `chflags -h nouchg` that the closing texts of steps 1 to 3 name does not clear it: run `chflags -h nouappnd` on that file or folder, then run `agent-balancer uninstall` again.",
+            "An entry of another user's that `lstat` cannot check gets the same commands, which only that user or an administrator can run on it: have that user or an administrator run them, or move the entry out of `~/.agent-balancer`, then run `agent-balancer uninstall` again.",
+            "When it cannot take the pick lock after the typed word, it removes nothing and exits 1.",
+            "When the lock file is missing and cannot be made in `locks/`, as a lock, an access list or a mode on `locks/` makes it, the text names the lock file and `locks/` and says to run `chflags nouchg,nouappnd`, then `chmod -N`, then `chmod 700` on `locks/`.",
             "A data folder in a home the user cannot search cannot be checked either, and no command on the data folder reaches it until the home can be searched again.",
-            "When one does, or a launch file cannot be overwritten with a tombstone, `uninstall` stops with exit 1 and deletes no token file and nothing after it, and its text says, on each label's folder in `\(launch)/` that is not a link, to run `chmod -h -N` and `chmod -h 700`, and `chmod -h -N` on each file directly in it, or `chmod -N` where that says Permission denied, with `chflags -h nouchg` first on any of them that is locked.",
-            "That clears a folder that is not writable, a lock, and an access list that denies the owner, set on a file or a folder or inherited from the folder, so a rerun gets past this step;",
+            "When one does, or a launch file cannot be overwritten with a tombstone, `uninstall` stops with exit 1 and deletes no token file and nothing after it, and its text says, on each label's folder in `\(launch)/` that is not a link, to run `chmod -h -N` and `chmod -h 700`, and `chmod -h -N` on each file directly in it, with `chflags -h nouchg` first on any of them that is locked.",
+            "That clears a folder that is not writable, a lock, and an access list that denies the owner, set on a file or a folder or inherited from the folder, unless that list also denies the owner `read` (above), so a rerun gets past this step;",
             "a temporary file that a failed tombstone write could not delete is counted in step 3 with its own text,",
             "a label's folder that cannot be searched is refused on the rerun with its own text, as above.",
             "Those label folders passed the folder checks, so `chmod -h -N` opens them, and a link where a label's folder belongs is counted on its own, so no command the text names acts on the folder a link points to or on the files in it.",
+            "A shell glob such as `\(launch)/*/*` goes through such a link, and `-h` keeps a command only on the last part of its path, so run the commands on each folder the text names, not through such a glob.",
             "A launch file's name that `lstat` cannot check, such as a file whose access list denies its owner `readattr` or one in a label's folder that stopped being searchable after the check, counts as one that does.",
             "A link, a file, another user's folder or an entry `lstat` cannot check where a label's folder belongs, and a folder named like a label only in other letter case, are never followed or opened:",
             "A token file that cannot be deleted, such as in a `\(tokens)/` folder that is not writable or whose access list denies its owner `delete_child`, or one that is locked, still holds its token,",
             "a token file's name that `lstat` cannot check, such as a file whose access list denies its owner `readattr`, may hold one",
-            "the closing text says to run `chmod -h -N` and `chmod -h 700` on `\(tokens)/`, and `chmod -h -N` on each token file in it, or `chmod -N` where that says Permission denied, with `chflags -h nouchg` first on any of them that is locked,",
+            "the closing text says to run `chmod -h -N` and `chmod -h 700` on `\(tokens)/`, and `chmod -h -N` on each token file in it, with `chflags -h nouchg` first on any of them that is locked,",
             "such as in a folder whose access list denies its owner `delete_child`, or `lstat` cannot check it, such as one whose access list denies its owner `readattr`, it is counted on its own,",
-            "the closing text says, on each folder that holds one, `\(tokens)/` or a label's folder in `\(launch)/` that is not a link, to run `chmod -h -N` and `chmod -h 700`, and `chmod -h -N` on each temporary file in it, or `chmod -N` where that says Permission denied, with `chflags -h nouchg` first on any of them that is locked,",
+            "the closing text names each such file by its path, in `\(tokens)/` or a label's folder in `\(launch)/` that is not a link, and says to run `chmod -h -N` and `chmod -h 700` on each folder that holds one, and `chmod -h -N` on each of these files, with `chflags -h nouchg` first on any of them that is locked,",
             "or a link, a file, another user's folder or an entry `lstat` cannot check where a label's folder belongs in `\(launch)/`), after the closing text says so.",
             "It never follows a link, opens a file, enters another user's folder or opens an entry `lstat` cannot check where a label's folder belongs in `\(launch)/`,",
         ] {
@@ -93,6 +99,9 @@ import Testing
             "such as a file whose access list denies its owner or",
             "such as a file whose access list denies its owner,",
             "such as one whose access list denies its owner,",
+            "or `chmod -N` where that says Permission denied",
+            "or `chmod -N` if that says Permission denied",
+            "plain `chmod -N` does not open the entry and clears that list",
         ] {
             #expect(!uninstall.contains(phrase), "\(phrase)")
         }
@@ -403,5 +412,51 @@ import Testing
         }
         #expect(ambient.contains("The same rule judges the default folder's settings `env`"))
         #expect(!ambient.contains("by its exact spelling"))
+    }
+}
+
+extension ContractAndArchitectureTextTests {
+    /// No line of the sources names a command for when `chmod -h -N` says Permission denied: the
+    /// only `chmod` that clears such a list without opening the entry, plain `chmod -N`, acts on
+    /// what a link points to.
+    @Test func noSourceLineNamesACommandForWhenChmodHNSaysPermissionDenied() throws {
+        let dir = Support.root.appendingPathComponent("Sources")
+        let walker = try #require(FileManager.default.enumerator(atPath: dir.path))
+        var scanned = 0
+        for case let path as String in walker where path.hasSuffix(".swift") {
+            let text = try String(contentsOf: dir.appendingPathComponent(path), encoding: .utf8)
+            scanned += 1
+            for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false)
+                .enumerated() where line.contains("that says Permission denied")
+            {
+                Issue.record("\(path):\(number + 1)")
+            }
+        }
+        #expect(scanned > 50)
+    }
+
+    /// No line of the sources names a `chmod` or `chflags` on a glob without `-h`: a glob may
+    /// match a link, and without `-h` the command acts on what the link points to.
+    @Test func noSourceLineNamesAChmodOrChflagsOnAGlobWithoutH() throws {
+        let dir = Support.root.appendingPathComponent("Sources")
+        let walker = try #require(FileManager.default.enumerator(atPath: dir.path))
+        var scanned = 0
+        for case let path as String in walker where path.hasSuffix(".swift") {
+            let text = try String(contentsOf: dir.appendingPathComponent(path), encoding: .utf8)
+            scanned += 1
+            for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false)
+                .enumerated()
+            {
+                let spans = line.split(separator: "`", omittingEmptySubsequences: false)
+                    .enumerated().filter { $0.offset % 2 == 1 }.map(\.element)
+                for span in spans
+                where (span.hasPrefix("chmod ") || span.hasPrefix("chflags "))
+                    && span.contains("*") && !span.contains(" -h ")
+                {
+                    Issue.record("\(path):\(number + 1): \(span)")
+                }
+            }
+        }
+        #expect(scanned > 50)
     }
 }

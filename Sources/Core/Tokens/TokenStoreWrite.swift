@@ -150,13 +150,6 @@ extension TokenStore {
         let names = (try? writer.listNames(folders: TokenPaths.folders)) ?? []
         return names.filter { tokenEntry(writer, $0) != .other }.count
     }
-
-    /// How many names of the writer's temporary shape in the token folder `lstat` cannot check.
-    /// Each may hold a whole token. Nothing is opened.
-    static func uncheckedTemporaryCount(context: ToolContext) -> Int {
-        NoFollowWriter(root: context.dataRoot).uncheckedCount(
-            folders: TokenPaths.folders, of: NoFollowWriter.isTemporaryName)
-    }
 }
 
 /// What `remove` does with a token file it cannot check or delete (docs/ARCHITECTURE.md section
@@ -266,28 +259,31 @@ extension TokenStore {
 
     /// What `remove` stops with when `lstat` cannot check the token folder and it does not open to
     /// be searched. It may be a link, so `-h` keeps each command on the entry itself; `chmod -h -N`
-    /// opens the entry, so `chmod -N` clears one whose list also denies its owner `list`.
+    /// opens the entry, so no command is named for one whose list also denies its owner `list`,
+    /// since plain `chmod -N` acts on what a link points to.
     static func folderCannotCheckText(label: String, kept: TokenAccounts.Kept) -> String {
-        "The token folder `\(typedFolder)` cannot be checked, so `remove` cannot tell what it is or whether a token file of '\(label)' is in it.\(kept.sentence) Run `chmod -h -N \(typedFolder)`, or `chmod -N \(typedFolder)` if that says Permission denied, then `chmod -h 700 \(typedFolder)`, then run `agent-balancer remove \(label)` again."
+        "The token folder `\(typedFolder)` cannot be checked, so `remove` cannot tell what it is or whether a token file of '\(label)' is in it.\(kept.sentence) Run `chmod -h -N \(typedFolder)`, then `chmod -h 700 \(typedFolder)`, then run `agent-balancer remove \(label)` again. \(Messages.ownListBlocksOne)"
     }
 
     /// What `remove` stops with when `lstat` cannot check the token file, such as one whose access
     /// list denies its owner `readattr`. It may be a link, so `-h` keeps `chmod` on the entry
-    /// itself, and `chmod -N` clears one whose list also denies its owner `read`.
+    /// itself, and no command is named for one whose list also denies its owner `read`, since
+    /// plain `chmod -N` acts on what a link points to.
     static func fileCannotCheckText(label: String, kept: TokenAccounts.Kept) -> String {
         let file = typedFile(label: label)
         return
-            "The token file `\(file)` cannot be checked, so `remove` cannot tell what it is or whether it still holds the token of '\(label)'.\(kept.sentence) Run `chmod -h -N \(file)`, or `chmod -N \(file)` if that says Permission denied, then run `agent-balancer remove \(label)` again."
+            "The token file `\(file)` cannot be checked, so `remove` cannot tell what it is or whether it still holds the token of '\(label)'.\(kept.sentence) Run `chmod -h -N \(file)`, then run `agent-balancer remove \(label)` again. \(Messages.ownListBlocksOne)"
     }
 
     /// What `remove` stops with when its token file could not be deleted: a lock or an
     /// append-only flag on it or on its folder, an access list that denies its owner `delete` on
     /// the file or `delete_child` on the folder, or a folder that is not writable. The folder
-    /// passed the folder checks, so `chmod -h -N` opens it.
+    /// passed the folder checks, so `chmod -h -N` opens it, and `lstat` showed the file is a
+    /// regular file of the user's, so plain `chmod -N` acts on it.
     static func notDeletedText(label: String, account: Bool) -> String {
         let kept = account ? ", and the account was kept" : ""
         return
-            "The token file `\(typedFile(label: label))` could not be deleted, so it still holds the token of '\(label)'\(kept). On `\(typedFolder)`, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on the token file, or `chmod -N` if that says Permission denied. Run `chflags -h nouchg,nouappnd` first on either of them that is locked. Then run `agent-balancer remove \(label)` again."
+            "The token file `\(typedFile(label: label))` could not be deleted, so it still holds the token of '\(label)'\(kept). On `\(typedFolder)`, run `chmod -h -N` and `chmod -h 700`, and run `chmod -N` on the token file. Run `chflags -h nouchg,nouappnd` first on either of them that is locked. Then run `agent-balancer remove \(label)` again."
     }
 }
 
@@ -309,12 +305,12 @@ extension TokenStore {
             )
         case .unchecked(.folderCannotCheck):
             throw ToolError(
-                "The token folder `\(typedFolder)` cannot be checked, so `add` cannot tell what it is or whether a token file from an earlier account '\(label)' is in it. Run `chmod -h -N \(typedFolder)`, or `chmod -N \(typedFolder)` if that says Permission denied, then `chmod -h 700 \(typedFolder)`, then run `agent-balancer add \(label)` again."
+                "The token folder `\(typedFolder)` cannot be checked, so `add` cannot tell what it is or whether a token file from an earlier account '\(label)' is in it. Run `chmod -h -N \(typedFolder)`, then `chmod -h 700 \(typedFolder)`, then run `agent-balancer add \(label)` again. \(Messages.ownListBlocksOne)"
             )
         case .unchecked(.file):
             let file = typedFile(label: label)
             throw ToolError(
-                "The token file `\(file)` cannot be checked, so it may hold a token from an earlier account '\(label)'. Run `chmod -h -N \(file)`, or `chmod -N \(file)` if that says Permission denied, then run `agent-balancer remove \(label)` in Terminal, then add it again."
+                "The token file `\(file)` cannot be checked, so it may hold a token from an earlier account '\(label)'. Run `chmod -h -N \(file)`, then run `agent-balancer remove \(label)` in Terminal, then add it again. \(Messages.ownListBlocksOne)"
             )
         case .there(let there): return there
         }

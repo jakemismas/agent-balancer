@@ -131,7 +131,7 @@ public enum Messages {
     /// item itself. `link --repair` is not named: `link` would read the item as gone and drop
     /// its link.
     public static func uncheckedItem(_ name: String, _ place: String) -> String {
-        "The default folder's \(name) cannot be checked, so the tool cannot tell where it resolves. Run `chmod -h -N \(place)`, or `chmod -N \(place)` if that says Permission denied, in Terminal. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked."
+        "The default folder's \(name) cannot be checked, so the tool cannot tell where it resolves. Run `chmod -h -N \(place)` in Terminal. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. \(ownListBlocksOne)"
     }
 
     public static let oneAccountPerFolder =
@@ -209,27 +209,34 @@ public enum Messages {
     /// `uninstall` with a folder of the user's that fails the folder checks. `place` is the
     /// folder's path as the person types it. One wider than 0700, one whose access list lets
     /// another user or group in, or one that cannot be opened or searched, is a real folder whose
-    /// mode `lstat` read, never a link, so its commands take no `-h`, and `chmod -N` clears its
-    /// access list without opening it. An entry `lstat` cannot check may be a link, so `-h` keeps
-    /// each command on the entry itself; `chmod -h -N` opens the entry, so the text names
-    /// `chmod -N` for one whose access list also denies its owner `read`, and `-N` goes first
-    /// because `chmod 700` fails while `lstat` does.
+    /// mode `lstat` read, never a link, so its commands take no `-h`, `chmod -N` clears its
+    /// access list without opening it, and a lock or an append-only flag, which keeps `chmod`
+    /// from changing it, is cleared first. An entry `lstat` cannot check may be a link, so `-h`
+    /// keeps each command on the entry itself; `chmod -h -N` opens the entry, so no command is
+    /// named for one whose access list also denies its owner `read`, since plain `chmod -N` acts
+    /// on what a link points to, and `-N` goes first because `chmod -h 700` fails while `lstat`
+    /// does.
     public static func uninstallFolderRefused(
         _ subject: String, _ place: String, _ problem: NoFollowWriter.FolderProblem
     ) -> String {
+        let again = "then run `agent-balancer uninstall` again."
         switch problem {
         case .widerThanPrivate:
             return
-                "\(subject) `\(place)` is wider than 0700, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chmod 700 \(place)`, then run `agent-balancer uninstall` again."
+                "\(subject) `\(place)` is wider than 0700, so `uninstall` cannot check what the tool made in it. Nothing was removed. "
+                + unlockingFirst(place, then: "`chmod 700 \(place)`, \(again)")
         case .sharedByAccessList:
             return
-                "\(subject) `\(place)` has an access list that lets another user or group in, or that cannot be read, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chmod -N \(place)`, then run `agent-balancer uninstall` again."
+                "\(subject) `\(place)` has an access list that lets another user or group in, or that cannot be read, so `uninstall` cannot check what the tool made in it. Nothing was removed. "
+                + unlockingFirst(place, then: "`chmod -N \(place)`, \(again)")
         case .cannotOpen:
             return
-                "\(subject) `\(place)` cannot be opened or searched, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chmod -N \(place)`, then `chmod 700 \(place)`, then run `agent-balancer uninstall` again."
+                "\(subject) `\(place)` cannot be opened or searched, so `uninstall` cannot check what the tool made in it. Nothing was removed. "
+                + unlockingFirst(
+                    place, then: "`chmod -N \(place)`, then `chmod 700 \(place)`, \(again)")
         case .cannotCheck:
             return
-                "\(subject) `\(place)` cannot be checked, so `uninstall` cannot tell what it is or what the tool made in it. Nothing was removed. Run `chmod -h -N \(place)`, or `chmod -N \(place)` if that says Permission denied, then `chmod -h 700 \(place)`, then run `agent-balancer uninstall` again."
+                "\(subject) `\(place)` cannot be checked, so `uninstall` cannot tell what it is or what the tool made in it. Nothing was removed. Run `chmod -h -N \(place)`, then `chmod -h 700 \(place)`, then run `agent-balancer uninstall` again. \(ownListBlocksOne)"
         }
     }
 
@@ -241,6 +248,18 @@ public enum Messages {
         "Refused `\(place)`: its access list lets another user or group in, or cannot be read. "
             + unlockingFirst(place, then: "`chmod -N \(place)` in Terminal.")
     }
+
+    /// The last sentence of a text for an entry `lstat` cannot check, which may be a link:
+    /// `chmod -h -N` opens the entry, and plain `chmod -N` acts on what a link points to, so no
+    /// command is named for an entry whose own list also denies its owner `read`.
+    public static let ownListBlocksOne =
+        "If `chmod -h -N` says Permission denied, its own access list keeps you out too, and it may be a link, so no command named here clears that list."
+
+    /// The same for a text that names a count or a list of entries, any of which may be one.
+    public static let ownListBlocksEach =
+        "Where `chmod -h -N` says Permission denied, that entry's own access list keeps you out too, and it may be a link, so no command named here clears that list."
+
+    static func ownListBlocks(one: Bool) -> String { one ? ownListBlocksOne : ownListBlocksEach }
 
     /// The start of a fix for a folder of the tool's whose commands a lock or an append-only
     /// flag on it would refuse with Operation not permitted: the `chflags` that clears both,
@@ -352,9 +371,12 @@ public enum Messages {
     /// What a check before a write says about a file of the tool's that a later step replaces or
     /// deletes and could not, by the cause, with its fix. `subject` is what the text calls the
     /// file and `path` the path its commands take, which differ only for a launch file, named by
-    /// its folder; `action` is what the tool could not do.
+    /// its folder; `action` is what the tool could not do. A `glob` path, such as a launch
+    /// file's `<folder>/l-*.json`, may match a link, so each command keeps `-h`, and a text that
+    /// names `chmod -h -N` ends with `ownListBlocksEach`.
     public static func fileRefused(
-        _ subject: String, _ path: String, _ why: NoFollowWriter.FileRefusal, _ action: String
+        _ subject: String, _ path: String, _ why: NoFollowWriter.FileRefusal, _ action: String,
+        glob: Bool = false
     ) -> String {
         switch why {
         case .notRegular:
@@ -362,21 +384,23 @@ public enum Messages {
             return
                 "Refused \(subject): it is not a regular file of yours, so the tool does not \(use) it. Move it out of the way."
         case .flagged(let flags):
-            return flagged(subject, path, flags, action)
+            return flagged(subject, path, flags, action, glob: glob)
         case .deleteDenied:
-            return
-                "Refused \(subject): its access list does not let the tool \(action). Run `chmod -N \(path)` in Terminal."
+            return glob
+                ? "Refused \(subject): its access list does not let the tool \(action). Run `chmod -h -N \(path)` in Terminal. \(ownListBlocksEach)"
+                : "Refused \(subject): its access list does not let the tool \(action). Run `chmod -N \(path)` in Terminal."
         case .unchecked:
             return
-                "Refused \(subject): it cannot be checked, so the tool cannot tell whether it can \(action). Run `chmod -h -N \(path)`, or `chmod -N \(path)` if that says Permission denied, in Terminal."
+                "Refused \(subject): it cannot be checked, so the tool cannot tell whether it can \(action). Run `chmod -h -N \(path)` in Terminal. \(ownListBlocksOne)"
         }
     }
 
     /// What a check says about a file or folder of the tool's that a flag locks: the user's own
     /// flags with the `chflags` that clears them, or a system flag, which only an administrator
-    /// can clear.
+    /// can clear. A `glob` path may match a link, so `chflags -h` keeps to each entry itself.
     public static func flagged(
-        _ subject: String, _ path: String, _ flags: NoFollowWriter.FileFlags, _ action: String
+        _ subject: String, _ path: String, _ flags: NoFollowWriter.FileFlags, _ action: String,
+        glob: Bool = false
     ) -> String {
         guard !flags.user.isEmpty else {
             return
@@ -388,8 +412,9 @@ public enum Messages {
         let also =
             flags.system
             ? " A system flag is also set, which only an administrator can clear." : ""
+        let command = glob ? "chflags -h" : "chflags"
         return
-            "Refused \(subject): it has the \(names) \(noun) set, so the tool cannot \(action). Run `chflags \(clear) \(path)` in Terminal.\(also)"
+            "Refused \(subject): it has the \(names) \(noun) set, so the tool cannot \(action). Run `\(command) \(clear) \(path)` in Terminal.\(also)"
     }
 
     /// What a check before a write says about a folder of the tool's whose new files and
@@ -401,9 +426,13 @@ public enum Messages {
     }
 
     /// What a check before a read says about a file of the tool's that the reader cannot open,
-    /// by an access list entry or by its mode.
-    public static func fileNotReadable(_ subject: String, _ path: String) -> String {
-        "Refused \(subject): the tool cannot read it. Run `chmod -N \(path)`, then `chmod 600 \(path)` in Terminal."
+    /// by an access list entry or by its mode. A `glob` path is named as `fileRefused` names one.
+    public static func fileNotReadable(_ subject: String, _ path: String, glob: Bool = false)
+        -> String
+    {
+        glob
+            ? "Refused \(subject): the tool cannot read it. Run `chmod -h -N \(path)`, then `chmod -h 600 \(path)` in Terminal. \(ownListBlocksEach)"
+            : "Refused \(subject): the tool cannot read it. Run `chmod -N \(path)`, then `chmod 600 \(path)` in Terminal."
     }
 
     /// What a check before a read says about a file of the tool's larger than the tool reads.
@@ -523,7 +552,7 @@ public enum Messages {
         let paths = names.map { "`" + place + "/" + $0 + "`" }
         return
             "\(names.count) temporary \(one ? "file" : "files") the writer left in `\(place)` could not be deleted and may hold a token: \(listed(paths)). "
-            + temporaryFix(place: place, one: one)
+            + temporaryFix(place: place, one: one) + " " + ownListBlocks(one: one)
     }
 
     /// What `doctor` says about the writer's temporary files in the folder `place` that may hold
@@ -535,6 +564,7 @@ public enum Messages {
             "\(names.count) temporary \(one ? "file" : "files") the writer left in `\(place)` may hold a token, and `agent-balancer refresh` cannot delete \(one ? "it" : "them"): \(listed(paths)). "
             + temporaryFix(place: place, one: one)
             + " Then run `agent-balancer refresh`, which deletes \(one ? "it" : "them")."
+            + " " + ownListBlocks(one: one)
     }
 
     /// What the writer adds to the error of a write that stopped and could not delete its
@@ -546,7 +576,8 @@ public enum Messages {
         guard let place else { return "Its temporary file `\(name)` could not be deleted." }
         return
             "Its temporary file `\(place)/\(name)` could not be deleted and may hold \(holding ?? "what was written"). "
-            + temporaryFix(place: place, one: true) + temporaryThen(holding)
+            + temporaryFix(place: place, one: true) + temporaryThen(holding) + " "
+            + ownListBlocksOne
     }
 
     /// What the writer adds to the error of a write that stopped right after it made its
@@ -557,7 +588,8 @@ public enum Messages {
         guard let place else { return "Its empty temporary file `\(name)` could not be deleted." }
         return
             "Its empty temporary file `\(place)/\(name)` could not be deleted. "
-            + temporaryFix(place: place, one: true) + temporaryThen(holding)
+            + temporaryFix(place: place, one: true) + temporaryThen(holding) + " "
+            + ownListBlocksOne
     }
 
     /// The step after the commands of `temporaryLeft`: a file of a write that holds a token is in
@@ -598,16 +630,22 @@ public enum Messages {
     /// The commands that let the tool delete the writer's temporary files in the folder `place`:
     /// a lock or an append-only flag on the folder or a file goes first; then `chmod -h -N`
     /// clears the folder's entries, `chmod -h 700` a mode that keeps a delete out, and on each
-    /// file `chmod -h -N` its list, or `chmod -N` one that also denies `read`. `-h` keeps each
-    /// command on the entry itself.
+    /// file `chmod -h -N` its list. `-h` keeps each command on the entry itself; the text it
+    /// starts ends with `ownListBlocks`.
     static func temporaryFix(place: String, one: Bool) -> String {
         let each = one ? "that file" : "each of these files"
         return
-            "Run `chflags -h nouchg,nouappnd` first on `\(place)` and on \(one ? "that file if either is locked" : "each of these files that is locked"). Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on \(each) `chmod -h -N`, or `chmod -N` \(one ? "if" : "where") that says Permission denied."
+            "Run `chflags -h nouchg,nouappnd` first on `\(place)` and on \(one ? "that file if either is locked" : "each of these files that is locked"). Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on \(each) `chmod -h -N`."
     }
 
     static func launchLeftoversNotDeleted(_ label: String, _ reason: String) -> String {
         "Temporary files the writer left in the launch folder of '\(Display.safe(label, limit: 32))' could not be deleted, and one may hold a token: \(reason)"
+    }
+
+    /// What a command says about a lock file of the tool's that `lstat` cannot check, such as
+    /// one whose access list denies the user `readattr`.
+    static func lockFileUnchecked(_ place: String) -> String {
+        fileRefused("`\(place)`", place, .unchecked, "open the lock file")
     }
 
     /// What a command says about a lock file of the tool's that does not open for writing.
@@ -629,8 +667,8 @@ public enum Messages {
 
     /// What `doctor` says about a folder of the tool's that the folder checks refuse for its mode
     /// or its access list, both when both apply, or that cannot be opened, searched or checked,
-    /// with the commands `uninstall` gives such a folder. What is in a folder it can open is
-    /// checked in the same run; in one it cannot, once its commands have run.
+    /// with the commands that clear it. What is in a folder it can open is checked in the same
+    /// run; in one it cannot, once its commands have run.
     public static func doctorFolderProblem(
         _ place: String, _ problem: NoFollowWriter.FolderProblem, alsoShared: Bool = false
     ) -> String {
@@ -648,7 +686,7 @@ public enum Messages {
                 "`\(place)` cannot be opened or searched, so the tool refuses it, and what is in it is checked once it opens. Run `chmod -N \(place)`, then `chmod 700 \(place)`, then run `agent-balancer doctor` again."
         case .cannotCheck:
             return
-                "`\(place)` cannot be checked, so the tool cannot tell what it is, and what is in it is checked once it can. Run `chmod -h -N \(place)`, or `chmod -N \(place)` if that says Permission denied, then `chmod -h 700 \(place)`, then run `agent-balancer doctor` again."
+                "`\(place)` cannot be checked, so the tool cannot tell what it is, and what is in it is checked once it can. Run `chmod -h -N \(place)`, then `chmod -h 700 \(place)`, then run `agent-balancer doctor` again. \(ownListBlocksOne)"
         }
     }
 
@@ -691,7 +729,7 @@ public enum Messages {
                 "`\(place)` has an access list that lets another user or group in, or that cannot be read. Run `chmod -N \(place)` in Terminal."
         case .unchecked:
             return
-                "`\(place)` cannot be checked, so the tool cannot tell who can read it. Run `chmod -h -N \(place)`, or `chmod -N \(place)` if that says Permission denied."
+                "`\(place)` cannot be checked, so the tool cannot tell who can read it. Run `chmod -h -N \(place)`. \(ownListBlocksOne)"
         }
     }
 
@@ -705,7 +743,7 @@ public enum Messages {
     /// the user can search, such as a file whose list denies the user `readsecurity`. A `login`
     /// refuses to replace such a file, so only the commands that clear its list are named.
     public static func doctorTokenFileUnchecked(_ place: String, label: String) -> String {
-        "`\(place)` cannot be checked, so its token is not used, and another user may have read it. Run `chmod -h -N \(place)`, or `chmod -N \(place)` if that says Permission denied, to use it again."
+        "`\(place)` cannot be checked, so its token is not used, and another user may have read it. Run `chmod -h -N \(place)` to use it again. \(ownListBlocksOne)"
     }
 
     /// What a status row, `pick` and `run` say about a token account whose token file has an
@@ -715,9 +753,10 @@ public enum Messages {
     }
 
     /// What `doctor` says about a label's launch folder that holds a launch file whose access
-    /// list lets another user or group in, or cannot be read. Names only the folder, never a file.
+    /// list lets another user or group in, or cannot be read or checked. Names only the folder,
+    /// never a file, by a glob that may match a link, so `-h` keeps `chmod` on each entry itself.
     public static func doctorLaunchFilesShared(_ place: String) -> String {
-        "Launch files in `\(place)` have an access list that lets another user or group in, or that cannot be read. Run `chmod -N \(place)/l-*.json` in Terminal."
+        "Launch files in `\(place)` have an access list that lets another user or group in, or that cannot be read. Run `chmod -h -N \(place)/l-*.json` in Terminal. \(ownListBlocksEach)"
     }
 
     public static let trustStep =

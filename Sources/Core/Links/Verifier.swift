@@ -148,7 +148,9 @@ public enum Verifier {
         }
         if stopAtFirst, !found.isEmpty { return (found, nil) }
         let check = FolderKind().check(account: account, runner: runner, now: now)
-        for issue in check.issues where issue.severity == .error {
+        // The folder check names a refused folder again; each text is shown once.
+        for issue in check.issues
+        where issue.severity == .error && !found.contains(where: { $0.text == issue.text }) {
             found.append(
                 Failure(
                     code: issue.code, reason: Display.safe(issue.text, limit: 200),

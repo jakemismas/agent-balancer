@@ -818,12 +818,20 @@ public enum TokenAccounts {
         return texts
     }
 
-    /// The temporary files `uninstall` counts as may hold a token: those `writerLeftovers` counts,
-    /// with each name of their shape in `tokens/` or a label's launch folder that `lstat` cannot
-    /// check, such as in a folder the user cannot search.
-    static func temporariesForUninstall(context: ToolContext) -> Int {
-        writerLeftovers(context: context) + TokenStore.uncheckedTemporaryCount(context: context)
-            + LaunchFiles.uncheckedTemporaryCount(context: context)
+    /// The temporary files `uninstall` counts as may hold a token, each by its path as a person
+    /// types it: the writer's temporary files in `tokens/` and in each label's launch folder that
+    /// is not a link, with each name of their shape there that `lstat` cannot check, such as in a
+    /// folder the user cannot search.
+    static func temporariesForUninstall(context: ToolContext) -> [String] {
+        let tokens = TokenStore.temporariesLeft(context: context).map {
+            NoFollowWriter.place(TokenPaths.folders + [$0])
+        }
+        return tokens
+            + LaunchFiles.labels(context: context).flatMap { label in
+                LaunchFiles.temporariesLeft(context: context, label: label).map {
+                    NoFollowWriter.place(LaunchFiles.folders(label: label) + [$0])
+                }
+            }
     }
 
     /// Whether anything `removeFiles` deletes is still there for `label`: the token file or a
@@ -1025,8 +1033,8 @@ public enum TokenAccounts {
 
     /// What `uninstall`'s writer leftovers step left in the token and launch folders.
     struct LeftoversLeft: Equatable {
-        /// The writer's temporary files still there. Each may hold a token.
-        var temporaries = 0
+        /// The writer's temporary files still there, by path. Each may hold a token.
+        var temporaries: [String] = []
         /// Other names of that shape, such as a link, which the tool did not make.
         var others = 0
     }
@@ -1039,23 +1047,28 @@ public enum TokenAccounts {
             TokenStore.tidyForUninstall(context: context)
             + LaunchFiles.tidyForUninstall(context: context)
         let temporaries = temporariesForUninstall(context: context)
-        return LeftoversLeft(temporaries: temporaries, others: max(0, shaped - temporaries))
+        return LeftoversLeft(
+            temporaries: temporaries, others: max(0, shaped - temporaries.count))
     }
 
     /// What `uninstall` says when token files could not be checked or deleted. An access list or
     /// a lock on a file or on its folder can stop either, and a writable folder does not change
     /// that. The token folder passed the folder checks, so `chmod -h -N` opens it; a file may be a
-    /// link, so `-h` keeps `chmod` on the entry itself, and `chmod -N` clears a file whose access
-    /// list denies its owner `read`, which `chmod -h -N` cannot open.
+    /// link, so `-h` keeps `chmod` on the entry itself, and no command is named for a file whose
+    /// access list denies its owner `read`, which `chmod -h -N` cannot open, since plain
+    /// `chmod -N` acts on what a link points to.
     public static func undeletedTokenFilesText(_ count: Int) -> String {
-        "\(count) token files could not be checked or deleted and may still hold a token. On `~/.agent-balancer/tokens`, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on each token file in it, or `chmod -N` where that says Permission denied. Run `chflags -h nouchg` first on any of them that is locked. Then run `agent-balancer uninstall` again."
+        "\(count) token files could not be checked or deleted and may still hold a token. On `~/.agent-balancer/tokens`, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on each token file in it. Run `chflags -h nouchg` first on any of them that is locked. Then run `agent-balancer uninstall` again. \(Messages.ownListBlocksEach)"
     }
 
     /// What `uninstall` says when the writer's temporary files in the token or launch folders
-    /// could not be checked or deleted, for the same reasons as a token file. It names only the
-    /// folders that hold one and are not a link, so no command acts outside the data folder.
-    public static func undeletedTemporariesText(_ count: Int) -> String {
-        "\(count) temporary files could not be checked or deleted and may hold a token. On each folder that holds one, `~/.agent-balancer/tokens` or a label's folder in `~/.agent-balancer/\(LaunchFiles.folder)/` that is not a link, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on each temporary file in it, or `chmod -N` where that says Permission denied. Run `chflags -h nouchg` first on any of them that is locked. Then run `agent-balancer uninstall` again."
+    /// could not be checked or deleted, for the same reasons as a token file. It names each by
+    /// its path in a folder that is not a link, so no command acts outside the data folder, as a
+    /// glob through a linked folder would.
+    public static func undeletedTemporariesText(_ paths: [String]) -> String {
+        let named = Messages.listed(paths.map { "`" + $0 + "`" })
+        return
+            "\(paths.count) temporary files could not be checked or deleted and may hold a token: \(named). On each folder that holds one, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on each of these files. Run `chflags -h nouchg` first on any of them that is locked. Then run `agent-balancer uninstall` again. \(Messages.ownListBlocksEach)"
     }
 
     /// What `uninstall` says about entries named like a token file or a label's launch folder

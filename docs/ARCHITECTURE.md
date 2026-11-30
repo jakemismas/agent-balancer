@@ -358,12 +358,14 @@ the no-follow writer. When that file is still there after the delete, or `lstat`
 such as one that took an access list entry from its folder that denies you `readattr`, it may hold
 the token, so `pick` never says it is gone: after the lease error, its error names the file and
 the commands that let the tool check or delete it (`chmod -h -N` on the label's launch folder and
-on the file, or `chmod -N` on the file where that says Permission denied, with `chmod -h 700` on
-the folder for a file that could not be deleted, and `chflags -h nouchg,nouappnd` first on a
-locked one), then says to run the person's own `agent-balancer pick` command again and that upkeep
-deletes the file later. It exits 1 and returns no recipe, as for any lease save that fails. Once
-the tool can check and delete the file, upkeep deletes it as it deletes the file of any pick that
-holds no lease (4A.6).
+on the file, or, for a file `lstat` showed is a regular file of yours that could not be deleted,
+`chmod -h -N` and `chmod -h 700` on the folder and `chmod -N` on the file, with
+`chflags -h nouchg,nouappnd` first on a locked one; where `chmod -h -N` says Permission denied on
+a file it cannot check, the text says that file's own access list keeps you out too and names no
+command for it), then says to run the person's own `agent-balancer pick` command again and that
+upkeep deletes the file later. It exits 1 and returns no recipe, as for any lease save that fails.
+Once the tool can check and delete the file, upkeep deletes it as it deletes the file of any pick
+that holds no lease (4A.6).
 
 Claude Code takes one `--settings` value, and with two flags only the last counts. A caller
 therefore hands its settings to `pick` (`pick --settings '<json>'`), `pick` merges them into the
@@ -741,7 +743,9 @@ tombstone or delete, since each may keep the old token: the save names every suc
 path, the label's launch folder and its name, in one text that prints whole however many there
 are, with the commands that clear each cause (`chflags -h nouchg,nouappnd` first on the folder and
 on each file that is locked, then `chmod -h -N` and `chmod -h 700` on the folder, and on each file
-`chmod -h -N`, or `chmod -N` where that says Permission denied, then `chmod -h 600`). It names
+`chmod -h -N`, then `chmod -h 600`, ending with the sentence that where `chmod -h -N` says
+Permission denied the entry's own access list keeps you out too, so no command named there clears
+that list). It names
 each temporary file of the writer's in `tokens/` or the label's launch folder that it could not
 delete the same way, by its path, with the same commands but the last, and `login` exits 1 for any
 of them, as for any step that does not finish (step 3); the `refresh` that its last line names
@@ -790,11 +794,12 @@ stops it too: its list cannot be read either, so it fails the folder checks. Suc
 nothing was deleted, exits 1, and names that folder or the token file and the commands that let it
 check again: on a folder that cannot be opened or searched, `chmod -N` and then `chmod 700`, with
 `chflags nouchg,nouappnd` first if it is locked; on a folder that `lstat` cannot check, which may be
-a link, `chmod -h -N`, or `chmod -N` if that says Permission denied, and then `chmod -h 700`; on the
-token file, `chmod -h -N`, or `chmod -N` if that says Permission denied; for launch files it cannot
-check, `chmod -h -N` on the label's launch folder and on each file directly in it, or `chmod -N`
-where that says Permission denied, which also clears an entry the folder would pass on to a
-tombstone written in it, with `chflags -h nouchg,nouappnd` on the folder first if it is locked. A
+a link, `chmod -h -N` and then `chmod -h 700`; on the token file, `chmod -h -N`; for launch files it
+cannot check, `chmod -h -N` on the label's launch folder and on each file directly in it, which
+also clears an entry the folder would pass on to a tombstone written in it, with
+`chflags -h nouchg,nouappnd` on the folder first if it is locked. Where `chmod -h -N` says
+Permission denied, the entry's own access list keeps you out too; it may be a link, so the text
+names no command for it and says so, and a rerun stops on it again. A
 rerun after those commands goes on with the remove: it finishes, stops on the next entry it cannot
 check or delete with that entry's text, or, when nothing of the label is left, says that no account
 is labelled so. When the folder checks refuse `tokens/`, `launch/` or the label's launch folder for
@@ -849,12 +854,13 @@ folder or on the file, an access list entry that denies you `delete_child` on th
 on the file, or a folder at 0500 makes it, is still there, and the text of that stop says what it
 kept and names `chflags -h nouchg,nouappnd` first on the folder and on each file directly in it that
 is locked, then `chmod -h -N` and `chmod -h 700` on the folder and `chmod -h -N` on each file
-directly in it, or `chmod -N` where that says Permission denied, after which a rerun clears the
-file; (d) the writer's leftover temporary files in `tokens/` and `tokens/<label>.json`
+directly in it, after which a rerun clears the file; where `chmod -h -N` says Permission denied
+on a file, the text ends by saying it names no command for that file's own list; (d) the writer's
+leftover temporary files in `tokens/` and `tokens/<label>.json`
 are deleted, and when the token file is still there, such as a locked one or one whose access list
 denies you `delete`, the remove stops, and its text names the token file and says to run `chmod -h
--N` and `chmod -h 700` on `tokens/` and `chmod -h -N` on the file, or `chmod -N` if that says
-Permission denied, with `chflags -h nouchg,nouappnd` first on either of them that is locked; when it
+-N` and `chmod -h 700` on `tokens/` and `chmod -N` on the file, which `lstat` showed is a regular
+file of yours, with `chflags -h nouchg,nouappnd` first on either of them that is locked; when it
 can no longer check the token file or `tokens/` by then, it stops with the text of the check before
 any delete; (e) the stored reading and then the label's leases are deleted, and a lease save that
 fails after its check passed, such as on a full disk or after a change to `state/` made since the
@@ -907,8 +913,9 @@ entry that denies you `delete_child` on the folder, or one the folder passes on 
 denies you `delete`, makes it, its error names the file by its path, says that it may hold the
 token for a token file or a token account's launch file, names the commands that let the tool
 delete it (`chflags -h nouchg,nouappnd` first on the folder and on the file if either is locked,
-then `chmod -h -N` and `chmod -h 700` on the folder, and on the file `chmod -h -N`, or `chmod -N`
-where that says Permission denied) and, for such a file, `refresh`, whose upkeep deletes it once
+then `chmod -h -N` and `chmod -h 700` on the folder, and on the file `chmod -h -N`, with the
+sentence that names no command where that says Permission denied) and, for such a file, `refresh`,
+whose upkeep deletes it once
 they have run. The clear comes before the first byte, so the error of a write that stops there says
 instead that the file is empty, with the same commands. `pick`, `run` and `login` print that error
 whole and exit 1. `refresh` names each one in `tokens/` or a label's launch folder that its upkeep
@@ -3092,12 +3099,12 @@ empty lists, and the events record keeps only each label's newest line.
   cannot check, such as a label's folder whose access list denies its owner `readattr`: the run
   cannot tell what such an entry is, so it does not refuse it, and a launch file with a token may
   be in it. `uninstall` counts each with the entries it does not follow and never opens it; the
-  closing text gives that count on its own and says to run `chmod -h -N` on each entry there, or
-  `chmod -N` where that says Permission denied, then run `agent-balancer uninstall` again. Such an
-  entry may be a link with an access list of its own, and `-h` makes `chmod` act on the link
-  itself, not on the folder it points to. `chmod -h -N` opens the entry, so it says Permission
-  denied where the access list also denies its owner `read` (`list` on a folder); plain
-  `chmod -N` does not open the entry and clears that list.
+  closing text gives that count on its own and says to run `chmod -h -N` on each entry there,
+  then run `agent-balancer uninstall` again. Such an entry may be a link with an access list of
+  its own, and `-h` makes `chmod` act on the link itself, not on the folder it points to.
+  `chmod -h -N` opens the entry, so it says Permission denied where the access list also denies
+  its owner `read` (`list` on a folder); the text then names no other command and says so, since
+  plain `chmod -N` would act on what a link points to.
   Before it lists anything, and again before the removal starts, it refuses, removes nothing,
   follows nothing and exits 1 when the data folder, `tokens/` or `launch/` is there but is not a
   real folder of the user's that passes the folder checks (a link, a file, another user's folder,
@@ -3117,18 +3124,39 @@ empty lists, and the events record keeps only each label's newest line.
   message
   names the folder, the problem and what to do, such as moving the folder a link points to back in
   place of the link, `chmod 700` on a folder wider than 0700, `chmod -N` and then `chmod 700` on
-  one that cannot be opened or searched, or, on an entry `lstat` cannot check, such as one whose
-  access list denies its owner `readattr`, `chmod -h -N`, or `chmod -N` if that says Permission
-  denied, and then `chmod -h 700`. `chmod -N` removes an access list, which `chmod 700` leaves in
+  one that cannot be opened or searched, each after `chflags nouchg,nouappnd` on the folder if it
+  is locked, since a lock or an append-only flag keeps `chmod` from changing it, or, on an entry
+  `lstat` cannot check, such as one whose access list denies its owner `readattr`, `chmod -h -N`
+  and then `chmod -h 700`. `chmod -N` removes an access list, which `chmod 700` leaves in
   place. A folder wider than 0700 or one that cannot be opened or searched is one `lstat` showed as
   a real folder, never a link, so its commands need no `-h`, and plain `chmod -N` clears its list
   without opening it. An entry `lstat` cannot check may be a link, so `-h` makes each command act
   on the link itself; `-N` comes first because `chmod -h 700` fails as long as `lstat` cannot
-  check the entry, and `chmod -h -N` opens the entry, so where the access list also denies its
-  owner `read` it says Permission denied and plain `chmod -N` clears the list. Neither clears the
-  access list of a link whose own list denies its owner `read`: `chmod -h -N` cannot open it, and
-  `chmod -N` acts on what it points to, so the rerun stops again. Only a `chmod -h +a` on the link
-  itself makes such a link, since a new link takes no entry from its folder. A data folder in a
+  check the entry. `chmod -h -N` opens the entry, so where the entry's own access list also
+  denies its owner `read` it says Permission denied, and no text names a command for that case:
+  the only `chmod` that clears such a list without opening the entry is plain `chmod -N`, which
+  acts on what a link points to. The text says so, and such an entry, a link or not, stays
+  refused until whoever set that list clears it; each rerun stops with the same text. Only a
+  `chmod -h +a` on the link
+  itself makes such a link, since a new link takes no entry from its folder. Two more cases stay
+  refused after the named commands run, and each rerun stops with the same text. An append-only
+  flag (`chflags uappnd`) on a token, temporary or launch file, or on `tokens/` or a label's
+  folder that holds one, keeps the file from being deleted, and the `chflags -h nouchg` that the
+  closing texts of steps 1 to 3 name does not clear it: run `chflags -h nouappnd` on that file or
+  folder, then run `agent-balancer uninstall` again. An entry of another user's that `lstat`
+  cannot check gets the same commands, which only that user or an administrator can run on it:
+  have that user or an administrator run them, or move the entry out of `~/.agent-balancer`, then
+  run `agent-balancer uninstall` again.
+  When it cannot take the pick lock after the typed word, it removes nothing and exits 1. When
+  another command holds the lock for more than 30 seconds, it says "Another pick is running. Try
+  again in a moment." When `locks/` fails the folder checks, the run is refused before the typed
+  word with that folder's text above. When the lock file is missing and cannot be made in
+  `locks/`, as a lock, an access list or a mode on `locks/` makes it, the text names the lock file
+  and `locks/` and says to run `chflags nouchg,nouappnd`, then `chmod -N`, then `chmod 700` on
+  `locks/`. When a flag locks the lock file, the text names it and the `chflags` that clears the
+  flag; when it does not open for another reason, `chmod -N` and then `chmod 600` on it, a regular
+  file of the user's that `lstat` showed; and when `lstat` cannot check it, `chmod -h -N` on it,
+  with the sentence above for where that says Permission denied. A data folder in a
   home the user cannot search cannot be checked either, and no command on the data folder reaches
   it until the home can be searched again. A missing data folder has nothing to remove. It then
   removes its own files only after the typed word
@@ -3162,15 +3190,17 @@ empty lists, and the events record keeps only each label's newest line.
      or a launch file cannot be overwritten with a tombstone, `uninstall` stops with exit 1 and
      deletes no token file and nothing after it, and its text says, on each label's folder in
      `launch/` that is not a link, to run `chmod -h -N` and `chmod -h 700`, and `chmod -h -N` on
-     each file directly in it, or `chmod -N` where that says Permission denied, with
-     `chflags -h nouchg` first on any of them that is locked. That clears a folder that is not
-     writable, a lock, and an access list that denies the owner, set on a file or a folder or
-     inherited from the folder, so a rerun gets past this step; a temporary file that a failed
+     each file directly in it, with `chflags -h nouchg` first on any of them that is locked. That
+     clears a folder that is not writable, a lock, and an access list that denies the owner, set
+     on a file or a folder or inherited from the folder, unless that list also denies the owner
+     `read` (above), so a rerun gets past this step; a temporary file that a failed
      tombstone write could not delete is counted in step 3 with its own text, and a label's
      folder that cannot be searched is refused on the rerun with its own text, as above. Those
      label folders passed the folder checks, so `chmod -h -N` opens them, and a link where a
-     label's folder belongs is counted on its own, so no command the text names acts on the
-     folder a link points to or on the files in it. A launch file's name that `lstat` cannot
+     label's folder belongs is counted on its own, so no command the text names acts on the folder a
+     link points to or on the files in it. A shell glob such as `launch/*/*` goes through such a
+     link, and `-h` keeps a command only on the last part of its path, so run the commands on each
+     folder the text names, not through such a glob. A launch file's name that `lstat` cannot
      check, such as a file whose access list denies its owner `readattr` or one in a label's
      folder that stopped being searchable after the check, counts as one that does. A link, a
      file, another user's folder or an entry `lstat` cannot check where a label's folder belongs,
@@ -3182,8 +3212,8 @@ empty lists, and the events record keeps only each label's newest line.
      holds its token, and a token file's name that `lstat` cannot check, such as a file whose
      access list denies its owner `readattr`, may hold one: each is counted on its own, the
      closing text says to run `chmod -h -N` and `chmod -h 700` on `tokens/`, and `chmod -h -N` on
-     each token file in it, or `chmod -N` where that says Permission denied, with
-     `chflags -h nouchg` first on any of them that is locked, then run `agent-balancer uninstall`
+     each token file in it, with `chflags -h nouchg` first on any of them that is locked, then
+     run `agent-balancer uninstall`
      again, the run exits 1, and the rerun lists it. An entry named
      like one only in other letter case, and a folder in `launch/`
      named like a label only in other letter case (step 1), stay unopened and are counted on
@@ -3193,10 +3223,10 @@ empty lists, and the events record keeps only each label's newest line.
      in `tokens/` or a launch folder may hold a token: when it cannot be deleted, such as in a
      folder whose access list denies its owner `delete_child`, or `lstat` cannot check it, such
      as one whose access list denies its owner `readattr`, it is counted on its own, the closing
-     text says, on each folder that holds one, `tokens/` or a label's folder in `launch/` that is
-     not a link, to run `chmod -h -N` and `chmod -h 700`, and `chmod -h -N` on each temporary file
-     in it, or `chmod -N` where that says Permission denied, with `chflags -h nouchg` first on any
-     of them that is locked, the run exits 1, and a rerun lists it. One directly in the data
+     text names each such file by its path, in `tokens/` or a label's folder in `launch/` that is
+     not a link, and says to run `chmod -h -N` and `chmod -h 700` on each folder that holds one, and
+     `chmod -h -N` on each of these files, with `chflags -h nouchg` first on any of them that is
+     locked, the run exits 1, and a rerun lists it. One directly in the data
      folder comes from a save of `config.json`, which holds the pick lock, or of `links.json`,
      which holds the links lock, so those go only while the links lock is held too; when it
      cannot be had within 30 seconds they stay and are counted.

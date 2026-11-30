@@ -81,8 +81,9 @@ public enum Uninstall {
         /// them. A run deletes each once it is a minute old. They are not in `entriesLeft`.
         public var stateTemporariesKept = 0
         /// The writer's temporary files in the token and launch folders that could not be
-        /// deleted. Each may hold a token.
-        public var temporariesLeft = 0
+        /// deleted, each by its path as a person types it. Each may hold a token.
+        public var temporaryPathsLeft: [String] = []
+        public var temporariesLeft: Int { temporaryPathsLeft.count }
         /// Entries named like a token file or a label's launch folder only in other letter case,
         /// left unopened. Each may hold a token. They are not in `entriesLeft`.
         public var otherCaseEntries = 0
@@ -125,7 +126,7 @@ public enum Uninstall {
         return Plan(
             links: links.count, linksIntact: links.filter(hooks.isIntact).count,
             hasLinksFile: present(HookRecord.fileName), tokenFiles: inventory.tokenFiles,
-            temporaries: TokenAccounts.temporariesForUninstall(context: context),
+            temporaries: TokenAccounts.temporariesForUninstall(context: context).count,
             otherCaseEntries: TokenAccounts.otherCaseEntryCount(context: context),
             launchEntriesNotFollowed: notFollowed.all,
             launchEntriesUnchecked: notFollowed.unchecked,
@@ -183,7 +184,7 @@ public enum Uninstall {
             try afterStep(.tokenFiles)
 
             let leftovers = TokenAccounts.deleteWriterLeftoversForUninstall(context: context)
-            result.temporariesLeft = leftovers.temporaries
+            result.temporaryPathsLeft = leftovers.temporaries
             result.entriesLeft += leftovers.others
             result.add(removeDataFolderTemporaries(writer))
             try afterStep(.writerLeftovers)

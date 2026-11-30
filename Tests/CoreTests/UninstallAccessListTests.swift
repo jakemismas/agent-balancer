@@ -15,7 +15,7 @@ extension UninstallTests {
     /// The `chmod` and `chflags` commands a text names in backticks, each as its words, with `~`
     /// as `home`.
     func namedCommands(_ text: String, home: URL) -> [[String]] {
-        text.split(separator: "`", omittingEmptySubsequences: false)
+        OwnList.cut(text).split(separator: "`", omittingEmptySubsequences: false)
             .enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
             .filter { $0.hasPrefix("chmod ") || $0.hasPrefix("chflags ") }
             .map { command in
@@ -56,22 +56,20 @@ extension UninstallTests {
     }
 
     /// What a text that names a fix for folders and the files in them says to run, in its
-    /// order: two commands for each folder, one for each file, the one for a file where that
-    /// says Permission denied, and the one for an entry that is locked.
+    /// order: two commands for each folder, one for each file, and the one for an entry that is
+    /// locked.
     struct NamedFix {
         var folder: [[String]]
         var file: [String]
-        var denied: [String]
         var locked: [String]
     }
 
     func namedFix(_ text: String) -> NamedFix? {
         let commands = namedCommands(text, home: URL(fileURLWithPath: "/"))
         let chmods = commands.filter { $0.first == "chmod" }
-        guard chmods.count == 4, let locked = commands.first(where: { $0.first == "chflags" })
+        guard chmods.count == 3, let locked = commands.first(where: { $0.first == "chflags" })
         else { return nil }
-        return NamedFix(
-            folder: [chmods[0], chmods[1]], file: chmods[2], denied: chmods[3], locked: locked)
+        return NamedFix(folder: [chmods[0], chmods[1]], file: chmods[2], locked: locked)
     }
 
     func isLocked(_ url: URL) -> Bool {
@@ -80,9 +78,9 @@ extension UninstallTests {
     }
 
     /// Does what such a text says, as a person reads it: each locked entry unlocked first, then
-    /// the folder commands on each folder, then the file command on each file, and the
-    /// Permission denied one on a file where the file command says so. Returns how many files
-    /// needed that one.
+    /// the folder commands on each folder, then the file command on each file. Returns how many
+    /// files that command said Permission denied on, the case for which the texts name no other
+    /// command.
     @discardableResult
     func follow(_ fix: NamedFix, folders: [URL], files: [URL]) throws -> Int {
         for entry in folders + files where isLocked(entry) {
@@ -99,7 +97,6 @@ extension UninstallTests {
             let done = try runNamedCapturing(fix.file + [file.path])
             if done.status != 0, done.error.contains("Permission denied") {
                 denied += 1
-                #expect(try runNamedCapturing(fix.denied + [file.path]).status == 0)
             } else {
                 #expect(done.status == 0, "\(file.lastPathComponent): \(done.error)")
             }
@@ -163,7 +160,7 @@ extension UninstallTests {
         let place = "~/.agent-balancer/" + TokenPaths.folderName
         #expect(
             Messages.uninstallFolderRefused("The token folder", place, .widerThanPrivate)
-                == "The token folder `\(place)` is wider than 0700, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chmod 700 \(place)`, then run `agent-balancer uninstall` again."
+                == "The token folder `\(place)` is wider than 0700, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chflags nouchg,nouappnd \(place)` first if it is locked, then `chmod 700 \(place)`, then run `agent-balancer uninstall` again."
         )
     }
 }

@@ -143,7 +143,7 @@ public enum FolderPaths {
                 "cannot be opened or searched. Run `chmod -N \(place)`, then `chmod 700 \(place)`, \(remove)."
         case .problem(.cannotCheck), .missing, .folder:
             why =
-                "cannot be checked. Run `chmod -h -N \(place)`, or `chmod -N \(place)` if that says Permission denied, then `chmod -h 700 \(place)`, \(remove)."
+                "cannot be checked. Run `chmod -h -N \(place)`, then `chmod -h 700 \(place)`, \(remove). \(Messages.ownListBlocksOne)"
         }
         return "Account '\(safe)': its folder `\(place)` \(why)"
     }

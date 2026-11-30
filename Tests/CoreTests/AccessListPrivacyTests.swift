@@ -99,12 +99,12 @@ import Testing
     }
 
     func sharedFolderText(_ subject: String, _ place: String) -> String {
-        "\(subject) `\(place)` has an access list that lets another user or group in, or that cannot be read, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chmod -N \(place)`, then run `agent-balancer uninstall` again."
+        "\(subject) `\(place)` has an access list that lets another user or group in, or that cannot be read, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chflags nouchg,nouappnd \(place)` first if it is locked, then `chmod -N \(place)`, then run `agent-balancer uninstall` again."
     }
 
     /// The `chmod` commands a text names in backticks, as arguments, with `~` as `home`.
     func chmodCommands(_ text: String, home: URL) -> [[String]] {
-        text.split(separator: "`", omittingEmptySubsequences: false)
+        OwnList.cut(text).split(separator: "`", omittingEmptySubsequences: false)
             .enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
             .filter { $0.hasPrefix("chmod ") }
             .map { command in

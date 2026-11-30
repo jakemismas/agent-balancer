@@ -83,7 +83,7 @@ import Testing
         let place = "~/.agent-balancer/" + LaunchFiles.folder + "/pool-a"
         #expect(
             saved.unfinished == [
-                "2 launch files of 'pool-a' could not be checked, rewritten or deleted: `\(place)/l-00000002.json` and `\(place)/l-00000003.json`. Each may keep the old token, and a session that uses one keeps that token until it ends. Run `chflags -h nouchg,nouappnd` first on `\(place)` and on each of these files that is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on each of these files `chmod -h -N`, or `chmod -N` where that says Permission denied, then `chmod -h 600`."
+                "2 launch files of 'pool-a' could not be checked, rewritten or deleted: `\(place)/l-00000002.json` and `\(place)/l-00000003.json`. Each may keep the old token, and a session that uses one keeps that token until it ends. Run `chflags -h nouchg,nouappnd` first on `\(place)` and on each of these files that is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on each of these files `chmod -h -N`, then `chmod -h 600`. \(OwnList.each)"
             ])
         clearAll()
         let rewritten = holds(seen, fresh)
@@ -96,7 +96,7 @@ import Testing
         let one = LaunchFiles.notRewrittenText(label: "pool-a", names: ["l-0000000a.json"])
         #expect(
             one
-                == "1 launch file of 'pool-a' could not be checked, rewritten or deleted: `\(place)/l-0000000a.json`. It may keep the old token, and a session that uses the file keeps that token until it ends. Run `chflags -h nouchg,nouappnd` first on `\(place)` and on that file if either is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on that file `chmod -h -N`, or `chmod -N` if that says Permission denied, then `chmod -h 600`."
+                == "1 launch file of 'pool-a' could not be checked, rewritten or deleted: `\(place)/l-0000000a.json`. It may keep the old token, and a session that uses the file keeps that token until it ends. Run `chflags -h nouchg,nouappnd` first on `\(place)` and on that file if either is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on that file `chmod -h -N`, then `chmod -h 600`. \(OwnList.one)"
         )
         let three = LaunchFiles.notRewrittenText(
             label: "pool-a", names: ["l-0000000a.json", "l-0000000b.json", "l-0000000c.json"])
@@ -127,7 +127,7 @@ import Testing
         let unchecked = place + "/l-00000002.json"
         #expect(
             discard("l-00000002")
-                == "The launch file `\(unchecked)` that `pick` wrote could not be checked, so it was not deleted and may still hold the token of 'pool-a'. Run `chmod -h -N \(place)` and `chmod -h -N \(unchecked)`, or `chmod -N \(unchecked)` if that says Permission denied. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `agent-balancer pick` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease."
+                == "The launch file `\(unchecked)` that `pick` wrote could not be checked, so it was not deleted and may still hold the token of 'pool-a'. Run `chmod -h -N \(place)` and `chmod -h -N \(unchecked)`. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `agent-balancer pick` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)"
         )
         let listed = try FileManager.default.contentsOfDirectory(
             atPath: hidden.deletingLastPathComponent().path)
@@ -143,7 +143,7 @@ import Testing
         let file = place + "/l-00000003.json"
         #expect(
             discard("l-00000003", token: false)
-                == "The launch file `\(file)` that `pick` wrote could not be deleted. Run `chmod -h -N \(place)`, `chmod -h 700 \(place)` and `chmod -h -N \(file)`, or `chmod -N \(file)` if that says Permission denied. Run `chflags -h nouchg,nouappnd \(place)` and `chflags -h nouchg,nouappnd \(file)` first if either is locked. Then run your `agent-balancer pick` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease."
+                == "The launch file `\(file)` that `pick` wrote could not be deleted. Run `chmod -h -N \(place)`, `chmod -h 700 \(place)` and `chmod -N \(file)`. Run `chflags -h nouchg,nouappnd \(place)` and `chflags -h nouchg,nouappnd \(file)` first if either is locked. Then run your `agent-balancer pick` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease."
         )
         #expect(try tool("/usr/bin/chflags", ["nouappnd", folder.path]) == 0)
         #expect(discard("l-00000003", token: false) == nil)
@@ -157,7 +157,7 @@ import Testing
         let refused = place + "/l-00000004.json"
         #expect(
             discard("l-00000004")
-                == "The launch file `\(refused)` that `pick` wrote could not be checked, so it was not deleted and may still hold the token of 'pool-a'. Run `chmod -h -N \(place)` and `chmod -h -N \(refused)`, or `chmod -N \(refused)` if that says Permission denied. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `agent-balancer pick` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease."
+                == "The launch file `\(refused)` that `pick` wrote could not be checked, so it was not deleted and may still hold the token of 'pool-a'. Run `chmod -h -N \(place)` and `chmod -h -N \(refused)`. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `agent-balancer pick` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)"
         )
         #expect(FileManager.default.fileExists(atPath: wide.path))
         #expect(try tool("/bin/chmod", ["700", folder.path]) == 0)

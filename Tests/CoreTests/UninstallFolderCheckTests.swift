@@ -193,7 +193,7 @@ extension UninstallTests {
         // What the listing counts while it cannot be searched.
         let listed = TokenAccounts.inventory(context: t.context, leaseMinutes: 30, snapshot: .empty)
         #expect(listed.tokenFiles == 1)
-        #expect(TokenAccounts.temporariesForUninstall(context: t.context) == 1)
+        #expect(TokenAccounts.temporariesForUninstall(context: t.context).count == 1)
         chmod(folder.path, 0o700)
         #expect(exists(file) && exists(temporary))
     }
@@ -225,7 +225,7 @@ extension UninstallTests {
             if step == .tokenFiles { chmod(labelFolder.path, 0o600) }
         }
         #expect(done.tokenFiles == 1 && done.temporariesLeft == 1 && done.entriesLeft == 0)
-        #expect(TokenAccounts.temporariesForUninstall(context: u.context) == 1)
+        #expect(TokenAccounts.temporariesForUninstall(context: u.context).count == 1)
         chmod(labelFolder.path, 0o700)
         #expect(exists(temporary))
     }

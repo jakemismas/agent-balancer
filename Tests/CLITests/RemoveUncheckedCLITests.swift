@@ -29,9 +29,9 @@ extension PersonCommandsCLITests {
     static func removeUncheckedFiles(_ count: Int, _ kept: String = nothingDeleted) -> String {
         "\(count) launch files of 'pool-a' could not be checked and may hold a token.\(kept) Run `chmod -h -N "
             + removePlace
-            + "`, and run `chmod -h -N` on each file directly in it, or `chmod -N` where that says Permission denied. Run `chflags -h nouchg,nouappnd "
+            + "`, and run `chmod -h -N` on each file directly in it. Run `chflags -h nouchg,nouappnd "
             + removePlace
-            + "` first if it is locked. Then run `agent-balancer remove pool-a` again."
+            + "` first if it is locked. Then run `agent-balancer remove pool-a` again. \(OwnList.each)"
     }
 
     static let removeFolderUnopened =
@@ -43,9 +43,8 @@ extension PersonCommandsCLITests {
     static let removeFolderUnchecked =
         "The launch folder `" + removePlace
         + "` cannot be checked, so `remove` cannot tell what it is or whether a launch file in it holds a token. Nothing was deleted. Run `chmod -h -N "
-        + removePlace + "`, or `chmod -N " + removePlace
-        + "` if that says Permission denied, then `chmod -h 700 " + removePlace
-        + "`, then run `agent-balancer remove pool-a` again."
+        + removePlace + "`, then `chmod -h 700 " + removePlace
+        + "`, then run `agent-balancer remove pool-a` again. \(OwnList.one)"
 
     /// What the writer says when it refuses the folder at `place` for `why`.
     static func writerRefusal(_ place: String, _ why: String) -> String {
@@ -96,7 +95,7 @@ extension PersonCommandsCLITests {
 
     /// The spans of `shown` in backticks.
     func spans(_ shown: String) -> [String] {
-        shown.split(separator: "`", omittingEmptySubsequences: false).enumerated()
+        OwnList.cut(shown).split(separator: "`", omittingEmptySubsequences: false).enumerated()
             .filter { $0.offset % 2 == 1 }.map { String($0.element) }
     }
 
@@ -120,52 +119,48 @@ extension PersonCommandsCLITests {
 
     /// Does what the stop for launch files says, as a person reads it: the `chflags` on the folder
     /// first when it is locked, the folder command, then the file command on each file directly in
-    /// it, and the one for Permission denied where the file command says so. Returns how many
-    /// files needed that one.
+    /// it. Returns how many files the file command said Permission denied on.
     func followRemoveStop(_ shown: String, _ cli: CLIHome) throws -> Int? {
         let named = namedCommands(shown, "could not be checked", home: cli.home)
         let commands = named.filter { $0.first == "chmod" }
-        guard commands.count == 3, commands[0].count == 4, let path = commands[0].last else {
+        guard commands.count == 2, commands[0].count == 4, let path = commands[0].last else {
             return nil
         }
         try unlockNamed(named)
         let done = try runNamedCapturing(commands[0])
         #expect(done.status == 0, "\(done.error)")
         return try entries(in: URL(fileURLWithPath: path)).filter {
-            try runOrDenied(commands[1], commands[2], $0)
+            try runOrDenied(commands[1], $0)
         }.count
     }
 
+    /// Runs `remove pool-a` again after a fix whose command said Permission denied: it stops
+    /// with the same text, keeps the account and removes nothing more.
+    func expectRemoveStaysRefused(_ cli: CLIHome, _ text: String, _ name: String) throws {
+        let left = everyPath(under: cli.home)
+        let again = try cli.run(["remove", "pool-a"])
+        #expect(again.status == 1, "\(name)")
+        #expect(said(again.stderr).contains("Error: " + text + "\n"), "\(name)")
+        #expect(left.isSubset(of: everyPath(under: cli.home)), "\(name)")
+        #expect(try registryHoldsPoolA(cli), "\(name)")
+    }
+
     /// Runs each command a folder stop names, as written: its `chflags` first when the folder it
-    /// names is locked, then its `chmod` commands. A command for Permission denied runs only when
-    /// the one before it says so. Returns whether it ran.
+    /// names is locked, then its two `chmod` commands in order, up to one that says Permission
+    /// denied, the case for which the texts name no other command. Returns whether one did.
     func followFolderStop(_ shown: String, _ cli: CLIHome, marker: String = "launch folder")
         throws -> Bool?
     {
         let named = namedCommands(shown, marker, home: cli.home)
         let commands = named.filter { $0.first == "chmod" }
+        guard commands.count == 2 else { return nil }
         try unlockNamed(named)
-        switch commands.count {
-        case 2:
-            for command in commands {
-                let done = try runNamedCapturing(command)
-                #expect(done.status == 0, "\(command): \(done.error)")
-            }
-            return false
-        case 3:
-            let first = try runNamedCapturing(commands[0])
-            let denied = first.status != 0 && first.error.contains("Permission denied")
-            if denied {
-                #expect(try runNamedCapturing(commands[1]).status == 0)
-            } else {
-                #expect(first.status == 0, "\(first.error)")
-            }
-            let last = try runNamedCapturing(commands[2])
-            #expect(last.status == 0, "\(last.error)")
-            return denied
-        default:
-            return nil
+        for command in commands {
+            let done = try runNamedCapturing(command)
+            if done.status != 0, done.error.contains("Permission denied") { return true }
+            #expect(done.status == 0, "\(command): \(done.error)")
         }
+        return false
     }
 
     @Test func aLaunchFileThatCannotBeCheckedStopsRemoveUntilItsAccessListIsCleared() throws {
@@ -194,7 +189,9 @@ extension PersonCommandsCLITests {
         #expect(holding == 0)
     }
 
-    @Test func theRemoveStopNamesAChmodThatLetsARerunCheckEachLaunchFileAndFinish() throws {
+    @Test func theRemoveStopNamesAChmodThatLetsARerunCheckEachLaunchFileAndFinishOrStaysRefused()
+        throws
+    {
         let cases: [(rights: String, flag: String?, denied: Int)] = [
             ("readattr", nil, 0), ("read,readattr", nil, 1), ("inherited", nil, 0),
             ("readattr", "uchg", 0), ("readattr", "uappnd", 0),
@@ -232,6 +229,11 @@ extension PersonCommandsCLITests {
                 continue
             }
             #expect(denied == item.denied, "\(name)")
+            if denied > 0 {
+                try expectRemoveStaysRefused(cli, Self.removeUncheckedFiles(1), name)
+                #expect(FileManager.default.fileExists(atPath: token.path), "\(name)")
+                continue
+            }
             let again = try cli.run(["remove", "pool-a"])
             #expect(again.status == 0, "\(name)")
             #expect(!FileManager.default.fileExists(atPath: token.path), "\(name)")
@@ -241,7 +243,9 @@ extension PersonCommandsCLITests {
         }
     }
 
-    @Test func aLaunchFolderRemoveCannotListOrSearchStopsItUntilTheNamedChmodRuns() throws {
+    @Test func aLaunchFolderRemoveCannotListOrSearchStopsItUntilTheNamedChmodRunsOrStaysRefused()
+        throws
+    {
         let cases: [(mark: String, flag: String?, said: String, denied: Bool)] = [
             ("search", nil, Self.removeFolderUnopened, false),
             ("list", nil, Self.removeFolderUnopened, false),
@@ -284,6 +288,11 @@ extension PersonCommandsCLITests {
                 continue
             }
             #expect(denied == item.denied, "\(name)")
+            if denied {
+                try expectRemoveStaysRefused(cli, item.said, name)
+                #expect(FileManager.default.fileExists(atPath: token.path), "\(name)")
+                continue
+            }
             // The stop came before anything was deleted: the pick's file still holds the token.
             let before = launchFilesHolding(cli, secret)
             #expect(before == 1, "\(name)")
@@ -414,8 +423,8 @@ extension PersonCommandsCLITests {
     static let removeTokenFileUnchecked =
         "The token file `" + typedTokenFile
         + "` cannot be checked, so `remove` cannot tell what it is or whether it still holds the token of 'pool-a'. Nothing was deleted. Run `chmod -h -N "
-        + typedTokenFile + "`, or `chmod -N " + typedTokenFile
-        + "` if that says Permission denied, then run `agent-balancer remove pool-a` again."
+        + typedTokenFile
+        + "`, then run `agent-balancer remove pool-a` again. \(OwnList.one)"
 
     static let removeTokensUnopened =
         "The token folder `" + typedTokens
@@ -426,9 +435,8 @@ extension PersonCommandsCLITests {
     static let removeTokensUnchecked =
         "The token folder `" + typedTokens
         + "` cannot be checked, so `remove` cannot tell what it is or whether a token file of 'pool-a' is in it. Nothing was deleted. Run `chmod -h -N "
-        + typedTokens + "`, or `chmod -N " + typedTokens
-        + "` if that says Permission denied, then `chmod -h 700 " + typedTokens
-        + "`, then run `agent-balancer remove pool-a` again."
+        + typedTokens + "`, then `chmod -h 700 " + typedTokens
+        + "`, then run `agent-balancer remove pool-a` again. \(OwnList.one)"
 
     /// What `remove` stops with when the token file is still there after its delete; `account`
     /// when the label has a registry entry.
@@ -437,27 +445,24 @@ extension PersonCommandsCLITests {
         return "The token file `" + typedTokenFile
             + "` could not be deleted, so it still holds the token of 'pool-a'" + kept + ". On `"
             + typedTokens
-            + "`, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on the token file, or `chmod -N` if that says Permission denied. Run `chflags -h nouchg,nouappnd` first on either of them that is locked. Then run `agent-balancer remove pool-a` again."
+            + "`, run `chmod -h -N` and `chmod -h 700`, and run `chmod -N` on the token file. Run `chflags -h nouchg,nouappnd` first on either of them that is locked. Then run `agent-balancer remove pool-a` again."
     }
 
-    /// Runs the commands the stop for the token file names, as written: the first, and the second
-    /// only when the first says Permission denied. Returns whether the second ran.
+    /// Runs the one command the stop for the token file names, as written. Returns whether it
+    /// said Permission denied, the case for which the text names no other command.
     func followTokenFileStop(_ shown: String, _ cli: CLIHome) throws -> Bool? {
         let commands = namedCommands(shown, "token file", home: cli.home)
-        guard commands.count == 2 else { return nil }
-        let first = try runNamedCapturing(commands[0])
-        guard first.status != 0, first.error.contains("Permission denied") else {
-            #expect(first.status == 0, "\(first.error)")
-            return false
-        }
-        #expect(try runNamedCapturing(commands[1]).status == 0)
-        return true
+        guard commands.count == 1 else { return nil }
+        let done = try runNamedCapturing(commands[0])
+        if done.status != 0, done.error.contains("Permission denied") { return true }
+        #expect(done.status == 0, "\(done.error)")
+        return false
     }
 
     /// Does what the stop for a token file still there after its delete says, on the token file
     /// and the folder it names: the `chflags` first on either that is locked, the two folder
-    /// commands on the folder, then the file command on the file, or the one for Permission
-    /// denied where that says so. Returns whether that one ran.
+    /// commands on the folder, then the file command on the file. Returns whether that said
+    /// Permission denied.
     func followTokenFileKept(_ shown: String, _ cli: CLIHome) throws -> Bool? {
         guard let fix = namedFix(shown, "could not be deleted") else { return nil }
         let places = spans(shown).filter { $0.hasPrefix("~/") }.map {
@@ -473,7 +478,7 @@ extension PersonCommandsCLITests {
             let done = try runNamedCapturing(command + [folder.path])
             #expect(done.status == 0, "\(command): \(done.error)")
         }
-        return try runOrDenied(fix.file, fix.denied, file)
+        return try runOrDenied(fix.file, file)
     }
 
     /// Whether the token folder lists the token file by name, which needs no `lstat` of the file.
@@ -510,7 +515,7 @@ extension PersonCommandsCLITests {
         #expect(try registryHoldsPoolA(cli) == false)
     }
 
-    @Test func theTokenFileStopNamesAChmodThatLetsARerunDeleteTheFile() throws {
+    @Test func theTokenFileStopNamesAChmodThatLetsARerunDeleteTheFileOrStaysRefused() throws {
         for (rights, denied) in [("readattr", false), ("read,readattr", true)] {
             let cli = try setUp(token: Canary.realShapeToken())
             defer { cli.cleanup() }
@@ -524,6 +529,10 @@ extension PersonCommandsCLITests {
                 said(stopped.stderr).contains("Error: " + Self.removeTokenFileUnchecked + "\n"),
                 "\(rights)")
             #expect(try followTokenFileStop(said(stopped.stderr), cli) == denied, "\(rights)")
+            if denied {
+                try expectRemoveStaysRefused(cli, Self.removeTokenFileUnchecked, rights)
+                continue
+            }
             let again = try cli.run(["remove", "pool-a"])
             #expect(again.status == 0, "\(rights)")
             #expect(!FileManager.default.fileExists(atPath: token.path), "\(rights)")
@@ -531,7 +540,38 @@ extension PersonCommandsCLITests {
         }
     }
 
-    @Test func aTokenFolderRemoveCannotListOrSearchStopsItUntilTheNamedChmodRuns() throws {
+    @Test
+    func aTokenFileLinkWhoseOwnListAlsoDeniesItsOwnerReadStaysRefusedAndItsTargetKeepsItsList()
+        throws
+    {
+        let cli = try setUp(token: Canary.realShapeToken())
+        defer { cli.cleanup() }
+        let token = try removeTokenFile(cli)
+        let outside = cli.home.appendingPathComponent("outside.json")
+        try FileManager.default.moveItem(at: token, to: outside)
+        #expect(try runChmod(["+a", "user:nobody deny read", outside.path]) == 0)
+        try FileManager.default.createSymbolicLink(at: token, withDestinationURL: outside)
+        // An entry on the link itself that also denies `read`, so `chmod -h -N` cannot open it.
+        #expect(try runChmod(["-h", "+a", NSUserName() + " deny read,readattr", token.path]) == 0)
+        defer {
+            // `unlink` follows nothing, and the file is the test's own.
+            _ = unlink(token.path)
+            _ = try? runChmod(["-N", outside.path])
+        }
+
+        let stopped = try cli.run(["remove", "pool-a"])
+        #expect(stopped.status == 1)
+        #expect(said(stopped.stderr).contains("Error: " + Self.removeTokenFileUnchecked + "\n"))
+        // The one named command, run as printed, fails on the link.
+        #expect(try followTokenFileStop(said(stopped.stderr), cli) == true)
+        #expect(holdsAccessList(outside))
+        try expectRemoveStaysRefused(cli, Self.removeTokenFileUnchecked, "link")
+        #expect(holdsAccessList(outside))
+    }
+
+    @Test func aTokenFolderRemoveCannotListOrSearchStopsItUntilTheNamedChmodRunsOrStaysRefused()
+        throws
+    {
         let cases: [(mark: String, flag: String?, said: String, denied: Bool)] = [
             ("search", nil, Self.removeTokensUnopened, false),
             ("list", nil, Self.removeTokensUnopened, false),
@@ -576,6 +616,10 @@ extension PersonCommandsCLITests {
                 continue
             }
             #expect(denied == item.denied, "\(name)")
+            if denied {
+                try expectRemoveStaysRefused(cli, item.said, name)
+                continue
+            }
             // The stop came before any delete: the token file and the pick's file are both there.
             #expect(FileManager.default.fileExists(atPath: token.path), "\(name)")
             let before = launchFilesHolding(cli, secret)
@@ -649,7 +693,7 @@ extension PersonCommandsCLITests {
     @Test func aTokenFileRemoveCannotDeleteKeepsTheAccountUntilTheNamedCommandsRun() throws {
         let marks = [
             "lock on the file", "append-only on the file", "delete on the file", "delete_child",
-            "lock on the folder", "append-only on the folder",
+            "lock on the folder", "append-only on the folder", "read,delete on the file",
         ]
         for mark in marks {
             let cli = try setUp(token: Canary.realShapeToken())
@@ -662,6 +706,8 @@ extension PersonCommandsCLITests {
             case "append-only on the file":
                 #expect(try runNamedCapturing(["chflags", "uappnd", file.path]).status == 0)
             case "delete on the file": try denyOwnerOf(file, "delete")
+            // `lstat` showed a regular file of yours, so plain `chmod -N` clears even this list.
+            case "read,delete on the file": try denyOwnerOf(file, "read,delete")
             case "delete_child": try denyOwnerOf(folder, "delete_child")
             case "lock on the folder": try lockEntry(folder)
             default:
@@ -765,9 +811,10 @@ extension FolderAccountsCLITests {
             said(stopped.stderr).contains(
                 "Error: 1 launch files of 'spare' could not be checked and may hold a token. Nothing was deleted. Run `chmod -h -N "
                     + place
-                    + "`, and run `chmod -h -N` on each file directly in it, or `chmod -N` where that says Permission denied. Run `chflags -h nouchg,nouappnd "
+                    + "`, and run `chmod -h -N` on each file directly in it. Run `chflags -h nouchg,nouappnd "
                     + place
-                    + "` first if it is locked. Then run `agent-balancer remove spare` again.\n"))
+                    + "` first if it is locked. Then run `agent-balancer remove spare` again. \(OwnList.each)\n"
+            ))
         let links = HookRecord(context: context(cli)).linkState(for: "spare")
         #expect(links.linked && !links.entries.isEmpty)
         #expect(try ConfigStore(context: context(cli)).loadRequired().account("spare") != nil)
@@ -790,7 +837,7 @@ extension ContractAndArchitectureTextTests {
             "A folder that `lstat` cannot check, such as one whose access list denies you `readattr`, stops it too: its list cannot be read either, so it fails the folder checks.",
             "Such a stop says that nothing was deleted, exits 1, and names that folder or the token file and the commands that let it check again",
             "on a folder that cannot be opened or searched, `chmod -N` and then `chmod 700`, with `chflags nouchg,nouappnd` first if it is locked;",
-            "on the token file, `chmod -h -N`, or `chmod -N` if that says Permission denied;",
+            "on the token file, `chmod -h -N`;",
             "with `chflags -h nouchg,nouappnd` on the folder first if it is locked.",
             "A rerun after those commands goes on with the remove: it finishes, stops on the next entry it cannot check or delete with that entry's text, or, when nothing of the label is left, says that no account is labelled so.",
             "When the folder checks refuse `" + TokenPaths.folderName + "/`, `"
@@ -805,7 +852,7 @@ extension ContractAndArchitectureTextTests {
             "except two that come only after the tool made an entry in that folder, which a lock prevents: those for a folder whose new entries take an access list that keeps the tool out and for one in which a probe folder cannot be locked, which name `chmod -N` alone.",
             "An append-only flag does not prevent that entry: the first still never meets an append-only folder, since deleting that entry fails there first, with a refusal that names `chflags`, but the second can, and its `chmod -N` then fails until `chflags nouchg,nouappnd` runs on that folder.",
             "the remove stops when one still holds a token or when a launch file that (a) could not overwrite is still there, whatever it holds,",
-            "names `chflags -h nouchg,nouappnd` first on the folder and on each file directly in it that is locked, then `chmod -h -N` and `chmod -h 700` on the folder and `chmod -h -N` on each file directly in it, or `chmod -N` where that says Permission denied, after which a rerun clears the file;",
+            "names `chflags -h nouchg,nouappnd` first on the folder and on each file directly in it that is locked, then `chmod -h -N` and `chmod -h 700` on the folder and `chmod -h -N` on each file directly in it, after which a rerun clears the file;",
             "The texts name no command that clears a lock a program set on an entry whose access list denies you `readattr`",
             "and when the token file is still there, such as a locked one or one whose access list denies you `delete`, the remove stops",
             "with `chflags -h nouchg,nouappnd` first on either of them that is locked; when it can no longer check the token file or `"
@@ -861,20 +908,20 @@ extension PersonCommandsCLITests {
             + place
             + "` first if it is locked, and `chflags -h nouchg,nouappnd` on each file directly in it that is locked. Then run `chmod -h -N "
             + place + "` and `chmod -h 700 " + place
-            + "`, and run `chmod -h -N` on each file directly in it, or `chmod -N` where that says Permission denied. Then run `agent-balancer remove \(label)` again."
+            + "`, and run `chmod -h -N` on each file directly in it. Then run `agent-balancer remove \(label)` again. \(OwnList.each)"
     }
 
     /// Does what the read-back stop says, as a person reads it: the `chflags` on the folder and
     /// on each file directly in it that is locked, the two folder commands, then the file command
-    /// on each file, and the one for Permission denied where the file command says so. Returns
-    /// how many files needed that one, or nil when the text names other commands. The writer's
+    /// on each file. Returns how many files it said Permission denied on, or nil when the text
+    /// names other commands. The writer's
     /// refusal before the stop's own text may name commands of its own, which are not run.
     func followNotCleared(_ shown: String, _ cli: CLIHome) throws -> Int? {
         let stop = shown.range(of: "A launch file of '").map { String(shown[$0.lowerBound...]) }
         let named = namedCommands(stop ?? shown, "could not be cleared", home: cli.home)
         let unlocks = named.filter { $0.first == "chflags" }
         let chmods = named.filter { $0.first == "chmod" }
-        guard unlocks.count == 2, chmods.count == 4, chmods[0].count == 4,
+        guard unlocks.count == 2, chmods.count == 3, chmods[0].count == 4,
             let path = chmods[0].last
         else { return nil }
         let folder = URL(fileURLWithPath: path)
@@ -890,7 +937,7 @@ extension PersonCommandsCLITests {
             let done = try runNamedCapturing(command)
             #expect(done.status == 0, "\(command): \(done.error)")
         }
-        return try entries(in: folder).filter { try runOrDenied(chmods[2], chmods[3], $0) }.count
+        return try entries(in: folder).filter { try runOrDenied(chmods[2], $0) }.count
     }
 
     /// Runs each command of a writer's refusal as written: its `chflags` first when the entry it

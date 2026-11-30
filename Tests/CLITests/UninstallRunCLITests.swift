@@ -133,8 +133,10 @@ extension PersonCommandsCLITests {
         let done = try cli.run(["uninstall"], stdin: "uninstall\n")
         #expect(done.status == 1, "\(output(done.stderr))")
         #expect(
-            output(done.stdout).contains("\n" + TokenAccounts.undeletedTemporariesText(1) + "\n"))
-        #expect(output(done.stdout).contains("\n" + Self.temporariesText(1) + "\n"))
+            output(done.stdout).contains(
+                "\n" + TokenAccounts.undeletedTemporariesText([Self.tokenTemporary]) + "\n"))
+        #expect(
+            output(done.stdout).contains("\n" + Self.temporariesText(Self.tokenTemporary) + "\n"))
         let again = output(try cli.run(["uninstall"], stdin: "no\n").stdout)
         #expect(!again.contains("Nothing to remove"))
         #expect(again.contains("\n  temporary files that may hold a token: 1\n"))

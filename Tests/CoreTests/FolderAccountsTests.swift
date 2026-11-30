@@ -469,9 +469,33 @@ import Testing
         #expect(failed && code == EACCES)
         let place = "~/.claude/settings.json"
         let text =
-            "The default folder's settings.json cannot be checked, so the tool cannot tell where it resolves. Run `chmod -h -N \(place)`, or `chmod -N \(place)` if that says Permission denied, in Terminal. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked."
+            "The default folder's settings.json cannot be checked, so the tool cannot tell where it resolves. Run `chmod -h -N \(place)` in Terminal. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. \(OwnList.one)"
         #expect(try refusals(context) == [text, "check_failed", text, text, text, "check_failed"])
         #expect(!text.contains("link --repair"))
+    }
+
+    /// The link check and the folder check fail with two `check_failed` texts, and both stay:
+    /// `verify` drops only a text it already holds.
+    @Test func aLinkCheckAndAFolderCheckThatFailWithTwoTextsGiveBothFailures() throws {
+        let (t, context) = try setUp()
+        defer { withExtendedLifetime(t) {} }
+        let source = try linkThroughDotfiles(t, context, "CLAUDE.md")
+        // The sign-in reports another folder, and the linked item's own list keeps `lstat` out.
+        try fakeAuth(t, context: context, label: "spare", folder: "/elsewhere/.claude")
+        #expect(try chmodTool(["-h", "+a", NSUserName() + " deny readattr", source.path]) == 0)
+        defer { _ = try? chmodTool(["-h", "-N", source.path]) }
+        let account = try #require(
+            try ConfigStore(context: context).loadRequired().account("spare"))
+        let out = Verifier.failures(
+            context: context, account: account, runner: ClaudeRunner(context: context),
+            settingsIssue: nil, now: Date(), stopAtFirst: false)
+        let place = "~/.claude/CLAUDE.md"
+        #expect(out.failures.map(\.code) == [.checkFailed, .checkFailed])
+        #expect(
+            out.failures.map(\.text) == [
+                "The default folder's CLAUDE.md cannot be checked, so the tool cannot tell where it resolves. Run `chmod -h -N \(place)` in Terminal. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. \(OwnList.one)",
+                "Check failed: the sign-in is not in this account's own folder.",
+            ])
     }
 
     /// Runs `/bin/chmod` with `arguments` and returns its exit status.

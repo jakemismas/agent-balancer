@@ -19,25 +19,25 @@ extension PersonCommandsCLITests {
     static func launchFileLeft(_ name: String, _ command: String, _ rerun: String) -> String {
         let file = poolAPlace + "/" + name
         return
-            "The launch file `\(file)` that `\(command)` wrote could not be checked, so it was not deleted and may still hold the token of 'pool-a'. Run `chmod -h -N \(poolAPlace)` and `chmod -h -N \(file)`, or `chmod -N \(file)` if that says Permission denied. Run `chflags -h nouchg,nouappnd \(poolAPlace)` first if it is locked. Then run your `\(rerun)` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease."
+            "The launch file `\(file)` that `\(command)` wrote could not be checked, so it was not deleted and may still hold the token of 'pool-a'. Run `chmod -h -N \(poolAPlace)` and `chmod -h -N \(file)`. Run `chflags -h nouchg,nouappnd \(poolAPlace)` first if it is locked. Then run your `\(rerun)` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)"
     }
 
     /// What `login` says about the launch file `name` of `pool-a` its rewrite could not check,
     /// rewrite or delete.
     static func loginPassedBy(_ name: String) -> String {
-        "1 launch file of 'pool-a' could not be checked, rewritten or deleted: `\(poolAPlace)/\(name)`. It may keep the old token, and a session that uses the file keeps that token until it ends. Run `chflags -h nouchg,nouappnd` first on `\(poolAPlace)` and on that file if either is locked. Then run `chmod -h -N \(poolAPlace)` and `chmod -h 700 \(poolAPlace)`, and on that file `chmod -h -N`, or `chmod -N` if that says Permission denied, then `chmod -h 600`."
+        "1 launch file of 'pool-a' could not be checked, rewritten or deleted: `\(poolAPlace)/\(name)`. It may keep the old token, and a session that uses the file keeps that token until it ends. Run `chflags -h nouchg,nouappnd` first on `\(poolAPlace)` and on that file if either is locked. Then run `chmod -h -N \(poolAPlace)` and `chmod -h 700 \(poolAPlace)`, and on that file `chmod -h -N`, then `chmod -h 600`. \(OwnList.one)"
     }
 
     /// What `login` says about the writer's temporary file `name` it could not delete in the
     /// folder `place`.
     static func temporaryLeft(_ place: String, _ name: String) -> String {
-        "1 temporary file the writer left in `\(place)` could not be deleted and may hold a token: `\(place)/\(name)`. Run `chflags -h nouchg,nouappnd` first on `\(place)` and on that file if either is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on that file `chmod -h -N`, or `chmod -N` if that says Permission denied."
+        "1 temporary file the writer left in `\(place)` could not be deleted and may hold a token: `\(place)/\(name)`. Run `chflags -h nouchg,nouappnd` first on `\(place)` and on that file if either is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on that file `chmod -h -N`. \(OwnList.one)"
     }
 
     /// What `login` says about the two writer temporary files `names` it could not delete in the
     /// folder `place`.
     static func twoTemporariesLeft(_ place: String, _ names: [String]) -> String {
-        "2 temporary files the writer left in `\(place)` could not be deleted and may hold a token: `\(place)/\(names[0])` and `\(place)/\(names[1])`. Run `chflags -h nouchg,nouappnd` first on `\(place)` and on each of these files that is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on each of these files `chmod -h -N`, or `chmod -N` where that says Permission denied."
+        "2 temporary files the writer left in `\(place)` could not be deleted and may hold a token: `\(place)/\(names[0])` and `\(place)/\(names[1])`. Run `chflags -h nouchg,nouappnd` first on `\(place)` and on each of these files that is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on each of these files `chmod -h -N`. \(OwnList.each)"
     }
 
     /// A copy of the launch file of `pool-a`, or of its token file, named `name` in the same
@@ -72,9 +72,8 @@ extension PersonCommandsCLITests {
     /// Runs what a token save's text about files it could not check, rewrite or delete names, as
     /// written, on the line of `shown` that holds `marker`: the `chflags` first on the folder and
     /// on each file the line names that is locked, then the folder's commands, then on each file
-    /// the file command, the one for Permission denied where the file command says so, and the
-    /// mode command when the line names one. Returns how many files needed the one for Permission
-    /// denied, or nil when the line names other commands.
+    /// the file command and the mode command when the line names one. Returns how many files the
+    /// file command said Permission denied on, or nil when the line names other commands.
     func followNamedFiles(_ shown: String, _ marker: String, _ cli: CLIHome) throws -> Int? {
         guard let line = shown.split(separator: "\n").first(where: { $0.contains(marker) })
         else { return nil }
@@ -86,8 +85,7 @@ extension PersonCommandsCLITests {
         let unlock = named.filter { $0.first == "chflags" && $0.count == 3 }
         let folder = named.filter { $0.first == "chmod" && $0.count == 4 }
         let file = named.filter { $0.first == "chmod" && $0.count < 4 }
-        guard unlock.count == 1, folder.count == 2, file.count >= 2,
-            let place = folder[0].last
+        guard unlock.count == 1, folder.count == 2, !file.isEmpty, let place = folder[0].last
         else { return nil }
         let files = named.filter { $0.count == 1 && $0[0].hasPrefix(place + "/") }.map {
             URL(fileURLWithPath: $0[0])
@@ -102,9 +100,9 @@ extension PersonCommandsCLITests {
         }
         var denied = 0
         for entry in files {
-            if try runOrDenied(file[0], file[1], entry) { denied += 1 }
-            if file.count > 2 {
-                let done = try runNamedCapturing(file[2] + [entry.path])
+            if try runOrDenied(file[0], entry) { denied += 1 }
+            if file.count > 1 {
+                let done = try runNamedCapturing(file[1] + [entry.path])
                 #expect(done.status == 0, "\(done.error)")
             }
         }
@@ -112,19 +110,18 @@ extension PersonCommandsCLITests {
     }
 
     /// Runs what a text about a launch file left behind names, as written: the `chflags` first
-    /// when the folder it names is locked, the folder command, then the file command, and the one
-    /// for Permission denied where the file command says so. Returns whether that one ran.
+    /// when the folder it names is locked, the folder command, then the file command. Returns
+    /// whether that said Permission denied, the case for which the text names no other command.
     func followLeftFile(_ shown: String, _ cli: CLIHome) throws -> Bool? {
         let named = namedCommands(shown, "could not be checked", home: cli.home)
         let commands = named.filter { $0.first == "chmod" }
-        guard commands.count == 3 else { return nil }
+        guard commands.count == 2 else { return nil }
         try unlockNamed(named)
         let folder = try runNamedCapturing(commands[0])
         #expect(folder.status == 0, "\(folder.error)")
         let file = try runNamedCapturing(commands[1])
         guard file.status != 0 else { return false }
         #expect(file.error.contains("Permission denied"), "\(file.error)")
-        #expect(try runNamedCapturing(commands[2]).status == 0)
         return true
     }
 
@@ -263,7 +260,7 @@ extension PersonCommandsCLITests {
             let file = place + "/" + left.lastPathComponent
             #expect(
                 said(stopped.stderr)
-                    == "Error: Could not write leases.json. The launch file `\(file)` that `\(command)` wrote could not be checked, so it was not deleted. Run `chmod -h -N \(place)` and `chmod -h -N \(file)`, or `chmod -N \(file)` if that says Permission denied. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `\(rerun)` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease.\n",
+                    == "Error: Could not write leases.json. The launch file `\(file)` that `\(command)` wrote could not be checked, so it was not deleted. Run `chmod -h -N \(place)` and `chmod -h -N \(file)`. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `\(rerun)` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)\n",
                 "\(command)")
         }
     }
@@ -296,7 +293,7 @@ extension PersonCommandsCLITests {
             let file = place + "/" + left.lastPathComponent
             #expect(
                 said(stopped.stderr)
-                    == "Error: Could not write leases.json. The launch file `\(file)` that `\(command)` wrote could not be checked, so it was not deleted. Run `chmod -h -N \(place)` and `chmod -h -N \(file)`, or `chmod -N \(file)` if that says Permission denied. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `\(rerun)` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease.\n",
+                    == "Error: Could not write leases.json. The launch file `\(file)` that `\(command)` wrote could not be checked, so it was not deleted. Run `chmod -h -N \(place)` and `chmod -h -N \(file)`. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `\(rerun)` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)\n",
                 "\(rerun)")
         }
     }
@@ -362,7 +359,7 @@ extension PersonCommandsCLITests {
             + ". Each may keep the old token"
         let shown = said(out.stdout)
         #expect(shown.contains("\n" + line))
-        #expect(shown.contains("then `chmod -h 600`.\nFirst check: read"))
+        #expect(shown.contains("then `chmod -h 600`. " + OwnList.each + "\nFirst check: read"))
         #expect(try followNamedFiles(shown, "could not be checked, rewritten or deleted", cli) == 0)
     }
 
@@ -395,9 +392,13 @@ extension PersonCommandsCLITests {
             #expect(
                 shown.contains("\nError: " + Self.loginPassedBy(launch.lastPathComponent) + "\n"),
                 "\(name)")
+            // `chmod -h -N` opens the file, which the list or mode 000 keeps its owner from
+            // doing; `chmod -h 600` then clears the mode, and no command named clears the list,
+            // so the test clears it to read what the file holds.
             #expect(
                 try followNamedFiles(shown, "could not be checked, rewritten or deleted", cli)
-                    != nil, "\(name)")
+                    == 1, "\(name)")
+            if name == "list" { #expect(try removeAccessList(launch) == 0) }
             // The file keeps the old token, as the text says, and the closing step goes on.
             let holding = launchFilesHolding(cli, old)
             #expect(holding == 1, "\(name)")
@@ -442,9 +443,13 @@ extension PersonCommandsCLITests {
             #expect(
                 shown.contains("\nError: " + Self.loginPassedBy(launch.lastPathComponent) + "\n"),
                 "\(name)")
+            // `chmod -h -N` opens the file, which the list or mode 000 keeps its owner from
+            // doing; `chmod -h 600` then clears the mode, and no command named clears the list,
+            // so the test clears it to read what the file holds.
             #expect(
                 try followNamedFiles(shown, "could not be checked, rewritten or deleted", cli)
-                    != nil, "\(name)")
+                    == 1, "\(name)")
+            if name == "list" { #expect(try removeAccessList(launch) == 0) }
             // The named file keeps the old token, as the text says, and the other has the new one.
             func holds(_ file: URL, _ secret: String) -> Bool {
                 ((try? String(contentsOf: file, encoding: .utf8)) ?? "").contains(secret)
@@ -831,6 +836,107 @@ extension PersonCommandsCLITests {
         }
     }
 
+    @Test func doctorCountsEachLaunchFileOfAFolderAListRefusesAndOneItCannotCheck() throws {
+        let place = Self.poolAPlace
+        // An inheritable allow entry on the label's launch folder, which the folder checks
+        // refuse; and one of two launch files with an entry that denies you `readattr`.
+        let cases: [(name: String, line: String, after: String)] = [
+            (
+                "inherited allow",
+                "launch files: 1, 1 cannot be checked, and the launch folder `\(place)` cannot be checked, so each launch file in it counts as one that cannot be checked",
+                "launch files: 1, oldest under a minute old"
+            ),
+            (
+                "readattr",
+                "launch files: 2, oldest under a minute old, 1 cannot be checked",
+                "launch files: 2, oldest under a minute old"
+            ),
+        ]
+        for item in cases {
+            let cli = try setUp(token: Canary.realShapeToken())
+            defer { cli.cleanup() }
+            defer { clearAccessLists(cli) }
+            _ = try cli.run(["run", "--print-command", "pool-a"])
+            let marked: URL
+            if item.name == "readattr" {
+                _ = try cli.run(["run", "--print-command", "pool-a"])
+                let launches = launchFiles(cli).sorted { $0.path < $1.path }
+                #expect(launches.count == 2)
+                marked = try #require(launches.last)
+                try denyOwnerOf(marked, "readattr")
+            } else {
+                marked = try #require(launchFiles(cli).first).deletingLastPathComponent()
+                #expect(try runChmod(["+a", "everyone allow read,file_inherit", marked.path]) == 0)
+            }
+
+            let doctor = try cli.run(["doctor"])
+            #expect(doctor.status == 1, "\(item.name)")
+            let lines = said(doctor.stdout)
+            #expect(lines.contains("\n" + item.line + "\n"), "\(item.name): \(lines)")
+
+            #expect(try removeAccessList(marked) == 0)
+            let after = try cli.run(["doctor"])
+            #expect(after.status == 0, "\(item.name): \(said(after.stdout))")
+            #expect(said(after.stdout).contains("\n" + item.after + "\n"), "\(item.name)")
+        }
+    }
+
+    /// A link named like a launch file, to a file outside the data folder, whose own list keeps
+    /// `lstat` out: `doctor` names `chmod -h -N` on its folder's glob, which, run on each name a
+    /// shell matches, acts on the link itself, so the file it points to keeps its list.
+    @Test func doctorNamesChmodHNOnALaunchFolderSoALinksTargetKeepsItsList() throws {
+        let line =
+            "Error: Launch files in `\(Self.poolAPlace)` have an access list that lets another user or group in, or that cannot be read. Run `chmod -h -N \(Self.poolAPlace)/l-*.json` in Terminal. \(OwnList.each)"
+        let glob = "/.agent-balancer/" + LaunchFiles.folder + "/pool-a/l-*.json"
+        for rights in ["readattr", "read,readattr"] {
+            let cli = try setUp(token: Canary.realShapeToken())
+            defer { cli.cleanup() }
+            defer { clearAccessLists(cli) }
+            _ = try cli.run(["run", "--print-command", "pool-a"])
+            let real = try #require(launchFiles(cli).first, "\(rights)")
+            let folder = real.deletingLastPathComponent()
+            try FileManager.default.removeItem(at: real)
+            let outside = cli.home.appendingPathComponent("outside.json")
+            try "{}".write(to: outside, atomically: false, encoding: .utf8)
+            #expect(try runChmod(["+a", "user:nobody deny read", outside.path]) == 0)
+            defer { _ = try? runChmod(["-N", outside.path]) }
+            let link = folder.appendingPathComponent("l-0123abcd.json")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+            #expect(try runChmod(["-h", "+a", NSUserName() + " deny " + rights, link.path]) == 0)
+            // `unlink` follows nothing, and the folder is the test's own.
+            defer { _ = unlink(link.path) }
+
+            let doctor = try cli.run(["doctor"])
+            #expect(doctor.status == 1, "\(rights)")
+            let lines = said(doctor.stdout).split(separator: "\n").map(String.init)
+            #expect(lines.contains(line), "\(rights): \(lines)")
+            let commands = namedCommands(said(doctor.stdout), "Launch files in", home: cli.home)
+            let command = try #require(commands.first, "\(rights)")
+            #expect(commands.count == 1 && command.last == cli.home.path + glob, "\(commands)")
+            // Each name the glob matches as a shell expands it, read with `readdir`, since
+            // `glob(3)` skips a name `lstat` cannot check.
+            let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            #expect(names == [link.lastPathComponent], "\(rights)")
+            for name in names where name.hasPrefix("l-") && name.hasSuffix(".json") {
+                let path = folder.appendingPathComponent(name).path
+                let done = try runNamedCapturing(Array(command.dropLast()) + [path])
+                // An own list that also denies `read` keeps `chmod -h -N` out of the link.
+                #expect((done.status == 0) == (rights == "readattr"), "\(rights): \(done.error)")
+            }
+            #expect(holdsAccessList(outside), "\(rights)")
+            let again = try cli.run(["doctor"])
+            let rerun = said(again.stdout).split(separator: "\n").map(String.init)
+            if rights == "readattr" {
+                // The link's own list is gone, so it is a link the tool does not count.
+                #expect(!rerun.contains(line), "\(rerun)")
+            } else {
+                #expect(again.status == 1, "\(rerun)")
+                #expect(rerun.contains(line), "\(rerun)")
+            }
+            #expect(holdsAccessList(outside), "\(rights)")
+        }
+    }
+
     // MARK: add
 
     @Test func addRefusesALabelWhoseTokenFileItCannotCheckAndGoesOnOnceTheNamedCommandsRun()
@@ -841,7 +947,7 @@ extension PersonCommandsCLITests {
         let cases: [(mark: String, text: String)] = [
             (
                 "file",
-                "The token file `\(filePlace)` cannot be checked, so it may hold a token from an earlier account 'pool-b'. Run `chmod -h -N \(filePlace)`, or `chmod -N \(filePlace)` if that says Permission denied, then run `agent-balancer remove pool-b` in Terminal, then add it again."
+                "The token file `\(filePlace)` cannot be checked, so it may hold a token from an earlier account 'pool-b'. Run `chmod -h -N \(filePlace)`, then run `agent-balancer remove pool-b` in Terminal, then add it again. \(OwnList.one)"
             ),
             (
                 "search",
@@ -849,7 +955,7 @@ extension PersonCommandsCLITests {
             ),
             (
                 "readattr",
-                "The token folder `\(folderPlace)` cannot be checked, so `add` cannot tell what it is or whether a token file from an earlier account 'pool-b' is in it. Run `chmod -h -N \(folderPlace)`, or `chmod -N \(folderPlace)` if that says Permission denied, then `chmod -h 700 \(folderPlace)`, then run `agent-balancer add pool-b` again."
+                "The token folder `\(folderPlace)` cannot be checked, so `add` cannot tell what it is or whether a token file from an earlier account 'pool-b' is in it. Run `chmod -h -N \(folderPlace)`, then `chmod -h 700 \(folderPlace)`, then run `agent-balancer add pool-b` again. \(OwnList.one)"
             ),
         ]
         for item in cases {
@@ -875,12 +981,9 @@ extension PersonCommandsCLITests {
             if item.mark == "file" {
                 let named = namedCommands(shown, "cannot be checked", home: cli.home)
                     .filter { $0.first == "chmod" }
-                try #require(named.count == 2)
-                let first = try runNamedCapturing(named[0])
-                if first.status != 0 {
-                    #expect(first.error.contains("Permission denied"), "\(first.error)")
-                    #expect(try runNamedCapturing(named[1]).status == 0)
-                }
+                try #require(named.count == 1)
+                let done = try runNamedCapturing(named[0])
+                #expect(done.status == 0, "\(done.error)")
             } else {
                 #expect(
                     try followFolderStop(shown, cli, marker: "token folder") != nil,

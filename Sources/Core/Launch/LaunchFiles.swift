@@ -135,7 +135,9 @@ extension LaunchFiles {
     /// What `command` adds to its error when the launch file it wrote is still there after its
     /// delete, with `checked`, or cannot be checked with `lstat`, such as one that took an entry
     /// from its folder that denies you `readattr`. The file may be a link by then, so `-h` keeps
-    /// `chmod` on the entry itself, and `chmod -N` clears one whose list also denies you `read`.
+    /// `chmod` on the entry itself, and no command is named for one whose list also denies you
+    /// `read`, since plain `chmod -N` acts on what a link points to. A file `lstat` showed is a
+    /// regular file of yours gets plain `chmod -N`.
     /// The folder passed the folder checks, so `chmod -h -N` opens it and clears an entry it
     /// passes on to each file written in it. A lock, an append-only flag, a folder that is not
     /// writable or a list that denies you `delete` keeps the file from being deleted. The file
@@ -152,12 +154,12 @@ extension LaunchFiles {
         guard checked else {
             let holds = holdsToken ? " and may still hold the token of '\(label)'" : ""
             return
-                "\(start) could not be checked, so it was not deleted\(holds). Run `chmod -h -N \(place)` and `chmod -h -N \(file)`, or `chmod -N \(file)` if that says Permission denied. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked."
-                + end
+                "\(start) could not be checked, so it was not deleted\(holds). Run `chmod -h -N \(place)` and `chmod -h -N \(file)`. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked."
+                + end + " " + Messages.ownListBlocksOne
         }
         let holds = holdsToken ? ", so it still holds the token of '\(label)'" : ""
         return
-            "\(start) could not be deleted\(holds). Run `chmod -h -N \(place)`, `chmod -h 700 \(place)` and `chmod -h -N \(file)`, or `chmod -N \(file)` if that says Permission denied. Run `chflags -h nouchg,nouappnd \(place)` and `chflags -h nouchg,nouappnd \(file)` first if either is locked."
+            "\(start) could not be deleted\(holds). Run `chmod -h -N \(place)`, `chmod -h 700 \(place)` and `chmod -N \(file)`. Run `chflags -h nouchg,nouappnd \(place)` and `chflags -h nouchg,nouappnd \(file)` first if either is locked."
             + end
     }
 }
@@ -642,8 +644,9 @@ extension LaunchFiles {
     /// commands that clear each cause. A lock or an append-only flag on the folder or the file
     /// goes first; `chmod -h -N` on the folder clears an entry it passes on to each file written
     /// in it, and `chmod -h 700` a mode that keeps a delete out; on the file, `chmod -h -N`
-    /// clears its list, `chmod -N` one that also denies `read`, and `chmod -h 600` a mode that
-    /// keeps the tool from reading it.
+    /// clears its list, and `chmod -h 600` a mode that keeps the tool from reading it. No command
+    /// is named for a list that also denies `read`, since plain `chmod -N` acts on what a link
+    /// points to.
     static func notRewrittenText(label: String, names: [String]) -> String {
         let place = typedFolder(label: label)
         let one = names.count == 1
@@ -655,7 +658,7 @@ extension LaunchFiles {
             : "Each may keep the old token, and a session that uses one keeps that token until it ends."
         let each = one ? "that file" : "each of these files"
         return
-            "\(what) of '\(label)' could not be checked, rewritten or deleted: \(Messages.listed(paths)). \(keeps) Run `chflags -h nouchg,nouappnd` first on `\(place)` and on \(one ? "that file if either is locked" : "each of these files that is locked"). Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on \(each) `chmod -h -N`, or `chmod -N` \(one ? "if" : "where") that says Permission denied, then `chmod -h 600`."
+            "\(what) of '\(label)' could not be checked, rewritten or deleted: \(Messages.listed(paths)). \(keeps) Run `chflags -h nouchg,nouappnd` first on `\(place)` and on \(one ? "that file if either is locked" : "each of these files that is locked"). Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and on \(each) `chmod -h -N`, then `chmod -h 600`. \(Messages.ownListBlocks(one: one))"
     }
 
     /// The writer's temporary files in the label's folder that may still hold a launch file, by
@@ -737,25 +740,25 @@ extension LaunchFiles {
 
     /// What `remove` stops with when `lstat` cannot check its label's launch folder and the
     /// folder does not open to be searched. It may be a link, so `-h` keeps each command on the
-    /// entry itself; `chmod -h -N` opens the entry, so `chmod -N` clears one whose list also
-    /// denies its owner `list`, and `-N` goes first because `chmod -h 700` fails while `lstat`
-    /// does.
+    /// entry itself; `chmod -h -N` opens the entry, so no command is named for one whose list
+    /// also denies its owner `list`, since plain `chmod -N` acts on what a link points to. `-N`
+    /// goes first because `chmod -h 700` fails while `lstat` does.
     static func folderCannotCheckText(label: String, kept: TokenAccounts.Kept) -> String {
         let place = typedFolder(label: label)
         return
-            "The launch folder `\(place)` cannot be checked, so `remove` cannot tell what it is or whether a launch file in it holds a token.\(kept.sentence) Run `chmod -h -N \(place)`, or `chmod -N \(place)` if that says Permission denied, then `chmod -h 700 \(place)`, then run `agent-balancer remove \(label)` again."
+            "The launch folder `\(place)` cannot be checked, so `remove` cannot tell what it is or whether a launch file in it holds a token.\(kept.sentence) Run `chmod -h -N \(place)`, then `chmod -h 700 \(place)`, then run `agent-balancer remove \(label)` again. \(Messages.ownListBlocksOne)"
     }
 
     /// What `remove` stops with when names of a launch file's shape in its label's launch folder
     /// cannot be checked with `lstat`, such as a file whose access list denies its owner
-    /// `readattr`. Each may be a link, so `-h` keeps `chmod` on the entry itself, and `chmod -N`
-    /// clears one whose list also denies its owner `read`. The folder passed the folder checks,
-    /// so `chmod -h -N` opens it and clears an entry it would pass on to a file written in it,
+    /// `readattr`. Each may be a link, so `-h` keeps `chmod` on the entry itself, and no command
+    /// is named for one whose list also denies its owner `read`. The folder passed the folder
+    /// checks, so `chmod -h -N` opens it and clears an entry it would pass on to a file written in it,
     /// and a lock on it would keep the rerun from deleting the files.
     static func uncheckedFilesText(label: String, count: Int, kept: TokenAccounts.Kept) -> String {
         let place = typedFolder(label: label)
         return
-            "\(count) launch files of '\(label)' could not be checked and may hold a token.\(kept.sentence) Run `chmod -h -N \(place)`, and run `chmod -h -N` on each file directly in it, or `chmod -N` where that says Permission denied. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run `agent-balancer remove \(label)` again."
+            "\(count) launch files of '\(label)' could not be checked and may hold a token.\(kept.sentence) Run `chmod -h -N \(place)`, and run `chmod -h -N` on each file directly in it. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run `agent-balancer remove \(label)` again. \(Messages.ownListBlocksEach)"
     }
 
     /// What `remove` stops with at its read-back when a launch file of `label` it can check is
@@ -769,7 +772,7 @@ extension LaunchFiles {
     static func notClearedForRemoveText(label: String, kept: TokenAccounts.Kept) -> String {
         let place = typedFolder(label: label)
         return
-            "A launch file of '\(label)' could not be cleared.\(kept.sentence) Run `chflags -h nouchg,nouappnd \(place)` first if it is locked, and `chflags -h nouchg,nouappnd` on each file directly in it that is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and run `chmod -h -N` on each file directly in it, or `chmod -N` where that says Permission denied. Then run `agent-balancer remove \(label)` again."
+            "A launch file of '\(label)' could not be cleared.\(kept.sentence) Run `chflags -h nouchg,nouappnd \(place)` first if it is locked, and `chflags -h nouchg,nouappnd` on each file directly in it that is locked. Then run `chmod -h -N \(place)` and `chmod -h 700 \(place)`, and run `chmod -h -N` on each file directly in it. Then run `agent-balancer remove \(label)` again. \(Messages.ownListBlocksEach)"
     }
 
     /// What `remove` stops with at its read-back while a file of `refused`, which the writer
@@ -1078,9 +1081,10 @@ extension LaunchFiles {
     /// What `uninstall` says about entries where a label's folder belongs that `lstat` could not
     /// check, so it could not tell what they are. One may be a link with an access list of its
     /// own, so `-h` keeps `chmod` off the folder it points to; `chmod -h -N` opens the entry, so
-    /// `chmod -N` clears one whose access list also denies its owner `read`.
+    /// no command is named for one whose access list also denies its owner `read`, since plain
+    /// `chmod -N` acts on what a link points to.
     public static func uncheckedEntriesText(_ count: Int) -> String {
-        "\(count) entries in `~/.agent-balancer/launch/` where a label's folder belongs could not be checked, so a launch file with a token may be in them, and `uninstall` did not open them. Run `chmod -h -N` on each entry there, or `chmod -N` where that says Permission denied, then run `agent-balancer uninstall` again."
+        "\(count) entries in `~/.agent-balancer/launch/` where a label's folder belongs could not be checked, so a launch file with a token may be in them, and `uninstall` did not open them. Run `chmod -h -N` on each entry there, then run `agent-balancer uninstall` again. \(Messages.ownListBlocksEach)"
     }
 
     /// What `uninstall` stops with when a launch file may still hold a token or could not be
@@ -1089,7 +1093,7 @@ extension LaunchFiles {
     /// it. It names only the label folders that are real folders, which passed the folder checks
     /// and so open for `chmod -h -N`; a link there is counted on its own.
     public static let notClearedText =
-        "A launch file could not be cleared, so the token files were kept. On each label's folder in `~/.agent-balancer/launch/` that is not a link, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on each file directly in it, or `chmod -N` where that says Permission denied. Run `chflags -h nouchg` first on any of them that is locked. Then run `agent-balancer uninstall` again."
+        "A launch file could not be cleared, so the token files were kept. On each label's folder in `~/.agent-balancer/launch/` that is not a link, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on each file directly in it. Run `chflags -h nouchg` first on any of them that is locked. Then run `agent-balancer uninstall` again. \(Messages.ownListBlocksEach)"
 
     /// Whether `name` in the launch folder is a label only once its letter case is folded, such
     /// as `Pool-a`. On a volume that ignores case, a launch file for that label is written into
@@ -1187,15 +1191,5 @@ extension LaunchFiles {
     /// may hold a token. Nothing is opened.
     static func uncheckedFileCount(context: ToolContext) -> Int {
         labels(context: context).reduce(0) { $0 + uncheckedFileCount(context: context, label: $1) }
-    }
-
-    /// How many names of the writer's temporary shape in the labels' folders `lstat` cannot
-    /// check. Each may hold a whole launch file, token included. Nothing is opened.
-    static func uncheckedTemporaryCount(context: ToolContext) -> Int {
-        let writer = NoFollowWriter(root: context.dataRoot)
-        let shape = NoFollowWriter.isTemporaryName
-        return labels(context: context).reduce(0) {
-            $0 + writer.uncheckedCount(folders: folders(label: $1), of: shape)
-        }
     }
 }

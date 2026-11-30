@@ -5,10 +5,11 @@ import Testing
 
 private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
 
-/// What `login`, `uninstall`, `doctor`, `status`, `pick` and `run` do when a folder or a file of
-/// the tool's has an access list that lets others in, cannot be read, or a mode wider than 0700:
-/// a sign-in never starts before a save it cannot finish, `uninstall` never reports success while
-/// it leaves the tool's files, and `doctor` names every such folder and file with its fix.
+/// What `login`, `uninstall`, `doctor`, `status`, `pick`, `run` and `verify` do when a folder or a
+/// file of the tool's has an access list that lets others in, cannot be read, or a mode wider than
+/// 0700: a sign-in never starts before a save it cannot finish, `uninstall` never reports success
+/// while it leaves the tool's files, `doctor` names every such folder and file with its fix, and
+/// `verify` names a refused folder once.
 extension AccessListPrivacyCLITests {
     var me: String { NSUserName() }
 
@@ -113,8 +114,8 @@ extension AccessListPrivacyCLITests {
             let said = text(refused.stderr)
             let wanted =
                 item.entry == nil
-                ? "The folder `\(place)` is wider than 0700, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chmod 700 \(place)`, then run `agent-balancer uninstall` again."
-                : "The folder `\(place)` has an access list that lets another user or group in, or that cannot be read, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chmod -N \(place)`, then run `agent-balancer uninstall` again."
+                ? "The folder `\(place)` is wider than 0700, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chflags nouchg,nouappnd \(place)` first if it is locked, then `chmod 700 \(place)`, then run `agent-balancer uninstall` again."
+                : "The folder `\(place)` has an access list that lets another user or group in, or that cannot be read, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chflags nouchg,nouappnd \(place)` first if it is locked, then `chmod -N \(place)`, then run `agent-balancer uninstall` again."
             #expect(said.contains(wanted), "\(name): \(said)")
             #expect(files(cli) == before, "\(name)")
             let commands = chmodCommands(wanted, cli)
@@ -230,7 +231,7 @@ extension AccessListPrivacyCLITests {
             let shown = "~/.agent-balancer/" + inside
             if inside.hasPrefix(LaunchFiles.folder + "/") && !inside.hasSuffix("/" + leftover) {
                 let folder = shown.split(separator: "/").dropLast().joined(separator: "/")
-                #expect(said.contains("`chmod -N \(folder)/l-*.json`"), "\(shown)")
+                #expect(said.contains("`chmod -h -N \(folder)/l-*.json`"), "\(shown)")
                 #expect(!said.contains(shown), "\(shown)")
             } else {
                 #expect(said.contains("`chmod -N \(shown)`"), "\(shown)")
@@ -295,5 +296,36 @@ extension AccessListPrivacyCLITests {
         let clean = try cli.run(["doctor"])
         #expect(clean.status == 0)
         #expect(text(clean.stdout) == "Setup has not run. Run `agent-balancer init`.\n")
+    }
+
+    /// The link check and the folder check of `verify` both refuse a folder account's folder
+    /// that the folder checks refuse; `verify` prints that refusal once.
+    @Test func verifyPrintsTheRefusalOfAFolderAccountsFolderOnce() throws {
+        let cli = try laterStepsHome()
+        defer { finish(cli) }
+        let work = FolderPaths.folders(label: "work")
+        let place = typed(work)
+        let steps = [
+            LaterStep(path: work, change: .allowOthers),
+            LaterStep(path: work, change: .denyOpening),
+        ]
+        for step in steps {
+            let undo = try apply(step, cli)
+            let out = try cli.run(["verify", "work", "--no-reading"])
+            #expect(out.status == 1, "\(step.testDescription)")
+            #expect(
+                text(out.stdout) == "Error check_failed: \(refusal(step))\n",
+                "\(step.testDescription)")
+            try undo()
+        }
+        let folder = url(cli, work)
+        #expect(Darwin.chmod(folder.path, 0o755) == 0)
+        let wide = try cli.run(["verify", "work", "--no-reading"])
+        #expect(Darwin.chmod(folder.path, 0o700) == 0)
+        #expect(wide.status == 1)
+        #expect(
+            text(wide.stdout)
+                == "Error check_failed: Account 'work': its folder `\(place)` is wider than 0700. Run `chmod 700 \(place)`, or run `agent-balancer remove work`.\n"
+        )
     }
 }

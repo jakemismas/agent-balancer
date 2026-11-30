@@ -225,7 +225,7 @@ public struct NoFollowWriter: Sendable {
             text =
                 errno == ELOOP
                 ? Messages.fileRefused(subject, shown?.path ?? place, .notRegular, "read it")
-                : Messages.fileNotReadable(subject, shown?.path ?? place)
+                : Messages.fileNotReadable(subject, shown?.path ?? place, glob: shown != nil)
         } else if fstat(fd, &st) != 0 || (st.st_mode & S_IFMT) != S_IFREG {
             text = Messages.fileRefused(subject, shown?.path ?? place, .notRegular, "read it")
         } else if st.st_size > limit {
@@ -311,7 +311,7 @@ public struct NoFollowWriter: Sendable {
             Self.trace.note(root, .fileRefused(path))
             let subject = shown?.subject ?? "`\(place)`"
             let text = Messages.fileRefused(
-                subject, shown?.path ?? place, refusal, "replace or delete it")
+                subject, shown?.path ?? place, refusal, "replace or delete it", glob: shown != nil)
             throw ToolError(text)
         }
         Self.trace.note(root, .checked(path, .deleteRight))
@@ -622,7 +622,9 @@ extension NoFollowWriter {
 
     /// Opens the lock file `<root>/<folders...>/<name>` to lock it, making it at 0600 when it is
     /// missing: a regular file of the user's, opened without following a link, with entries that
-    /// let anyone but the user in cleared.
+    /// let anyone but the user in cleared. A refusal names the lock file, or its folder when the
+    /// file is missing and could not be made there or the user cannot search the folder, with
+    /// the commands that clear the cause.
     private func openLockFile(folders: [String], name: String) throws -> Int32 {
         try Paths.checkName(name)
         let dir = try NoFollowWriter.openFolder(root: root, folders: folders, create: true)
@@ -647,6 +649,7 @@ extension NoFollowWriter {
             let failure = errno
             NoFollowWriter.trace.note(root, .fileRefused(path))
             let there = fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0
+            let missing = !there && errno == ENOENT
             // A folder or another user's entry there fails with its own errno, not `ELOOP`.
             if failure == ELOOP
                 || (there && ((st.st_mode & S_IFMT) != S_IFREG || st.st_uid != getuid()))
@@ -656,9 +659,21 @@ extension NoFollowWriter {
             if there, let flags = NoFollowWriter.FileFlags(st.st_flags) {
                 throw ToolError(Messages.flagged("`\(place)`", place, flags, "open the lock file"))
             }
+            // A missing file was kept out by a lock, a list or a mode on a folder that passed.
+            if missing { throw ToolError(Messages.folderRefused(place, .cannotMake)) }
+            if !there && faccessat(dir, ".", X_OK, AT_EACCESS) != 0 {
+                let folder = NoFollowWriter.place(folders)
+                throw ToolError(Messages.folderRefused(folder, .cannotOpen))
+            }
+            if !there { throw ToolError(Messages.lockFileUnchecked(place)) }
             throw ToolError(Messages.lockFileNotOpened(place))
         }
-        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid() else {
+        guard fstat(fd, &st) == 0 else {
+            close(fd)
+            NoFollowWriter.trace.note(root, .fileRefused(path))
+            throw ToolError(Messages.lockFileUnchecked(place))
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid() else {
             close(fd)
             NoFollowWriter.trace.note(root, .fileRefused(path))
             throw ToolError(Messages.notReplaceable(place))
@@ -1008,12 +1023,6 @@ extension NoFollowWriter {
             mode: Int(st.st_mode & 0o777),
             modified: Date(timeIntervalSince1970: Double(st.st_mtimespec.tv_sec)),
             size: Int64(st.st_size))
-    }
-
-    /// How many names directly in `<root>/<folders...>` that `shape` takes cannot be checked with
-    /// `lstat`, such as in a folder the user cannot search. Nothing is opened.
-    func uncheckedCount(folders: [String], of shape: (String) -> Bool) -> Int {
-        uncheckedNames(folders: folders, of: shape).count
     }
 
     /// The names directly in `<root>/<folders...>` that `shape` takes and `lstat` cannot check.

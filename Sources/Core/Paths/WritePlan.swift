@@ -93,7 +93,7 @@ extension NoFollowWriter {
         }
     }
 
-    /// What a refusal calls a file and the path its commands take.
+    /// What a refusal calls a file and the glob its commands take, which may match a link.
     struct Shown: Hashable, Sendable {
         let subject: String
         let path: String

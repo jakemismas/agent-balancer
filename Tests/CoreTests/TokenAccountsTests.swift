@@ -295,6 +295,33 @@ private func dataText(_ t: TestHome, skipping: URL) -> String {
         #expect(fileText(file).contains(token))
     }
 
+    /// A `remove` that lands while the person pastes: the save says the account is gone, and
+    /// nothing after that says the token was not saved again.
+    @Test func aPasteThatARemoveOvertookSaysOnlyThatTheAccountIsGone() throws {
+        let t = try TestHome()
+        try register(t)
+        let context = t.context
+        let token = Canaries.oauth()
+        let terminal = PasteTerminal(
+            isTerminal: { true }, echoOff: { termios() }, restore: { _ in },
+            readLine: {
+                try? ConfigStore(context: context).save(
+                    Config(accounts: [Account(label: "pool-b", kind: Kind.token, role: Role.pool)])
+                )
+                return token
+            })
+        var said = ""
+        do {
+            _ = try TokenCapture.pasted(context: context, label: "pool-a", terminal: terminal)
+            Issue.record("expected a refusal")
+        } catch let error as ToolError {
+            said = error.message
+        }
+        #expect(said == "No account is labelled 'pool-a' any more, so the token was not saved.")
+        let file = try TokenPaths.fileURL(context: context, label: "pool-a")
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
     @Test func noTokenInTheOutputIsAnErrorThatHoldsNoOutput() throws {
         let t = try TestHome()
         try t.installFake()

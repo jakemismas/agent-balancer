@@ -4,33 +4,31 @@ import Testing
 @testable import Core
 
 /// What the folder refusals and the temporaries text name, run as written. A real folder that
-/// cannot be opened or searched is named with `chmod -N` and `chmod 700`, which do not open it. A
-/// folder `lstat` cannot check is named with `chmod -h -N`, which acts on a link itself but opens
-/// the entry, so the text names `chmod -N` for when that says Permission denied, then
-/// `chmod -h 700`.
+/// cannot be opened or searched is named with `chmod -N` and `chmod 700`, which do not open it,
+/// after the `chflags` that clears a lock. A folder `lstat` cannot check is named with
+/// `chmod -h -N`, which acts on a link itself but opens the entry, then `chmod -h 700`; where
+/// `chmod -h -N` says Permission denied the text names no other command, since plain `chmod -N`
+/// acts on what a link points to, and the folder stays refused.
 extension UninstallTests {
     func cannotOpenText(_ subject: String, _ place: String) -> String {
-        "\(subject) `\(place)` cannot be opened or searched, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chmod -N \(place)`, then `chmod 700 \(place)`, then run `agent-balancer uninstall` again."
+        "\(subject) `\(place)` cannot be opened or searched, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chflags nouchg,nouappnd \(place)` first if it is locked, then `chmod -N \(place)`, then `chmod 700 \(place)`, then run `agent-balancer uninstall` again."
     }
 
     func cannotCheckText(_ subject: String, _ place: String) -> String {
-        "\(subject) `\(place)` cannot be checked, so `uninstall` cannot tell what it is or what the tool made in it. Nothing was removed. Run `chmod -h -N \(place)`, or `chmod -N \(place)` if that says Permission denied, then `chmod -h 700 \(place)`, then run `agent-balancer uninstall` again."
+        "\(subject) `\(place)` cannot be checked, so `uninstall` cannot tell what it is or what the tool made in it. Nothing was removed. Run `chmod -h -N \(place)`, then `chmod -h 700 \(place)`, then run `agent-balancer uninstall` again. \(OwnList.one)"
     }
 
-    /// Does what the cannot-be-checked text says: its first command, the second only when the
-    /// first says Permission denied, then the third. Returns whether the second one ran.
+    /// Does what the cannot-be-checked text says: its first command, then the second unless the
+    /// first says Permission denied, the case for which the text names no other command. Returns
+    /// whether it said so.
     func followCannotCheck(_ said: String, _ t: TestHome) throws -> Bool {
         let commands = namedCommands(said, home: t.home)
-        try #require(commands.count == 3)
+        try #require(commands.count == 2)
         let first = try runNamedCapturing(commands[0])
-        let denied = first.status != 0 && first.error.contains("Permission denied")
-        if denied {
-            #expect(try runNamedCapturing(commands[1]).status == 0, "\(commands[1])")
-        } else {
-            #expect(first.status == 0, "\(commands[0]): \(first.error)")
-        }
-        #expect(try runNamedCapturing(commands[2]).status == 0, "\(commands[2])")
-        return denied
+        if first.status != 0, first.error.contains("Permission denied") { return true }
+        #expect(first.status == 0, "\(commands[0]): \(first.error)")
+        #expect(try runNamedCapturing(commands[1]).status == 0, "\(commands[1])")
+        return false
     }
 
     /// Whether `url` has an access list, read without following a link.
@@ -79,10 +77,7 @@ extension UninstallTests {
         }
     }
 
-    @Test
-    func aFolderThatCannotBeCheckedOrListedIsClearedByTheCommandTheTextNamesForPermissionDenied()
-        throws
-    {
+    @Test func aFolderThatCannotBeCheckedOrListedStaysRefusedWithTheSameText() throws {
         for which in 0..<3 {
             let (t, _) = try setUp()
             let item = try checkedPlaces(t)[which]
@@ -90,10 +85,12 @@ extension UninstallTests {
             defer { withExtendedLifetime(t) { _ = try? chmodRun(["-N", item.folder.path]) } }
             let said = try #require(refusalText(t), "\(item.place)")
             #expect(said == cannotCheckText(item.subject, item.place))
+            let before = tree(t.home)
             // `chmod -h -N` opens the folder, which its list does not let its owner do.
             #expect(try followCannotCheck(said, t), "\(item.place)")
-            #expect(refusalText(t) == nil, "\(item.place)")
-            #expect(try run(t).tokenFiles == 1, "\(item.place)")
+            #expect(refusalText(t) == said, "\(item.place)")
+            #expect(throws: ToolError(said)) { _ = try run(t) }
+            #expect(tree(t.home) == before, "\(item.place)")
         }
     }
 
@@ -165,7 +162,7 @@ extension UninstallTests {
         let wider = try #require(refusalText(t))
         #expect(
             wider
-                == "The token folder `\(place)` is wider than 0700, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chmod 700 \(place)`, then run `agent-balancer uninstall` again."
+                == "The token folder `\(place)` is wider than 0700, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chflags nouchg,nouappnd \(place)` first if it is locked, then `chmod 700 \(place)`, then run `agent-balancer uninstall` again."
         )
         for command in chmodCommands(wider, home: t.home) {
             #expect(try chmodRun(command) == 0, "\(command)")
@@ -179,12 +176,11 @@ extension UninstallTests {
     }
 
     static let temporariesText =
-        "1 temporary files could not be checked or deleted and may hold a token. On each folder that holds one, `~/.agent-balancer/"
-        + TokenPaths.folderName + "` or a label's folder in `~/.agent-balancer/"
+        "1 temporary files could not be checked or deleted and may hold a token: `~/.agent-balancer/"
         + LaunchFiles.folder
-        + "/` that is not a link, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on each temporary file in it, or `chmod -N` where that says Permission denied. Run `chflags -h nouchg` first on any of them that is locked. Then run `agent-balancer uninstall` again."
+        + "/pool-b/.tmp-0123456789abcdef`. On each folder that holds one, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on each of these files. Run `chflags -h nouchg` first on any of them that is locked. Then run `agent-balancer uninstall` again. \(OwnList.each)"
 
-    @Test func aTemporaryALabelFoldersAccessListKeepsIsNamedWithItsFolderAndARerunDeletesIt()
+    @Test func aTemporaryALabelFoldersAccessListKeepsIsNamedByItsPathAndARerunDeletesIt()
         throws
     {
         let (t, _) = try setUp()
@@ -198,10 +194,9 @@ extension UninstallTests {
         defer { clearLaunchFolders(t) }
         let done = try run(t)
         #expect(done.tokenFiles == 1 && done.temporariesLeft == 1)
-        // The token folder went with the token file, so the text names only the folder that
-        // holds the temporary.
+        // The token folder went with the token file, so the text names only the temporary.
         #expect(!exists(try tokenFile(t).deletingLastPathComponent()))
-        let said = TokenAccounts.undeletedTemporariesText(1)
+        let said = TokenAccounts.undeletedTemporariesText(done.temporaryPathsLeft)
         #expect(said == Self.temporariesText)
         let fix = try #require(namedFix(said))
         #expect(try follow(fix, folders: [folder], files: [temporary]) == 0)

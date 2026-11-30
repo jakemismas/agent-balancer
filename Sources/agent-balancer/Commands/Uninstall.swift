@@ -106,7 +106,7 @@ struct UninstallCommand: ParsableCommand {
             lines.append(TokenAccounts.undeletedTokenFilesText(done.tokenFilesLeft))
         }
         if done.temporariesLeft > 0 {
-            lines.append(TokenAccounts.undeletedTemporariesText(done.temporariesLeft))
+            lines.append(TokenAccounts.undeletedTemporariesText(done.temporaryPathsLeft))
         }
         if done.otherCaseEntries > 0 {
             lines.append(TokenAccounts.otherCaseEntriesText(done.otherCaseEntries))

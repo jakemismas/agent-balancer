@@ -188,6 +188,19 @@ enum Support {
     }
 }
 
+/// The last sentence of a text for an entry the tool cannot check, as a person reads it.
+enum OwnList {
+    static let one =
+        "If `chmod -h -N` says Permission denied, its own access list keeps you out too, and it may be a link, so no command named here clears that list."
+    static let each =
+        "Where `chmod -h -N` says Permission denied, that entry's own access list keeps you out too, and it may be a link, so no command named here clears that list."
+
+    /// `text` without either sentence, whose `chmod -h -N` is no further command to run.
+    static func cut(_ text: String) -> String {
+        text.replacingOccurrences(of: one, with: "").replacingOccurrences(of: each, with: "")
+    }
+}
+
 struct MissingBinary: Error, CustomStringConvertible {
     var description: String {
         "The agent-balancer binary is not built. Run `swift build` before the CLI tests."

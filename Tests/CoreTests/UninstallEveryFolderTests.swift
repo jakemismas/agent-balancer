@@ -62,7 +62,7 @@ extension UninstallTests {
             let said = try #require(uninstallRefusal(t), "\(path)")
             #expect(
                 said
-                    == "The folder `\(place)` has an access list that lets another user or group in, or that cannot be read, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chmod -N \(place)`, then run `agent-balancer uninstall` again.",
+                    == "The folder `\(place)` has an access list that lets another user or group in, or that cannot be read, so `uninstall` cannot check what the tool made in it. Nothing was removed. Run `chflags nouchg,nouappnd \(place)` first if it is locked, then `chmod -N \(place)`, then run `agent-balancer uninstall` again.",
                 "\(path)")
             #expect(throws: ToolError(said)) { _ = try run(t) }
             #expect(tree(t.context.dataRoot) == before, "\(path)")

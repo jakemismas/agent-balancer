@@ -352,6 +352,31 @@
   a token save and `uninstall` now take a file for a tombstone only when its bytes are exactly what
   the tool writes for one, and a token save clears a file that only reads as one or as a file
   without a token instead of leaving it.
+- `uninstall`'s texts for a folder of the tool's that is wider than 0700, cannot be opened or
+  searched, or has an access list that lets another user or group in now say to run
+  `chflags nouchg,nouappnd` on the folder first if it is locked, since a lock keeps `chmod` from
+  changing it. Its closing text names each temporary file it could not delete by its path, so no
+  command passes through a link where a label's folder belongs. The architecture document now
+  states the cases its named commands do not clear: an append-only flag on a token, temporary or
+  launch file or on the folder that holds one, which `chflags -h nouappnd` clears, and an entry of
+  another user's, which only that user or an administrator can change.
+- When `uninstall`, or another command that takes the pick lock, cannot open or make the lock
+  file, its text names `locks/` or the lock file and the commands that clear the cause: on
+  `locks/`, `chflags nouchg,nouappnd`, `chmod -N` and `chmod 700` when the lock file is missing and
+  cannot be made there or you cannot search `locks/`; on the lock file, the `chflags` that clears
+  its flag, `chmod -N` and `chmod 600`, or `chmod -h -N` when it cannot be checked.
+- A text for a file or folder the tool cannot check no longer says to run plain `chmod -N` when
+  `chmod -h -N` says Permission denied. On a link whose own access list denies you `read`, that
+  command changed the access list of what the link points to, which can be outside
+  `~/.agent-balancer`, and the refusal stayed. Each such text names `chmod -h -N`, which acts on
+  the entry itself, and ends by saying that where it says Permission denied the entry's own access
+  list keeps you out too and it may be a link, so no command named there clears that list. A text
+  for a file the tool checked is a regular file of yours names plain `chmod -N` on that file. A text
+  that names a label's launch files by the pattern `l-*.json`, `doctor`'s among them, names each
+  command with `-h`, since the pattern may match a link. `login` waits up to 30 seconds for the pick
+  lock before it saves a new token; when another command holds the lock longer during a sign-in,
+  `login` stops before the save and says the new token was not saved. `verify` prints a folder
+  account's refusal once, not twice.
 
 ## 1.1.0
 

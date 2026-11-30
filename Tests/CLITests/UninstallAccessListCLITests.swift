@@ -34,7 +34,8 @@ extension PersonCommandsCLITests {
     func namedCommands(_ shown: String, _ marker: String, home: URL) -> [[String]] {
         guard let line = shown.split(separator: "\n").first(where: { $0.contains(marker) })
         else { return [] }
-        return line.split(separator: "`", omittingEmptySubsequences: false).enumerated()
+        return OwnList.cut(String(line)).split(separator: "`", omittingEmptySubsequences: false)
+            .enumerated()
             .filter { $0.offset % 2 == 1 }.map { String($0.element) }
             .filter { $0.hasPrefix("chmod ") || $0.hasPrefix("chflags ") }
             .map { command in
@@ -45,22 +46,20 @@ extension PersonCommandsCLITests {
     }
 
     /// What a text that names a fix for folders and the files in them says to run, in its
-    /// order: two commands for each folder, one for each file, the one for a file where that
-    /// says Permission denied, and the one for an entry that is locked.
+    /// order: two commands for each folder, one for each file, and the one for an entry that is
+    /// locked.
     struct NamedFix {
         var folder: [[String]]
         var file: [String]
-        var denied: [String]
         var locked: [String]
     }
 
     func namedFix(_ shown: String, _ marker: String) -> NamedFix? {
         let commands = namedCommands(shown, marker, home: URL(fileURLWithPath: "/"))
         let chmods = commands.filter { $0.first == "chmod" }
-        guard chmods.count == 4, let locked = commands.first(where: { $0.first == "chflags" })
+        guard chmods.count == 3, let locked = commands.first(where: { $0.first == "chflags" })
         else { return nil }
-        return NamedFix(
-            folder: [chmods[0], chmods[1]], file: chmods[2], denied: chmods[3], locked: locked)
+        return NamedFix(folder: [chmods[0], chmods[1]], file: chmods[2], locked: locked)
     }
 
     func isLocked(_ url: URL) -> Bool {
@@ -72,22 +71,27 @@ extension PersonCommandsCLITests {
         #expect(try runNamedCapturing(["chflags", "uchg", url.path]).status == 0)
     }
 
-    /// Runs `command` on `entry`, then `denied` on it when `command` says Permission denied.
-    /// Returns whether `denied` ran.
-    func runOrDenied(_ command: [String], _ denied: [String], _ entry: URL) throws -> Bool {
+    /// Runs `command` on `entry` as written. Returns whether it said Permission denied, the case
+    /// for which the texts name no other command.
+    func runOrDenied(_ command: [String], _ entry: URL) throws -> Bool {
         let done = try runNamedCapturing(command + [entry.path])
-        if done.status != 0, done.error.contains("Permission denied") {
-            #expect(try runNamedCapturing(denied + [entry.path]).status == 0)
-            return true
-        }
+        if done.status != 0, done.error.contains("Permission denied") { return true }
         #expect(done.status == 0, "\(entry.lastPathComponent): \(done.error)")
         return false
     }
 
+    /// Every path under `folder`, opening only real folders, so a link or an entry `lstat`
+    /// cannot check is listed but not followed.
+    func everyPath(under folder: URL) -> Set<String> {
+        entries(in: folder).reduce(into: Set<String>()) { found, entry in
+            found.insert(entry.path)
+            found.formUnion(everyPath(under: entry))
+        }
+    }
+
     /// Does what such a text says, as a person reads it: each locked entry unlocked first, then
-    /// the folder commands on each folder, then the file command on each file, and the
-    /// Permission denied one on a file where the file command says so. Returns how many files
-    /// needed that one.
+    /// the folder commands on each folder, then the file command on each file. Returns how many
+    /// files that command said Permission denied on.
     @discardableResult
     func follow(_ fix: NamedFix, folders: [URL], files: [URL]) throws -> Int {
         for entry in folders + files where isLocked(entry) {
@@ -99,7 +103,7 @@ extension PersonCommandsCLITests {
                 #expect(done.status == 0, "\(command) \(folder.lastPathComponent)")
             }
         }
-        return try files.filter { try runOrDenied(fix.file, fix.denied, $0) }.count
+        return try files.filter { try runOrDenied(fix.file, $0) }.count
     }
 
     /// Clears the flags and access lists a test set on `entries`, so the home can be removed.
@@ -126,19 +130,22 @@ extension PersonCommandsCLITests {
     static func tokenText(_ count: Int) -> String {
         "\(count) token files could not be checked or deleted and may still hold a token. On `~/.agent-balancer/"
             + TokenPaths.folderName
-            + "`, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on each token file in it, or `chmod -N` where that says Permission denied. Run `chflags -h nouchg` first on any of them that is locked. Then run `agent-balancer uninstall` again."
+            + "`, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on each token file in it. Run `chflags -h nouchg` first on any of them that is locked. Then run `agent-balancer uninstall` again. \(OwnList.each)"
     }
 
-    static func temporariesText(_ count: Int) -> String {
-        "\(count) temporary files could not be checked or deleted and may hold a token. On each folder that holds one, `~/.agent-balancer/"
-            + TokenPaths.folderName + "` or a label's folder in `~/.agent-balancer/"
-            + LaunchFiles.folder
-            + "/` that is not a link, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on each temporary file in it, or `chmod -N` where that says Permission denied. Run `chflags -h nouchg` first on any of them that is locked. Then run `agent-balancer uninstall` again."
+    /// The closing text for one temporary file, named by its path as a person types it.
+    static func temporariesText(_ path: String) -> String {
+        "1 temporary files could not be checked or deleted and may hold a token: `\(path)`. On each folder that holds one, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on each of these files. Run `chflags -h nouchg` first on any of them that is locked. Then run `agent-balancer uninstall` again. \(OwnList.each)"
     }
+
+    /// The writer's temporary in the token folder the tests leave, as a person types it.
+    static let tokenTemporary =
+        "~/.agent-balancer/" + TokenPaths.folderName + "/.tmp-0123456789abcdef"
 
     /// A token file whose access list denies its owner `rights`: the closing text, its fix run
-    /// as written on the token folder and each token file in it, then the rerun. Returns how many
-    /// files needed the command for Permission denied.
+    /// as written on the token folder and each token file in it, then the rerun, which finishes,
+    /// or stops with the same text and removes nothing more where the file command said
+    /// Permission denied. Returns how many files it said that on.
     func followTokenText(_ rights: String) throws -> Int {
         let cli = try setUp(token: Canary.realShapeToken())
         defer { cli.cleanup() }
@@ -154,7 +161,15 @@ extension PersonCommandsCLITests {
             output(done.stdout).contains("\n" + TokenAccounts.undeletedTokenFilesText(1) + "\n"))
         let fix = try #require(namedFix(output(done.stdout), "token files could not"))
         let denied = try follow(fix, folders: [folder], files: entries(in: folder))
+        let left = everyPath(under: cli.home)
         let again = try cli.run(["uninstall"], stdin: "uninstall\n")
+        if denied > 0 {
+            #expect(again.status == 1, "\(rights)")
+            #expect(output(again.stdout).contains("\n" + Self.tokenText(1) + "\n"), "\(rights)")
+            #expect(left.isSubset(of: everyPath(under: cli.home)), "\(rights)")
+            #expect(left.contains(file.path), "\(rights)")
+            return denied
+        }
         #expect(again.status == 0, "\(rights)")
         #expect(!FileManager.default.fileExists(atPath: file.path), "\(rights)")
         return denied
@@ -164,15 +179,15 @@ extension PersonCommandsCLITests {
         #expect(try followTokenText("readattr") == 0)
     }
 
-    @Test func aTokenFileWhoseAccessListDeniesItsOwnerReadIsClearedByTheCommandForPermissionDenied()
-        throws
-    {
+    @Test func aTokenFileWhoseAccessListDeniesItsOwnerReadStaysRefusedWithTheSameText() throws {
         // `chmod -h -N` opens the file, which its list does not let its owner do.
         #expect(try followTokenText("read,readattr") == 1)
     }
 
     /// A temporary in the token folder whose access list denies its owner `rights`: the closing
-    /// text, its fix run as written on the folder that holds it and on it, then the rerun.
+    /// text, its fix run as written on the folder that holds it and on it, then the rerun, which
+    /// finishes, or stops with the same text and removes nothing more where the file command
+    /// said Permission denied.
     func followTemporariesText(_ rights: String) throws -> Int {
         let cli = try setUp(token: Canary.realShapeToken())
         defer { cli.cleanup() }
@@ -186,13 +201,23 @@ extension PersonCommandsCLITests {
         defer { clearMarks([temporary]) }
         let done = try cli.run(["uninstall"], stdin: "uninstall\n")
         #expect(done.status == 1, "\(rights)")
-        #expect(output(done.stdout).contains("\n" + Self.temporariesText(1) + "\n"), "\(rights)")
+        let said = "\n" + Self.temporariesText(Self.tokenTemporary) + "\n"
+        #expect(output(done.stdout).contains(said), "\(rights)")
         #expect(
-            output(done.stdout).contains("\n" + TokenAccounts.undeletedTemporariesText(1) + "\n"))
+            output(done.stdout).contains(
+                "\n" + TokenAccounts.undeletedTemporariesText([Self.tokenTemporary]) + "\n"))
         let fix = try #require(namedFix(output(done.stdout), "temporary files could not"))
         let denied = try follow(
             fix, folders: [temporary.deletingLastPathComponent()], files: [temporary])
+        let left = everyPath(under: cli.home)
         let again = try cli.run(["uninstall"], stdin: "uninstall\n")
+        if denied > 0 {
+            #expect(again.status == 1, "\(rights)")
+            #expect(output(again.stdout).contains(said), "\(rights)")
+            #expect(left.isSubset(of: everyPath(under: cli.home)), "\(rights)")
+            #expect(left.contains(temporary.path), "\(rights)")
+            return denied
+        }
         #expect(again.status == 0, "\(rights)")
         #expect(!FileManager.default.fileExists(atPath: temporary.path), "\(rights)")
         return denied
@@ -202,9 +227,7 @@ extension PersonCommandsCLITests {
         #expect(try followTemporariesText("readattr") == 0)
     }
 
-    @Test func aTemporaryWhoseAccessListDeniesItsOwnerReadIsClearedByTheCommandForPermissionDenied()
-        throws
-    {
+    @Test func aTemporaryWhoseAccessListDeniesItsOwnerReadStaysRefusedWithTheSameText() throws {
         #expect(try followTemporariesText("read,readattr") == 1)
     }
 
@@ -217,8 +240,7 @@ extension PersonCommandsCLITests {
         "\n\(count) entries in `~/.agent-balancer/" + LaunchFiles.folder
             + "/` where a label's folder belongs could not be checked, so a launch file with a "
             + "token may be in them, and `uninstall` did not open them. Run `chmod -h -N` on each "
-            + "entry there, or `chmod -N` where that says Permission denied, then run "
-            + "`agent-balancer uninstall` again.\n"
+            + "entry there, then run `agent-balancer uninstall` again. \(OwnList.each)\n"
     }
 
     /// A home whose launch folder for `pool-a`, holding a launch file with the token, has an
@@ -233,16 +255,19 @@ extension PersonCommandsCLITests {
         return (cli, label)
     }
 
-    /// Runs the unchecked entries text's commands as written on each entry in the launch
-    /// folder. Returns how many needed the command for Permission denied.
+    /// Runs the unchecked entries text's one command as written on each entry in the launch
+    /// folder. Returns how many it said Permission denied on.
     func followUncheckedText(_ shown: String, _ launch: URL) throws -> Int {
         let commands = namedCommands(shown, "could not be checked", home: URL(fileURLWithPath: "/"))
-        try #require(commands.count == 2)
-        return try entries(in: launch).filter { try runOrDenied(commands[0], commands[1], $0) }
-            .count
+        try #require(commands.count == 1)
+        return try entries(in: launch).filter { try runOrDenied(commands[0], $0) }.count
     }
 
-    @Test func aLabelFolderThatCannotBeCheckedGetsItsOwnTextAndARerunFinishesAfterChmodN() throws {
+    /// A label folder whose access list denies its owner `rights`: its own text, its command run
+    /// as written, then the rerun, which finishes, or stops with the same text and removes
+    /// nothing more where the command said Permission denied.
+    @Test func aLabelFolderThatCannotBeCheckedGetsItsOwnTextAndARerunFinishesOrStaysRefused() throws
+    {
         for (rights, denied) in [("readattr", 0), ("list,readattr", 1)] {
             let (cli, label) = try uncheckedLabelFolder(rights)
             defer { cli.cleanup() }
@@ -258,7 +283,15 @@ extension PersonCommandsCLITests {
 
             let launch = label.deletingLastPathComponent()
             #expect(try followUncheckedText(output(done.stdout), launch) == denied, "\(rights)")
+            let left = everyPath(under: cli.home)
             let again = try cli.run(["uninstall"], stdin: "uninstall\n")
+            if denied > 0 {
+                #expect(again.status == 1, "\(rights)")
+                #expect(output(again.stdout).contains(Self.saidUnchecked(1)), "\(rights)")
+                #expect(left.isSubset(of: everyPath(under: cli.home)), "\(rights)")
+                #expect(left.contains(label.path), "\(rights)")
+                continue
+            }
             #expect(again.status == 0, "\(rights)")
             #expect(!output(again.stdout).contains("could not be checked"), "\(rights)")
             let token = try TokenPaths.fileURL(

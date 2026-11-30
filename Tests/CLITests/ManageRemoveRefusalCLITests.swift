@@ -73,7 +73,8 @@ import Testing
         #expect(!bar.ok)
         #expect(bar.text == toolText)
         #expect(bar.text.count > 240)
-        #expect(bar.text.hasSuffix("Then run `agent-balancer remove spare` again."))
+        #expect(
+            bar.text.hasSuffix("Then run `agent-balancer remove spare` again. " + OwnList.each))
     }
 
     /// Runs `/bin/chmod` with `arguments` and returns its exit status.

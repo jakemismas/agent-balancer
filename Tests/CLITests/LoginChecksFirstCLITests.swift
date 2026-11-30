@@ -51,6 +51,14 @@ struct LaterStep: Sendable, CustomTestStringConvertible {
         case uncheckableEntry
         /// A folder where the file belongs.
         case folderInPlace
+        /// A temporary file the writer left, which the save deletes, with an entry that denies
+        /// the user deleting it.
+        case undeletableLeftover
+        /// The event log made one byte longer than the most its step reads.
+        case overReadLimit
+        /// The folder made append-only with `chflags uappnd`, so nothing made in it can be
+        /// deleted.
+        case appendOnlyFolder
     }
 
     let path: [String]
@@ -141,6 +149,13 @@ struct LaterStep: Sendable, CustomTestStringConvertible {
             Layout.stateFolders, ReadingHistory.folders, Layout.logsFolders,
         ]
         all += appended.map { LaterStep(path: $0, change: .inheritNoAppend) }
+        // A writer leftover in the token folder the user cannot delete, the event log over its
+        // read limit, and a folder the steps write in made append-only.
+        all += [
+            LaterStep(path: tokens + [".tmp-0123456789abcdef"], change: .undeletableLeftover),
+            LaterStep(path: Layout.stateFolders + [EventLog.fileName], change: .overReadLimit),
+            LaterStep(path: Layout.logsFolders, change: .appendOnlyFolder),
+        ]
         return all
     }()
 }
@@ -292,6 +307,33 @@ extension AccessListPrivacyCLITests {
         case .strayFile:
             #expect(FileManager.default.createFile(atPath: target.path, contents: Data()))
             return { try FileManager.default.removeItem(at: target) }
+        case .undeletableLeftover:
+            #expect(
+                FileManager.default.createFile(
+                    atPath: target.path, contents: Data(),
+                    attributes: [.posixPermissions: 0o600]))
+            try add("\(me) deny delete", target)
+            return {
+                try clear()
+                try FileManager.default.removeItem(at: target)
+            }
+        case .overReadLimit:
+            var st = stat()
+            #expect(lstat(target.path, &st) == 0, "\(step.testDescription)")
+            let size = st.st_size
+            // Lengthening a file leaves a hole, so no data is written.
+            #expect(Darwin.truncate(target.path, off_t(EventLog.readLimit) + 1) == 0)
+            return { #expect(Darwin.truncate(target.path, size) == 0, "\(step.testDescription)") }
+        case .appendOnlyFolder:
+            let unflag = try flag("uappnd")
+            return {
+                try unflag()
+                // The check's own file stays while the folder is append-only.
+                for name in try FileManager.default.contentsOfDirectory(atPath: target.path)
+                where NoFollowWriter.isTemporaryName(name) {
+                    try FileManager.default.removeItem(at: target.appendingPathComponent(name))
+                }
+            }
         }
         return clear
     }
@@ -338,15 +380,27 @@ extension AccessListPrivacyCLITests {
                 "Refused `\(place)`: it is not a regular file of yours, so the tool does not write it. Move it out of the way."
         case .uncheckableEntry:
             return
-                "Refused `\(place)`: it cannot be checked, so the tool cannot tell whether it can remove it. Run `chmod -h -N \(place)`, or `chmod -N \(place)` if that says Permission denied, in Terminal."
+                "Refused `\(place)`: it cannot be checked, so the tool cannot tell whether it can remove it. Run `chmod -h -N \(place)` in Terminal. \(OwnList.one)"
         case .strayFile:
             let probe = typed(Layout.probeFolders)
             return
                 "Refused `\(probe)`: it holds something that is not a probe folder. Move what the tool did not make out of it."
+        case .undeletableLeftover:
+            return
+                "Refused `\(place)`: its access list does not let the tool replace or delete it. Run `chmod -N \(place)` in Terminal."
+        case .overReadLimit:
+            return
+                "Refused `\(place)`: it is larger than any file the tool writes there. Move it out of the way."
+        case .appendOnlyFolder:
+            return
+                "Refused `\(place)`: it has the `uappnd` flag set, so the tool cannot make and delete what it writes in it. Run `chflags nouappnd \(place)` in Terminal."
         case .denyDelete, .locked, .appendOnly, .denyChecking, .denyReading, .noReadMode:
             let folder = typed(Array(step.path.dropLast()))
             let subject = step.isLaunchFile ? "a launch file in `\(folder)`" : "`\(place)`"
             let path = step.isLaunchFile ? folder + "/l-*.json" : place
+            // The glob may match a link, so each command keeps `-h`.
+            let h = step.isLaunchFile ? "-h " : ""
+            let each = step.isLaunchFile ? " " + OwnList.each : ""
             let lock = step.path.last == Layout.pickLockName
             let action =
                 lock
@@ -355,16 +409,16 @@ extension AccessListPrivacyCLITests {
             switch step.change {
             case .denyDelete:
                 return
-                    "Refused \(subject): its access list does not let the tool \(action). Run `chmod -N \(path)` in Terminal."
+                    "Refused \(subject): its access list does not let the tool \(action). Run `chmod \(h)-N \(path)` in Terminal.\(each)"
             case .locked:
                 return
-                    "Refused \(subject): it has the `uchg` flag set, so the tool cannot \(action). Run `chflags nouchg \(path)` in Terminal."
+                    "Refused \(subject): it has the `uchg` flag set, so the tool cannot \(action). Run `chflags \(h)nouchg \(path)` in Terminal."
             case .denyChecking:
                 return
-                    "Refused \(subject): it cannot be checked, so the tool cannot tell whether it can \(action). Run `chmod -h -N \(path)`, or `chmod -N \(path)` if that says Permission denied, in Terminal."
+                    "Refused \(subject): it cannot be checked, so the tool cannot tell whether it can \(action). Run `chmod -h -N \(path)` in Terminal. \(OwnList.one)"
             case .denyReading, .noReadMode:
                 return
-                    "Refused \(subject): the tool cannot read it. Run `chmod -N \(path)`, then `chmod 600 \(path)` in Terminal."
+                    "Refused \(subject): the tool cannot read it. Run `chmod \(h)-N \(path)`, then `chmod \(h)600 \(path)` in Terminal.\(each)"
             default:
                 return
                     "Refused \(subject): it has the `uappnd` flag set, so the tool cannot \(action). Run `chflags nouappnd \(path)` in Terminal."
@@ -563,22 +617,43 @@ extension AccessListPrivacyCLITests {
         return (doctor.status, text(doctor.stdout))
     }
 
-    /// Runs `doctor`, expects exit 1 and every line of `wanted`, runs every command it names,
-    /// then expects exit 0.
-    func doctorNamesThenClears(_ cli: CLIHome, _ wanted: [String], _ name: String) throws {
+    /// Runs `doctor`, expects exit 1 and every line of `wanted`, runs every command it names in
+    /// order, then expects exit 0. Where `chmod -h -N` says Permission denied, the texts name no
+    /// other command, so the rest on that entry are not run, and the rerun exits 1 with each line
+    /// of `staying` again.
+    func doctorNamesThenClears(
+        _ cli: CLIHome, _ wanted: [String], _ name: String, staying: [String] = []
+    ) throws {
         let (status, said) = try doctorLines(cli)
         #expect(status == 1, "\(name)")
         for line in wanted { #expect(said.contains("Error: " + line + "\n"), "\(name): \(said)") }
-        // A text may name `chmod -h -N` and `chmod -N` for when the first says Permission denied.
-        let commands = chmodCommands(said, cli)
-        for command in commands where try runChmod(command) != 0 {
-            let fallback = ["-N"] + command.dropFirst(2)
-            #expect(
-                command.starts(with: ["-h", "-N"]) && commands.contains(fallback),
-                "\(name): \(command)")
+        var denied: [String] = []
+        for command in chmodCommands(said, cli) where !denied.contains(command.last ?? "") {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/bin/chmod")
+            task.arguments = command
+            let pipe = Pipe()
+            task.standardError = pipe
+            try task.run()
+            let error = String(
+                decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            task.waitUntilExit()
+            if task.terminationStatus != 0, error.contains("Permission denied"),
+                command.starts(with: ["-h", "-N"])
+            {
+                denied.append(command.last ?? "")
+                continue
+            }
+            #expect(task.terminationStatus == 0, "\(name): \(command) \(error)")
         }
+        #expect(denied.count == staying.count, "\(name): \(denied)")
         let (again, clean) = try doctorLines(cli)
-        #expect(again == 0, "\(name): \(clean)")
+        #expect(again == (staying.isEmpty ? 0 : 1), "\(name): \(clean)")
+        for line in staying {
+            #expect(clean.contains("Error: " + line + "\n"), "\(name): \(clean)")
+        }
+        // The test's own clean-up: each is a real folder it made, so plain `chmod -N` is safe.
+        for path in denied { _ = try runChmod(["-N", path]) }
     }
 
     /// `doctorFolderLine` without its `Error: ` tag.
@@ -722,7 +797,7 @@ extension AccessListPrivacyCLITests {
             (
                 state + ["status.json"], "\(me) deny readsecurity",
                 {
-                    "`\($0)` cannot be checked, so the tool cannot tell who can read it. Run `chmod -h -N \($0)`, or `chmod -N \($0)` if that says Permission denied."
+                    "`\($0)` cannot be checked, so the tool cannot tell who can read it. Run `chmod -h -N \($0)`. \(OwnList.one)"
                 }
             ),
             (
@@ -734,7 +809,7 @@ extension AccessListPrivacyCLITests {
             (
                 state, "\(me) deny readattr,list,search",
                 {
-                    "`\($0)` cannot be checked, so the tool cannot tell what it is, and what is in it is checked once it can. Run `chmod -h -N \($0)`, or `chmod -N \($0)` if that says Permission denied, then `chmod -h 700 \($0)`, then run `agent-balancer doctor` again."
+                    "`\($0)` cannot be checked, so the tool cannot tell what it is, and what is in it is checked once it can. Run `chmod -h -N \($0)`, then `chmod -h 700 \($0)`, then run `agent-balancer doctor` again. \(OwnList.one)"
                 }
             ),
             (
@@ -755,7 +830,11 @@ extension AccessListPrivacyCLITests {
             }
             try add(item.entry, target)
             let place = typed(item.path)
-            try doctorNamesThenClears(cli, [item.line(place)], "\(item.entry) on \(place)")
+            // No command named clears a list that also denies its owner `list` on a folder.
+            let stays = item.entry.hasSuffix("deny readattr,list,search")
+            try doctorNamesThenClears(
+                cli, [item.line(place)], "\(item.entry) on \(place)",
+                staying: stays ? [item.line(place)] : [])
         }
         // A launch file whose list the user cannot read is named by its folder.
         let cli = try laterStepsHome(folderAccount: false)
@@ -770,7 +849,7 @@ extension AccessListPrivacyCLITests {
         try doctorNamesThenClears(
             cli,
             [
-                "Launch files in `\(place)` have an access list that lets another user or group in, or that cannot be read. Run `chmod -N \(place)/l-*.json` in Terminal."
+                "Launch files in `\(place)` have an access list that lets another user or group in, or that cannot be read. Run `chmod -h -N \(place)/l-*.json` in Terminal. \(OwnList.each)"
             ], "launch file")
     }
 
@@ -851,15 +930,15 @@ extension AccessListPrivacyCLITests {
         try add("\(me) deny readattr,list,search", url(cli, launch))
         try add("\(me) deny readattr,list,search", url(cli, claude))
         func cannotCheck(_ place: String) -> String {
-            "`\(place)` cannot be checked, so the tool cannot tell what it is, and what is in it is checked once it can. Run `chmod -h -N \(place)`, or `chmod -N \(place)` if that says Permission denied, then `chmod -h 700 \(place)`, then run `agent-balancer doctor` again."
+            "`\(place)` cannot be checked, so the tool cannot tell what it is, and what is in it is checked once it can. Run `chmod -h -N \(place)`, then `chmod -h 700 \(place)`, then run `agent-balancer doctor` again. \(OwnList.one)"
         }
         let tokenPlace = typed(token)
         let lines = [
-            "`\(tokenPlace)` cannot be checked, so its token is not used, and another user may have read it. Run `chmod -h -N \(tokenPlace)`, or `chmod -N \(tokenPlace)` if that says Permission denied, to use it again.",
+            "`\(tokenPlace)` cannot be checked, so its token is not used, and another user may have read it. Run `chmod -h -N \(tokenPlace)` to use it again. \(OwnList.one)",
             cannotCheck(typed(launch)), cannotCheck(typed(claude)),
         ]
         #expect(lines.dropFirst().allSatisfy { $0.count > 400 })
-        try doctorNamesThenClears(cli, lines, "long labels")
+        try doctorNamesThenClears(cli, lines, "long labels", staying: Array(lines.dropFirst()))
     }
 }
 
@@ -1102,7 +1181,7 @@ extension FolderAccountsCLITests {
         #expect(linked.status == 0, "\(text(linked.stderr))")
         let place = "~/.agent-balancer/" + FolderPaths.folders(label: long).joined(separator: "/")
         let refusal =
-            "Account '\(long)': its folder `\(place)` cannot be checked. Run `chmod -h -N \(place)`, or `chmod -N \(place)` if that says Permission denied, then `chmod -h 700 \(place)`, or run `agent-balancer remove \(long)`."
+            "Account '\(long)': its folder `\(place)` cannot be checked. Run `chmod -h -N \(place)`, then `chmod -h 700 \(place)`, or run `agent-balancer remove \(long)`. \(OwnList.one)"
         #expect(refusal.count > 400)
         let deny = Process()
         deny.executableURL = URL(fileURLWithPath: "/bin/chmod")

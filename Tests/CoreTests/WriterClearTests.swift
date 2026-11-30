@@ -279,11 +279,64 @@ private func temporaries(_ url: URL) -> [String] {
         #expect(temporaries(tokens).isEmpty)
     }
 
+    @Test func aCheckFileDeletedEachTimeItIsMadeIsMadeTwiceThenRefused() throws {
+        let t = try TestHome()
+        defer { clear(t) }
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        try writer.prepare(folders: TokenPaths.folders)
+        let tokens = t.context.dataRoot.appendingPathComponent(TokenPaths.folderName)
+        let place = "~/.agent-balancer/" + TokenPaths.folderName
+        let calls = HookCalls()
+        // The folder's full path, so the seam acts on this test's folder only.
+        let key = t.context.dataRoot.path + "/" + TokenPaths.folderName
+        NoFollowWriter.afterCheckFileMade.set(key) {
+            calls.add("made")
+            // Another command's cleanup takes the file each time; it stops after a third, so a
+            // check that makes the file again and again still ends.
+            guard calls.labels.count <= 3 else { return }
+            for name in temporaries(tokens) {
+                try FileManager.default.removeItem(at: tokens.appendingPathComponent(name))
+            }
+        }
+        defer { NoFollowWriter.afterCheckFileMade.set(key, nil) }
+        var said = ""
+        do {
+            try writer.requireWritable(folders: TokenPaths.folders)
+        } catch let error as ToolError {
+            said = error.message
+        }
+        #expect(calls.labels.count == 2)
+        #expect(said == Messages.folderGivesClosedFiles(place))
+        #expect(temporaries(tokens).isEmpty)
+    }
+
     @Test func aReadCheckSaysTheToolDoesNotReadANameThatIsNotARegularFile() {
         let text = Messages.fileRefused("`x`", "x", .notRegular, "read it")
         #expect(text.contains("so the tool does not read it"))
         #expect(
             Messages.fileRefused("`x`", "x", .notRegular, "replace or delete it").contains(
                 "so the tool does not write it"))
+    }
+
+    /// `locks/` that its owner cannot search keeps the lock file from being checked, so a lock
+    /// names the folder and the commands that clear it, and once they run the lock is taken.
+    @Test func aLockInAFolderItsOwnerCannotSearchNamesTheFolder() throws {
+        let t = try TestHome()
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        let lock = {
+            try writer.acquireLock(folders: Layout.locksFolders, name: "pick.lock", wait: 1)
+        }
+        try lock()?.release()
+        let locks = t.context.dataRoot.appendingPathComponent("locks")
+        #expect(chmod(locks.path, 0o600) == 0)
+        defer { _ = chmod(locks.path, 0o700) }
+        let place = "~/.agent-balancer/locks"
+        let said =
+            "Refused `\(place)`: it cannot be opened or searched. Run `chflags nouchg,nouappnd \(place)` first if it is locked, then `chmod -N \(place)`, then `chmod 700 \(place)` in Terminal."
+        #expect(throws: ToolError(said)) { _ = try lock() }
+        #expect(runChmod(["-N", locks.path]) == 0 && runChmod(["700", locks.path]) == 0)
+        let taken = try lock()
+        #expect(taken != nil)
+        taken?.release()
     }
 }

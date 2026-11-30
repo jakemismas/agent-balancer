@@ -40,8 +40,9 @@ import Testing
         return ToolError(
             "\(count) launch files of 'pool-a' could not be checked and may hold a token." + kept
                 + " Run `chmod -h -N " + place
-                + "`, and run `chmod -h -N` on each file directly in it, or `chmod -N` where that says Permission denied. Run `chflags -h nouchg,nouappnd "
-                + place + "` first if it is locked. Then run `agent-balancer remove pool-a` again."
+                + "`, and run `chmod -h -N` on each file directly in it. Run `chflags -h nouchg,nouappnd "
+                + place
+                + "` first if it is locked. Then run `agent-balancer remove pool-a` again. \(OwnList.each)"
         )
     }
 
@@ -169,8 +170,8 @@ extension RemoveUncheckedTests {
         let file = "~/.agent-balancer/" + TokenPaths.folderName + "/pool-a.json"
         return "The token file `" + file
             + "` cannot be checked, so `remove` cannot tell what it is or whether it still holds the token of 'pool-a'."
-            + kept + " Run `chmod -h -N " + file + "`, or `chmod -N " + file
-            + "` if that says Permission denied, then run `agent-balancer remove pool-a` again."
+            + kept + " Run `chmod -h -N " + file
+            + "`, then run `agent-balancer remove pool-a` again. \(OwnList.one)"
     }
 
     /// What a remove of `pool-a` with no registry entry to keep stops with while its token file is
@@ -180,7 +181,7 @@ extension RemoveUncheckedTests {
         return "The token file `" + tokens
             + "/pool-a.json` could not be deleted, so it still holds the token of 'pool-a'. On `"
             + tokens
-            + "`, run `chmod -h -N` and `chmod -h 700`, and run `chmod -h -N` on the token file, or `chmod -N` if that says Permission denied. Run `chflags -h nouchg,nouappnd` first on either of them that is locked. Then run `agent-balancer remove pool-a` again."
+            + "`, run `chmod -h -N` and `chmod -h 700`, and run `chmod -N` on the token file. Run `chflags -h nouchg,nouappnd` first on either of them that is locked. Then run `agent-balancer remove pool-a` again."
     }
 
     @Test func removeFilesStopsBeforeItDeletesAnythingWhileItCannotCheckTheTokenFile() throws {

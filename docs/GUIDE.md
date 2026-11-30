@@ -90,7 +90,9 @@ the new zip.
    error, for example, when its token file is missing or unusable, while the status shows its token
    rejected and has seen its latest reading (only a probe that works stores a newer one), or while
    a rejection that `agent-balancer refresh` kept as the menu ended it stands, which the status
-   shows only after the account's next probe; its email is a note that is never checked.
+   shows only after the account's next probe, or while
+   `~/.agent-balancer/state/token-rejections.json` cannot be read, which `agent-balancer status`
+   and `agent-balancer doctor` name with its fix; its email is a note that is never checked.
 2. It keeps accounts with enough room in the weekly window (and the five-hour window when there is
    one), and keeps the main account only when it has a five-hour reading or you have set that its
    plan has no five-hour limit. For a Fable launch, it also needs room in the Fable allowance.
@@ -127,7 +129,11 @@ account, a limit the tool cannot read can lock you out until it resets.
   follows them.
 - `agent-balancer status`, `agent-balancer events` and `agent-balancer history` show state, what
   changed and readings over time. The menu bar app shows the same state, writes no file in
-  normal use and makes every account change by running `agent-balancer`.
+  normal use and makes every account change by running `agent-balancer`. A
+  `~/.agent-balancer/state/token-rejections.json` that cannot be read keeps every token account
+  out of `agent-balancer pick` and `agent-balancer run`. The menu and
+  `agent-balancer status --json` do not show it; `agent-balancer status` and `agent-balancer run`
+  name it with its fix, and `agent-balancer doctor` names it with its fix and exits 1.
 - Other tools also switch accounts by remaining usage, and the biggest of them does it by
   swapping login tokens. agent-balancer never reads the Claude login, the Keychain or the
   credential files, and the only credential it keeps is a setup-token that you make yourself.

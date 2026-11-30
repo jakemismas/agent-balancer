@@ -29,6 +29,12 @@ public enum TokenPaths {
         public var mode: Int
         /// Last change of the file, from `lstat`. The estimate of the token's end counts from it.
         public var modified: Date? = nil
+        /// The file's number, modification time and change time, each to the nanosecond, from the
+        /// same `lstat`, for a regular file. Every token save writes a new file, so a new token
+        /// never has the stamp of an earlier one, and a move or any other change to the file sets
+        /// a change time that no ordinary call puts back, so a file moved away and back gets a new
+        /// stamp; a stamp names no token and holds nothing read from the file.
+        public var stamp: String? = nil
         /// Its access list lets another user or group in, or cannot be read.
         public var sharedByAccessList = false
         /// `lstat` cannot check the name in a token folder the user can search, as when the
@@ -69,10 +75,23 @@ public enum TokenPaths {
         // By path, so a file whose list denies its owner `read` is judged too.
         let path = try fileURL(context: context, label: label).path
         let shared = isRegular && owned && AccessList.letsOthersIn(path: path)
+        let stamp = [
+            "\(st.st_ino)", "\(st.st_mtimespec.tv_sec)", "\(st.st_mtimespec.tv_nsec)",
+            "\(st.st_ctimespec.tv_sec)", "\(st.st_ctimespec.tv_nsec)",
+        ].joined(separator: "-")
         return Facts(
             exists: true, isRegularFile: isRegular, ownedByUser: owned,
             mode: Int(st.st_mode & 0o777),
             modified: Date(timeIntervalSince1970: Double(st.st_mtimespec.tv_sec)),
+            stamp: isRegular ? stamp : nil,
             sharedByAccessList: shared)
+    }
+
+    /// True for a stamp of the shape `Facts.stamp` has. Any other text, as in a damaged record,
+    /// stands for no known token.
+    public static func isStamp(_ text: String?) -> Bool {
+        guard let text else { return false }
+        let shape = #"\A[0-9]{1,20}-[0-9]{1,20}-[0-9]{1,9}-[0-9]{1,20}-[0-9]{1,9}\z"#
+        return text.range(of: shape, options: .regularExpression) != nil
     }
 }

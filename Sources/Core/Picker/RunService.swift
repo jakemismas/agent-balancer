@@ -177,7 +177,7 @@ extension PickService {
                 throw ToolError(missingText(label), code: .tokenMissing)
             }
             if skip.code == .loginRejected, account.kind == Kind.token {
-                throw ToolError(Messages.probeLoginRejected, code: .loginRejected)
+                throw ToolError(tokenRejectedText(), code: .loginRejected)
             }
             throw ToolError(skip.reason, code: skip.code)
         }
@@ -198,7 +198,7 @@ extension PickService {
         }
         // Another command may have recorded the token's rejection while this run waited.
         if account.kind == Kind.token, tokenRejectionStands(account) {
-            throw ToolError(Messages.probeLoginRejected, code: .loginRejected)
+            throw ToolError(tokenRejectedText(), code: .loginRejected)
         }
         if [Kind.login, Kind.folder].contains(account.kind),
             let issue = Refresher.identityIssue(account: account, runner: runner, now: now)
@@ -258,6 +258,13 @@ extension PickService {
     /// names a fix, such as a refused token folder, else the `token_missing` text.
     func missingText(_ label: String) -> String {
         TokenStore.blockedText(context: context, label: label) ?? Messages.tokenMissing(label)
+    }
+
+    /// What `run` says when a probe's rejection keeps a token account out: while the durable
+    /// rejections cannot be read, that file's fix, since signing in again changes nothing then.
+    func tokenRejectedText() -> String {
+        StatusBuilder.tokenRejectionsUnreadable(context: context)
+            ? Messages.tokenRejectionsUnreadable : Messages.probeLoginRejected
     }
 
     /// Drops the launch file and the lease of a run whose session could not be started, so no

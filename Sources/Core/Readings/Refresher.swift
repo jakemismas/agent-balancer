@@ -75,6 +75,9 @@ public struct AccountRefresh: Equatable, Sendable {
     public var duplicate: DuplicateCheck = .notRun
     /// `Account.accountKey` of the account refreshed, so the status binds the result to it.
     public var accountKey: String? = nil
+    /// For a token account, the stamp of the token file its probes ran with
+    /// (`TokenPaths.Facts.stamp`), taken under the probe lock; nil when not known.
+    public var tokenStamp: String? = nil
 
     public var failed: Bool {
         if case .failed = status { return true }
@@ -448,6 +451,10 @@ public struct Refresher: Sendable {
             guard Self.registryStillHolds(account, context: context) else {
                 return AccountRefresh(label: account.label, status: .notStarted, fable: .notRun)
             }
+            // A token save waits for this lock, so the probes below read the file so stamped.
+            let stamp =
+                account.kind == Kind.token
+                ? (try? TokenPaths.facts(context: context, label: account.label))?.stamp : nil
 
             // Another caller may have finished a probe while this one waited for the lock.
             now = clock()
@@ -464,8 +471,9 @@ public struct Refresher: Sendable {
                 switch runProbe(account: account, probe: probe, fable: false) {
                 case .failed(let issue):
                     status = .failed(issue)
-                    keepRejection(issue, of: account)
-                case .reading(let reading):
+                    keepRejection(issue, of: account, tokenStamp: stamp)
+                case .reading(var reading):
+                    reading.tokenStamp = stamp
                     // The clock read that dated the reading decides its merge: a later read, set
                     // back, would keep a passed reset time under a reading dated after it.
                     let merged = try store.record(
@@ -485,7 +493,7 @@ public struct Refresher: Sendable {
             {
                 let plain = AccountRefresh(
                     label: account.label, status: status, fable: .notRun,
-                    duplicate: duplicate.value)
+                    duplicate: duplicate.value, tokenStamp: stamp)
                 // A Fable probe still running at a deadline leaves the plain result to stand.
                 report(plain)
                 guard begin() else { return plain }
@@ -493,8 +501,9 @@ public struct Refresher: Sendable {
                 switch runProbe(account: account, probe: probe, fable: true) {
                 case .failed(let issue):
                     fableStatus = .failed(issue)
-                    keepRejection(issue, of: account)
-                case .reading(let reading):
+                    keepRejection(issue, of: account, tokenStamp: stamp)
+                case .reading(var reading):
+                    reading.tokenStamp = stamp
                     // A Fable reply the store refuses fails only the Fable probe; the plain
                     // reading saved above stands. As for the plain one, the reply's own time
                     // decides the merge, so a reset time that passed during the probe is not held.
@@ -509,14 +518,14 @@ public struct Refresher: Sendable {
                 }
                 let result = AccountRefresh(
                     label: account.label, status: status, fable: fableStatus,
-                    duplicate: duplicate.value)
+                    duplicate: duplicate.value, tokenStamp: stamp)
                 // Counted once its result is taken, so one cut off unheard is not put off a day.
                 if finish(result) { try? store.noteFableAttempt(label: account.label, at: tried) }
                 return result
             }
             let result = AccountRefresh(
                 label: account.label, status: status, fable: fableStatus,
-                duplicate: duplicate.value)
+                duplicate: duplicate.value, tokenStamp: stamp)
             // Heard before the lock is let go, so no later probe of the account comes first.
             _ = finish(result)
             return result
@@ -529,11 +538,11 @@ public struct Refresher: Sendable {
 
     /// A token account's rejection is written to the record that keeps the token out before any
     /// status rebuild, so a command ended while that rebuild waits still keeps it.
-    private func keepRejection(_ issue: Issue, of account: Account) {
+    private func keepRejection(_ issue: Issue, of account: Account, tokenStamp: String?) {
         guard keepsRejections, issue.code == .loginRejected, account.kind == Kind.token else {
             return
         }
-        _ = StatusBuilder.keepRejection(context: context, account: account)
+        _ = StatusBuilder.keepRejection(context: context, account: account, tokenStamp: tokenStamp)
     }
 
     /// What a check of `account` does under the data folder (`steps`): it reads the config and

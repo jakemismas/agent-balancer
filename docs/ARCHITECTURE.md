@@ -298,8 +298,11 @@ while the rejection stands, no rebuild moves that time back. A rebuild that sees
 newer than that time clears the rejection. A probe that works with a newer reading clears it
 only when its rebuild has no stored reading it can read and decode: while it reads one, that
 reading decides, because a stored reading older than the probe's own puts the order in doubt (a
-clock set back, or a file put back). One probe clears it whatever the times: the first check of
-a token that `login` saves, when it works and the rebuild that records it saves
+clock set back, or a file put back). A probe of a later token that works clears it whatever the
+times: a token account's rejection keeps the stamp of the token file it was for, and its stored
+reading the stamp of the token file its probe ran with, so a rebuild that reads a reading made
+with the token the label has now ends a rejection of an earlier one, such as the one a token that
+`login` saves replaced once its first check works, also when that check's own rebuild saved no
 `state/current.json` (4A.5). `refresh` probes again an account whose sign-in
 a probe found rejected, as the status records it, even when its reading is fresh (6.2).
 The app reads `status.json`, checks whether `config.json` exists (to choose the "no config yet"
@@ -752,9 +755,10 @@ stores a reading of the new token's reply alone, with nothing read under another
 (6.3). A first save after `add` finds none, since `add` deletes a reading left under the label. A
 first save after the token file went missing while the reading stayed, as after a restore from a
 backup that left out `tokens/`, which is excluded from backups (Where a token may be, below),
-deletes the old token's reading. When the first check works, it also ends a probe's rejection
-recorded before that check, whatever the reading times, once the status rebuild that records the
-check saves `state/current.json` (4A.5). Only a replace writes
+deletes the old token's reading. When the first check works, its reading, which carries the
+stamp of the new token file, ends a probe's rejection of the token it replaced, whatever the
+reading times, at the first status rebuild that saves `state/current.json`, the check's own or a
+later one (4A.5). Only a replace writes
 `token_replaced`.
 
 Removing: `remove <label>` never refuses because a session still names a launch file. Removing
@@ -936,7 +940,7 @@ used (section 13).
 | Kind | `pick` returns a recipe only when |
 |---|---|
 | `login` | `auth status` shows the default folder logged in as the configured email and plan |
-| `token` | The token file exists, is a regular file owned by the user with mode 0600 and an access list that lets no other user or group in (section 13), holds a token that parses, and its last probe did not end in an auth error. While its probe's `login_rejected` stands and the status has seen its latest reading (only a probe that works stores a newer one), it is skipped as `login rejected` before any probe, even on a fresh reading. `pick` and `run` read the rejection again under the pick lock right before they decide, `pick` after its sign-in checks there, and `pick` also skips the account when its own probe, still running at its deadline, ends with an auth error before the pick decides (6.4). A rejection whose command has not finished its status rebuild by then is not seen, except a token account's rejection that `refresh` keeps as its probe answers (6.4), nor is the pick's own probe while it still runs. The rejection ends once the status sees a stored reading newer than the time the rejection is dated to (section 4), or, when the rebuild has no stored reading it can read and decode, records a probe that works with a newer reading (a `refresh` probes it again, 6.2, and so does `login` when it saves a new token). A `login` that saves a new token also ends it once its first check of that token works, whatever the reading times, in the status rebuild that records that check: the rejection was recorded before that check, of the token it replaced or of the new token by a probe that ran between the save and the check, and `login` holds the label's probe lock from that check until the rebuild has run, so no later probe's rejection is ended by it. So a rejection dated to a reading stored while the wall clock ran ahead keeps the token out, once the clock is set right, until the clock passes that time, even when the token works again; a `login` with a new token whose first check works brings the account back at once, once that rebuild saves `state/current.json`. When that rebuild is skipped at its 30 second wait for the history lock, saves no `state/current.json` or fails, nothing stored marks the check, so a rejection dated ahead of the clock stands, `pick` and `run` keep the token out, and the account comes back with another such `login` whose rebuild saves the file, or with a stored reading newer than the rejection once the clock passes its time; one dated at or before the clock ends at the next rebuild, which sees the check's newer stored reading. Otherwise the order of probes is judged by reading times, and no rebuild moves a standing rejection's time back, so neither a reading file put back in an older form nor an older working probe whose rebuild lands late after the wall clock is set back ends it while the stored reading can be read. Two routes remain. With the wall clock set back before a rejection, a reading or a working probe from before the step that no rebuild had seen can look newer than the rejection, when the stored reading cannot be read at the rebuild that records the rejection or at that probe's own late rebuild. And a process that runs as the user can write a reading newer than the rejection, or hide one no rebuild had seen while the rejection is recorded and put it back later (T16). A `state/current.json` that cannot be read, is of another schema version or is unsound counts as no rejection |
+| `token` | The token file exists, is a regular file owned by the user with mode 0600 and an access list that lets no other user or group in (section 13), holds a token that parses, and its last probe did not end in an auth error. While its probe's `login_rejected` stands and the status has seen its latest reading (only a probe that works stores a newer one), it is skipped as `login rejected` before any probe, even on a fresh reading. `pick` and `run` read the rejection again under the pick lock right before they decide, `pick` after its sign-in checks there, and `pick` also skips the account when its own probe, still running at its deadline, ends with an auth error before the pick decides (6.4). A rejection whose command has not finished its status rebuild by then is not seen, except a token account's rejection that `refresh` keeps as its probe answers (6.4), nor is the pick's own probe while it still runs. The rejection ends once the status sees a stored reading newer than the time the rejection is dated to (section 4), or, when the rebuild has no stored reading it can read and decode, records a probe that works with a newer reading (a `refresh` probes it again, 6.2, and so does `login` when it saves a new token). A `login` that saves a new token also ends a rejection recorded before the save once its first check of that token works, whatever the reading times: in the status rebuild that records that check, or, when that rebuild is skipped at its 30 second wait for the history lock, saves no `state/current.json` or fails, at the first later rebuild that saves the file. Each rejection a rebuild records, and each one `refresh` keeps, carries the stamp of the token file the label had when its probe ran (the file's number, modification time and change time from one `lstat`, never its content), and each stored reading the stamp of the token file its probe ran with. Every token save writes a new file, so a new token never has the stamp of an earlier one, and a rebuild that reads a stored reading made with the token file the label has now ends a rejection recorded for another stamp, in `state/current.json` and in `state/token-rejections.json`: the probe that stored that reading ran after every probe of an earlier token. A move, like any other change to the file, sets its change time, which no ordinary call puts back, so a token file moved away and back has a new stamp, and a reading made before the move ends no rejection recorded after it. A rejection of the token the label has now, recorded after the first check by any probe, keeps that token's stamp and stands, whatever the clock read. A stamp that is not known ends nothing: a rejection an earlier version recorded, a token file `lstat` cannot check, or a stored reading that cannot be read or was made before its token file last changed. So a rejection dated to a reading stored while the wall clock ran ahead keeps the token out, once the clock is set right, until the clock passes that time, even when the token works again; a `login` with a new token whose first check works brings the account back at the next rebuild that saves `state/current.json`. Otherwise the order of probes is judged by reading times, and no rebuild moves a standing rejection's time back, so neither a reading file put back in an older form nor an older working probe whose rebuild lands late after the wall clock is set back ends it while the stored reading can be read. Two routes remain. With the wall clock set back before a rejection, a reading or a working probe from before the step that no rebuild had seen can look newer than the rejection, when the stored reading cannot be read at the rebuild that records the rejection or at that probe's own late rebuild. And a process that runs as the user can write a reading newer than the rejection, or hide one no rebuild had seen while the rejection is recorded and put it back later (T16). A `state/current.json` that cannot be read, is of another schema version or is unsound counts as no rejection; a `state/token-rejections.json` that is there but cannot be read as one counts as a rejection of every token account, no rebuild writes over it, and `status` and `doctor` name it with its fix, as `run` does when it refuses a token account (section 13) |
 | `folder` | `verify` passes (5.7): every link in the manifest is intact and no hook entry recorded at link time is gone. A folder account must be linked, always: a never-linked folder is refused with the reason `not linked`, because a folder without the shared settings runs with no hooks. A user with nothing to share still runs `link` once; it records an empty manifest |
 
 `init` always writes the hook record of the default folder, empty when there are no hooks. A
@@ -1628,9 +1632,10 @@ lower value that does not replace the stored one leaves the window's `readAt` wh
 Fable reading also takes the `readAt` of a reply that shows its stored use in the same window, since
 the Fable age rule counts from it (7.4).
 `state/readings/<label>.json` is a fixed set of keys that a golden test pins: `schemaVersion`,
-`source`, `readAt`, `windows`, `fable` and `fableProbedAt`. `fable` has `source` `probe` (with
-`usedPercent` as a share of the Fable cap, `resetsAt`, `readAt`, `weeklyUsedPercentAtRead`) or
-`estimate` (with `upToPercentOfWeekly` and `guaranteedRoomPercentOfCap`, section 7.4).
+`source`, `readAt`, `windows`, `fable` and `fableProbedAt`, and for a token account `tokenStamp`,
+the stamp of the token file the probe that fed it ran with (4A.5). `fable` has `source` `probe`
+(with `usedPercent` as a share of the Fable cap, `resetsAt`, `readAt`, `weeklyUsedPercentAtRead`)
+or `estimate` (with `upToPercentOfWeekly` and `guaranteedRoomPercentOfCap`, section 7.4).
 `fableProbedAt` is the time read once the account's plain step ended, before the last Fable probe
 counted as tried began; in `refresh` the status rebuild that records the plain step comes between
 (6.4). It is noted once the command takes that probe's result (6.2), so the once-a-day limit holds
@@ -2725,7 +2730,7 @@ empty lists, and the events record keeps only each label's newest line.
     than the time the rejection is dated to (section 4) or, with no stored reading it can read,
     records a probe that works with a newer reading, which `refresh` keeps trying even while the
     reading is fresh (6.2), or, for a token account, until `login` saves a new token whose first
-    check works and whose rebuild saves `state/current.json` (4A.5), or until `login`
+    check works and a rebuild then saves `state/current.json` (4A.5), or until `login`
     completes a new sign-in (the folder was signed out before the run, or `claude auth login`
     exited 0); a check that sees only the old sign-in, such as the one a refused
     `login <label> --browser` records, leaves it, so the folder does not read "Signed in" in
@@ -3202,7 +3207,9 @@ empty lists, and the events record keeps only each label's newest line.
                                           only while the account's entries are still the ones
                                           the person was shown
   state/status.json                0600   last merged status (what the menu reads)
-  state/readings/<label>.json      0600   last reading saved under the label, with source and time
+  state/readings/<label>.json      0600   last reading saved under the label, with source and time,
+                                          and for a token account the stamp of the token file its
+                                          probe ran with (4A.5)
   state/picks.log                  0600   one line per pick: time, model, label or none, lease id
                                           or `-`, scrubbed reason; no line for a dry run
   state/history/<label>.jsonl      0600   readings history, one JSON line per changed reading (10.4)
@@ -3213,11 +3220,13 @@ empty lists, and the events record keeps only each label's newest line.
                                           saw and the digest of the account and email it was made
                                           for (SHA-256 of the account key, a NUL and the lowercased
                                           email; never the email), the label the last duplicate
-                                          check matched (4A.4), and what the settings file last showed
-                                          (10.1; labels, codes, times, scrubbed text and that digest
-                                          only)
+                                          check matched (4A.4), the stamp of the token file a
+                                          standing probe rejection was for (4A.5), and what the
+                                          settings file last showed (10.1; labels, codes, times,
+                                          stamps, scrubbed text and that digest only)
   state/token-rejections.json      0600   each token account's probe rejection that stands: its
-                                          label, random account key and time; never a token
+                                          label, random account key, time and the stamp of the
+                                          token file it was for (4A.5); never a token
   state/settings-seen.json         0600   the verdict a reader saved for `run`: hook entries,
                                           `disableAllHooks`, a key flag and the settings file's
                                           stamp (4A.5); no env name and no value
@@ -3356,7 +3365,10 @@ built, so every other account's status stays current; until the next rebuild tha
 a probe's rejection that neither record holds, which `pick` and `run` do not see. A file at
 `locks/token-records.lock` that cannot be opened as a lock (a folder, a link or another user's
 file) fails every rebuild and stops that write, as such a file at `locks/history.lock` fails every
-rebuild; `status` names the file in its refusal. The
+rebuild; `status` names the file in its refusal. A `state/token-rejections.json` that is there
+but cannot be read as one (a folder, a file that does not decode, or another schema version)
+keeps every token account out of `pick` and `run`; no rebuild writes over it, since what it holds
+is not known, and `status` and `doctor` name it with its fix. The
 history step runs last, after the command's own result is written and printed; a failure in it is
 logged and never changes that output or the exit code, so a damaged record cannot stop a `pick`.
 When the events step fails, the rebuild keeps the old `current.json`, so the next rebuild finds
@@ -3458,7 +3470,7 @@ file deletion outside the no-follow writer.
 | T12 | An inherited key, token or ambient `CLAUDE_CONFIG_DIR` reaches a child | Allowlisted child environment (6.2); `pick` skips the default-folder candidate under an ambient variable, unless the caller is a launcher that sets the child's environment itself (5.2) |
 | T13 | A chat forges consent through a pseudo terminal | Consent commands, `run` and `login` refuse in a chat shell (5.1); the user's own policy can also refuse those commands in chats |
 | T15 | Public docs or history leak private labels, paths or tooling details | This document is public-safe; issue bodies, PR text and release notes pass a local banned-string list before they are posted |
-| T16 | A same-user process, a chat included, edits files under `~/.agent-balancer/` to skip consent, pass `verify`, move the main role, drop the reserve, forge a reading, or make the tool run a program of its choosing | No executable path is read from any file in the data folder; the `verify` cache lives in process memory only; config changes that move protection (`set-main`, `set`, `remove`) refuse in a chat shell. Against code that runs as the user this is advisory, and these bounds are left: the probe starts `claude` in its probe folder by path, so a process that swaps that folder for a link in between chooses where it starts; a render that a change of a home's tool folder stops leaves the output folder it made, empty when the change came before the first file; and `remove` takes a label only, so an account removed and added again with the same label, kind and email between the window's read and the run is the one removed |
+| T16 | A same-user process, a chat included, edits files under `~/.agent-balancer/` to skip consent, pass `verify`, move the main role, drop the reserve, forge a reading, or make the tool run a program of its choosing | No executable path is read from any file in the data folder; the `verify` cache lives in process memory only; config changes that move protection (`set-main`, `set`, `remove`) refuse in a chat shell. Against code that runs as the user this is advisory, and these bounds are left: the probe starts `claude` in its probe folder by path, so a process that swaps that folder for a link in between chooses where it starts; a render that a change of a home's tool folder stops leaves the output folder it made, empty when the change came before the first file; and `remove` takes a label only, so an account removed and added again with the same label, kind and email between the window's read and the run is the one removed. A token file moved away and back is not among them: the move sets the file's change time, part of the stamp a rejection and a stored reading carry, so a reading made before the move ends no later rejection (4A.5) |
 | T17 | A planted symlink redirects one of the tool's writes or deletes | No-follow, handle-relative writes and symlink-only removal (section 13) |
 | T18 | The history and events files expose usage patterns, or a same-user process forges or deletes lines to mislead a caller | 0600 files that hold labels, percentages, times and scrubbed texts only; a retention cap; the leak test reads both files. The files are information, never authority: `pick` and `verify` decide from live checks (for a token account, `pick` also from the probe rejection that `state/current.json` or `state/token-rejections.json` records) and never read the history |
 | T19 | A chat uses the Manage accounts window to add, remove, re-date or sign in an account: it starts the app itself, or drives the window by scripting the screen | The window runs six command shapes only and none that shares hooks or moves protection; it turns management off when its environment carries the chat-shell variable; the app has no scripting surface |

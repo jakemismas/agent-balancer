@@ -35,6 +35,9 @@ struct StatusCommand: ParsableCommand {
             print(String(decoding: try StatusDocument.encoder().encode(document), as: UTF8.self))
         } else {
             Self.printTable(document)
+            if StatusBuilder.tokenRejectionsUnreadable(context: context) {
+                print("Error: " + Messages.tokenRejectionsUnreadable)
+            }
         }
     }
 

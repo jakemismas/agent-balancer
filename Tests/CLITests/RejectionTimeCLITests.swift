@@ -84,7 +84,7 @@ extension TokenAccountsCLITests {
     }
 
     /// lab's entry in `state/current.json` and its durable rejection record hold only the fields
-    /// this version always wrote.
+    /// this version always wrote, besides the stamp of the token a rejection was for.
     func expectNoNewField(_ cli: CLIHome) throws {
         let reader = NoFollowReader(root: cli.dataRoot)
         func object(_ name: String) throws -> [String: Any] {
@@ -97,7 +97,7 @@ extension TokenAccountsCLITests {
             "accountKey", "state", "code", "since", "limitedWindow", "limitedSince",
             "limitedUntil", "lastReadingAt", "authError", "probeError", "planTier",
             "loginExpiresAt", "endedByPlan", "expiringNotified", "historyAt", "historySignature",
-            "possibleDuplicateOf", "signInCheck", "emailDigest",
+            "possibleDuplicateOf", "signInCheck", "emailDigest", "rejectedTokenStamp",
         ]
         #expect(Set(entry.keys).isSubset(of: fields))
         // The durable record: its schema version and its records by label, as this version wrote.
@@ -105,7 +105,7 @@ extension TokenAccountsCLITests {
         #expect(durable.count == 2 && durable["schemaVersion"] != nil)
         for case let saved as [String: Any] in durable.values {
             for case let record as [String: Any] in saved.values {
-                #expect(Set(record.keys) == ["accountKey", "at"])
+                #expect(Set(record.keys).subtracting(["tokenStamp"]) == ["accountKey", "at"])
             }
         }
     }

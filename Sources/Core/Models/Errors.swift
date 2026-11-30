@@ -702,4 +702,14 @@ public enum Messages {
     /// with.
     public static let probeLoginRejected =
         "Login rejected. Sign in to this account again, then run `agent-balancer refresh`."
+
+    /// The durable token rejections, as a person types the path.
+    public static let tokenRejectionsPlace = "~/.agent-balancer/state/token-rejections.json"
+
+    /// What `status`, `doctor` and a refused `run` say while the durable token rejections cannot
+    /// be read, which keeps every token account out of `pick` and `run`: the file and its fix,
+    /// never its content. The refresh goes first, so `state/current.json` holds each rejection it
+    /// finds before the file goes.
+    public static let tokenRejectionsUnreadable =
+        "`\(tokenRejectionsPlace)` cannot be read, so `pick` and `run` keep every token account out. Run `agent-balancer refresh --force` in Terminal to check every account again, then move it out of `~/.agent-balancer`."
 }

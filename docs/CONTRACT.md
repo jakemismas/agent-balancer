@@ -161,7 +161,10 @@ be missing, and a label's last event and `status --json` can disagree; either ca
 the label's next event, and `pick` decides from live checks and, for a token account, from the
 probe rejection that `state/current.json` or `state/token-rejections.json` records. A rejection
 that only the second holds, as after a `refresh` the menu ended, shows in `status --json` only
-after the account's next probe. `history` gives the readings over time, for a chart
+after the account's next probe. A `~/.agent-balancer/state/token-rejections.json` that cannot be
+read keeps every token account out of `pick`, as `login rejected`, and of `run`; `status --json`
+and the menu do not show it, and `agent-balancer status` and `agent-balancer doctor` name it with
+its fix. `history` gives the readings over time, for a chart
 or a burn-rate estimate. The fields of each answer that the schema documents are stable in
 version 1.
 

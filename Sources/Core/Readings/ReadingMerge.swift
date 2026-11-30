@@ -55,6 +55,8 @@ public enum ReadingMerge {
             source: incoming.source, readAt: incoming.readAt,
             windows: stored?.windows ?? [:], fable: stored?.fable,
             fableProbedAt: stored?.fableProbedAt)
+        // The token the probe ran with, never one the stored reading was made with.
+        result.tokenStamp = incoming.tokenStamp
         for (name, window) in incoming.windows {
             result.windows[name] = Self.window(
                 stored: result.windows[name], incoming: window, now: now, name: name)

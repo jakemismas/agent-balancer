@@ -122,6 +122,9 @@ public struct Reading: Codable, Equatable, Sendable {
     public var fable: FableReading?
     /// When the last Fable probe was tried, whether or not it gave a reading.
     public var fableProbedAt: Date?
+    /// For a token account, the stamp of the token file the probe that fed this reading ran with
+    /// (`TokenPaths.Facts.stamp`), so the reading shows which token worked; nil when not known.
+    public var tokenStamp: String? = nil
 
     public init(
         source: String = ReadingSource.probe, readAt: Date, windows: [String: WindowReading] = [:],

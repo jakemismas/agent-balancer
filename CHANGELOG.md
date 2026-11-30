@@ -313,6 +313,14 @@
   `key_in_settings` too. The settings verdict that `run` and `link <label>` read moves to a new
   schema, so after the update each refuses once with "Settings changed since the last check" until
   `agent-balancer doctor` or another reader runs.
+- A `login` whose new token's first check works now ends the rejection of the token it replaced at
+  the next status rebuild that saves the state, also when the first check's own rebuild was skipped,
+  saved no state or failed. The replaced token's rejection, when dated ahead of the clock, used to
+  keep the account out until the clock passed its time. A token account's rejections and stored
+  readings keep the stamp of the token file they were for, so a rejection of the new token found
+  after that check still keeps it out, whatever the clock read. A `state/token-rejections.json` that
+  cannot be read is no longer written over by the next rebuild: it keeps every token account out of
+  `pick` and `run`, and `run`'s refusal, `status` and `doctor` name it with its fix.
 
 ## 1.1.0
 

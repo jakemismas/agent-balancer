@@ -122,6 +122,11 @@ struct DoctorCommand: ParsableCommand {
             )
         }
 
+        if StatusBuilder.tokenRejectionsUnreadable(context: context) {
+            print("Error: " + Messages.tokenRejectionsUnreadable)
+            failed = true
+        }
+
         let stuck = TokenAccounts.stuckTemporaries(context: context)
         for text in stuck {
             // The tool's own text, so a list of files in one prints whole.

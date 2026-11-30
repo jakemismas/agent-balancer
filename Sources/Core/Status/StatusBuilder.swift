@@ -16,6 +16,8 @@ struct TokenInfo: Sendable {
     /// The text for a token that is not usable for more than a missing file
     /// (`TokenStore.blockedText`), shown in place of the `token_missing` text.
     var blocked: String? = nil
+    /// `TokenPaths.Facts.stamp`, or nil when `lstat` could not tell.
+    var stamp: String? = nil
 }
 
 /// What the status shows for one folder account: the manifest verdict and the folder as `~` text.
@@ -104,7 +106,9 @@ public enum StatusBuilder {
                 known, account: account, auth: observations.auth[account.label],
                 probe: probe, duplicate: observations.duplicate(for: account),
                 storedReadAt: reading?.readAt,
-                newToken: observations.newToken.contains(account.label), now: now)
+                newToken: observations.newToken.contains(account.label),
+                token: Transitions.TokenSeen(stamp: tokens[account.label]?.stamp, reading: reading),
+                now: now)
             let token = tokens[account.label]
             let duplicate = emails[account.email?.lowercased() ?? ""].flatMap { group in
                 group.count > 1 ? group.first { $0 != account.label } : nil
@@ -436,7 +440,7 @@ public enum StatusBuilder {
             let blocked =
                 usable ? nil : TokenStore.blockedText(context: context, label: account.label)
             tokens[account.label] = TokenInfo(
-                usable: usable, modified: facts?.modified, blocked: blocked)
+                usable: usable, modified: facts?.modified, blocked: blocked, stamp: facts?.stamp)
         }
         let reader = NoFollowReader(root: context.dataRoot)
         var previous = CurrentFile()
@@ -541,7 +545,11 @@ public enum StatusBuilder {
             defer { records.release() }
             savedState = try saveRecords(
                 context: context, read: read, config: config, current: current,
-                observations: observations, eventsSaved: eventsSaved)
+                observations: observations, eventsSaved: eventsSaved,
+                seen: tokens.reduce(into: [:]) { seen, item in
+                    seen[item.key] = Transitions.TokenSeen(
+                        stamp: item.value.stamp, reading: readings[item.key])
+                })
         } else {
             Self.log(context, "token records step skipped: the token records lock stayed held")
             savedState = false
@@ -575,7 +583,7 @@ public enum StatusBuilder {
     /// stays as it is: that command's probe came after every one the rebuild saw.
     private static func saveRecords(
         context: ToolContext, read: RecordsRead, config: Config, current: CurrentFile,
-        observations: StatusObservations, eventsSaved: Bool
+        observations: StatusObservations, eventsSaved: Bool, seen: [String: Transitions.TokenSeen]
     ) throws -> Bool {
         let writer = NoFollowWriter(root: context.dataRoot)
         let reader = NoFollowReader(root: context.dataRoot)
@@ -588,7 +596,7 @@ public enum StatusBuilder {
         }
         recordRejections(
             context: context, config: config, current: current, observations: observations,
-            settled: settled)
+            settled: settled, seen: seen)
         guard eventsSaved else { return false }
         try writer.put(
             try EventLog.encoder().encode(current) + Data([0x0A]),
@@ -620,6 +628,9 @@ public enum StatusBuilder {
     struct RejectionRecord: Codable, Equatable {
         var accountKey: String
         var at: Date
+        /// The stamp of the token file the label had when the rejection was recorded, as in
+        /// `CurrentEntry.rejectedTokenStamp`; nil when not known.
+        var tokenStamp: String? = nil
     }
 
     struct RejectionsFile: Codable {
@@ -646,11 +657,15 @@ public enum StatusBuilder {
     }
 
     /// Writes a token account's probe rejection to the durable record at once, under the records
-    /// lock and without the history lock, dated as the rebuild that records it would date it.
-    /// Returns whether the record keeps the token out afterwards. Only tests read it: `refresh`
-    /// goes on either way, and its rebuild's answer decides whether a Fable probe counts.
+    /// lock and without the history lock, dated as the rebuild that records it would date it,
+    /// with the stamp of the token file the probe ran with, which the caller took under the probe
+    /// lock it still holds. Returns whether the record keeps the token out afterwards. Only tests
+    /// read it: `refresh` goes on either way, and its rebuild's answer decides whether a Fable
+    /// probe counts.
     @discardableResult
-    public static func keepRejection(context: ToolContext, account: Account) -> Bool {
+    public static func keepRejection(
+        context: ToolContext, account: Account, tokenStamp: String? = nil
+    ) -> Bool {
         guard account.kind == Kind.token else { return false }
         return TerminateGate.shared.recording {
             let writer = NoFollowWriter(root: context.dataRoot)
@@ -675,13 +690,15 @@ public enum StatusBuilder {
             }
             let stored = try? ReadingStore(context: context).load(label: account.label)
             let second = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-            let at = max(stored?.readAt ?? second, seen ?? .distantPast)
-            if let known = file.tokens[account.label], known.accountKey == account.accountKey,
-                known.at >= at
-            {
-                return true
+            var at = max(stored?.readAt ?? second, seen ?? .distantPast)
+            // The probe ran with the token the label has now, so the record is for it.
+            let stamp = TokenPaths.isStamp(tokenStamp) ? tokenStamp : nil
+            if let known = file.tokens[account.label], known.accountKey == account.accountKey {
+                if known.at >= at && known.tokenStamp == stamp { return true }
+                at = max(at, known.at)
             }
-            file.tokens[account.label] = RejectionRecord(accountKey: account.accountKey, at: at)
+            file.tokens[account.label] = RejectionRecord(
+                accountKey: account.accountKey, at: at, tokenStamp: stamp)
             guard let data = try? EventLog.encoder().encode(file),
                 (try? writer.put(
                     data + Data([0x0A]), folders: Layout.stateFolders, name: rejectionsName))
@@ -694,22 +711,25 @@ public enum StatusBuilder {
     /// Keeps token rejections in a file of their own, so deleting or damaging `current.json` does
     /// not make a rejected account eligible again. A label leaves the file only on positive
     /// evidence: a stored reading newer than the one the rejection saw, a new sign-in seen by a
-    /// check, a new token's first probe that worked, a changed account key, or the account's
-    /// removal. An entry rebuilt from nothing is never such evidence. Runs under the records
-    /// lock; the record of a `settled` label, which another command changed after the rebuild
-    /// read the records, stays as it is.
+    /// check, a new token's first probe that worked, a stored reading made with a token the label
+    /// got after the rejection's, a changed account key, or the account's removal. An entry
+    /// rebuilt from nothing is never such evidence. Runs under the records lock; the record of a
+    /// `settled` label, which another command changed after the rebuild read the records, stays
+    /// as it is. A file that is there but cannot be read as one is left as it is: it keeps every
+    /// token account out (`probeRejection`), and what it holds is not known. `seen` is what the
+    /// rebuild read of each token account's token file and stored reading.
     static func recordRejections(
         context: ToolContext, config: Config, current: CurrentFile,
-        observations: StatusObservations, settled: Set<String> = []
+        observations: StatusObservations, settled: Set<String> = [],
+        seen: [String: Transitions.TokenSeen] = [:]
     ) {
         let reader = NoFollowReader(root: context.dataRoot)
-        var file = RejectionsFile()
-        if let data = try? reader.read(folders: Layout.stateFolders, name: rejectionsName),
-            let old = try? EventLog.decoder().decode(RejectionsFile.self, from: data),
-            old.schemaVersion == 1
-        {
-            file = old
+        let loaded = loadRecords(reader, name: rejectionsName)
+        guard loaded.sound else {
+            Self.log(context, "state/token-rejections.json could not be read and was left as found")
+            return
         }
+        var file = loaded.file
         // The record of the last rebuild, when it can be trusted: a rejection it showed and this
         // rebuild's entry no longer shows was ended by a check or probe seen by the status.
         var previous: CurrentFile?
@@ -735,11 +755,18 @@ public enum StatusBuilder {
                 entry.accountKey == account.accountKey
             else { continue }
             let known = file.tokens[account.label]
+            let token = seen[account.label] ?? Transitions.TokenSeen()
             if entry.probeError?.code == StateCode.loginRejected.rawValue {
                 let at = entry.lastReadingAt ?? .distantPast
-                if known == nil || at > known!.at {
+                let stamp =
+                    known.map {
+                        Transitions.joined(
+                            $0.tokenStamp, entry.rejectedTokenStamp, now: token.stamp)
+                    } ?? entry.rejectedTokenStamp
+                if known == nil || at > known!.at || stamp != known!.tokenStamp {
                     file.tokens[account.label] = RejectionRecord(
-                        accountKey: account.accountKey, at: at)
+                        accountKey: account.accountKey, at: max(at, known?.at ?? at),
+                        tokenStamp: stamp)
                 }
             } else if let known {
                 let newerReading = entry.lastReadingAt.map { $0 > known.at } ?? false
@@ -747,26 +774,39 @@ public enum StatusBuilder {
                 let newToken =
                     observations.newToken.contains(account.label)
                     && observations.probe(for: account)?.worked(after: nil) == true
-                // A record newer than the last rebuild's rejection ends only on newer evidence.
+                // A record newer than the last rebuild's rejection ends only on newer evidence, and
+                // one for a later token than that rejection's is another rejection.
                 let ended =
                     previous?.accounts[account.label].map {
                         $0.accountKey == account.accountKey
                             && $0.probeError?.code == StateCode.loginRejected.rawValue
                             && known.at <= ($0.lastReadingAt ?? .distantPast)
+                            && $0.rejectedTokenStamp == known.tokenStamp
                     } ?? false
-                if newerReading || newSignIn || newToken || ended {
+                let laterToken = Transitions.endedByLaterToken(known.tokenStamp, token: token)
+                if newerReading || newSignIn || newToken || ended || laterToken {
                     file.tokens[account.label] = nil
                 }
             }
         }
         let unchanged =
-            before.mapValues { [$0.accountKey, "\($0.at.timeIntervalSince1970)"] }
-            == file.tokens.mapValues { [$0.accountKey, "\($0.at.timeIntervalSince1970)"] }
+            before.mapValues {
+                [$0.accountKey, "\($0.at.timeIntervalSince1970)", $0.tokenStamp ?? ""]
+            }
+            == file.tokens.mapValues {
+                [$0.accountKey, "\($0.at.timeIntervalSince1970)", $0.tokenStamp ?? ""]
+            }
         if unchanged { return }
         if let data = try? EventLog.encoder().encode(file) {
             try? NoFollowWriter(root: context.dataRoot).put(
                 data + Data([0x0A]), folders: Layout.stateFolders, name: rejectionsName)
         }
+    }
+
+    /// True when `state/token-rejections.json` is there but cannot be read as one, so `pick` and
+    /// `run` keep every token account out and no rebuild writes it, for `status` and `doctor`.
+    public static func tokenRejectionsUnreadable(context: ToolContext) -> Bool {
+        !loadRecords(NoFollowReader(root: context.dataRoot), name: rejectionsName).sound
     }
 
     /// While a probe's rejection of the token or sign-in of `account` stands, the time that counts

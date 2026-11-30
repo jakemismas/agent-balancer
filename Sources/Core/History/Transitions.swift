@@ -27,6 +27,10 @@ public struct CurrentEntry: Codable, Equatable, Sendable {
     public var authError: IssueRecord?
     /// The last error from a probe.
     public var probeError: IssueRecord?
+    /// While a probe's `login_rejected` stands for a token account, the stamp of the token file
+    /// (`TokenPaths.Facts.stamp`) the label had when the rejection was recorded, so the rejection
+    /// is known to be of that token or an earlier one; nil when that is not known.
+    public var rejectedTokenStamp: String?
     public var planTier: String?
     public var loginExpiresAt: Date?
     /// An account marked `endingSoon` whose plan tier dropped. It stays set until the mark is off
@@ -164,6 +168,8 @@ public struct ProbeObservation: Sendable {
     /// `Account.accountKey` of the account the probe was made for. Nil counts as made for the
     /// account the rebuild folds it into.
     public var accountKey: String?
+    /// The stamp of the token file the probe ran with (`AccountRefresh.tokenStamp`), or nil.
+    public var tokenStamp: String?
 
     /// How new the reading of a probe that worked is.
     public enum ReadTime: Equatable, Sendable {
@@ -174,10 +180,14 @@ public struct ProbeObservation: Sendable {
         case after(Date)
     }
 
-    public init(error: Issue?, readAt: ReadTime? = nil, accountKey: String? = nil) {
+    public init(
+        error: Issue?, readAt: ReadTime? = nil, accountKey: String? = nil,
+        tokenStamp: String? = nil
+    ) {
         self.error = error
         self.readAt = readAt
         self.accountKey = accountKey
+        self.tokenStamp = tokenStamp
     }
 
     /// True when the probe worked and its reading is newer than a stored reading of `seen`, or
@@ -235,21 +245,24 @@ public struct StatusObservations: Sendable {
             // Only a probe that ran says anything; a stored or fresh reading, or a probe that never
             // began, leaves it unobserved.
             let key = result.accountKey
+            let stamp = result.tokenStamp
             switch result.status {
             case .failed(let issue):
-                probe[result.label] = ProbeObservation(error: issue, accountKey: key)
+                probe[result.label] = ProbeObservation(
+                    error: issue, accountKey: key, tokenStamp: stamp)
             case .probed(let reading):
                 probe[result.label] = ProbeObservation(
-                    error: nil, readAt: .at(reading.readAt), accountKey: key)
+                    error: nil, readAt: .at(reading.readAt), accountKey: key, tokenStamp: stamp)
             case .fresh, .usedStored, .notStarted: break
             }
             // A Fable probe runs last, so its rejection, or its working where no plain probe ran,
             // is the account's last probe; any other Fable failure says nothing on the sign-in.
             if case .failed(let issue) = result.fable, issue.code == .loginRejected {
-                probe[result.label] = ProbeObservation(error: issue, accountKey: key)
+                probe[result.label] = ProbeObservation(
+                    error: issue, accountKey: key, tokenStamp: stamp)
             } else if case .fresh(let reading) = result.status, result.fable == .probed {
                 probe[result.label] = ProbeObservation(
-                    error: nil, readAt: .after(reading.readAt), accountKey: key)
+                    error: nil, readAt: .after(reading.readAt), accountKey: key, tokenStamp: stamp)
             }
             if result.duplicate != .notRun { duplicates[result.label] = result.duplicate }
         }
@@ -337,11 +350,12 @@ enum Transitions {
     /// The entry with this run's observations folded in. The state fields are not touched.
     /// `storedReadAt` is the time of the account's stored reading as this rebuild read it.
     /// `newToken` says `probe` is the first probe of a token the command saved, folded under the
-    /// label's probe lock.
+    /// label's probe lock. `token` is the stamp of the label's token file as this rebuild read it,
+    /// with whether the stored reading was made with that token.
     static func observed(
         _ previous: CurrentEntry?, account: Account, auth: AuthObservation?,
         probe: ProbeObservation?, duplicate: DuplicateCheck = .notRun, storedReadAt: Date? = nil,
-        newToken: Bool = false, now: Date
+        newToken: Bool = false, token: TokenSeen = TokenSeen(), now: Date
     ) -> CurrentEntry {
         var entry =
             previous
@@ -386,6 +400,7 @@ enum Transitions {
         {
             entry.probeError = nil
         }
+        let standing = entry.probeError?.code == StateCode.loginRejected.rawValue
         if let probe {
             // A probe that fails for another reason says nothing new about the sign-in, and one
             // whose reading the status had already seen may be older than the rejection, so only
@@ -401,9 +416,26 @@ enum Transitions {
                     IssueRecord(Issue($0.code, $0.severity, clean($0.text)))
                 }
             }
+            if probe.error?.code == .loginRejected {
+                // Its probe came before this rebuild, so it was for this token or an earlier one.
+                let found = TokenPaths.isStamp(probe.tokenStamp) ? probe.tokenStamp : token.stamp
+                entry.rejectedTokenStamp =
+                    standing
+                    ? Self.joined(entry.rejectedTokenStamp, found, now: token.stamp) : found
+            }
             if probe.error == nil && entry.authError?.code == StateCode.loginRejected.rawValue {
                 entry.authError = nil
             }
+        }
+        // No stamp comes back, so a reading made with the token the label has now came from a
+        // probe after every probe of an earlier token.
+        if entry.probeError?.code == StateCode.loginRejected.rawValue,
+            Self.endedByLaterToken(entry.rejectedTokenStamp, token: token)
+        {
+            entry.probeError = nil
+        }
+        if entry.probeError?.code != StateCode.loginRejected.rawValue {
+            entry.rejectedTokenStamp = nil
         }
         // A check counts only for the email it was made for, so a changed email, by any means,
         // leaves no tier, expiry, `signed_in` or plan drop until a check of the new one.
@@ -422,6 +454,39 @@ enum Transitions {
         if account.kind != Kind.token { entry.possibleDuplicateOf = nil }
         if account.endingSoon != true { entry.endedByPlan = false }
         return entry
+    }
+
+    /// What a rebuild read of a token account's token file: its stamp, nil when it could not be
+    /// read, and whether the stored reading was made with that token (`Reading.tokenStamp`).
+    struct TokenSeen: Equatable {
+        var stamp: String? = nil
+        var worked = false
+
+        init(stamp: String? = nil, worked: Bool = false) {
+            self.stamp = stamp
+            self.worked = worked
+        }
+
+        init(stamp: String?, reading: Reading?) {
+            self.stamp = stamp
+            worked = stamp != nil && reading?.tokenStamp == stamp
+        }
+    }
+
+    /// True when a rejection of the token stamped `rejected`, or of an earlier one, is over: the
+    /// label now has another token, and a probe of it worked. An unknown stamp proves nothing.
+    static func endedByLaterToken(_ rejected: String?, token: TokenSeen) -> Bool {
+        guard token.worked, let now = token.stamp, TokenPaths.isStamp(rejected) else {
+            return false
+        }
+        return rejected != now
+    }
+
+    /// The stamp of a standing rejection that another one joins: theirs when both were for the
+    /// same token, else the stamp the label has now, since neither was for a later token.
+    static func joined(_ standing: String?, _ found: String?, now: String?) -> String? {
+        if let standing, standing == found { return standing }
+        return now
     }
 
     static func evaluate(_ input: Input) -> Evaluation {

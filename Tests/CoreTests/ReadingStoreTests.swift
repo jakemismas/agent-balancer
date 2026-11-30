@@ -231,12 +231,16 @@ import Testing
     @Test func theEncodedKeySetIsPinned() throws {
         var r = reading(week: 41, at: t0, fableUsed: 10)
         r.fableProbedAt = t0
+        r.tokenStamp = "12-1700000000-1"
         r.windows[WindowName.fiveHour] = WindowReading(usedPercent: 1, resetsAt: reset, readAt: t0)
         let data = try Reading.encoder().encode(r)
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(
             Set(object.keys)
-                == ["schemaVersion", "source", "readAt", "windows", "fable", "fableProbedAt"])
+                == [
+                    "schemaVersion", "source", "readAt", "windows", "fable", "fableProbedAt",
+                    "tokenStamp",
+                ])
         let windows = try #require(object["windows"] as? [String: [String: Any]])
         #expect(Set(windows.keys) == ["five_hour", "seven_day"])
         #expect(Set(windows["seven_day"]!.keys) == ["usedPercent", "resetsAt", "readAt"])

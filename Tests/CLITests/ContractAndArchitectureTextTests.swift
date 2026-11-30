@@ -103,20 +103,21 @@ import Testing
             (
                 "## 4. Architecture and module map", "##",
                 [
-                    "One probe clears it whatever the times: the first check of a token that `login` saves, when it works and the rebuild that records it saves `state/current.json` (4A.5)."
+                    "so a rebuild that reads a reading made with the token the label has now ends a rejection of an earlier one, such as the one a token that `login` saves replaced once its first check works, also when that check's own rebuild saved no `state/current.json` (4A.5)."
                 ]
             ),
             (
                 "### 4A.4 The token kind", "###",
                 [
-                    "When the first check works, it also ends a probe's rejection recorded before that check, whatever the reading times, once the status rebuild that records the check saves `state/current.json` (4A.5)."
+                    "When the first check works, its reading, which carries the stamp of the new token file, ends a probe's rejection of the token it replaced, whatever the reading times, at the first status rebuild that saves `state/current.json`, the check's own or a later one (4A.5)."
                 ]
             ),
             (
                 "### 4A.5 Checks per kind at pick time (fail closed)", "###",
                 [
-                    "the rejection was recorded before that check, of the token it replaced or of the new token by a probe that ran between the save and the check, and `login` holds the label's probe lock from that check until the rebuild has run, so no later probe's rejection is ended by it.",
-                    "a `login` with a new token whose first check works brings the account back at once, once that rebuild saves `state/current.json`. When that rebuild is skipped at its 30 second wait for the history lock, saves no `state/current.json` or fails, nothing stored marks the check, so a rejection dated ahead of the clock stands, `pick` and `run` keep the token out, and the account comes back with another such `login` whose rebuild saves the file, or with a stored reading newer than the rejection once the clock passes its time; one dated at or before the clock ends at the next rebuild, which sees the check's newer stored reading.",
+                    "in the status rebuild that records that check, or, when that rebuild is skipped at its 30 second wait for the history lock, saves no `state/current.json` or fails, at the first later rebuild that saves the file.",
+                    "A rejection of the token the label has now, recorded after the first check by any probe, keeps that token's stamp and stands, whatever the clock read.",
+                    "a `login` with a new token whose first check works brings the account back at the next rebuild that saves `state/current.json`.",
                 ]
             ),
             (
@@ -148,7 +149,7 @@ import Testing
             (
                 "## 11. Menu bar", "##",
                 [
-                    "or, for a token account, until `login` saves a new token whose first check works and whose rebuild saves `state/current.json` (4A.5), or until `login` completes a new sign-in"
+                    "or, for a token account, until `login` saves a new token whose first check works and a rebuild then saves `state/current.json` (4A.5), or until `login` completes a new sign-in"
                 ]
             ),
         ]

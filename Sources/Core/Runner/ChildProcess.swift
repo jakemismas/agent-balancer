@@ -1,5 +1,15 @@
 import Foundation
 
+public struct RunOutput: Sendable {
+    public let status: Int32
+    /// Token pass applied to the whole captured buffer.
+    public let stdout: String
+    /// Both scrub passes applied to the whole captured buffer.
+    public let stderr: String
+    public let timedOut: Bool
+    public let truncated: Bool
+}
+
 /// Collects a child's output up to a cap and discards the rest, so the child never blocks.
 final class Capture: @unchecked Sendable {
     private let lock = NSLock()

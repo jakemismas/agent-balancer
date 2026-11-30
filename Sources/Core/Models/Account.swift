@@ -7,6 +7,15 @@ public enum Kind {
     public static let token = "token"
     public static let folder = "folder"
     public static let all = [login, token, folder]
+    /// The kinds whose sign-in `claude auth status` checks; `AccountKinds.handler` serves these.
+    public static let signInChecked = [login, folder]
+    /// The kinds `add` makes; a login account comes from `init`.
+    public static let addable = [token, folder]
+    /// The kinds with no full login, whose sessions get no connectors.
+    public static let noFullLogin = [token]
+
+    /// Whether an account of `kind` has a full login.
+    public static func hasFullLogin(_ kind: String) -> Bool { !noFullLogin.contains(kind) }
 }
 
 public enum Role {

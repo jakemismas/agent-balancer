@@ -46,7 +46,7 @@ public enum ManageCommand: Equatable, Sendable {
     public func arguments(now: Date = Date()) -> [String]? {
         switch self {
         case .add(let label, let email, let kind, let end):
-            guard ConfigValidator.isValidLabel(label), kind == Kind.token || kind == Kind.folder
+            guard ConfigValidator.isValidLabel(label), Kind.addable.contains(kind)
             else { return nil }
             var args = ["add", label]
             if kind == Kind.folder { args += ["--kind", Kind.folder] }

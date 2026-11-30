@@ -149,6 +149,8 @@ public struct HistorySettings: Codable, Equatable, Sendable {
 /// executable path.
 public struct Config: Codable, Equatable, Sendable {
     public static let currentSchema = 1
+    /// Claude Code's default config folder as a person types it, the shared source by default.
+    public static let defaultSharedSource = "~/.claude"
 
     public var schemaVersion: Int
     public var sharedSource: String
@@ -161,7 +163,8 @@ public struct Config: Codable, Equatable, Sendable {
     public var history: HistorySettings
 
     public init(
-        schemaVersion: Int = Config.currentSchema, sharedSource: String = "~/.claude",
+        schemaVersion: Int = Config.currentSchema,
+        sharedSource: String = Config.defaultSharedSource,
         accounts: [Account] = [], probe: ProbeSettings = ProbeSettings(),
         refresh: RefreshSettings = RefreshSettings(), fable: FableSettings = FableSettings(),
         picker: PickerSettings = PickerSettings(), launch: LaunchSettings = LaunchSettings(),
@@ -185,7 +188,8 @@ public struct Config: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
-        sharedSource = try c.decodeIfPresent(String.self, forKey: .sharedSource) ?? "~/.claude"
+        sharedSource =
+            try c.decodeIfPresent(String.self, forKey: .sharedSource) ?? Config.defaultSharedSource
         accounts = try c.decodeIfPresent([Account].self, forKey: .accounts) ?? []
         probe = try c.decodeIfPresent(ProbeSettings.self, forKey: .probe) ?? ProbeSettings()
         refresh = try c.decodeIfPresent(RefreshSettings.self, forKey: .refresh) ?? RefreshSettings()

@@ -377,6 +377,10 @@
   lock before it saves a new token; when another command holds the lock longer during a sign-in,
   `login` stops before the save and says the new token was not saved. `verify` prints a folder
   account's refusal once, not twice.
+- For contributors: code that is not about Claude Code no longer spells Claude-only facts. The
+  test of a binary, the window lengths, the probe's arguments, Claude Code's variable names, the
+  account kind families, the token and sign-in time limits and the scrubber's secret prefixes
+  each have one named place, and every command, file, text and JSON field stays the same.
 
 ## 1.1.0
 

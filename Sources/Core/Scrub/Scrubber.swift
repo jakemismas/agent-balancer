@@ -5,7 +5,13 @@ import Foundation
 public enum Scrubber {
     public static let redacted = "[redacted]"
 
-    private static let tokenPrefix = try! NSRegularExpression(pattern: "sk-ant-[A-Za-z0-9_-]*")
+    /// The prefixes of known secrets. The token pass redacts each with the run that follows it.
+    static let secretPrefixes = ["sk-" + "ant-"]
+
+    private static let tokenPrefix = try! NSRegularExpression(
+        pattern: "(?:"
+            + secretPrefixes.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+            + ")[A-Za-z0-9_-]*")
     private static let uuid = try! NSRegularExpression(
         pattern: "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
     static let userPath = homePathRule(ownName: Env.userDatabaseHome().flatMap(homeName(in:)))

@@ -695,7 +695,7 @@ public enum TokenAccounts {
     /// Whether a change gives a `login` or `folder` account an email its sign-in check reads as
     /// another one: it compares emails without letter case.
     public static func changesSignIn(from before: Account, to after: Account) -> Bool {
-        [Kind.login, Kind.folder].contains(before.kind)
+        Kind.signInChecked.contains(before.kind)
             && before.email?.lowercased() != after.email?.lowercased()
     }
 

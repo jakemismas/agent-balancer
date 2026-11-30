@@ -89,10 +89,11 @@ agent-balancer/
                    `ClaudeRunner.launchAttached` starts `claude` for `run` with the terminal's own
                    input and output and the person's environment minus the protected group (6.2).
                    `CLIRunner` starts the agent-balancer tool for the menu app: found only at
-                   `/opt/homebrew/bin` and `/usr/local/bin`, the runner's test of a binary of 6.2,
-                   its access list test included, without its folder tests, the probe
-                   environment, never `claude`.
-                   `ChildProcess` is the one capture-and-timeout loop both runners share
+                   `/opt/homebrew/bin` and `/usr/local/bin`, the test of a binary of 6.2
+                   (`ProgramCheck`, which `ClaudeRunner` runs too), its access list test
+                   included, without its folder tests, the probe environment, never `claude`.
+                   `ChildProcess` is the one capture-and-timeout loop both runners share, with
+                   `RunOutput`, the result it returns
       Readers/     auth status reader, probe reader (stream-json parser), sessions reader
                    (`SessionsReader`: the default folder's `sessions/` and `jobs/` records, section 8)
       Readings/    reading cache (state/readings/<label>.json), the merge rule of 6.3, and the
@@ -101,7 +102,7 @@ agent-balancer/
       Picker/      pure function: (config, readings, now, model) -> PickResult; `RunService.swift`
                    adds `PickService.prepareRun`, the checks, lease and launch file of `run`
       Accounts/    AccountKind (login, token, folder): each kind's checks, probe context and
-                   recipe parts; the only place that branches on kind
+                   recipe parts. Other modules branch on kind too, by `Kind` and its families
       Launch/      launch files: caller settings allowlist, merge, lease, upkeep (`Upkeep`, 4A.6)
       Status/      `StatusBuilder`: merges readings, sign-in checks and in-use sessions into the
                    status document and rebuilds `state/status.json` (sections 10.1 and 13);

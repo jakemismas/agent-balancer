@@ -63,7 +63,7 @@ public struct ToolContext: Sendable {
     public var defaultClaudeFolder: URL { home.appendingPathComponent(".claude") }
 
     /// True when the tool runs inside a chat's tool shell (present with any value, empty included).
-    public var inChatShell: Bool { ambient["CLAUDE_CODE_CHILD_SESSION"] != nil }
+    public var inChatShell: Bool { ambient[ProtectedEnv.childSessionVariable] != nil }
 
     /// A path with the home folder written as `~`, for output that must not carry a user name.
     public func display(_ url: URL) -> String {

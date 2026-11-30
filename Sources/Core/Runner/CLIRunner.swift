@@ -25,8 +25,8 @@ public struct CLIRunner: Sendable {
     /// The paths the lookup tries, for the "not found" card.
     public var triedPaths: [String] { candidates.map { context.display($0) } }
 
-    /// The first candidate that exists, used by the path found there, after the runner's test of
-    /// a binary: a candidate whose real target is not owned by the user or root, is writable by
+    /// The first candidate that exists, used by the path found there, after the test of a
+    /// binary: a candidate whose real target is not owned by the user or root, is writable by
     /// group or others, has an access list that lets another user or group change it or that
     /// cannot be read, or cannot be checked at all, is refused. No folder is judged.
     public func locate() throws -> URL {
@@ -49,10 +49,10 @@ public struct CLIRunner: Sendable {
     /// The first candidate that exists and passes the test, nil when none exists; the first one
     /// that exists and fails throws its refusal.
     private func firstTrusted() throws -> URL? {
-        let runner = ClaudeRunner(context: context)
+        let check = ProgramCheck(context: context)
         for candidate in candidates {
             let shown = context.display(candidate)
-            if try runner.lookUpProgram(candidate, shown: shown) != nil { return candidate }
+            if try check.lookUpProgram(candidate, shown: shown) != nil { return candidate }
         }
         return nil
     }
@@ -65,7 +65,7 @@ public struct CLIRunner: Sendable {
     public func run(_ arguments: [String], timeout: TimeInterval = 300) throws -> RunOutput {
         let exe = try locate()
         let env = ChildEnvironment.probe(
-            context: context, claudeFolder: exe.deletingLastPathComponent(), configDir: nil,
+            context: context, programFolder: exe.deletingLastPathComponent(), configDir: nil,
             passProxyEnv: false)
         return try ChildProcess.run(
             executable: exe, program: "agent-balancer", arguments: arguments, environment: env,

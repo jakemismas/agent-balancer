@@ -1,10 +1,5 @@
 import Foundation
 
-/// The model name a Fable probe passes to `--model`.
-extension ProbeForm {
-    public static let fableModel = "fable"
-}
-
 /// When a refresh runs the Fable probe (docs/ARCHITECTURE.md section 4A.6).
 public enum FableMode: Equatable, Sendable {
     /// Once a day per account, counting only a probe whose result was taken. What `refresh` does.
@@ -629,7 +624,7 @@ public struct Refresher: Sendable {
     /// The first error that says a login or folder account is not signed in as its own account, or
     /// nil. Other kinds have no sign-in to check.
     static func identityIssue(account: Account, runner: ClaudeRunner, now: Date) -> Issue? {
-        guard [Kind.login, Kind.folder].contains(account.kind),
+        guard Kind.signInChecked.contains(account.kind),
             let handler = AccountKinds.handler(for: account.kind)
         else { return nil }
         let codes: [StateCode] = [.wrongAccount, .loginRejected, .checkFailed]
@@ -678,11 +673,8 @@ public struct Refresher: Sendable {
         let cwd = context.dataRoot.appendingPathComponent("probe", isDirectory: true)
             .appendingPathComponent(folder, isDirectory: true)
 
-        let arguments =
-            ProbeForm.arguments(
-                model: fable ? ProbeForm.fableModel : "haiku",
-                budgetUsd: fable ? String(format: "%.2f", config.fable.probeBudgetUsd) : "0.05",
-                safeMode: config.probe.safeMode) + probe.extraArguments
+        let arguments = ProbeForm.arguments(
+            fable: fable, config: config, extra: probe.extraArguments)
         let output: RunOutput
         do {
             output = try runner.run(

@@ -272,19 +272,19 @@ public enum Messages {
     /// line tool, says when the access list of the binary's real target, the file that the path
     /// at `shown` resolves to, lets another user or group change it or cannot be read. `fix` is
     /// the sentence that clears that list.
-    public static func claudeSharedByAccessList(_ shown: String, fix: String) -> String {
+    public static func programSharedByAccessList(_ shown: String, fix: String) -> String {
         "Refused \(shown): its real target's access list lets another user or group change it, or cannot be read. \(fix)"
     }
 
     /// The same for `~/.local/bin` when the binary sits there.
-    public static func claudeFolderSharedByAccessList(_ shown: String, fix: String) -> String {
+    public static func programFolderSharedByAccessList(_ shown: String, fix: String) -> String {
         "Refused \(shown): its folder's access list lets another user or group change it, or cannot be read. \(fix)"
     }
 
     /// What every command that would start `claude` says when the folder that holds the binary's
     /// real target, `place` as a person types it, is not owned by the user or root or is writable
     /// by group or others. `fix` is the sentence that clears that mode, when one is known to.
-    public static func claudeTargetFolderRefused(_ shown: String, _ place: String, fix: String?)
+    public static func programTargetFolderRefused(_ shown: String, _ place: String, fix: String?)
         -> String
     {
         "Refused \(shown): its real target's folder `\(place)` must be owned by you or root and not writable by others."
@@ -293,7 +293,7 @@ public enum Messages {
 
     /// The same when the access list of that folder lets another user or group change it, or
     /// cannot be read. `fix` is the sentence that clears that list.
-    public static func claudeTargetFolderSharedByAccessList(
+    public static func programTargetFolderSharedByAccessList(
         _ shown: String, _ place: String, fix: String
     ) -> String {
         "Refused \(shown): the access list of its real target's folder `\(place)` lets another user or group change it, or cannot be read. \(fix)"
@@ -303,7 +303,7 @@ public enum Messages {
     /// line tool, says when the lookup of what `what` names stops: the binary (`it`),
     /// `~/.local/bin` or the folder that holds the real target. `because` says where, when a step
     /// can be named, and `fix` is the command that lets the lookup through, when one is known to.
-    public static func claudeUnchecked(
+    public static func programUnchecked(
         _ shown: String, what: String, because: String?, fix: String?
     ) -> String {
         let why = because.map { ", because " + $0 } ?? ""

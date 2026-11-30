@@ -91,7 +91,8 @@ public enum SessionsReader {
 
     /// The names under `accounts/` that are valid labels. A missing folder is an empty list.
     static func accountLabels(_ context: ToolContext) throws -> [String] {
-        let folder = context.dataRoot.appendingPathComponent("accounts", isDirectory: true)
+        let folder = context.dataRoot.appendingPathComponent(
+            FolderPaths.accountsFolderName, isDirectory: true)
         return (try NoFollowReader.listOutside(folder) ?? []).filter(ConfigValidator.isValidLabel)
     }
 
@@ -287,7 +288,7 @@ public enum SessionFolder {
     /// default one or no proof is asked for.
     public static func prefixlessReason(context: ToolContext) -> String? {
         let configDir = context.ambient[ProtectedEnv.configDirVariable]
-        let jobDir = context.ambient["CLAUDE_JOB_DIR"]
+        let jobDir = context.ambient[ProtectedEnv.jobDirVariable]
         if configDir != nil { return "ambient CLAUDE_CONFIG_DIR set" }
         if let jobDir {
             return isDefaultJobFolder(jobDir, context: context)
@@ -295,7 +296,7 @@ public enum SessionFolder {
         }
         guard context.inChatShell else { return nil }
         let notConfirmed = "chat folder not confirmed default"
-        guard let pid = context.ambient["CLAUDE_PID"], !pid.isEmpty,
+        guard let pid = context.ambient[ProtectedEnv.pidVariable], !pid.isEmpty,
             pid.allSatisfy({ $0.isASCII && $0.isNumber })
         else { return notConfirmed }
         let name = pid + ".json"
@@ -324,7 +325,7 @@ public enum SessionFolder {
             }
             return "not confirmed"
         }
-        if let jobDir = context.ambient["CLAUDE_JOB_DIR"] {
+        if let jobDir = context.ambient[ProtectedEnv.jobDirVariable] {
             if isDefaultJobFolder(jobDir, context: context) { return "default" }
             for account in config.accounts where account.kind == Kind.folder {
                 if let own = try? FolderPaths.configDir(context: context, label: account.label),

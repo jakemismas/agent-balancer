@@ -19,10 +19,10 @@ public enum ChildEnvironment {
     /// Allowlist for probe and `auth status` children. Everything else is dropped, including the
     /// protected group and an ambient `CLAUDE_CONFIG_DIR`.
     public static func probe(
-        context: ToolContext, claudeFolder: URL, configDir: URL?, passProxyEnv: Bool
+        context: ToolContext, programFolder: URL, configDir: URL?, passProxyEnv: Bool
     ) -> [String: String] {
         var env: [String: String] = [
-            "PATH": claudeFolder.path + ":" + fixedPathTail,
+            "PATH": programFolder.path + ":" + fixedPathTail,
             "HOME": context.home.path,
         ]
         for (name, value) in context.ambient {
@@ -40,14 +40,14 @@ public enum ChildEnvironment {
 
     /// Names that tie the parent session's job, process or credential channel to a child, which a
     /// launched session of another account must not inherit.
-    static let launchDropNames = ["CLAUDE_JOB_DIR", "CLAUDE_PID"]
+    static let launchDropNames = [ProtectedEnv.jobDirVariable, ProtectedEnv.pidVariable]
 
     /// Every `CLAUDE_CODE_` name is dropped except these.
-    static let launchPassCodeNames = ["CLAUDE_CODE_CHILD_SESSION"]
+    static let launchPassCodeNames = [ProtectedEnv.childSessionVariable]
 
     static func dropsForLaunch(_ name: String) -> Bool {
         launchDropNames.contains(name)
-            || (name.hasPrefix("CLAUDE_CODE_") && !launchPassCodeNames.contains(name))
+            || (name.hasPrefix(ProtectedEnv.codePrefix) && !launchPassCodeNames.contains(name))
     }
 
     /// For a person's own interactive launch: the user's environment minus the protected group,

@@ -156,7 +156,7 @@ import Testing
         #expect(env["TERM"] == "xterm")
         #expect(env["CLAUDE_ROLE"] == "worker")
         let probe = ChildEnvironment.probe(
-            context: context(ambient), claudeFolder: claudeDir, configDir: nil, passProxyEnv: true)
+            context: context(ambient), programFolder: claudeDir, configDir: nil, passProxyEnv: true)
         for name in Self.loginLocationClass { #expect(probe[name] == nil, "\(name)") }
     }
 
@@ -172,7 +172,8 @@ import Testing
         ambient["SSH_AUTH_SOCK"] = "/s"
         ambient["TERM"] = "xterm"
         let env = ChildEnvironment.probe(
-            context: context(ambient), claudeFolder: claudeDir, configDir: nil, passProxyEnv: false)
+            context: context(ambient), programFolder: claudeDir, configDir: nil,
+            passProxyEnv: false)
         #expect(
             Set(env.keys) == ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR"])
         #expect(env["PATH"]!.hasPrefix(claudeDir.path + ":/opt/homebrew/bin"))
@@ -182,9 +183,10 @@ import Testing
     @Test func proxyNamesPassOnlyWhenAsked() {
         let ambient = ["HTTPS_PROXY": "p", "NO_PROXY": "n", "SSL_CERT_FILE": "c"]
         let off = ChildEnvironment.probe(
-            context: context(ambient), claudeFolder: claudeDir, configDir: nil, passProxyEnv: false)
+            context: context(ambient), programFolder: claudeDir, configDir: nil,
+            passProxyEnv: false)
         let on = ChildEnvironment.probe(
-            context: context(ambient), claudeFolder: claudeDir, configDir: nil, passProxyEnv: true)
+            context: context(ambient), programFolder: claudeDir, configDir: nil, passProxyEnv: true)
         #expect(off["HTTPS_PROXY"] == nil)
         #expect(on["HTTPS_PROXY"] == "p" && on["NO_PROXY"] == "n" && on["SSL_CERT_FILE"] == "c")
     }
@@ -193,14 +195,14 @@ import Testing
         let ctx = context(["CLAUDE_CONFIG_DIR": "/ambient"])
         let other = home.appendingPathComponent("elsewhere/.claude")
         let set = ChildEnvironment.probe(
-            context: ctx, claudeFolder: claudeDir, configDir: other, passProxyEnv: false)
+            context: ctx, programFolder: claudeDir, configDir: other, passProxyEnv: false)
         #expect(set["CLAUDE_CONFIG_DIR"] == other.path)
         let viaDefault = ChildEnvironment.probe(
-            context: ctx, claudeFolder: claudeDir, configDir: ctx.defaultClaudeFolder,
+            context: ctx, programFolder: claudeDir, configDir: ctx.defaultClaudeFolder,
             passProxyEnv: false)
         #expect(viaDefault["CLAUDE_CONFIG_DIR"] == nil)
         let none = ChildEnvironment.probe(
-            context: ctx, claudeFolder: claudeDir, configDir: nil, passProxyEnv: false)
+            context: ctx, programFolder: claudeDir, configDir: nil, passProxyEnv: false)
         #expect(none["CLAUDE_CONFIG_DIR"] == nil)
     }
 

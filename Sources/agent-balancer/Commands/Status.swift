@@ -22,8 +22,7 @@ struct StatusCommand: ParsableCommand {
             // and never runs a command for a token account.
             let runner = ClaudeRunner(context: context)
             let now = Date()
-            for account in config.accounts
-            where account.kind == Kind.login || account.kind == Kind.folder {
+            for account in config.accounts where Kind.signInChecked.contains(account.kind) {
                 guard let handler = AccountKinds.handler(for: account.kind) else { continue }
                 let check = handler.check(account: account, runner: runner, now: now)
                 observations.auth[account.label] = AuthObservation(check)

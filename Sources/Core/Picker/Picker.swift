@@ -143,7 +143,7 @@ public enum Picker {
         if isMain && reading.source != ReadingSource.probe {
             return .no("No probe reading, which the main account needs.")
         }
-        for name in [WindowName.fiveHour, WindowName.sevenDay] {
+        for name in WindowName.picker {
             if let reset = reading.windows[name]?.resetsAt, reset <= now {
                 return .no("window reset, refresh failed")
             }

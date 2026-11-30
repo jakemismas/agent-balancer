@@ -16,6 +16,23 @@ public enum WindowName {
     public static let picker: Set<String> = [fiveHour, sevenDay]
     /// The windows a plan may lack, which an account's `noLimit` may name.
     public static let mayHaveNoLimit: Set<String> = [fiveHour]
+    /// The start of every weekly window's name: the weekly window, the Fable meter and others.
+    public static let weeklyPrefix = "seven_day"
+    /// How long the `five_hour` window is.
+    public static let fiveHourLength: TimeInterval = 5 * 3600
+    /// How long a window whose name starts with `weeklyPrefix` is.
+    public static let weeklyLength: TimeInterval = 7 * 86_400
+    /// How long any other window is taken to be, the longest a reset time may span.
+    public static let otherLength: TimeInterval = 31 * 86_400
+    /// The most window names a reading keeps besides the picker's two.
+    public static let maxOthers = 14
+
+    /// The length of the window `name`: five hours, a week for a weekly name, else 31 days.
+    public static func length(of name: String) -> TimeInterval {
+        if name == fiveHour { return fiveHourLength }
+        if name.hasPrefix(weeklyPrefix) { return weeklyLength }
+        return otherLength
+    }
 
     /// The shape a window name must have to be kept, from a probe reply or a stored reading.
     public static func isValid(_ name: String) -> Bool {

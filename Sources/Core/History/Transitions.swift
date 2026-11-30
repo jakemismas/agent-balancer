@@ -314,7 +314,7 @@ enum Transitions {
         var loginExpiresSource: String?
     }
 
-    static let tokenLifeDays = 365.0
+    static let tokenLifeDays = TokenKind.lifeDays
 
     /// How a row's errors rank: the row shows the first one it has. An end date that has passed
     /// shows `account_ended` over all of them.
@@ -551,7 +551,7 @@ enum Transitions {
         var warnings: [Issue] = []
         var expires: Date?
         var source: String?
-        var threshold = 7.0
+        var threshold = LoginKind.expiryWarningDays
         if account.kind == Kind.token {
             if input.tokenUsable,
                 let start = TokenKind.createdAt(account, fileModified: input.tokenModified)
@@ -559,7 +559,7 @@ enum Transitions {
                 expires = start.addingTimeInterval(tokenLifeDays * 86_400)
                 source = "estimate"
             }
-            threshold = 14
+            threshold = TokenKind.expiryWarningDays
         } else if let at = entry.loginExpiresAt {
             expires = at
             source = "auth"

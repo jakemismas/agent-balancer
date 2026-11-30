@@ -628,7 +628,8 @@ public struct HookRecord: Sendable {
             return nil
         }
         let rest = Array(parts.suffix(4))
-        guard rest[0] == "accounts", ConfigValidator.isValidLabel(rest[1]), rest[2] == ".claude"
+        guard rest[0] == FolderPaths.accountsFolderName, ConfigValidator.isValidLabel(rest[1]),
+            rest[2] == FolderPaths.innerFolderName
         else { return nil }
         return (Array(rest.prefix(3)), rest[3])
     }

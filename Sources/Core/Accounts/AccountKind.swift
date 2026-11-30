@@ -1,6 +1,6 @@
 import Foundation
 
-/// The one seam every account kind implements. This file is the only place that branches on kind.
+/// The seam each sign-in-checked account kind implements (`Kind.signInChecked`).
 public protocol AccountKindHandler: Sendable {
     var kind: String { get }
 

@@ -152,7 +152,7 @@ public struct PickService: Sendable {
         // A sign-in may have switched since the checks before the probes, so a login or folder
         // account is checked again before its reading is trusted.
         for account in accounts
-        where skips[account.label] == nil && [Kind.login, Kind.folder].contains(account.kind) {
+        where skips[account.label] == nil && Kind.signInChecked.contains(account.kind) {
             if let issue = Refresher.identityIssue(account: account, runner: runner, now: now) {
                 skips[account.label] = Display.safe(issue.text, limit: 200)
             }
@@ -357,7 +357,7 @@ public struct PickService: Sendable {
         guard Kind.all.contains(account.kind) else {
             return Skip("this account kind is not available in this version")
         }
-        if request.fullLogin && account.kind == Kind.token {
+        if request.fullLogin && !Kind.hasFullLogin(account.kind) {
             return Skip("token sessions have no connectors")
         }
         return nil
@@ -430,7 +430,7 @@ public struct PickService: Sendable {
 
     /// True when a stored window's reset time has passed, so its use is no longer current.
     static func windowReset(_ reading: Reading, now: Date) -> Bool {
-        [WindowName.fiveHour, WindowName.sevenDay].contains { name in
+        WindowName.picker.contains { name in
             (reading.windows[name]?.resetsAt).map { $0 <= now } ?? false
         }
     }

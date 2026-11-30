@@ -85,7 +85,7 @@ struct RefreshCommand: ParsableCommand {
         // a check's `login_rejected` without waiting for the reading to age.
         var tiers: [String: (tier: String, emailDigest: String?)] = [:]
         let runner = ClaudeRunner(context: context)
-        for account in accounts where account.kind == Kind.login || account.kind == Kind.folder {
+        for account in accounts where Kind.signInChecked.contains(account.kind) {
             guard let outcome = results.first(where: { $0.label == account.label }),
                 !outcome.failed, let handler = AccountKinds.handler(for: account.kind)
             else { continue }

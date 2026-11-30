@@ -22,6 +22,12 @@ public enum ProtectedEnv {
     /// The one `CLAUDE_CODE_` name that is not protected: it marks a chat's tool shell.
     public static let childSessionVariable = "CLAUDE_CODE_CHILD_SESSION"
 
+    /// Claude Code's variable for the job folder of the session a command runs in.
+    public static let jobDirVariable = "CLAUDE_JOB_DIR"
+
+    /// Claude Code's variable for the process id of the session a command runs in.
+    public static let pidVariable = "CLAUDE_PID"
+
     /// The variable that names a file a shell sources before a command.
     public static let envFileVariable = "CLAUDE_ENV_FILE"
 
@@ -89,7 +95,7 @@ public enum ProtectedEnv {
             + [
                 "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
                 "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE",
-            ] + storeNames + behaviorNames + settingsSourceNames + ["CLAUDE_JOB_DIR", "CLAUDE_PID"]
+            ] + storeNames + behaviorNames + settingsSourceNames + [jobDirVariable, pidVariable]
     }
 
     /// `CLAUDE_` families outside the protected group that a launch file's `env` never takes, by

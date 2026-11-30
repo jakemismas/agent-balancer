@@ -5,10 +5,13 @@ public enum FolderPaths {
     /// The folder under the data folder that holds every account folder.
     static let accountsFolderName = "accounts"
 
+    /// The config folder inside each account folder, named as Claude Code names its own.
+    static let innerFolderName = ".claude"
+
     /// Folders under the data folder: `accounts/<label>/.claude`. The inner name is deliberate, so
     /// path rules written for Claude settings apply to the settings file inside.
     public static func folders(label: String) -> [String] {
-        [accountsFolderName, label, ".claude"]
+        [accountsFolderName, label, innerFolderName]
     }
 
     /// The pattern of docs/ARCHITECTURE.md section 5.2, plus no `.` or `..` segment.

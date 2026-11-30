@@ -6,13 +6,9 @@ public enum ResetBounds {
     /// Clock skew between the service and this Mac.
     public static let slack: TimeInterval = 300
 
-    /// The length of the window: five hours for `five_hour`, seven days for every name that
-    /// starts with `seven_day` (the weekly window, the Fable meter and any other weekly one), and
-    /// 31 days for any other name.
+    /// The length of the window, by the rules beside `WindowName`.
     public static func horizon(for name: String) -> TimeInterval {
-        if name == WindowName.fiveHour { return 5 * 3600 }
-        if name.hasPrefix("seven_day") { return 7 * 86_400 }
-        return 31 * 86_400
+        WindowName.length(of: name)
     }
 
     /// True when `reset` lies within `slack` before `readAt` and one window length plus `slack`

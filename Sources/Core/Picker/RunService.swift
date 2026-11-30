@@ -200,7 +200,7 @@ extension PickService {
         if account.kind == Kind.token, tokenRejectionStands(account) {
             throw ToolError(tokenRejectedText(), code: .loginRejected)
         }
-        if [Kind.login, Kind.folder].contains(account.kind),
+        if Kind.signInChecked.contains(account.kind),
             let issue = Refresher.identityIssue(account: account, runner: runner, now: now)
         {
             throw ToolError(issue.text, code: issue.code)

@@ -44,7 +44,7 @@ struct AddCommand: ParsableCommand {
             guard config.account(label) == nil else {
                 throw ToolError("Label '\(Display.safe(label))' is already used.")
             }
-            guard kind == Kind.token || kind == Kind.folder else {
+            guard Kind.addable.contains(kind) else {
                 throw ToolError(
                     kind == Kind.login
                         ? "A login account comes from `agent-balancer init`."

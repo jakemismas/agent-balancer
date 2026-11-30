@@ -72,10 +72,10 @@ public enum ReadingMerge {
     /// How long a stored window that no reading carries stays: longer than the longest window a
     /// reset time may span (31 days plus the slack), so a window whose reset may still be ahead
     /// is never dropped.
-    static let evictAfter: TimeInterval = 32 * 86_400
+    static let evictAfter: TimeInterval = WindowName.otherLength + 86_400
 
     /// The most stored window names kept besides `five_hour` and `seven_day`.
-    static let maxStoredOtherWindows = 14
+    static let maxStoredOtherWindows = WindowName.maxOthers
 
     /// The stored windows minus those `carried` leaves out whose value was taken more than
     /// `evictAfter` before `now`, or more than 60 seconds after it. Of the rest, at most

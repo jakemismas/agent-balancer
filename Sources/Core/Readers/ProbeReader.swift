@@ -10,7 +10,7 @@ public enum ProbeReadResult: Equatable, Sendable {
 /// dropped unread, so nothing personal in them can reach a reading.
 public enum ProbeReader {
     /// Window names a reply keeps besides `five_hour`, `seven_day` and the Fable window.
-    static let maxOtherWindows = 14
+    static let maxOtherWindows = WindowName.maxOthers
     static let authStatusCodes: Set<Int> = [401]
     static let authPhrases = [
         "invalid api key", "please run /login", "authentication", "unauthorized",

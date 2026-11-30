@@ -341,7 +341,7 @@ public enum StatusBuilder {
         }
         return AccountStatus(
             label: account.label, email: account.email, role: account.role, kind: account.kind,
-            fullLogin: account.kind != Kind.token, configDir: folder?.display,
+            fullLogin: Kind.hasFullLogin(account.kind), configDir: folder?.display,
             accountKey: account.accountKey, endingSoon: account.endingSoon == true,
             linked: folder.map { $0.facts.verdict == .ok }, state: e.state,
             stateSince: showSince ? entry.since : nil, limited: limited,
@@ -518,8 +518,7 @@ public enum StatusBuilder {
             let bounded = readings.values.filter { reading in
                 // Earlier versions checked only the stored minute, up to 30 s after the time given.
                 let earliest = reading.readAt.addingTimeInterval(-(ResetBounds.slack - 30))
-                let resets: [Date] = [reading.fiveHour?.resetsAt, reading.sevenDay?.resetsAt]
-                    .compactMap { $0 }
+                let resets = WindowName.picker.compactMap { reading.windows[$0]?.resetsAt }
                 return resets.contains { $0 >= earliest }
             }
             let days = config.history.retentionDays

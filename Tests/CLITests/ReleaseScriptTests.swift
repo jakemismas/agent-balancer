@@ -55,8 +55,8 @@ import Testing
     }
 
     /// The release this tree builds and the one before it. A new version changes both.
-    static let release = "1.2.0"
-    static let previous = "1.1.0"
+    static let release = "1.3.0"
+    static let previous = "1.2.0"
 
     @Test func theVersionIsThisRelease() throws {
         #expect(Version.current == Self.release)
@@ -137,6 +137,9 @@ import Testing
         "1.1.0": Pin(
             bytes: 7615,
             sha256: "5fa489f8df83d14a5bf2bfc9da39a686d1d494cb3cd474038dd38052b8b96600"),
+        "1.2.0": Pin(
+            bytes: 3283,
+            sha256: "cc18d3a8b29b4d63a7f5b67f2da25d72592ff99fb4cc2da1c64eb804a1cb7a27"),
     ]
 
     /// What a pin step prints when it read no notes.

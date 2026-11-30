@@ -1,56 +1,13 @@
 # Changelog
 
-## 1.2.0
+## 1.3.0
 
-- The folder that holds the `claude` binary's real target counts too. Every command that would
-  start `claude` refuses a binary whose real target sits in a folder that is not owned by you or
-  root, that group or others can write, or whose access list lets another user or group change
-  it, as it refuses `~/.local/bin`; Homebrew's bin folders stay unchecked. The refusal names that
-  folder and, where running it clears the refusal, `chmod go-w` or `chmod -N` on it, after the
-  `chflags` that clears a lock, and `doctor` prints it and exits 1. Before, that folder at mode
-  0777 or with an `everyone allow add_file,delete_child` entry left `doctor` at exit 0. `pick` and
-  `run --print-command` refuse every binary these checks refuse, with the same text, before they
-  write a launch file, where they used to hand out a token account's launch file for it. The menu
-  bar app refuses the command line tool when its access list lets another user or group change it
-  or its lookup stops, as the runner does for `claude`, where it used to test only the owner and
-  the mode.
-- The test that each pass of the menu app's file loop tells the Manage window to read `status.json`
-  now steps the running loop one pass at a time and waits on no timer or deadline, so a busy CI
-  runner no longer fails it. It used to give two timed passes 300 seconds, which a runner busy with
-  the rest of the suite could outlast.
-- The release guide's tag ruleset step matches what GitHub allows. The ruleset, set to Active,
-  restricts moving and deleting `v*` tags, with the maintainer's own account as the only bypass, and
-  leaves creating one to write access: the release workflow creates the tag with a token of the
-  GitHub Actions app, which GitHub refuses as a bypass actor whoever owns the repository, so a
-  creation rule blocks it. For an organization, the step says what restricting creation takes: a
-  GitHub App of the maintainer's own, installed on the organization, as the bypass of a second
-  ruleset that restricts only creating `v*` tags, and a change to the release workflow so it creates
-  the tag with that app's token, which needs a secret the release check refuses. It used to say the
-  ruleset limits creating, moving and deleting `v*` tags to the release workflow and the maintainer.
-  The release check now fails when the workflow stops creating the tag through `gh release create`
-  or the guide stops naming it.
-- The tests pin each shipped changelog entry, not only 1.0.0, to the byte count and SHA-256 of its
-  notes at its release. Once the version is past an entry, its notes must equal the pin, so a line
-  left in a shipped entry at a version change fails the checks; while the version equals it, the
-  notes must start with the pinned text, so an edit inside that text, or a pin of other text, fails
-  at once. Step 1 of "Cut a release" in `docs/RELEASING.md` says to move every line added since the
-  last release under the new heading, unchanged and in order, and to leave the shipped entry as it
-  was at its release. Step 3, which ships a release, gives commands that print the pin and stop when
-  the tag or the entry is missing, and the tests refuse the SHA-256 of no notes as a pin. "After the
-  flip" says to replace the 1.2.0 pin after the 1.2.0 release.
-- The app's orange is now a violet to blue gradient, and its warm grays are cool grays. The usage
-  bars, the Next launch card's background, the empty menu's card and the app icon's tile run from
-  violet to blue in light and dark mode, and the main badge, the meter track and estimate, and the
-  Manage accounts window's selected account, primary buttons and chosen options are violet. The text
-  grays, the card, window, field and button backgrounds, and the pictures' menu panel and backdrop
-  keep their lightness and lose their warm tint. The icon keeps its shapes, and the warning,
-  critical and good colors keep their amber, red and green. Text on each violet surface reads at
-  4.5:1 or more, so in dark mode a selected account, a primary button and a hovered menu action sit
-  on light mode's violet, since white on the lighter violet of the dark bars reads at only 2.7:1. A
-  ring of that lighter violet edges a selected account, an enabled primary button, a hovered menu
-  action and a chosen option in dark mode, so each stands out at 3:1 or more on the dark window and
-  menu. A row greyed for a stale reading keeps its main badge at full strength. The README pictures
-  and the design reference show the new colors.
+- The app's orange accent is now graphite, and its warm grays are cool grays. The first text gray
+  and the card, window, field and button backgrounds keep their lightness and lose their warm tint.
+  The icon keeps its shapes, with a copper tile, a white face and dark eyes and chevrons, and the
+  warning, critical and good colors keep their amber, red and green. A row greyed for a stale
+  reading keeps its main badge at full strength. The README pictures and the design reference show
+  the new colors.
 - `config set <label> no-limit five_hour` says an account's plan has no 5-hour limit, and
   `no-limit none` takes it back. While the account's stored reading has no 5-hour window, `pick`
   and the status's `next` judge it on its weekly use: it ranks with the accounts that have a
@@ -231,7 +188,7 @@
   whose own list denies you `read` says that no chmod can clear that list, and a stop that a flag or
   another owner may keep from every command of yours says so. The rights that pass the access list
   check are reading, running, listing, searching, reading its attributes or list, and `synchronize`,
-  which the earlier entry left out. Tests now set each rights bit alone on the binary and on
+  which the 1.1.0 entry left out. Tests now set each rights bit alone on the binary and on
   `~/.local/bin`, and pin a locked entry whose attributes you cannot read.
 - `pick` and `pick --dry-run` now refuse a `claude` the runner refuses before any sign-in check or
   probe, for every kind of account, and exit 1 with the whole refusal. A login or folder account
@@ -254,18 +211,16 @@
   label's launch folder, such as a `launch/` you cannot search or a label folder that is a link or
   wider than 0700, so a folder account keeps its links, and when the lease file cannot be saved, so
   a refusal that check can see no longer comes after the token file is deleted. That check may
-  leave an empty file in `state/`, which its text names. A lease save that still fails after the
-  token file is deleted, such as on a full disk, says that the token file was deleted and the
-  account was kept, and to run `agent-balancer remove <label>` again once the lease file can be
-  saved. A stop after a folder account's links were forgotten says so and that
-  `agent-balancer link <label>` records them again. The stop for a launch file `remove` cannot
-  overwrite or delete names the `chflags` and `chmod` commands that let a rerun clear it, and a file
-  it cannot overwrite stops it whatever it holds. Each of the writer's folder refusals that names a
-  `chmod` names `chflags nouchg,nouappnd` first, but for two that a lock never meets (an append-only
-  flag can meet one of them), so the commands for a locked folder no longer fail with Operation not
-  permitted. The Manage accounts window shows a `remove` stop whole instead of cutting it at 240
-  characters. The architecture and the guide say what `remove` does in each case, and that no
-  command it names clears a lock a program set on an entry whose access list denies you `readattr`.
+  leave an empty file in `state/`, which its text names. A stop before the registry save, after a
+  folder account's links were forgotten, says so and that `agent-balancer link <label>` records them
+  again. The stop for a launch file `remove` cannot overwrite or delete names the `chflags` and
+  `chmod` commands that let a rerun clear it, and a file it cannot overwrite stops it whatever it
+  holds. Each of the writer's folder refusals that names a `chmod` names `chflags nouchg,nouappnd`
+  first, but for two that a lock never meets (an append-only flag can meet one of them), so the
+  commands for a locked folder no longer fail with Operation not permitted. The Manage accounts
+  window shows a `remove` stop whole instead of cutting it at 240 characters. The architecture and
+  the guide say what `remove` does in each case, and that no command it names clears a lock a
+  program set on an entry whose access list denies you `readattr`.
 - Every name check now anchors its pattern at the very start and end of the name, so a name that
   ends in a line break or a carriage return no longer passes as the name before it: a caller's
   `env` name, a `launch.envNames` or `launch.settingsKeys` entry, a name in the default folder's
@@ -388,9 +343,9 @@
 - The menu panel and the Manage accounts window show an aurora of soft color fields at full
   strength that drifts slowly, with no cycle under 15 seconds, and each block of text in them sits
   on its own Liquid Glass on macOS 26 and later and on the standard translucent material on macOS
-  14 and 15, with the aurora showing between and around the blocks. This replaces the violet to
-  blue scheme: the tile icon is copper, the usage bars, the main badge, the next launch box, the
-  selected account and the radio controls are neutral graphite, and the aurora carries the color,
+  14 and 15, with the aurora showing between and around the blocks. The tile icon is copper. The
+  usage bars, the main badge, the next launch box, the selected account and the radio controls are
+  neutral graphite, and the aurora carries the color,
   coral with a rose and an amber companion for Claude, at one OKLCH lightness and chroma. The aurora
   stands still with Reduce Motion on and stops while the menu is closed and the window is hidden
   or minimized. Every text at full strength keeps 4.5:1 contrast or more on its block's glass, so
@@ -423,6 +378,45 @@
   account shares now exits 1 and changes nothing, where it exited 0 and could treat the change as
   a rename onto the other account. The architecture says that a refused save that drops a reading
   can record a second `limited` for the same limit.
+
+## 1.2.0
+
+- The folder that holds the `claude` binary's real target counts too. Every command that would
+  start `claude` refuses a binary whose real target sits in a folder that is not owned by you or
+  root, that group or others can write, or whose access list lets another user or group change
+  it, as it refuses `~/.local/bin`; Homebrew's bin folders stay unchecked. The refusal names that
+  folder and, where running it clears the refusal, `chmod go-w` or `chmod -N` on it, after the
+  `chflags` that clears a lock, and `doctor` prints it and exits 1. Before, that folder at mode
+  0777 or with an `everyone allow add_file,delete_child` entry left `doctor` at exit 0. `pick` and
+  `run --print-command` refuse every binary these checks refuse, with the same text, before they
+  write a launch file, where they used to hand out a token account's launch file for it. The menu
+  bar app refuses the command line tool when its access list lets another user or group change it
+  or its lookup stops, as the runner does for `claude`, where it used to test only the owner and
+  the mode.
+- The test that each pass of the menu app's file loop tells the Manage window to read `status.json`
+  now steps the running loop one pass at a time and waits on no timer or deadline, so a busy CI
+  runner no longer fails it. It used to give two timed passes 300 seconds, which a runner busy with
+  the rest of the suite could outlast.
+- The release guide's tag ruleset step matches what GitHub allows. The ruleset, set to Active,
+  restricts moving and deleting `v*` tags, with the maintainer's own account as the only bypass, and
+  leaves creating one to write access: the release workflow creates the tag with a token of the
+  GitHub Actions app, which GitHub refuses as a bypass actor whoever owns the repository, so a
+  creation rule blocks it. For an organization, the step says what restricting creation takes: a
+  GitHub App of the maintainer's own, installed on the organization, as the bypass of a second
+  ruleset that restricts only creating `v*` tags, and a change to the release workflow so it creates
+  the tag with that app's token, which needs a secret the release check refuses. It used to say the
+  ruleset limits creating, moving and deleting `v*` tags to the release workflow and the maintainer.
+  The release check now fails when the workflow stops creating the tag through `gh release create`
+  or the guide stops naming it.
+- The tests pin each shipped changelog entry, not only 1.0.0, to the byte count and SHA-256 of its
+  notes at its release. Once the version is past an entry, its notes must equal the pin, so a line
+  left in a shipped entry at a version change fails the checks; while the version equals it, the
+  notes must start with the pinned text, so an edit inside that text, or a pin of other text, fails
+  at once. Step 1 of "Cut a release" in `docs/RELEASING.md` says to move every line added since the
+  last release under the new heading, unchanged and in order, and to leave the shipped entry as it
+  was at its release. Step 3, which ships a release, gives commands that print the pin and stop when
+  the tag or the entry is missing, and the tests refuse the SHA-256 of no notes as a pin. "After the
+  flip" says to replace the 1.2.0 pin after the 1.2.0 release.
 
 ## 1.1.0
 

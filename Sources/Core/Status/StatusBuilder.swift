@@ -35,14 +35,19 @@ public enum StatusBuilder {
         config: Config, readings: [String: Reading], previous: CurrentFile,
         observations: StatusObservations, sessions: SessionsSnapshot, tokens: [String: TokenInfo],
         launchExists: (LaunchRef) -> Bool, launchUnchecked: (LaunchRef) -> Bool = { _ in false },
-        now: Date, folders: [String: FolderInfo] = [:]
+        now: Date, folders: [String: FolderInfo] = [:],
+        settingsFile: String = Config.defaultSharedSource + "/" + SharedItems.settingsName
     ) -> StatusBuild {
         var current = CurrentFile()
         current.prunedAt = previous.prunedAt
         current.settings =
-            observations.settings.map { SettingsMemory(issue: $0.issue, carriesKey: $0.carriesKey) }
-            ?? previous.settings
+            observations.settings.map {
+                SettingsMemory(issue: $0.issue, carriesKey: $0.carriesKey, hooksOff: $0.hooksOff)
+            } ?? previous.settings
         let settings = current.settings ?? SettingsMemory()
+        let hooksOffText =
+            settings.issue == nil
+            ? nil : settings.hooksOff.map { Messages.hooksOff($0, file: settingsFile) }
 
         var events: [EventDraft] = []
         var history: [(label: String, line: HistoryLine, priorAt: Date?, priorSignature: String?)] =
@@ -122,7 +127,7 @@ public enum StatusBuilder {
                     },
                     tokenUsable: token?.usable ?? false, tokenBlocked: token?.blocked,
                     tokenModified: token?.modified, config: config, now: now,
-                    folder: folders[account.label]?.facts))
+                    folder: folders[account.label]?.facts, hooksOffText: hooksOffText))
             if let count = missing[account.label], count > 0 {
                 let text =
                     count == 1
@@ -259,9 +264,10 @@ public enum StatusBuilder {
             let missing = issue == "missing"
             banner = StatusIssue(
                 code: StateCode.settingsChanged.rawValue,
-                text: folderHit
-                    ? (missing ? Messages.hookRecordMissingAll : Messages.settingsChangedAll)
-                    : (missing ? Messages.hookRecordMissing : Messages.settingsChanged))
+                text: hooksOffText
+                    ?? (folderHit
+                        ? (missing ? Messages.hookRecordMissingAll : Messages.settingsChangedAll)
+                        : (missing ? Messages.hookRecordMissing : Messages.settingsChanged)))
         }
         let document = StatusDocument(
             generatedAt: now, banner: banner, accounts: rows,
@@ -445,9 +451,10 @@ public enum StatusBuilder {
         let reader = NoFollowReader(root: context.dataRoot)
         var previous = CurrentFile()
         if let data = try? reader.read(folders: Layout.stateFolders, name: currentName) {
-            if let file = try? EventLog.decoder().decode(CurrentFile.self, from: data),
+            if var file = try? EventLog.decoder().decode(CurrentFile.self, from: data),
                 file.schemaVersion == CurrentFile.currentSchema, file.isSound
             {
+                file.dropUnsoundCause()
                 previous = file
             } else {
                 Self.log(context, "state/current.json did not parse and was started over")
@@ -475,7 +482,7 @@ public enum StatusBuilder {
             sessions: sessions, tokens: tokens,
             launchExists: { presence($0) == .there },
             launchUnchecked: { presence($0) == .unchecked },
-            now: now, folders: folders)
+            now: now, folders: folders, settingsFile: HookRecord.settingsShown(context))
 
         var current = built.current
         let events = EventLog(context: context)

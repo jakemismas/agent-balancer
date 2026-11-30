@@ -85,6 +85,39 @@ public enum Messages {
         "Hook record missing. Run `agent-balancer link --accept-source-change --all` in Terminal."
     public static let settingsChangedAll =
         "Settings changed. Run `agent-balancer link --accept-source-change --all` in Terminal."
+
+    /// The `settings_changed` text when hooks are off in the settings file `file`: what switches
+    /// them off, by its key, that you remove it, and then `doctor`, whose read clears the text.
+    /// Recording the hooks again cannot clear it, so `link --accept-source-change` is never named.
+    /// At most three names are listed, so the fix is never cut. A name alone may switch hooks off.
+    public static func hooksOff(_ cause: HooksOff, file: String) -> String {
+        let flag = "`\(CallerSettings.hooksKey)`"
+        let names = cause.envNames
+        let shown = names.prefix(3).map { "`\(Display.safe($0, limit: 64))`" }
+        let list =
+            names.count > 3
+            ? shown.joined(separator: ", ") + ", and \(names.count - 3) more" : serialList(shown)
+        let place = "`\(Display.safe(file, limit: 200))`"
+        let check = "then run `agent-balancer doctor` in Terminal."
+        if names.isEmpty {
+            return "Hooks are off: \(flag) is set in \(place). Remove it from that file, \(check)"
+        }
+        if cause.flag {
+            return
+                "Hooks are off: \(flag) is set in \(place), and \(list) in its `env` key. Remove them from that file, \(check)"
+        }
+        let verb = names.count == 1 ? "is" : "are"
+        let them = names.count == 1 ? "it" : "them"
+        return
+            "Hooks may be off: \(list) \(verb) set in the `env` key of \(place). Remove \(them) from that key, \(check)"
+    }
+
+    /// `items` as a sentence lists them, with a comma before the last of three: "A", "A and B",
+    /// "A, B, and C".
+    static func serialList(_ items: [String]) -> String {
+        guard items.count > 2 else { return items.joined(separator: " and ") }
+        return items.dropLast().joined(separator: ", ") + ", and " + (items.last ?? "")
+    }
     /// `run` found no verdict that matches the settings file as it is now.
     public static let settingsNotChecked =
         "Settings changed since the last check. Run `agent-balancer doctor` in Terminal."
@@ -482,6 +515,15 @@ public enum Messages {
         let to = Display.safe(new, limit: 32)
         return
             "The label changed from '\(from)' to '\(to)', and its open picks count for '\(to)', but their old entries under '\(from)' in `\(place)` were not dropped. Until those picks end, an account labelled '\(from)' counts them too."
+    }
+
+    /// Why `config set` changes nothing for an account whose `accountKey` other accounts share:
+    /// the change finds the account again by that key, so it could land on another one.
+    public static func accountKeyShared(_ labels: [String]) -> String {
+        let list = serialList(labels.map { "'\(Display.safe($0, limit: 32))'" })
+        let place = NoFollowWriter.place([ConfigStore.fileName])
+        return
+            "The accounts \(list) share one accountKey in `\(place)`, so nothing was changed. Give each its own accountKey there, then try again."
     }
 
     /// What a refused rename adds when its undo could not take back the copies of the open leases

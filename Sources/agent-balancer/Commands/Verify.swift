@@ -51,7 +51,8 @@ struct VerifyCommand: ParsableCommand {
         if !failed { print("verify \(Display.safe(label, limit: 32)): passed") }
 
         var observations = StatusObservations(
-            settings: SettingsObservation(issue: state.kind, carriesKey: state.carriesKey))
+            settings: SettingsObservation(
+                issue: state.kind, carriesKey: state.carriesKey, hooksOff: state.hooksOff))
         if let check = outcome.check { observations.auth[label] = AuthObservation(check) }
         Shared.rebuildStatus(context, observations: observations)
         if failed { throw ExitCode.failure }

@@ -72,6 +72,8 @@ struct LinkCommand: ParsableCommand {
         // settings. A missing or stale verdict sends the person to a command that reads them.
         let seen = plan.verdict
         if let issue = seen.issue {
+            // Recording the hooks again cannot switch them back on, so no command is named.
+            if seen.hooksOff != nil { throw ToolError(issue) }
             switch issue {
             case Messages.settingsChanged:
                 throw ToolError(
@@ -161,8 +163,13 @@ struct LinkCommand: ParsableCommand {
                 "Linked folder accounts that share this record: \(names.isEmpty ? "none" : names.joined(separator: ", "))"
             )
         }
+        // A record taken now keeps hooks off, so the status would stay changed after every run.
+        if let cause = facts.hooksOffCause { throw ToolError(hooks.hooksOffText(cause)) }
         if let diff, diff.isEmpty {
             print("Nothing to accept: the hooks match the record.")
+            // The status shows the settings as read now, so a setting removed since a pick clears.
+            Shared.rebuildStatus(
+                context, observations: StatusObservations(settings: hooks.observation(facts)))
             return
         }
         if dryRun {

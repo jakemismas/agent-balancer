@@ -308,8 +308,8 @@ public enum TokenAccounts {
     /// records cannot be read cleanly, else deleted, listed again until no new file shows up) and
     /// the writer's leftover temporary files in the label's launch folder, a read-back that no
     /// launch file of the label holds a token, the writer's leftover temporary files in `tokens/`,
-    /// the token file, the stored reading, the label's leases, and last `finish`, where the caller
-    /// deletes the registry entry while the lock is still held. A launch file of another label's
+    /// the token file, the stored reading, `finish`, where the caller deletes the registry entry
+    /// while the lock is still held, and last the label's leases. A launch file of another label's
     /// open pick, such as one a renamed `login` account's pick left under its old label, is never
     /// changed. A crash at any step leaves a state that a rerun finishes. Works for an account of
     /// any kind. First, before anything is written or deleted, the token file or a launch file of
@@ -330,12 +330,14 @@ public enum TokenAccounts {
     /// before `finish`, so the account stays with it. A stored reading still there after its
     /// delete stops it the same way, so the registry entry stays until a rerun can delete the
     /// reading. Each of these stops keeps the leases, so a rerun still keeps a recent pick's file
-    /// as a tombstone. A lease save that fails after its check passed, such as on a full disk,
-    /// stops after the token file's and the reading's delete, and its text says what was deleted
-    /// and kept and to run the remove again once the lease file can be saved. That stop, and a
-    /// `finish` that throws, run the status rebuild with the reading marked as dropped once the
-    /// lock goes. `hasAccount` says, once `before` ran, whether the label has a registry entry,
-    /// for the words of a stop.
+    /// as a tombstone. A `finish` that throws keeps them too, and its text says what was deleted
+    /// and kept and to run the remove again once the registry can be saved, or, when the entry
+    /// is another account's by then, to check that account first. A lease save that fails after
+    /// its check passed and after the registry save, such as on a full disk, throws `LeasesKept`,
+    /// whose text says what was deleted, that the open picks stay until they end within the lease
+    /// time, and that a rerun drops them sooner while no account has taken the label. Both stops
+    /// run the status rebuild with the reading marked as dropped once the lock goes. `hasAccount`
+    /// says, once `before` ran, whether the label has a registry entry, for the words of a stop.
     public static func removeFiles(
         context: ToolContext, label: String,
         leaseMinutes: Int = PickerSettings().leaseMinutes, snapshot: SessionsSnapshot? = nil,
@@ -413,18 +415,32 @@ public enum TokenAccounts {
                     once: "the reading can be deleted"), to: error)
         }
         do {
-            // Only now, so a stop above keeps a recent pick's file a tombstone on the rerun.
+            do {
+                try finish()
+            } catch is EntryChanged {
+                // Another account holds the label now, so a rerun would remove that one.
+                throw ToolError(entryChangedText(label: label, tokenFile: token))
+            } catch {
+                // The leases stay, so an account the registry keeps still counts its open picks.
+                throw ToolError.adding(
+                    stoppedText(
+                        label: label, tokenFile: token, account: hasAccount(),
+                        once: "the registry can be saved"), to: error)
+            }
+            // Only once the registry is saved, so an account it keeps never loses its picks, and
+            // a stop above keeps a recent pick's file a tombstone on the rerun.
             if dropsLeases {
                 do {
+                    try runBeforeLeaseDrop(context)
                     try leaseStore.save(leases.filter { $0.label != label })
                 } catch {
-                    // The check above passed, so this comes after the token file's delete.
-                    throw ToolError.adding(
-                        leasesNotSavedText(label: label, tokenFile: token, account: hasAccount()),
-                        to: error)
+                    // The check above passed, so this comes after the registry save.
+                    let text = leasesNotDroppedText(
+                        label: label, tokenFile: token, account: hasAccount(),
+                        leaseMinutes: leaseMinutes)
+                    throw LeasesKept(message: ToolError.adding(text, to: error).message)
                 }
             }
-            try finish()
         } catch {
             // The account may stay without its reading, so a limit it showed did not clear.
             lock.release()
@@ -437,12 +453,63 @@ public enum TokenAccounts {
             temporariesLeft: temporaries + launch.temporariesLeft)
     }
 
-    /// What `remove` adds to the error of a lease save that failed after its check passed: what
-    /// it deleted and kept by then, and to run it again once the lease file can be saved.
-    static func leasesNotSavedText(label: String, tokenFile: Bool, account: Bool) -> String {
-        stoppedText(
-            label: label, tokenFile: tokenFile, account: account,
-            once: "the lease file can be saved")
+    /// The stop of `remove` once the registry no longer holds the label: the lease save that drops
+    /// its open picks failed, so they stay. Its caller tells it from the stops that keep the
+    /// account by this type.
+    public struct LeasesKept: Error, LocalizedError, Equatable, Sendable {
+        public let message: String
+        public var errorDescription: String? { message }
+    }
+
+    /// What `finish` of `removeAccount` throws when the entry under the label is no longer the
+    /// account the remove started with.
+    struct EntryChanged: Error {}
+
+    /// Test seam: runs once the registry save of a rename or a `remove` is done, before the lease
+    /// save that drops the entries of the label the registry no longer holds, by the data
+    /// folder's path.
+    static let beforeLeaseDrop = NoFollowWriter.WriteHook()
+
+    /// Runs `beforeLeaseDrop`. A debug build also fails there while the environment sets the test
+    /// variable, so a test of the binary reaches that stop; a release build has no such variable.
+    static func runBeforeLeaseDrop(_ context: ToolContext) throws {
+        #if DEBUG
+            if context.ambient["AGENT_BALANCER_TEST_FAIL_LEASE_DROP"] != nil {
+                throw ToolError("Could not write \(Layout.leasesName).")
+            }
+        #endif
+        try beforeLeaseDrop.run(context.dataRoot.path)
+    }
+
+    /// What `remove` adds to the error of a lease save that failed after its check passed and
+    /// after the registry save: what it deleted by then, that the label's open picks stay in the
+    /// lease file until they end on their own within `leaseMinutes`, and that a rerun once the
+    /// file can be saved drops them sooner, which is safe only while no account took the label.
+    /// `account` says whether the registry held the account, which the save removed.
+    static func leasesNotDroppedText(
+        label: String, tokenFile: Bool, account: Bool, leaseMinutes: Int
+    ) -> String {
+        let safe = Display.safe(label, limit: 32)
+        let done: String
+        switch (tokenFile, account) {
+        case (true, true): done = "The token file was deleted and the account was removed. "
+        case (true, false): done = "The token file was deleted. "
+        case (false, true): done = "The account was removed. "
+        case (false, false): done = ""
+        }
+        let place = NoFollowWriter.place(Layout.stateFolders + [Layout.leasesName])
+        let span = leaseMinutes == 1 ? "1 minute" : "\(leaseMinutes) minutes"
+        return done
+            + "Its open picks stay in `\(place)`, where an account labelled '\(safe)' counts them until they end on their own within the lease time, \(span). While no account has taken the label, run `agent-balancer remove \(safe)` again once the lease file can be saved to drop them sooner."
+    }
+
+    /// What `remove` says when the entry under the label is no longer the account it started with:
+    /// what it deleted, that the entry was kept, and to check it before a rerun removes it.
+    static func entryChangedText(label: String, tokenFile: Bool) -> String {
+        let safe = Display.safe(label)
+        let deleted = tokenFile ? " The token file was deleted." : ""
+        return
+            "The account labelled '\(safe)' changed while it was being removed.\(deleted) The account now labelled '\(safe)' is not the one this remove started with, so its entry was kept. Check it with `agent-balancer status` before you run `agent-balancer remove \(safe)` again."
     }
 
     /// What `remove` adds to the error of a step after the token file's delete that failed: what
@@ -461,15 +528,17 @@ public enum TokenAccounts {
             + "Once \(once), run `agent-balancer remove \(label)` again to finish the remove."
     }
 
-    /// `remove`: everything `removeFiles` deletes, then the registry entry of `label`, dropped from
-    /// a config loaded and saved while the pick lock is still held, so a `login` waiting on the
-    /// lock finds the entry gone and an entry another command saved after `config` was loaded is
-    /// kept. `config` gives only the lease span. With no entry, it finishes a remove that stopped
-    /// part way. `before` gets the config as it is once the lock is held, ahead of the first
-    /// delete, so a check in it sees a role change that `config set-main` saved under the same
-    /// lock; when it throws, nothing is deleted. The entry is deleted only while it is still the
-    /// account `before` saw under that label (the same `accountKey`); otherwise the remove stops
-    /// and keeps it.
+    /// `remove`: everything `removeFiles` deletes, with the registry entry of `label` deleted after
+    /// the reading and before the label's leases, dropped from a config loaded and saved while
+    /// the pick lock is still held, so a `login` waiting on the lock finds the entry gone and an
+    /// entry another command saved after `config` was loaded is kept. `config` gives only the
+    /// lease span. With no entry, it finishes a remove that stopped part way. `before` gets the
+    /// config as it is once the lock is held, ahead of the first delete, so a check in it sees a
+    /// role change that `config set-main` saved under the same lock; when it throws, nothing is
+    /// deleted. The entry is deleted only while it is still the account `before` saw under that
+    /// label (the same `accountKey`); otherwise the remove stops, keeps it and says to check it
+    /// before a rerun. A refused registry save keeps the account with its leases; a lease save
+    /// that fails after the save throws `LeasesKept`, with the account already removed.
     public static func removeAccount(
         context: ToolContext, label: String, config: Config, keepsRecentPicks: Bool = true,
         before: (Config?) throws -> Void = { _ in }
@@ -489,11 +558,8 @@ public enum TokenAccounts {
                 guard var fresh = try store.load(),
                     let index = fresh.accounts.firstIndex(where: { $0.label == label })
                 else { return }
-                guard fresh.accounts[index].accountKey == checkedKey else {
-                    throw ToolError(
-                        "The account labelled '\(Display.safe(label))' changed while it was being removed, so its entry was kept. Run `agent-balancer remove \(Display.safe(label))` again."
-                    )
-                }
+                // What was deleted and what to check are said where this is caught.
+                guard fresh.accounts[index].accountKey == checkedKey else { throw EntryChanged() }
                 fresh.accounts.remove(at: index)
                 try store.save(fresh, backup: true)
             })
@@ -519,10 +585,6 @@ public enum TokenAccounts {
         /// Drops the old label's lease entries, once the registry holds the new label.
         let finish: () throws -> Void
     }
-
-    /// Test seam: runs in a rename once the registry holds the new label, before the old label's
-    /// lease entries are dropped, by the data folder's path.
-    static let afterRenameSave = NoFollowWriter.WriteHook()
 
     static func moveLabel(context: ToolContext, from old: String, to new: String) throws
         -> LabelMove
@@ -576,7 +638,7 @@ public enum TokenAccounts {
             droppedReading: reading != nil, undo: undo,
             finish: {
                 guard !copies.isEmpty else { return }
-                try afterRenameSave.run(context.dataRoot.path)
+                try runBeforeLeaseDrop(context)
                 try leases.save(
                     all.map { lease in
                         var moved = lease
@@ -646,9 +708,18 @@ public enum TokenAccounts {
         var move: (step: LabelMove, old: String, new: String)?
         var saved = false
         var unfinished: String?
+        var notTakenBack: [String] = []
         do {
             let config = try updateConfig(context: context, backup: true) { config in
                 let before = config.accounts.first { $0.label == label }
+                if let before {
+                    // The changed account is found again by its key, so a shared one could
+                    // change another account.
+                    let sharing = config.accounts.filter { $0.accountKey == before.accountKey }
+                    if sharing.count > 1 {
+                        throw ToolError(Messages.accountKeyShared(sharing.map(\.label)))
+                    }
+                }
                 try change(&config)
                 guard let before,
                     let after = config.accounts.first(where: { $0.accountKey == before.accountKey })
@@ -680,7 +751,7 @@ public enum TokenAccounts {
                             place: NoFollowWriter.place(Layout.stateFolders + [Layout.leasesName]))
                 }
             } notSaved: {
-                _ = move?.step.undo()
+                notTakenBack = move?.step.undo() ?? []
             }
             return AccountChange(
                 config: config, probeLocks: probeLocks, signInChanged: signInChanged,
@@ -688,7 +759,10 @@ public enum TokenAccounts {
         } catch {
             if !saved, let dropped { rebuildWithReadingDropped(context: context, label: dropped) }
             for lock in probeLocks { lock.release() }
-            throw error
+            // What the undo could not take back follows the refusal, so the copies are named.
+            guard !notTakenBack.isEmpty else { throw error }
+            throw ToolError.adding(
+                (["The label was not changed."] + notTakenBack).joined(separator: " "), to: error)
         }
     }
 
@@ -938,8 +1012,11 @@ public enum TokenAccounts {
     public static func openLeaseCount(
         context: ToolContext, leaseMinutes: Int, now: Date = Date()
     ) -> Int {
-        ((try? LeaseStore(context: context).current(now: now, leaseMinutes: leaseMinutes)) ?? [])
-            .count
+        // A rename lists a pick under both labels until it drops the old entry: count it once.
+        Set(
+            ((try? LeaseStore(context: context).current(now: now, leaseMinutes: leaseMinutes))
+                ?? []).map(\.id)
+        ).count
     }
 
     /// Throws before `uninstall` lists or removes anything when the token folder or the launch

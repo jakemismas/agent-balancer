@@ -552,11 +552,14 @@ import Testing
         // Removing the recorded hook fails.
         try #"{"hooks":{}}"#.write(to: settings, atomically: true, encoding: .utf8)
         #expect(hooks.currentState().issue == Messages.settingsChanged)
-        // disableAllHooks fails.
+        // disableAllHooks fails, with the text that names it.
         try
             #"{"disableAllHooks":true,"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo one"}]}]}}"#
             .write(to: settings, atomically: true, encoding: .utf8)
-        #expect(hooks.currentState().issue == Messages.settingsChanged)
+        #expect(
+            hooks.currentState().issue
+                == "Hooks are off: `disableAllHooks` is set in `~/.claude/settings.json`. Remove it from that file, then run `agent-balancer doctor` in Terminal."
+        )
     }
 
     @Test func aWrongLoginAndAWrongFolderFail() throws {

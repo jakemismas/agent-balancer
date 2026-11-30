@@ -67,7 +67,8 @@ public struct PickService: Sendable {
         let carriesKey = state.carriesKey
         let settingsKind = state.kind
         var observations = StatusObservations()
-        observations.settings = SettingsObservation(issue: settingsKind, carriesKey: carriesKey)
+        observations.settings = SettingsObservation(
+            issue: settingsKind, carriesKey: carriesKey, hooksOff: state.hooksOff)
 
         // Skips settled before any probe.
         var skips: [String: String] = [:]
@@ -300,7 +301,7 @@ public struct PickService: Sendable {
     }
 
     /// What the default folder's settings file shows: the hook record state and key names.
-    func settingsState() -> (issue: String?, kind: String?, carriesKey: Bool) {
+    func settingsState() -> (issue: String?, kind: String?, carriesKey: Bool, hooksOff: HooksOff?) {
         HookRecord(context: context).currentState()
     }
 

@@ -69,10 +69,13 @@ public struct SettingsMemory: Codable, Equatable, Sendable {
     /// `missing` (no hook record), `changed` (a recorded hook is gone), or nil.
     public var issue: String?
     public var carriesKey: Bool
+    /// What switches hooks off, when that is part of the issue.
+    public var hooksOff: HooksOff?
 
-    public init(issue: String? = nil, carriesKey: Bool = false) {
+    public init(issue: String? = nil, carriesKey: Bool = false, hooksOff: HooksOff? = nil) {
         self.issue = issue
         self.carriesKey = carriesKey
+        self.hooksOff = hooksOff
     }
 }
 
@@ -108,6 +111,12 @@ public struct CurrentFile: Codable, Equatable, Sendable {
             else { return false }
         }
         return true
+    }
+
+    /// Drops a stored hooks-off cause the settings read could not have given, since its names
+    /// reach a terminal. The issue and the rest of the file stay, so the settings text shows.
+    mutating func dropUnsoundCause() {
+        if settings?.hooksOff?.isSound == false { settings?.hooksOff = nil }
     }
 
     /// 64 lowercase hex digits, the only digest shape the tool writes.
@@ -206,10 +215,12 @@ public struct ProbeObservation: Sendable {
 public struct SettingsObservation: Sendable {
     public var issue: String?
     public var carriesKey: Bool
+    public var hooksOff: HooksOff?
 
-    public init(issue: String?, carriesKey: Bool) {
+    public init(issue: String?, carriesKey: Bool, hooksOff: HooksOff? = nil) {
         self.issue = issue
         self.carriesKey = carriesKey
+        self.hooksOff = hooksOff
     }
 }
 
@@ -302,6 +313,8 @@ enum Transitions {
         var now: Date
         /// What the link manifest says about a folder account. Nil for every other kind.
         var folder: FolderFacts? = nil
+        /// The `settings_changed` text when hooks are off, which takes the place of the others.
+        var hooksOffText: String? = nil
     }
 
     struct Evaluation {
@@ -526,13 +539,16 @@ enum Transitions {
                 if input.settings.issue != nil, facts.sharesSettings {
                     add(
                         .settingsChanged,
-                        missingRecord ? Messages.hookRecordMissingAll : Messages.settingsChangedAll)
+                        input.hooksOffText
+                            ?? (missingRecord
+                                ? Messages.hookRecordMissingAll : Messages.settingsChangedAll))
                 }
             }
         } else if input.settings.issue != nil {
             add(
                 .settingsChanged,
-                missingRecord ? Messages.hookRecordMissing : Messages.settingsChanged)
+                input.hooksOffText
+                    ?? (missingRecord ? Messages.hookRecordMissing : Messages.settingsChanged))
         }
         if account.kind == Kind.token && !input.tokenUsable {
             add(.tokenMissing, input.tokenBlocked ?? Messages.tokenMissing(account.label))

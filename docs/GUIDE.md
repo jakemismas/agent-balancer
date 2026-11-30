@@ -233,13 +233,17 @@ why and names each copy that is still there.
   names, and a refusal that check can see never comes after the token file is deleted. When a lock,
   an access list or a folder mode keeps it from deleting the token file or clearing a launch file,
   it stops, keeps the token file and the account, and names the commands that let it finish. When
-  the lease file still cannot be saved after the token file is deleted, such as on a full disk, it
-  says that the token file was deleted and the account was kept. A stored reading it cannot delete,
-  as in a `state/readings` folder at 0500, stops it before it deletes anything, and one still there
-  once the token file is deleted stops it the same way. Run the commands it names, then run
-  `agent-balancer remove <label>` again. The Manage accounts window shows its whole text. Those
-  commands cannot clear a lock that a program set on a file or folder whose access list keeps you
-  from reading its attributes.
+  the registry cannot be saved after the token file is deleted, as while another folder account's
+  folder is wider than 0700, it says that the token file was deleted and the account was kept. The
+  account's open picks still count then. When the lease file cannot be saved after the registry
+  save, such as on a full disk, it says that the account was removed, that its open picks stay in
+  the lease file until they end on their own within the lease time, and that while no account has
+  taken the label, a rerun of `agent-balancer remove <label>` drops them sooner. A stored reading
+  it cannot delete, as in a `state/readings` folder at 0500, stops it before it deletes anything,
+  and one still there once the token file is deleted stops it the same way. Run the commands it
+  names, then run `agent-balancer remove <label>` again. The Manage accounts window shows its
+  whole text. Those commands cannot clear a lock that a program set on a file or folder whose
+  access list keeps you from reading its attributes.
 - The tool treats a launch file or a token file that it cannot check, such as one whose access
   list keeps it from reading the file's attributes, as one that may hold a token.
   `agent-balancer login <label>` stops before the sign-in when it cannot check, rewrite or delete

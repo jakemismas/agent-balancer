@@ -49,6 +49,33 @@ public struct SettingsFacts: Equatable, Sendable {
 
     /// Such an `env` name may switch hooks off, so it counts as the flag does.
     public var hooksOff: Bool { disableAllHooks || !hooksOffEnvNames.isEmpty }
+
+    /// What switches hooks off, or nil when hooks are on.
+    public var hooksOffCause: HooksOff? {
+        hooksOff ? HooksOff(flag: disableAllHooks, envNames: hooksOffEnvNames) : nil
+    }
+}
+
+/// What switches hooks off in the default folder's settings: the `disableAllHooks` flag and the
+/// `env` names that count as hooks off. Names only, never a value.
+public struct HooksOff: Codable, Equatable, Sendable {
+    public var flag: Bool
+    public var envNames: [String]
+
+    public init(flag: Bool, envNames: [String]) {
+        self.flag = flag
+        self.envNames = envNames
+    }
+
+    /// False unless something is named and each name is one the settings read takes as hooks
+    /// off, since a stored copy reaches a terminal.
+    public var isSound: Bool {
+        (flag || !envNames.isEmpty)
+            && envNames.allSatisfy {
+                $0.range(of: #"\A[A-Z][A-Z0-9_]*\z"#, options: .regularExpression) != nil
+                    && ProtectedEnv.mayDisableHooks($0)
+            }
+    }
 }
 
 public struct HookDiff: Equatable, Sendable {
@@ -233,7 +260,8 @@ public struct HookRecord: Sendable {
     // MARK: The settings verdict
 
     /// What a reader saw: the stamp of the file, then the hooks and the key flag, or `readable`
-    /// false when the file could not be read or parsed. No env name and no value is kept.
+    /// false when the file could not be read or parsed. No value is kept, and an env name only
+    /// when it switches hooks off, so a refusal can name it.
     struct VerdictFile: Codable, Equatable {
         /// Schema 1 judged env names by exact name, so such a verdict counts as stale.
         static let verdictSchema = 2
@@ -244,13 +272,16 @@ public struct HookRecord: Sendable {
         var hooks: [HookEntry]
         var disableAllHooks: Bool
         var carriesKey: Bool
+        /// What switches hooks off. A verdict saved before this was kept has none.
+        var hooksOff: HooksOff? = nil
     }
 
     func saveVerdict(stamp: SettingsStamp, facts: SettingsFacts?) {
         let file = VerdictFile(
             schemaVersion: VerdictFile.verdictSchema, stamp: stamp, readable: facts != nil,
             hooks: facts?.hooks ?? [],
-            disableAllHooks: facts?.hooksOff ?? false, carriesKey: facts?.carriesKey ?? false
+            disableAllHooks: facts?.hooksOff ?? false, carriesKey: facts?.carriesKey ?? false,
+            hooksOff: facts?.hooksOffCause
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -267,6 +298,8 @@ public struct HookRecord: Sendable {
         public var carriesKey: Bool
         /// The stamp the verdict holds, set only when the verdict passes.
         public var stamp: SettingsStamp? = nil
+        /// What switches hooks off, set when that is why the verdict refuses.
+        public var hooksOff: HooksOff? = nil
     }
 
     /// The verdict a reader saved, valid only while the file's stamp is unchanged. A missing,
@@ -300,8 +333,15 @@ public struct HookRecord: Sendable {
             file.schemaVersion == VerdictFile.verdictSchema, file.readable, file.stamp == stamp,
             file.hooks.allSatisfy({
                 HookEntry.isHash($0.fingerprint) && HookEntry.isHash($0.commandHash)
-            })
+            }),
+            // Hooks that are off must come with what switches them off, so the text can name it.
+            file.disableAllHooks == (file.hooksOff != nil), file.hooksOff?.isSound ?? true
         else { return stale }
+        // Hooks that are off never match the record, and recording them again cannot clear it.
+        if let cause = file.hooksOff {
+            return SeenSettings(
+                issue: hooksOffText(cause), carriesKey: file.carriesKey, hooksOff: cause)
+        }
         let facts = SettingsFacts(
             hooks: file.hooks, disableAllHooks: file.disableAllHooks,
             apiKeyHelperPresent: file.carriesKey, keyEnvNames: [])
@@ -574,18 +614,55 @@ public struct HookRecord: Sendable {
     }
 
     /// What the default folder's settings show now against the record: the refusal text, its kind
-    /// (`missing` or `changed`) and whether the settings carry a key. Names only.
-    public func currentState() -> (issue: String?, kind: String?, carriesKey: Bool) {
+    /// (`missing` or `changed`), whether the settings carry a key and what switches hooks off.
+    /// Names only.
+    public func currentState() -> (
+        issue: String?, kind: String?, carriesKey: Bool, hooksOff: HooksOff?
+    ) {
         do {
             let facts = try readSettings()
-            switch status(current: facts) {
-            case .missing: return (Messages.hookRecordMissing, "missing", facts.carriesKey)
-            case .changed: return (Messages.settingsChanged, "changed", facts.carriesKey)
-            case .matches: return (nil, nil, facts.carriesKey)
-            }
+            let seen = observation(facts)
+            return (issue(for: facts), seen.issue, seen.carriesKey, seen.hooksOff)
         } catch {
-            return ("settings.json could not be read or parsed.", "changed", false)
+            return ("settings.json could not be read or parsed.", "changed", false, nil)
         }
+    }
+
+    /// What a reader passes to the status rebuild for the settings it read: the record status
+    /// (`missing`, `changed` or nil), the key flag and what switches hooks off. Settings that
+    /// could not be read, `nil`, pass as changed.
+    public func observation(_ facts: SettingsFacts?) -> SettingsObservation {
+        guard let facts else { return SettingsObservation(issue: "changed", carriesKey: false) }
+        let kind: String?
+        switch status(current: facts) {
+        case .missing: kind = "missing"
+        case .changed: kind = "changed"
+        case .matches: kind = nil
+        }
+        return SettingsObservation(
+            issue: kind, carriesKey: facts.carriesKey, hooksOff: facts.hooksOffCause)
+    }
+
+    /// The refusal text for `facts` against the record, or nil when they match. Hooks that are
+    /// off come first, since recording the hooks again cannot clear them.
+    public func issue(for facts: SettingsFacts) -> String? {
+        if let cause = facts.hooksOffCause { return hooksOffText(cause) }
+        switch status(current: facts) {
+        case .missing: return Messages.hookRecordMissing
+        case .changed: return Messages.settingsChanged
+        case .matches: return nil
+        }
+    }
+
+    /// The `settings_changed` text when hooks are off: the setting to remove, where it is set.
+    public func hooksOffText(_ cause: HooksOff) -> String {
+        Messages.hooksOff(cause, file: Self.settingsShown(context))
+    }
+
+    /// The default folder's settings file as a text names it, with the home folder as `~`.
+    public static func settingsShown(_ context: ToolContext) -> String {
+        context.display(
+            context.defaultClaudeFolder.appendingPathComponent(SharedItems.settingsName))
     }
 
     /// The record as it stands now, to pass back to `record(_:ifRecordIs:)`.

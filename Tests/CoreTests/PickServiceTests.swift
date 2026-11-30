@@ -272,7 +272,9 @@ import Testing
             to: claude.appendingPathComponent("settings.json"), atomically: true, encoding: .utf8)
         let changed = try service.pick(PickRequest())
         #expect(changed.label == nil)
-        #expect(changed.candidates.allSatisfy { $0.reason == Messages.settingsChanged })
+        let off = Messages.hooksOff(
+            HooksOff(flag: true, envNames: []), file: "~/.claude/settings.json")
+        #expect(changed.candidates.allSatisfy { $0.reason == off })
     }
 
     @Test(arguments: [
@@ -354,13 +356,19 @@ import Testing
         #expect(!result.backgroundOnly)
     }
 
+    /// The text of hooks switched off by `names` in the default settings `env`.
+    static func hooksOff(_ names: [String]) -> String {
+        Messages.hooksOff(HooksOff(flag: false, envNames: names), file: "~/.claude/settings.json")
+    }
+
     @Test func aSettingsSourceNameInSettingsEnvSkipsEveryAccountAsHooksOff() throws {
         let (t, service) = try setUp([login(), token("pool-a")])
         _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
         try writeDefaultSettings(t, "{\"env\":{\"CLAUDE_CODE_REMOTE_SETTINGS_PATH\":\"/x\"}}")
         let result = try service.pick(PickRequest())
         #expect(result.label == nil)
-        #expect(result.candidates.allSatisfy { $0.reason == Messages.settingsChanged })
+        let off = Self.hooksOff(["CLAUDE_CODE_REMOTE_SETTINGS_PATH"])
+        #expect(result.candidates.allSatisfy { $0.reason == off })
     }
 
     @Test(arguments: [
@@ -374,7 +382,7 @@ import Testing
             let result = try service.pick(request)
             #expect(result.label == nil, "\(name)")
             #expect(result.candidates.count == 2)
-            #expect(result.candidates.allSatisfy { $0.reason == Messages.settingsChanged })
+            #expect(result.candidates.allSatisfy { $0.reason == Self.hooksOff([name]) })
         }
         #expect(launchFiles(t).isEmpty)
     }
@@ -398,7 +406,7 @@ import Testing
             let result = try service.pick(PickRequest(caller: .launcher))
             let skipsAll =
                 result.label == nil
-                && result.candidates.allSatisfy { $0.reason == Messages.settingsChanged }
+                && result.candidates.allSatisfy { $0.reason == Self.hooksOff([name]) }
             #expect(typedRefused == worded, "\(length) \(worded)")
             #expect(skipsAll == worded, "\(length) \(worded)")
             withExtendedLifetime(s) {}

@@ -400,6 +400,29 @@
 - A usage bar in its amber warning color is darker in light mode, and the ring of an unselected
   radio control is darker in light mode and lighter in dark mode, so each stands out at 3:1 or
   more against its track or its background.
+- When `disableAllHooks` or a hooks-off name in the default folder's settings `env` switches hooks
+  off, the `settings_changed` text of `status`, `doctor`, `pick`, `run`, `verify`, `link <label>`
+  and the menu banner names that setting, says that it is set in `~/.claude/settings.json`, in its
+  `env` key for a name, and says to remove it, then run `agent-balancer doctor`. It never names
+  `link --accept-source-change`, since recording the hooks again cannot switch them back on, and
+  that command now exits 1 with the text and records nothing while hooks are off, where it used to
+  record them and leave the status changed. `doctor`, and `link --accept-source-change` when it
+  finds nothing to accept, now pass what they read to the status, so once the setting is gone
+  either one clears the text from `status` and the menu. Every other cause of `settings_changed`
+  keeps its text.
+- `remove` drops an account's open picks from the lease file only once the registry save is done,
+  so a registry save that refuses, as while another folder account's folder is wider than 0700,
+  keeps the account with its picks still counted, and its text says what was deleted and kept and
+  to run `remove` again. A lease save that fails after the registry save says that the account was
+  removed, that its picks stay in `~/.agent-balancer/state/leases.json` until they end on their own
+  within the lease time, and that a rerun of `remove <label>` drops them sooner while no account
+  has taken the label; for a `folder` account it says that the folder stays with its login and
+  links. A remove that finds another account under the label at its registry save keeps that entry
+  and says to check it with `status` first. A rename that the registry refuses names each copy it
+  could not take back after the refusal. `config set` on an account whose `accountKey` another
+  account shares now exits 1 and changes nothing, where it exited 0 and could treat the change as
+  a rename onto the other account. The architecture says that a refused save that drops a reading
+  can record a second `limited` for the same limit.
 
 ## 1.1.0
 

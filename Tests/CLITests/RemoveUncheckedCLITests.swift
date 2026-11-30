@@ -858,8 +858,10 @@ extension ContractAndArchitectureTextTests {
             "with `chflags -h nouchg,nouappnd` first on either of them that is locked; when it can no longer check the token file or `"
                 + TokenPaths.folderName
                 + "/` by then, it stops with the text of the check before any delete;",
-            "(e) the stored reading and then the label's leases are deleted, and a lease save that fails after its check passed, such as on a full disk or after a change to `state/` made since the check, stops the remove there with a text that says what it deleted and kept by then, such as the token file and the account, and to run `agent-balancer remove <label>` again once the lease file can be saved;",
-            "A `folder` account that was linked has its links forgotten just before (a) (5.1), so each stop from (a) on also says that they were forgotten and that `agent-balancer link <label>` records them again.",
+            "(f) the config entry is deleted, still under the pick lock, and a config save that refuses, such as while another folder account's folder is wider than 0700, stops the remove with the leases kept, so the account it keeps still counts its open picks,",
+            "(g) the label's leases are dropped last, and a lease save that fails after its check passed, such as on a full disk or after a change to `state/` made since the check, stops the remove there with a text that says what it deleted by then, such as the token file and the account, that the label's open picks stay in `~/.agent-balancer/state/leases.json`, where an account labelled `<label>` counts them until they end on their own within the lease time (`picker.leaseMinutes`), and that while no account has taken the label, a rerun of `agent-balancer remove <label>` once the lease file can be saved drops them sooner.",
+            "A `folder` account that was linked has its links forgotten just before (a) (5.1), so each stop from (a) to (f) also says that they were forgotten and that `agent-balancer link <label>` records them again.",
+            "Stop (g) is the exception: the registry no longer holds the account, so for a `folder` account it says instead, as a remove that finishes does, that the folder stays with its login and the links in it.",
             "A stop at (c) or (d) keeps the leases, so a rerun still keeps a recent pick's file as a tombstone, and its text says it kept the token file or the config entry only when that one is there.",
             "a name of a launch file's shape that `lstat` cannot check is not among them, since the remove stops on it",
         ] {
@@ -885,7 +887,8 @@ extension ContractAndArchitectureTextTests {
         for phrase in [
             "When an access list, a folder mode or a lock keeps it from checking the token file, a launch file of the label or their folders, or from saving the lease file, it stops before it deletes anything and names that folder or file and the commands that let it go on, the one that unlocks a locked entry first.",
             "The check of the lease file's folder may leave an empty file there, which the text names, and a refusal that check can see never comes after the token file is deleted.",
-            "When the lease file still cannot be saved after the token file is deleted, such as on a full disk, it says that the token file was deleted and the account was kept.",
+            "When the registry cannot be saved after the token file is deleted, as while another folder account's folder is wider than 0700, it says that the token file was deleted and the account was kept. The account's open picks still count then.",
+            "When the lease file cannot be saved after the registry save, such as on a full disk, it says that the account was removed, that its open picks stay in the lease file until they end on their own within the lease time, and that while no account has taken the label, a rerun of `agent-balancer remove <label>` drops them sooner.",
             "When a lock, an access list or a folder mode keeps it from deleting the token file or clearing a launch file, it stops, keeps the token file and the account, and names the commands that let it finish.",
             "The Manage accounts window shows its whole text.",
             "Those commands cannot clear a lock that a program set on a file or folder whose access list keeps you from reading its attributes.",
@@ -1240,7 +1243,9 @@ extension PersonCommandsCLITests {
         }
     }
 
-    @Test func aLeaseSaveThatFailsAfterItsCheckSaysWhatWasDeletedAndThatARerunFinishes() throws {
+    @Test func aLeaseSaveThatFailsAfterTheRegistrySaveSaysWhatWasDeletedAndThatARerunFinishes()
+        throws
+    {
         let secret = Canary.realShapeToken()
         let cli = try setUp(token: secret)
         defer { cli.cleanup() }
@@ -1259,14 +1264,14 @@ extension PersonCommandsCLITests {
                 #expect(narrowed == 0)
             }
             Issue.record("the remove did not stop")
-        } catch let error as ToolError {
+        } catch let error as TokenAccounts.LeasesKept {
             #expect(
                 error.message
-                    == "Could not write leases.json. The token file was deleted and the account was kept. Once the lease file can be saved, run `agent-balancer remove pool-a` again to finish the remove."
+                    == "Could not write leases.json. The token file was deleted and the account was removed. Its open picks stay in `~/.agent-balancer/state/leases.json`, where an account labelled 'pool-a' counts them until they end on their own within the lease time, 10 minutes. While no account has taken the label, run `agent-balancer remove pool-a` again once the lease file can be saved to drop them sooner."
             )
         }
         #expect(!FileManager.default.fileExists(atPath: token.path))
-        #expect(try registryHoldsPoolA(cli))
+        #expect(try registryHoldsPoolA(cli) == false)
         #expect(try poolALeases(cli) == 1)
         let holding = launchFilesHolding(cli, secret)
         #expect(holding == 0)
@@ -1298,24 +1303,31 @@ extension PersonCommandsCLITests {
                 #expect(narrowed == 0)
             }
             Issue.record("the folder account's remove did not stop")
-        } catch let error as ToolError {
+        } catch let error as TokenAccounts.LeasesKept {
             #expect(
                 error.message
-                    == "Could not write leases.json. The account was kept. Once the lease file can be saved, run `agent-balancer remove spare` again to finish the remove."
+                    == "Could not write leases.json. The account was removed. Its open picks stay in `~/.agent-balancer/state/leases.json`, where an account labelled 'spare' counts them until they end on their own within the lease time, 10 minutes. While no account has taken the label, run `agent-balancer remove spare` again once the lease file can be saved to drop them sooner."
             )
         }
-        #expect(try ConfigStore(context: context(spare)).loadRequired().account("spare") != nil)
+        #expect(try ConfigStore(context: context(spare)).loadRequired().account("spare") == nil)
     }
 
     @Test func aLateLeaseSaveWithNoAccountLeftNamesOnlyWhatWasDeleted() {
         let rerun =
-            "Once the lease file can be saved, run `agent-balancer remove pool-a` again to finish the remove."
+            "Its open picks stay in `~/.agent-balancer/state/leases.json`, where an account labelled 'pool-a' counts them until they end on their own within the lease time, 10 minutes. While no account has taken the label, run `agent-balancer remove pool-a` again once the lease file can be saved to drop them sooner."
         #expect(
-            TokenAccounts.leasesNotSavedText(label: "pool-a", tokenFile: true, account: false)
+            TokenAccounts.leasesNotDroppedText(
+                label: "pool-a", tokenFile: true, account: false, leaseMinutes: 10)
                 == "The token file was deleted. " + rerun)
         #expect(
-            TokenAccounts.leasesNotSavedText(label: "pool-a", tokenFile: false, account: false)
+            TokenAccounts.leasesNotDroppedText(
+                label: "pool-a", tokenFile: false, account: false, leaseMinutes: 10)
                 == rerun)
+        #expect(
+            TokenAccounts.leasesNotDroppedText(
+                label: "pool-a", tokenFile: false, account: false, leaseMinutes: 1
+            )
+            .contains("within the lease time, 1 minute. "))
     }
 
     @Test func aFolderAccountsStopAfterItsLinksWereForgottenNamesTheLinkCommand() throws {

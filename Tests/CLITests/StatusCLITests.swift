@@ -236,7 +236,11 @@ import Testing
         let out = try cli.run(["status", "--cached", "--json"])
         let banner = try #require(try object(out)["banner"] as? [String: Any])
         #expect(banner["code"] as? String == "settings_changed")
-        #expect((banner["text"] as? String)?.contains("link --accept-source-change") == true)
+        // Hooks that are off name the flag to remove, since recording them again cannot clear it.
+        #expect(
+            banner["text"] as? String
+                == "Hooks are off: `disableAllHooks` is set in `~/.claude/settings.json`. Remove it from that file, then run `agent-balancer doctor` in Terminal."
+        )
     }
 
     // MARK: generatedAt advances after every writing command

@@ -292,10 +292,12 @@ The rebuild step is the only writer of the history. Under one lock, taken before
 reading, lease or config file and held until `status.json` is renamed into place (section 13), it
 appends a line to an account's readings history when its numbers changed, and a numbered line to
 the events record when an account's state changed. `pick` and `verify` never read the history.
-`status` and `refresh` never read the default folder's settings file (rule 3). Of the commands
-that read it (`init`, `doctor`, `pick`, `verify` and `link --accept-source-change`), all but
-`doctor` pass what they saw, the hook record status and whether keys are present, to the rebuild,
-and `link <label>` passes what the saved verdict says; the rebuild keeps it in
+`status` and `refresh` never read the default folder's settings file (rule 3). The commands that
+read it (`init`, `doctor`, `pick`, `verify` and `link --accept-source-change`) pass what they saw,
+the hook record status, whether keys are present and what switches hooks off (the flag and the
+hooks-off `env` names, never a value), to the rebuild: `init` with no issue, since it records the
+hooks it read, and `link --accept-source-change` when it records the hooks or finds nothing to
+accept. `link <label>` passes what the saved verdict says; the rebuild keeps it in
 `state/current.json` and carries it over for every rebuild that did not read the file. In the same way a sign-in check
 (`status` and `refresh` run `auth status` for each login and folder account) and a probe
 (`refresh`, `pick`) each pass their result, and a rebuild that observed nothing carries the last
@@ -870,23 +872,31 @@ denies you `delete`, the remove stops, and its text names the token file and say
 -N` and `chmod -h 700` on `tokens/` and `chmod -N` on the file, which `lstat` showed is a regular
 file of yours, with `chflags -h nouchg,nouappnd` first on either of them that is locked; when it
 can no longer check the token file or `tokens/` by then, it stops with the text of the check before
-any delete; (e) the stored reading and then the label's leases are deleted, and a lease save that
-fails after its check passed, such as on a full disk or after a change to `state/` made since the
-check, stops the remove there with a text that says what it deleted and kept by then, such as the
-token file and the account, and to run `agent-balancer remove <label>` again once the lease file can
-be saved; a stored reading still there after its delete, as after a change to `state/readings` made
-since its check, stops it before the leases are dropped, so it keeps them and the config entry until
-a rerun deletes the reading, with the readings folder named and `agent-balancer remove <label>` to
-run again once the reading can be deleted; (f) the config entry is deleted last, still under the
-pick lock, and the rebuild that follows writes the `account_removed` event. A stop after the
-reading's delete, at the lease save or at a config save that refuses, such as while another folder
-account's folder is wider than 0700, runs the status rebuild with that reading marked as dropped
-before the remove exits 1, so no later rebuild records `limit_cleared` for the limit it showed (6.3)
-and the next probe reads the account anew. A `folder` account that was linked has its links
-forgotten just before (a) (5.1), so each stop from (a) on also says that they were forgotten and
-that `agent-balancer link <label>` records them again. A stop at (c) or (d) keeps the leases, so a
-rerun still keeps a recent pick's file as a tombstone, and its text says it kept the token file or
-the config entry only when that one is there. The texts name no command that clears a lock a program
+any delete; (e) the stored reading is deleted; a stored reading still there after its delete, as
+after a change to `state/readings` made since its check, stops it, so it keeps the leases and the
+config entry until a rerun deletes the reading, with the readings folder named and
+`agent-balancer remove <label>` to run again once the reading can be deleted; (f) the config entry
+is deleted, still under the pick lock, and a config save that refuses, such as while another folder
+account's folder is wider than 0700, stops the remove with the leases kept, so the account it keeps
+still counts its open picks, and with a text that says what it deleted and kept by then, such as the
+token file and the account, and to run `agent-balancer remove <label>` again once the registry can
+be saved; (g) the label's leases are dropped last, and a lease save that fails after its check
+passed, such as on a full disk or after a change to `state/` made since the check, stops the remove
+there with a text that says what it deleted by then, such as the token file and the account, that
+the label's open picks stay in `~/.agent-balancer/state/leases.json`, where an account labelled
+`<label>` counts them until they end on their own within the lease time (`picker.leaseMinutes`),
+and that while no account has taken the label, a rerun of `agent-balancer remove <label>` once the
+lease file can be saved drops them sooner. The rebuild that follows writes the `account_removed`
+event. A stop after the reading's delete, at a config save that refuses or at the lease save, runs
+the status rebuild with that reading marked as dropped before the remove exits 1, so no later
+rebuild records `limit_cleared` for the limit it showed (6.3) and the next probe reads the account
+anew. A `folder` account that was linked has its links forgotten just before (a) (5.1), so each
+stop from (a) to (f) also says that they were forgotten and that `agent-balancer link <label>`
+records them again. Stop (g) is the exception: the registry no longer holds the account, so for a
+`folder` account it says instead, as a remove that finishes does, that the folder stays with its
+login and the links in it. A stop at (c) or (d) keeps the leases, so a rerun still keeps a recent
+pick's file as a tombstone, and its text says it kept the token file or the config entry only when
+that one is there. The texts name no command that clears a lock a program
 set on an entry whose access list denies you `readattr`: `chflags` cannot check that entry, and
 `chmod` cannot change it while it is locked, so both fail on it, and the remove stops on it again
 until the lock is gone. A crash after any step leaves a state that `remove <label>` finishes on a
@@ -967,16 +977,18 @@ label. (2) The registry save. A save that refuses, such as while another folder 
 wider than 0700, takes back the copies under the new label and, since the old label's reading is
 gone by then, runs the status rebuild with that reading marked as dropped before it exits 1, so no
 later rebuild records `limit_cleared` for it (6.3): the account keeps its label and its open leases,
-and the next probe reads it anew. (3) After the save, it drops the old label's lease entries. When
-that fails, as on a full disk, the rename stays saved and every open lease still counts for the new
-label: `config set` prints the change, then exits 1 with the failure and a text that says the label
-changed and that the old entries in `~/.agent-balancer/state/leases.json` were not dropped; until
-those picks end, an account that takes the old label counts them too, which fails closed for it.
-What an undo cannot take back is a reading or a lease entry under the new label, which no account
-holds, and a refusal in (1) names each in its text: `add`, `init` and a rename onto that label
-delete such a reading before an account starts on it, the lease entries count for an account that
-takes that label, which fails closed for it, until they end with their picks after
-`picker.leaseMinutes`, and `remove <label>` deletes both. A launch file that a pick made before the
+and the next probe reads it anew. When a copy cannot be taken back, its text adds `The label was not
+changed.` after the refusal, then names each copy left, as a refusal in (1) does. (3) After the
+save, it drops the old label's lease entries. When that fails, as on a full disk, the rename stays
+saved and every open lease still counts for the new label: `config set` prints the change, then
+exits 1 with the failure and a text that says the label changed and that the old entries in
+`~/.agent-balancer/state/leases.json` were not dropped; until those picks end, an account that
+takes the old label counts them too, which fails closed for it. What an undo cannot take back is a
+reading or a lease entry under the new label, which no account holds, and a refusal in (1) or (2)
+names each in its text: `add`, `init` and a rename onto that label delete such a reading before an
+account starts on it, the lease entries count for an account that takes that label, which fails
+closed for it, until they end with their picks after `picker.leaseMinutes`, and `remove <label>`
+deletes both. A launch file that a pick made before the
 rename stays where it was written while its lease is open, and a session started from it keeps the
 old label in its environment. A token saved later under the old label is never written into such
 a file, which carries none (Replacing, above). `remove <old label>`, whatever kind of account it
@@ -1027,8 +1039,21 @@ used (section 13).
 `init` always writes the hook record of the default folder, empty when there are no hooks. A
 `login` or `token` account is refused with `settings_changed` when a recorded hook is later gone
 or changed, or hooks are switched off: by the `disableAllHooks` flag, or by a name in the file's
-`env` that 4A.3 rule 6 counts as hooks off. Every account, a
-`folder` account included, is refused with `key_in_settings` while the file carries
+`env` that 4A.3 rule 6 counts as hooks off. Recording the hooks again cannot switch them back on, so
+while hooks are off the text names the flag or each such name (three at most, then how many more),
+the settings file by path and, for a name, its `env` key, says to remove it and then to run
+`agent-balancer doctor`, and never names `link --accept-source-change`: "Hooks are off:
+`disableAllHooks` is set in `~/.claude/settings.json`. Remove it from that file, then run
+`agent-balancer doctor` in Terminal." A cause of `env` names alone opens "Hooks may be off:". That
+text comes before the others of this section, a missing record's included. `doctor` passes what it
+read to the status rebuild, and so does `link --accept-source-change` when it finds nothing to
+accept, so once the setting is gone either one clears the text from the status and the menu with
+no `pick` or `verify` between. Until a reader (`pick`, `verify` or `doctor`) runs, two states show
+no hooks-off text: the status after `init` with hooks off, since `init` records the hooks it read
+and passes no issue, and a `state/current.json` an earlier version wrote, which shows the settings
+text that names `link --accept-source-change`. A stored cause that names something the settings
+read never gives is dropped, and its issue stays, so the status shows that settings text too.
+Every account, a `folder` account included, is refused with `key_in_settings` while the file carries
 `apiKeyHelper`, or a credential name of 4A.3 rule 2 or `CLAUDE_CONFIG_DIR` in its `env`. After
 `init`, a missing or
 unreadable record fails these
@@ -1040,14 +1065,18 @@ ever printed.
 `run` runs the `login` and `token` checks above without the reading check, and it never opens the
 default folder's `settings.json`. It takes the settings checks from the verdict a reader saved
 (`state/settings-seen.json`): the hook entries, whether hooks are off (the flag or such an `env`
-name), whether the settings carry a key,
+name) and, when they are, which (the flag, and such `env` names, never a value), whether the
+settings carry a key,
 and the stamp of the file (device, inode, size, modification time and change time, for the path and
 for what it resolves to). `init`, `doctor`, `pick`, `verify` and `link --accept-source-change`
 save it, only when the stamp is the same before and after their read; they are the only readers of
 the file (rule 3). `run` stats the file, never opens it, and compares the stamp and the live hook
 record. It refuses with `settings_changed` and the text "Settings changed since the last check.
 Run `agent-balancer doctor` in Terminal." when the verdict is missing, unreadable, malformed or
-older than the file's stamp, or when the stamp cannot be taken. A verdict of an earlier schema
+older than the file's stamp, or when the stamp cannot be taken. A verdict that says hooks are off
+and does not name what switches them off, as one an earlier version saved, counts as missing, and
+so does one whose cause does not match its flag or names something the settings read never gives;
+one that names them refuses with the text above that names them. A verdict of an earlier schema
 counts as missing, so after an update that changes what counts as hooks off, `run` and
 `link <label>` refuse with that text until a reader saves the verdict again. A settings path that
 no reader can
@@ -1200,7 +1229,8 @@ changed after that check stops it at the read-back (4A.4, Removing (c)), with th
 as below.
 It forgets the entries before it deletes anything, so a stop part way leaves an account that counts
 as not linked, which fails closed, and when the account was linked, the stop's text says its links
-were forgotten and that `agent-balancer link <label>` records them again.
+were forgotten and that `agent-balancer link <label>` records them again. A stop after the
+registry save removed the account names the folder that stays instead (4A.4, Removing (g)).
 
 Consent commands (`link`, `unlink`, `link --repair`, `link --accept-source-change`, `uninstall`,
 `config set-main`, `config clear-main`, `config set`, `remove`) refuse to run in a chat
@@ -1413,8 +1443,10 @@ when it now fails or is no longer the verdict the plan was built with (another s
 as they refuse when the account's links or its linked mark changed. A changed hook set is
 re-accepted only with `link --accept-source-change`, which prints the hook entries added and
 removed (event, matcher and command hash, never the command text, which can hold secrets) and
-whether `disableAllHooks` is present before asking for the typed word `accept`. After the typed
-word it reads the settings again and records nothing when they differ from what it showed, or
+whether `disableAllHooks` is present before asking for the typed word `accept`. While hooks are
+off, it refuses after those lines with the text of 4A.5 that names the setting to remove, exits 1
+and records nothing, since a record taken then keeps hooks off and the status changed. After the
+typed word it reads the settings again and records nothing when they differ from what it showed, or
 when the hook record changed meanwhile. `unlink` removes nothing when the links it listed, or the
 linked mark, changed before the typed label. `unlink` checks no settings verdict: it only removes
 links, so no settings reach a folder through it, and the folder then counts as not linked. With
@@ -2023,7 +2055,9 @@ marked (10.1) ends with that email: the first status rebuild after the email cha
 change's own included, clears it, so `status` and `pick` agree on such an account.
 `accountKey` is a random id that `init` and `add` make. It is no secret, and it goes on every
 history and events line and into `status`, so a label removed and added again for another account
-is never mixed with the old one.
+is never mixed with the old one. `config set` finds the account it changed again by that key, so on
+an account whose `accountKey` another account shares, it changes nothing and exits 1 with a text
+that names those accounts by label.
 
 An account may also carry `"fable": { "allowLaunches": false }` (7.2 rule 4; absent means
 allowed). An account's `endsAt` date is its last day: the account counts as ended once that local
@@ -2306,7 +2340,7 @@ short scrubbed text the menu shows as is.
 | `login_rejected` | `auth status` says logged out, or the probe returns an auth error | error | "Login rejected. Run `agent-balancer login pool-b` in Terminal." |
 | `wrong_account` | `auth status` email differs from config | error | "Folder is logged in as another account." |
 | `duplicate_login` | two configured accounts report one email | error | "Logged in as the same account as pool-a. Log one folder into its own account." |
-| `settings_changed` | a link of a folder account is broken or points to an older target than the default folder's item, or that item no longer resolves (5.7), or a hook entry recorded at link time is gone or changed (5.7); or, after `init`, the hook record is missing or unreadable (4A.5); or, for `run`, the saved verdict is missing or older than the file, or the settings path is a link that goes nowhere or is not a file | error on every affected account, shown as one banner | "Settings changed. Run `agent-balancer link --accept-source-change` in Terminal." For `run`, with no verdict that matches the file's stamp: "Settings changed since the last check. Run `agent-balancer doctor` in Terminal." For a settings path that no reader can fix, the texts of 4A.5 that name the repair |
+| `settings_changed` | a link of a folder account is broken or points to an older target than the default folder's item, or that item no longer resolves (5.7), or a hook entry recorded at link time is gone or changed (5.7); or, after `init`, the hook record is missing or unreadable (4A.5); or, for `run`, the saved verdict is missing or older than the file, or the settings path is a link that goes nowhere or is not a file | error on every affected account, shown as one banner | "Settings changed. Run `agent-balancer link --accept-source-change` in Terminal." While hooks are off, the text of 4A.5 that names the setting to remove, such as "Hooks are off: `disableAllHooks` is set in `~/.claude/settings.json`. Remove it from that file." For `run`, with no verdict that matches the file's stamp: "Settings changed since the last check. Run `agent-balancer doctor` in Terminal." For a settings path that no reader can fix, the texts of 4A.5 that name the repair |
 | `plan_changed` | `planTier` differs from `expectedPlanTier` | error | "Plan is max_5x, expected max_20x." |
 | `account_ended` | `endsAt` passed; or, for an account marked `endingSoon`, the first sign-in check that placed the expected account's sign-in, for its current email (10.1), where `planTier` differs from `expectedPlanTier` or is missing. Once ended that way it stays ended until the flag is cleared (`config set <label> ending-soon false`, `ends <date>` or `ends none`) or the account's email changes (7.1) | ended | "Account ended." |
 | `check_failed` | a sign-in that reports no email for an account with an expected email (5.7), a default folder item of a folder account's link that cannot be checked (5.7), probe timeout, no `rate_limit_event`, unparsable output, `claude` missing, a reply with no weekly use (or no 5-hour use when one is named or stored), a bad value in any window with a valid name | error | "Check failed: probe timed out after 60 s." |
@@ -2392,7 +2426,8 @@ Field rules:
   holds a token or the path of a token or launch file.
 - `banner` is null, or `{ "code", "text" }` for a problem of the whole setup. This version sets it
   for `settings_changed`, with the text "Settings changed. Run `agent-balancer link
-  --accept-source-change` in Terminal.", or the "Hook record missing" text of 4A.5.
+  --accept-source-change` in Terminal.", or the "Hook record missing" text of 4A.5, or, while hooks
+  are off, the text of 4A.5 that names the setting to remove.
 - `readingsAge` is the age of the account's reading in seconds, or null with no reading.
   `loginExpiresSource` is `estimate` for a token account, `auth` for a `login` or `folder` account
   (from the last sign-in check that placed the expected sign-in, for the current email), and null
@@ -2605,7 +2640,10 @@ The record of state changes. It answers "what changed since I last looked": the 
   as a removed account's writes none; another rebuild that runs during the command, such as during
   the email change's own sign-in check or the token save's first check, can write one, and so can
   the next rebuild after a command that was killed between its delete and its own rebuild, or
-  whose own rebuild did not run, as when the history lock stayed held past its wait (6.3).
+  whose own rebuild did not run, as when the history lock stayed held past its wait (6.3). A
+  registry save that refuses an email change, a rename or a `remove` keeps the account but not its
+  reading, so the next probe that finds the same limit writes a second `limited` for it, with no
+  `limit_cleared` between.
 - `seq` rises by one per event. A damaged record (a line in the middle that does not parse, a
   `seq` that does not rise, or a missing header) is set aside as `events-damaged-<time>.jsonl`,
   starts a new `recordId`, and `seq` restarts at 1; there is no counter file. A line with a value
@@ -3382,13 +3420,14 @@ empty lists, and the events record keeps only each label's newest line.
                                           check matched (4A.4), the stamp of the token file a
                                           standing probe rejection was for (4A.5), and what the
                                           settings file last showed (10.1; labels, codes, times,
-                                          stamps, scrubbed text and that digest only)
+                                          stamps, scrubbed text, that digest and the hooks-off
+                                          `env` names, 4A.5, only; never a value)
   state/token-rejections.json      0600   each token account's probe rejection that stands: its
                                           label, random account key, time and the stamp of the
                                           token file it was for (4A.5); never a token
   state/settings-seen.json         0600   the verdict a reader saved for `run`: hook entries,
-                                          `disableAllHooks`, a key flag and the settings file's
-                                          stamp (4A.5); no env name and no value
+                                          `disableAllHooks`, a key flag, the hooks-off `env` names
+                                          (never a value) and the settings file's stamp (4A.5)
   state/leases.json                0600   open leases (internal id, label, model, time), pruned
   probe/                           0700   one fresh temporary folder per probe, removed afterwards
   locks/probe-<label>.lock        0600   one probe at a time per label, also held while an email
@@ -3551,7 +3590,9 @@ every such line and logs how many it dropped, never their text: such a line has 
 retention could age out, and its content is unknown. A prune of the events record that drops a
 last line that does not parse logs it the same way. A `state/current.json` that does not parse,
 or holds a label, state, code, window, plan tier, date, sign-in check result or digest the tool
-never writes, is logged and started over. Lines older than `history.retentionDays` (default 35)
+never writes, is logged and started over; a hooks-off cause in it that names something the
+settings read never gives is dropped alone, and the rest of the file is kept (4A.5). Lines older
+than `history.retentionDays` (default 35)
 are dropped by rewriting the
 file through the same no-follow writer, at most once a day; the newest events line of each label
 is always kept. Retention counts back from the earlier of the clock and the newest stored reading
@@ -3651,6 +3692,11 @@ Threat numbers are not reused or renumbered.
 - **Test framework:** Swift Testing (`import Testing`), never XCTest (Build settings). `swift test`
   runs with `HOME` set to a temporary folder, and each test that touches the data folder gets its
   own temporary home, because Swift Testing runs tests in parallel.
+- **Debug-only seam:** in a debug build, as `swift test` builds it, the lease save that follows a
+  registry save fails while the environment sets `AGENT_BALANCER_TEST_FAIL_LEASE_DROP`, in a
+  rename (4A.4 step (3)) and in `remove` (stop (g)), so a test of the binary reaches those stops.
+  The variable is read inside `#if DEBUG` only, a source scan test checks that, and a release
+  build such as `swift build -c release` and the package reads no such variable.
 - **Fake `claude`:** a small executable that answers `--version`, `--help`, `auth status` (exit 0
   logged in, exit 1 logged out, both with JSON) and `-p` from a scenario file: logged in, logged
   out, wrong email, plan changed, 401, timeout, no `rate_limit_event`, Fable window present. Tests

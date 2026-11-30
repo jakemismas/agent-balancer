@@ -50,8 +50,13 @@ struct RemoveCommand: ParsableCommand {
                     forgot = had.linked || !had.entries.isEmpty
                 }
             }
+        } catch let error as TokenAccounts.LeasesKept where kind == Kind.folder {
+            // The registry no longer holds the account, so its links cannot be recorded again.
+            guard let stays = try? Self.folderStaysText(context, label) else { throw error }
+            throw ToolError.adding(stays, to: error)
         } catch let error where forgot {
-            // A later stop keeps the account, so it says how to record those links again.
+            // A stop before the registry save keeps the account, so it says how to record those
+            // links again.
             throw ToolError.adding(Self.linksForgottenText(label), to: error)
         }
         if index != nil {
@@ -86,9 +91,9 @@ struct RemoveCommand: ParsableCommand {
             print("Deleted the token file.")
         }
         if kind == Kind.folder {
-            let folder = try FolderPaths.configDir(context: context, label: label)
             print(
-                "The folder \(context.display(folder)) stays, with its login and the links in it. To delete it, delete that folder yourself. To take the links out first, run `agent-balancer unlink \(label)` before you remove the account."
+                try Self.folderStaysText(context, label)
+                    + " To take the links out first, run `agent-balancer unlink \(label)` before you remove the account."
             )
         }
         if kind == Kind.token || removed.tokenFile {
@@ -97,6 +102,14 @@ struct RemoveCommand: ParsableCommand {
             )
         }
         Shared.rebuildStatus(context)
+    }
+
+    /// What stays of a folder account once its registry entry is gone: the folder, with its login
+    /// and links, which the tool never deletes.
+    static func folderStaysText(_ context: ToolContext, _ label: String) throws -> String {
+        let folder = try FolderPaths.configDir(context: context, label: label)
+        return
+            "The folder \(context.display(folder)) stays, with its login and the links in it. To delete it, delete that folder yourself."
     }
 
     /// What a stop of `remove` adds once it forgot a folder account's links: the account it kept

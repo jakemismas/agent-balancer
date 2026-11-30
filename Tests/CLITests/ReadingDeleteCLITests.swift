@@ -387,14 +387,14 @@ extension SignInChangeReadingCLITests {
         let state = cli.dataRoot.appendingPathComponent("state").path
         defer { _ = chmod(state, 0o700) }
         // Once the registry holds the new label, `state/` takes no new file.
-        TokenAccounts.afterRenameSave.set(cli.dataRoot.path) { _ = chmod(state, 0o500) }
-        defer { TokenAccounts.afterRenameSave.set(cli.dataRoot.path, nil) }
+        TokenAccounts.beforeLeaseDrop.set(cli.dataRoot.path) { _ = chmod(state, 0o500) }
+        defer { TokenAccounts.beforeLeaseDrop.set(cli.dataRoot.path, nil) }
         let changed = try TokenAccounts.changeAccount(context: context, label: "main") { config in
             let index = try #require(config.accounts.firstIndex { $0.label == "main" })
             config.accounts[index].label = "primary"
         }
         for lock in changed.probeLocks { lock.release() }
-        TokenAccounts.afterRenameSave.set(cli.dataRoot.path, nil)
+        TokenAccounts.beforeLeaseDrop.set(cli.dataRoot.path, nil)
         #expect(chmod(state, 0o700) == 0)
         #expect(
             changed.unfinished

@@ -173,16 +173,14 @@ struct DoctorCommand: ParsableCommand {
         }
 
         let hooks = HookRecord(context: context)
+        var read: SettingsFacts?
         do {
             let facts = try hooks.readSettings()
-            switch hooks.status(current: facts) {
-            case .missing:
-                print(Shared.line(Issue(.settingsChanged, .error, Messages.hookRecordMissing)))
+            read = facts
+            if let issue = hooks.issue(for: facts) {
+                print(Shared.line(Issue(.settingsChanged, .error, issue)))
                 failed = true
-            case .changed:
-                print(Shared.line(Issue(.settingsChanged, .error, Messages.settingsChanged)))
-                failed = true
-            case .matches(let added):
+            } else if case .matches(let added) = hooks.status(current: facts) {
                 let extra = added > 0 ? " (\(added) hook entries added since)" : ""
                 print("hooks: match the record\(extra)")
             }
@@ -202,6 +200,9 @@ struct DoctorCommand: ParsableCommand {
             print("Warning: \(shown) is set in this shell. Child processes never receive it.")
         }
 
+        // The status shows the settings as read now, so a setting removed since a pick clears.
+        Shared.rebuildStatus(
+            context, observations: StatusObservations(settings: hooks.observation(read)))
         if failed { throw ExitCode.failure }
     }
 }

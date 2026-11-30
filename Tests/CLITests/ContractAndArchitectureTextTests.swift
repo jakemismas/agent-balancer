@@ -459,4 +459,33 @@ extension ContractAndArchitectureTextTests {
         }
         #expect(scanned > 50)
     }
+
+    /// The variable of the lease drop's test seam is named on one line of the sources, inside
+    /// `#if DEBUG`, so a release build reads no such variable.
+    @Test func theLeaseDropSeamIsReadOnlyInADebugBuild() throws {
+        let dir = Support.root.appendingPathComponent("Sources")
+        let walker = try #require(FileManager.default.enumerator(atPath: dir.path))
+        var found = 0
+        for case let path as String in walker where path.hasSuffix(".swift") {
+            let text = try String(contentsOf: dir.appendingPathComponent(path), encoding: .utf8)
+            // Whether each open `#if` branch is the debug one.
+            var debug: [Bool] = []
+            for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false)
+                .enumerated()
+            {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix("#if ") {
+                    debug.append(trimmed == "#if DEBUG")
+                } else if trimmed.hasPrefix("#else") {
+                    if !debug.isEmpty { debug[debug.count - 1] = false }
+                } else if trimmed.hasPrefix("#endif") {
+                    _ = debug.popLast()
+                } else if line.contains("AGENT_BALANCER_TEST_FAIL_LEASE_DROP") {
+                    found += 1
+                    if !debug.contains(true) { Issue.record("\(path):\(number + 1)") }
+                }
+            }
+        }
+        #expect(found == 1)
+    }
 }

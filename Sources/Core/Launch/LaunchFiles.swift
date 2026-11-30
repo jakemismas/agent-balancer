@@ -64,7 +64,7 @@ public enum LaunchFiles {
                 context: context, label: account.label
             ).reveal()
         }
-        let data = try caller.merged(extraEnv: extra) + Data([0x0A])
+        let data = try caller.merged(extraEnv: extra)
         let writer = NoFollowWriter(root: context.dataRoot)
         try writer.prepare(folders: [folder])
         try writer.markExcludedFromBackup(folders: [folder])
@@ -210,37 +210,85 @@ extension LaunchFiles {
     /// The most bytes of a launch file the tool reads.
     static let launchFileLimit = 65_536
 
-    /// The JSON object of one launch file, or nil when it cannot be read or does not parse.
-    private static func object(context: ToolContext, label: String, name: String) -> [String: Any]?
-    {
-        guard
-            let data = try? NoFollowReader(root: context.dataRoot).read(
-                folders: folders(label: label), name: name, limit: launchFileLimit)
-        else { return nil }
+    /// The bytes of one launch file, or nil when it cannot be read.
+    private static func contents(context: ToolContext, label: String, name: String) -> Data? {
+        try? NoFollowReader(root: context.dataRoot).read(
+            folders: folders(label: label), name: name, limit: launchFileLimit)
+    }
+
+    /// The JSON object of launch file bytes, or nil when they do not parse or hold a zero byte,
+    /// which no file the tool writes holds and another text encoding does; such a file is never
+    /// parsed.
+    static func object(_ data: Data) -> [String: Any]? {
+        guard !data.contains(0) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
-    static func isTombstone(_ object: [String: Any]) -> Bool {
-        (object["env"] as? [String: Any])?[ProtectedEnv.tokenVariable] as? String == tombstoneValue
+    /// How the tool writes a launch file it rewrites, and a tombstone: compact JSON with sorted
+    /// keys, so the same object gives the same bytes on every run, and a newline.
+    static func encoded(_ object: [String: Any]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) + Data([0x0A])
+    }
+
+    /// The bytes `writeTombstone` writes for a launch file of `label`: the launch file's shape with
+    /// the token variable set to `invalid`, the account label, and nothing else.
+    static func tombstone(label: String) throws -> Data {
+        try encoded(["env": [ProtectedEnv.tokenVariable: tombstoneValue, accountVariable: label]])
+    }
+
+    /// Whether `data` is byte for byte the tombstone the tool writes for a launch file of `label`.
+    /// A file that only reads as one, such as one with a repeated key or another name beside the
+    /// token variable, may hold a token.
+    static func isTombstone(_ data: Data, label: String) -> Bool {
+        (try? tombstone(label: label)) == data
     }
 
     private static func put(
         _ object: [String: Any], context: ToolContext, label: String, name: String
     ) throws {
-        let out =
-            try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-            + Data([0x0A])
         try NoFollowWriter(root: context.dataRoot).put(
-            out, folders: folders(label: label), name: name)
+            encoded(object), folders: folders(label: label), name: name)
     }
 
-    /// Overwrites one launch file with a tombstone: the launch file's shape with the token variable
-    /// set to `invalid`, the account label, and nothing else.
+    /// Overwrites one launch file with a tombstone (`tombstone`).
     private static func writeTombstone(context: ToolContext, label: String, name: String) throws {
-        let env: [String: Any] = [
-            ProtectedEnv.tokenVariable: tombstoneValue, accountVariable: label,
-        ]
-        try put(["env": env], context: context, label: label, name: name)
+        try NoFollowWriter(root: context.dataRoot).put(
+            tombstone(label: label), folders: folders(label: label), name: name)
+    }
+
+    /// Whether `object` has the shape of a launch file that a pick of a `login` account labelled
+    /// `label` writes (`create`, `CallerSettings.merged`): no top-level key but the caller
+    /// settings keys and the hooks key, the hooks key `false`, `crossSessionInbound` a string
+    /// where it is there, and an `env` of strings with the account variable `label` and no other
+    /// name that caller settings may not hold, so no credential name.
+    static func hasPickShape(_ object: [String: Any], label: String) -> Bool {
+        let keys = CallerSettings.allowedSettingsKeys.union([CallerSettings.hooksKey])
+        guard Set(object.keys).isSubset(of: keys), isFalse(object[CallerSettings.hooksKey]),
+            object["crossSessionInbound"].map({ $0 is String }) ?? true,
+            let env = object["env"] as? [String: Any], env[accountVariable] as? String == label
+        else { return false }
+        return env.allSatisfy { name, value in
+            value is String && (name == accountVariable || CallerSettings.mayBeEnvName(name))
+        }
+    }
+
+    /// Whether `value` is the JSON `false` that `merged` writes; the number 0 is not.
+    private static func isFalse(_ value: Any?) -> Bool {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+            return false
+        }
+        return !number.boolValue
+    }
+
+    /// The object of `data` when its bytes are exactly a launch file that a pick of a `login`
+    /// account labelled `label` writes: a pick's shape (`hasPickShape`) and, byte for byte, what
+    /// the pick's writer gives for that object. A repeated key, another text encoding, a zero
+    /// byte, other spacing or escapes, or a byte more or less makes it nil.
+    static func pickAsWritten(_ data: Data, label: String) -> [String: Any]? {
+        guard let object = object(data), hasPickShape(object, label: label),
+            (try? CallerSettings.launchText(object)) == data
+        else { return nil }
+        return object
     }
 
     /// True when a session record names the file, or when the records could not be read cleanly.
@@ -263,11 +311,13 @@ extension LaunchFiles {
     /// Writes `token`, the one the token store just saved for `label`, into every live launch file
     /// of the label that is not in `skipping`. A tombstone is never revived, and a file that
     /// carries no token, such as one a renamed `login` account's pick left under its old label,
-    /// never gains one. A file that does not parse never keeps the old token unsaid: one a
-    /// session record names (or any, when the records cannot be read cleanly) becomes a
-    /// tombstone, and any other is deleted. A file the pass cannot rewrite, turn into a tombstone
-    /// or delete, such as one a lock or an access list keeps, goes into `left` while it is still
-    /// there, and the pass goes on with the others. Callers hold the pick lock.
+    /// never gains one; each is left only while its bytes are exactly what the tool wrote
+    /// (`isTombstone`, `pickAsWritten`). A file that does not parse, holds a zero byte, or reads
+    /// as a tombstone or as one without a token but has other bytes never keeps the old token
+    /// unsaid: one a session record names (or any, when the records cannot be read cleanly)
+    /// becomes a tombstone, and any other is deleted. A file the pass cannot rewrite, turn into a
+    /// tombstone or delete, such as one a lock or an access list keeps, goes into `left` while it
+    /// is still there, and the pass goes on with the others. Callers hold the pick lock.
     static func rewriteToken(
         context: ToolContext, label: String, token secret: TokenSecret, skipping: Set<String>,
         snapshot: SessionsSnapshot
@@ -280,7 +330,18 @@ extension LaunchFiles {
         {
             pass.handled.insert(name)
             do {
-                guard var object = object(context: context, label: label, name: name) else {
+                let data = contents(context: context, label: label, name: name)
+                // A file with no token belongs to a session that runs on another sign-in.
+                if let data,
+                    isTombstone(data, label: label) || pickAsWritten(data, label: label) != nil
+                {
+                    continue
+                }
+                guard let data, var object = object(data),
+                    var env = object["env"] as? [String: Any],
+                    env[ProtectedEnv.tokenVariable] != nil,
+                    env[ProtectedEnv.tokenVariable] as? String != tombstoneValue
+                else {
                     if isNamed(name, label: label, snapshot: snapshot) {
                         try writeTombstone(context: context, label: label, name: name)
                     } else if !(try writer.removeOwnRegularFile(folders: dir, name: name)),
@@ -290,10 +351,6 @@ extension LaunchFiles {
                     }
                     continue
                 }
-                if isTombstone(object) { continue }
-                var env = object["env"] as? [String: Any] ?? [:]
-                // A file with no token belongs to a session that runs on another sign-in.
-                guard env[ProtectedEnv.tokenVariable] != nil else { continue }
                 env[ProtectedEnv.tokenVariable] = token
                 object["env"] = env
                 try put(object, context: context, label: label, name: name)
@@ -346,6 +403,9 @@ extension LaunchFiles {
         /// The files the writer refused to overwrite with a tombstone, each with its refusal. Each
         /// may still hold a token, whatever it reads as.
         var refused: [String: ToolError] = [:]
+        /// Files of another label's open pick, such as a renamed `login` account's, left as their
+        /// pick wrote them. Upkeep removes them once nothing needs them.
+        var othersKept = 0
     }
 
     /// Deletes the temporary files the no-follow writer left in the label's folder when a write
@@ -369,25 +429,28 @@ extension LaunchFiles {
     }
 
     /// Clears every launch file of `label` (docs/ARCHITECTURE.md section 4A.4, Removing). A file
-    /// that a session record names, or whose lease in `leased` is open, or any file when the
-    /// records cannot be read cleanly, becomes a tombstone and is kept; every other file is
-    /// deleted. A file that cannot be overwritten or deleted stays as it is for the caller's
-    /// read-back: one it could not overwrite is in `refused` with the writer's refusal, so the
-    /// read-back stops on it whatever it holds, and one it could not delete stops it unless it
-    /// reads as a tombstone. The folder is listed again after each pass, so a file written
-    /// meanwhile is handled too. The writer's leftover temporary files go, entries the tool did
-    /// not make are counted and left alone, and the label's folder goes when nothing else is in
-    /// it. A name of a launch file's shape that `lstat` cannot check is not counted as one the
-    /// tool did not make: it may be a launch file, and the caller's read-back stops on it. Callers
-    /// hold the pick lock.
+    /// whose lease is in `othersLeased`, the open picks of other labels, is never changed: the
+    /// caller stops on one that may hold a token (`requireOthersAsWritten`), before and after
+    /// this call. A file that a session record names, or whose lease in `leased` is open, or any
+    /// file when the records cannot be read cleanly, becomes a tombstone and is kept; every
+    /// other file is deleted. A file that cannot be overwritten or deleted stays as it is for the
+    /// caller's read-back: one it could not overwrite is in `refused` with the writer's refusal,
+    /// so the read-back stops on it whatever it holds, and one it could not delete stops it
+    /// unless its bytes are exactly a tombstone's. The folder is listed again after each pass, so
+    /// a file written meanwhile is handled too. The writer's leftover temporary files go, entries
+    /// the tool did not make are counted and left alone, and the label's folder goes when nothing
+    /// else is in it. A name of a launch file's shape that `lstat` cannot check is not counted as
+    /// one the tool did not make: it may be a launch file, and the caller's read-back stops on
+    /// it. Callers hold the pick lock.
     static func removeAll(
         context: ToolContext, label: String, snapshot: SessionsSnapshot, leased: Set<String>,
-        keepModifiedAfter: Date? = nil
+        othersLeased: Set<String> = [], keepModifiedAfter: Date? = nil
     ) throws -> RemovalCount {
         let writer = NoFollowWriter(root: context.dataRoot)
         var count = try clearFiles(
             context: context, label: label, snapshot: snapshot, leased: leased,
-            keepModifiedAfter: keepModifiedAfter, keepAll: false, readBack: true)
+            othersLeased: othersLeased, keepModifiedAfter: keepModifiedAfter, keepAll: false,
+            readBack: true)
         count.temporariesLeft = try deleteWriterLeftovers(context: context, label: label)
         count.skipped = try strayCount(context: context, label: label, leavingOutUnchecked: true)
         try writer.removeEmptyFolder(parent: [folder], name: label)
@@ -395,13 +458,15 @@ extension LaunchFiles {
     }
 
     /// The pass of `removeAll` over the launch files themselves: each is deleted or kept as a
-    /// tombstone, and with `keepAll` every one is kept. The folder is listed again after each
-    /// pass, so a file written meanwhile is handled too. With `readBack`, a file the writer
-    /// refuses to overwrite with a tombstone stays as it is for the caller's read-back, and its
-    /// name goes in `refused` with the refusal; otherwise the error is thrown.
+    /// tombstone, and with `keepAll` every one is kept. A file of `othersLeased` is never changed
+    /// and counts in `othersKept`. The folder is listed again after each pass, so a file written
+    /// meanwhile is handled too. With `readBack`, a file the writer refuses to overwrite with a
+    /// tombstone stays as it is for the caller's read-back, and its name goes in `refused` with
+    /// the refusal; otherwise the error is thrown.
     private static func clearFiles(
         context: ToolContext, label: String, snapshot: SessionsSnapshot, leased: Set<String>,
-        keepModifiedAfter: Date?, keepAll: Bool, readBack: Bool = false
+        othersLeased: Set<String> = [], keepModifiedAfter: Date?, keepAll: Bool,
+        readBack: Bool = false
     ) throws -> RemovalCount {
         let writer = NoFollowWriter(root: context.dataRoot)
         var count = RemovalCount()
@@ -414,6 +479,11 @@ extension LaunchFiles {
             if names.isEmpty { break }
             for name in names {
                 handled.insert(name)
+                // A renamed account's session may still start from the file its pick left here.
+                if othersLeased.contains(String(name.dropLast(5))) {
+                    count.othersKept += 1
+                    continue
+                }
                 let young =
                     keepModifiedAfter.map { limit in
                         ((try? writer.info(folders: dir, name: name))?.modified ?? .distantFuture)
@@ -455,15 +525,102 @@ extension LaunchFiles {
         }.count
     }
 
-    /// How many launch files of `label` may still carry a token: every one that is not a
-    /// tombstone, a file that cannot be read included. Nothing but the count leaves this call.
-    static func filesHoldingAToken(context: ToolContext, label: String) throws -> Int {
+    /// How many launch files of `label` may still carry a token: every one whose bytes are not
+    /// exactly a tombstone's, a file that cannot be read included, except a file of
+    /// `othersLeased`, the open picks of other labels, which `requireOthersAsWritten` judges.
+    /// Nothing but the count leaves this call.
+    static func filesHoldingAToken(
+        context: ToolContext, label: String, othersLeased: Set<String> = []
+    ) throws -> Int {
         try ownFileNames(context: context, label: label).filter { name in
-            guard let object = object(context: context, label: label, name: name) else {
+            if othersLeased.contains(String(name.dropLast(5))) { return false }
+            guard let data = contents(context: context, label: label, name: name) else {
                 return true
             }
-            return !isTombstone(object)
+            return !isTombstone(data, label: label)
         }.count
+    }
+
+    /// The token of a label, which `remove` deletes, for the check of the launch files of other
+    /// labels' open picks in the label's folder.
+    enum RemovedToken {
+        /// No token file is there.
+        case absent
+        /// A token file is there that gives no token, such as one its mode or an access list
+        /// keeps you from reading, so no such file can be checked.
+        case unread
+        /// The token, which such a file must not hold.
+        case token(TokenSecret)
+    }
+
+    /// The token of `label` from its token file, held in memory for the check alone.
+    static func removedToken(context: ToolContext, label: String) -> RemovedToken {
+        switch try? TokenStore.checkFile(context: context, label: label) {
+        case .there(false)?: return .absent
+        case .there(true)?:
+            guard let token = try? TokenStore.read(context: context, label: label) else {
+                return .unread
+            }
+            return .token(token)
+        default: return .unread
+        }
+    }
+
+    /// Whether `data`, the bytes of a launch file of another label's open pick in the folder of
+    /// `label`, may hold a token: it is not byte for byte a tombstone or a pick's launch file as
+    /// the tool writes them for `label` (`isTombstone`, `pickAsWritten`), it holds `token` in a
+    /// key or a string, or `token` cannot be read to compare. Nil data, a file that cannot be
+    /// read, may hold one too.
+    static func otherMayHoldAToken(_ data: Data?, label: String, token: RemovedToken) -> Bool {
+        guard let data else { return true }
+        switch token {
+        case .unread: return true
+        case .absent:
+            return !isTombstone(data, label: label) && pickAsWritten(data, label: label) == nil
+        case .token(let secret):
+            if isTombstone(data, label: label) { return false }
+            guard let object = pickAsWritten(data, label: label) else { return true }
+            return holds(object, secret)
+        }
+    }
+
+    /// Whether a key or a string of `object`, a pick's launch file as the tool wrote it, holds
+    /// `token` anywhere. Its bytes are what the writer gives for `object`, so nothing else in the
+    /// file can hold it.
+    private static func holds(_ object: [String: Any], _ token: TokenSecret) -> Bool {
+        let needle = Data(token.reveal().utf8)
+        let env = object["env"] as? [String: Any] ?? [:]
+        let texts =
+            Array(object.keys) + Array(env.keys)
+            + (Array(env.values) + Array(object.values)).compactMap { $0 as? String }
+        return texts.contains { Data($0.utf8).range(of: needle) != nil }
+    }
+
+    /// Throws when a launch file of `othersLeased`, the open picks of other labels, in the
+    /// label's folder may hold a token (`otherMayHoldAToken`). `remove` never changes the file of
+    /// another label's open pick, so it stops there, and the stop names each such file and
+    /// `leaseMinutes`, the length of a pick's lease. `kept` says what the stop kept. Callers hold
+    /// the pick lock.
+    static func requireOthersAsWritten(
+        context: ToolContext, label: String, othersLeased: Set<String>, leaseMinutes: Int,
+        kept: TokenAccounts.Kept
+    ) throws {
+        guard !othersLeased.isEmpty else { return }
+        let others = try ownFileNames(context: context, label: label).filter {
+            othersLeased.contains(String($0.dropLast(5)))
+        }
+        guard !others.isEmpty else { return }
+        let token = removedToken(context: context, label: label)
+        let names = others.filter { name in
+            otherMayHoldAToken(
+                contents(context: context, label: label, name: name), label: label, token: token)
+        }
+        if !names.isEmpty {
+            throw ToolError(
+                othersNotAsWrittenText(
+                    label: label, names: names, kept: kept, token: token,
+                    leaseMinutes: leaseMinutes))
+        }
     }
 
     /// How many names of a launch file's shape in the label's folder `lstat` cannot check, such
@@ -629,6 +786,43 @@ extension LaunchFiles {
         }
         guard let there, let refusal = refused[there] else { return nil }
         return ToolError.adding(notClearedForRemoveText(label: label, kept: kept), to: refusal)
+    }
+
+    /// What `remove` stops with when launch files of other labels' open picks in its label's
+    /// folder, `names`, may hold a token (`otherMayHoldAToken`). Each belongs to another
+    /// account's open pick, so the text names no command that changes it and no move out of the
+    /// private folder: once that pick's lease ends, `leaseMinutes` after the pick, a rerun clears
+    /// the file as one of the label's own. No part of a file or of the token is in it.
+    static func othersNotAsWrittenText(
+        label: String, names: [String], kept: TokenAccounts.Kept, token: RemovedToken,
+        leaseMinutes: Int
+    ) -> String {
+        let place = typedFolder(label: label)
+        let paths = Messages.listed(names.map { "`" + place + "/" + $0 + "`" })
+        let one = names.count == 1
+        let why: String
+        if case .unread = token {
+            let files =
+                one
+                ? "a launch file of another account's open pick holds it"
+                : "\(names.count) launch files of other accounts' open picks hold it"
+            why =
+                "`remove` cannot read the token of '\(label)' from its token file, so it cannot check whether \(files): \(paths)."
+        } else {
+            var holds = ""
+            if case .token = token {
+                holds = (one ? "holds" : "hold") + " the token of '\(label)', "
+            }
+            why =
+                one
+                ? "A launch file of another account's open pick may hold a token: \(paths) is not byte for byte what the tool writes for a pick or a tombstone, \(holds)or cannot be read."
+                : "\(names.count) launch files of other accounts' open picks may hold a token: \(paths) are not byte for byte what the tool writes for a pick or a tombstone, \(holds)or cannot be read."
+        }
+        let left =
+            one
+            ? " `remove` left it as it is.\(kept.sentence) Once that pick's lease ends, \(leaseMinutes) minutes after the pick, run `agent-balancer remove \(label)` again."
+            : " `remove` left them as they are.\(kept.sentence) Once those picks' leases end, \(leaseMinutes) minutes after each pick, run `agent-balancer remove \(label)` again."
+        return why + left
     }
 }
 

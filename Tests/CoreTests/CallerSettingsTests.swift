@@ -205,4 +205,31 @@ import Testing
         let env = try #require(object["env"] as? [String: String])
         #expect(env == ["MY_FLAG": "1", "AGENT_BALANCER_ACCOUNT": "pool-a"])
     }
+
+    @Test func aLaunchFileIsWrittenWithSortedKeysSoEveryRunGivesTheSameBytes() throws {
+        // First letters that sort the same under any comparison of names.
+        let names = [
+            "TEAM", "REGION", "PROJECT", "MODE", "LEVEL", "HOST", "GROUP", "FLAVOR", "CLAUDE_ROLE",
+            LaunchFiles.accountVariable,
+        ]
+        var env: [String: Any] = [:]
+        for name in names { env[name] = "v-" + name.lowercased() }
+        let object: [String: Any] = [
+            "env": env, "crossSessionInbound": "accept", CallerSettings.hooksKey: false,
+        ]
+        let order = (["crossSessionInbound", CallerSettings.hooksKey, "env"] + names.sorted()).map {
+            "\"" + $0 + "\""
+        }
+        for written in [try CallerSettings.launchText(object), try LaunchFiles.encoded(object)] {
+            let text = String(decoding: written, as: UTF8.self)
+            let at = order.compactMap { text.range(of: $0)?.lowerBound }
+            #expect(at.count == order.count)
+            #expect(at == at.sorted())
+            #expect(written.last == 0x0A)
+        }
+        let tombstone =
+            "{\"env\":{\"" + LaunchFiles.accountVariable + "\":\"pool-a\",\""
+            + ProtectedEnv.tokenVariable + "\":\"invalid\"}}\n"
+        #expect(try LaunchFiles.tombstone(label: "pool-a") == Data(tombstone.utf8))
+    }
 }

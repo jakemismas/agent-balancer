@@ -67,6 +67,11 @@ struct RemoveCommand: ParsableCommand {
                 "Kept \(removed.launchFilesKept) launch files that a session still names or a recent pick returned. They hold no token and go once nothing needs them."
             )
         }
+        if removed.otherPicksLeft > 0 {
+            print(
+                "Left \(removed.otherPicksLeft) launch files of other accounts' open picks as they are. They go once nothing needs them."
+            )
+        }
         if removed.launchEntriesSkipped > 0 {
             print(
                 "Left \(removed.launchEntriesSkipped) entries among the launch files alone: the tool did not make them."

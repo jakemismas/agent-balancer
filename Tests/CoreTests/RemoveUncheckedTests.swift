@@ -94,9 +94,7 @@ import Testing
         clear(folder)
         clear(named)
         #expect(exists(try TokenPaths.fileURL(context: t.context, label: "pool-a")))
-        let object =
-            try JSONSerialization.jsonObject(with: Data(contentsOf: named)) as? [String: Any]
-        #expect(object.map(LaunchFiles.isTombstone) == true)
+        #expect(LaunchFiles.isTombstone(try Data(contentsOf: named), label: "pool-a"))
 
         let removed = try TokenAccounts.removeFiles(
             context: t.context, label: "pool-a", snapshot: snapshot)

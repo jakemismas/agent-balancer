@@ -300,6 +300,26 @@ final class Box<T>: @unchecked Sendable {
         #expect(removed.launchFilesKept == 1 && removed.launchFiles == 0)
         #expect(!fileText(named).contains(secret))
     }
+
+    @Test func aLeaseIdThatAnotherLabelAlsoHoldsKeepsTheFileTheRemovedLabelsOwn() throws {
+        let t = try TestHome()
+        let secret = Canaries.oauth()
+        _ = try TokenAccounts.install(context: t.context, label: "pool-a", token: secret)
+        let file = try LaunchFiles.create(
+            context: t.context, account: tokenAccount(), leaseId: "l-00000001", caller: .none)
+        try LeaseStore(context: t.context).save([
+            Lease(id: "l-00000001", label: "pool-a", model: "m", at: Date()),
+            Lease(id: "l-00000001", label: "pool-b", model: "m", at: Date()),
+        ])
+
+        // The removed label's own recent pick, so it becomes a tombstone, not another's file.
+        let removed = try TokenAccounts.removeFiles(
+            context: t.context, label: "pool-a", snapshot: .empty)
+        #expect(
+            removed == TokenAccounts.Removed(tokenFile: true, launchFiles: 0, launchFilesKept: 1))
+        #expect(LaunchFiles.isTombstone(try Data(contentsOf: file), label: "pool-a"))
+        #expect(!t.allText().contains(secret))
+    }
 }
 
 extension TokenPickRaceTests {

@@ -1335,9 +1335,12 @@ extension PersonCommandsCLITests {
 
 /// A stop of a `folder` account's remove leaves the links sentence out when it had no links.
 extension PersonCommandsCLITests {
-    /// Makes a pick of the `login` account `main` in `cli`, then renames it `primary`. Returns
-    /// the launch file that pick wrote under `main` and its bytes.
-    func renamedLoginPick(_ cli: CLIHome) throws -> (file: URL, bytes: Data) {
+    /// Makes a pick of the `login` account `main` in `cli`, with the caller settings `settings`
+    /// when given, then renames it `primary`. Returns the launch file that pick wrote under
+    /// `main` and its bytes.
+    func renamedLoginPick(_ cli: CLIHome, settings: String? = nil) throws -> (
+        file: URL, bytes: Data
+    ) {
         try cli.fakeFixture("logged_in")
         try cli.fakeProbe("ok.jsonl")
         try cli.fake("default.exit", "0")
@@ -1347,9 +1350,16 @@ extension PersonCommandsCLITests {
                 expectedPlanTier: "max_20x")
         ])
         config.fable.probe = false
+        if settings != nil {
+            config.launch = LaunchSettings(
+                settingsKeys: ["env", "crossSessionInbound"],
+                envNames: ["CLAUDE_ROLE", "PROJECT_CODE", "REGION", "TEAM_NAME"])
+        }
         try ConfigStore(context: context(cli)).save(config)
         try HookRecord(context: context(cli)).record(.empty)
-        #expect(try cli.run(["pick", "--json"]).status == 0)
+        let caller = settings.map { ["--settings", $0] } ?? []
+        let picked = try cli.run(["pick", "--json"] + caller)
+        #expect(picked.status == 0, "\(said(picked.stderr))")
         let file = try #require(launchFiles(cli).first)
         let bytes = try Data(contentsOf: file)
         #expect(try cli.run(["config", "set", "main", "label", "primary"]).status == 0)

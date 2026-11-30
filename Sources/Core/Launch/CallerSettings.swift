@@ -22,6 +22,8 @@ public struct CallerSettings: Sendable {
     ]
     /// No key here can switch hooks off, run a command or change permissions.
     static let allowedSettingsKeys: Set<String> = ["env", "crossSessionInbound"]
+    /// The key `merged` writes beside the caller's keys.
+    static let hooksKey = "disableAllHooks"
     static let forbiddenNestedKeys: Set<String> = ["__proto__", "constructor", "prototype"]
     static let maxDepth = 8
 
@@ -43,6 +45,13 @@ public struct CallerSettings: Sendable {
 
     /// True when `key` may be listed in `launch.settingsKeys`.
     static func isAllowedSettingsKey(_ key: String) -> Bool { allowedSettingsKeys.contains(key) }
+
+    /// True when `name` may be an `env` name of checked caller settings, whatever the config
+    /// lists: a name of the allowed shape that is never refused, so no credential name.
+    static func mayBeEnvName(_ name: String) -> Bool {
+        name.range(of: envNamePattern, options: .regularExpression) != nil
+            && !isForbiddenEnvName(name)
+    }
 
     /// One check for config load and pick time, so the two can never disagree.
     static func checkLaunchLists(_ launch: LaunchSettings) throws {
@@ -123,7 +132,8 @@ public struct CallerSettings: Sendable {
         return CallerSettings(json: canonical)
     }
 
-    /// The checked object, with `env` merged: the caller's entries, then the extra ones.
+    /// The checked object, with `env` merged: the caller's entries, then the extra ones, as the
+    /// bytes of a launch file (`launchText`).
     func merged(extraEnv: [String: String]) throws -> Data {
         guard var object = (try JSONSerialization.jsonObject(with: json)) as? [String: Any] else {
             throw ToolError("The caller settings are not valid JSON.")
@@ -133,8 +143,15 @@ public struct CallerSettings: Sendable {
         object["env"] = env
         // Written by the tool, so a project or local settings file cannot switch hooks off for a
         // session this file launches.
-        object["disableAllHooks"] = false
-        return try JSONSerialization.data(
-            withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        object[Self.hooksKey] = false
+        return try Self.launchText(object)
+    }
+
+    /// The bytes of a launch file that holds `object`: pretty-printed JSON and a newline. Sorted
+    /// keys give the same bytes for the same object on every run, which `remove` relies on when
+    /// it compares a launch file with what a pick wrote.
+    static func launchText(_ object: [String: Any]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+            + Data([0x0A])
     }
 }

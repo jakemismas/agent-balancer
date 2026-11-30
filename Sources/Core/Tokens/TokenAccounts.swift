@@ -25,6 +25,9 @@ public enum TokenAccounts {
         /// the records could not be read cleanly. They hold no token and go once nothing needs
         /// them.
         public let launchFilesKept: Int
+        /// Launch files of another label's open pick, such as a renamed account's, left as they
+        /// are: byte for byte what a pick under the label writes, so with no credential name.
+        public let otherPicksLeft: Int
         /// Entries among the label's launch files that the tool did not make, left alone.
         public let launchEntriesSkipped: Int
         /// Names of the writer's temporary shape still in `tokens/` or the label's launch folder
@@ -32,12 +35,13 @@ public enum TokenAccounts {
         public let temporariesLeft: Int
 
         public init(
-            tokenFile: Bool, launchFiles: Int, launchFilesKept: Int = 0,
+            tokenFile: Bool, launchFiles: Int, launchFilesKept: Int = 0, otherPicksLeft: Int = 0,
             launchEntriesSkipped: Int = 0, temporariesLeft: Int = 0
         ) {
             self.tokenFile = tokenFile
             self.launchFiles = launchFiles
             self.launchFilesKept = launchFilesKept
+            self.otherPicksLeft = otherPicksLeft
             self.launchEntriesSkipped = launchEntriesSkipped
             self.temporariesLeft = temporariesLeft
         }
@@ -305,27 +309,33 @@ public enum TokenAccounts {
     /// the writer's leftover temporary files in the label's launch folder, a read-back that no
     /// launch file of the label holds a token, the writer's leftover temporary files in `tokens/`,
     /// the token file, the stored reading, the label's leases, and last `finish`, where the caller
-    /// deletes the registry entry while the lock is still held. A crash at any step leaves a state
-    /// that a rerun finishes. Works for an account of any kind. First, before anything is written
-    /// or deleted, the token file or a launch file of the label that the remove cannot check stops
-    /// it, since it may hold the token, and so do a token folder or a launch folder the folder
-    /// checks refuse and a lease file that cannot be read. Then, when the label has leases, a
-    /// lease file the writer could not save stops it, and that check may leave an empty file in
-    /// `state/` that its text names, and when a reading may be stored under the label, so does a
-    /// readings folder or reading file in which the writer could not delete it. Then `before`
-    /// runs, under the lock; when it throws, nothing is deleted. The launch files are checked
-    /// again at the read-back, which stops while a file the writer refused to overwrite is there,
-    /// whatever it holds, with that refusal first, and on one it could not delete that is not a
-    /// tombstone, and names the commands that let a rerun clear them, and a token file still
-    /// there after its delete, such as a locked one, stops the remove before `finish`, so the
-    /// account stays with it. A stored reading still there after its delete stops it the same
-    /// way, so the registry entry stays until a rerun can delete the reading. Each of these stops
-    /// keeps the leases, so a rerun still keeps a recent pick's file as a tombstone. A lease save
-    /// that fails after its check passed, such as on a full disk, stops after the token file's and
-    /// the reading's delete, and its text says what was deleted and kept and to run the remove
-    /// again once the lease file can be saved. That stop, and a `finish` that throws, run the
-    /// status rebuild with the reading marked as dropped once the lock goes. `hasAccount` says,
-    /// once `before` ran, whether the label has a registry entry, for the words of a stop.
+    /// deletes the registry entry while the lock is still held. A launch file of another label's
+    /// open pick, such as one a renamed `login` account's pick left under its old label, is never
+    /// changed. A crash at any step leaves a state that a rerun finishes. Works for an account of
+    /// any kind. First, before anything is written or deleted, the token file or a launch file of
+    /// the label that the remove cannot check stops it, since it may hold the token, and so do a
+    /// token folder or a launch folder the folder checks refuse, a lease file that cannot be
+    /// read, and a launch file of another label's open pick that may hold a token: one whose
+    /// bytes are not exactly a tombstone's or a pick's as the tool writes them, or that holds the
+    /// label's token, or any while the token file gives no token to compare. Then, when the label
+    /// has leases, a lease file the writer could not save stops it, and that check may leave an
+    /// empty file in `state/` that its text names, and when a reading may be stored under the
+    /// label, so does a readings folder or reading file in which the writer could not delete it.
+    /// Then `before` runs, under the lock; when it throws, nothing is deleted. The launch files
+    /// are checked again at the read-back, which stops while a file the writer refused to
+    /// overwrite is there, whatever it holds, with that refusal first, on a file of another
+    /// label's open pick that may hold a token by then, and on one it could not delete whose
+    /// bytes are not exactly a tombstone's, and names the commands that let a rerun clear them,
+    /// and a token file still there after its delete, such as a locked one, stops the remove
+    /// before `finish`, so the account stays with it. A stored reading still there after its
+    /// delete stops it the same way, so the registry entry stays until a rerun can delete the
+    /// reading. Each of these stops keeps the leases, so a rerun still keeps a recent pick's file
+    /// as a tombstone. A lease save that fails after its check passed, such as on a full disk,
+    /// stops after the token file's and the reading's delete, and its text says what was deleted
+    /// and kept and to run the remove again once the lease file can be saved. That stop, and a
+    /// `finish` that throws, run the status rebuild with the reading marked as dropped once the
+    /// lock goes. `hasAccount` says, once `before` ran, whether the label has a registry entry,
+    /// for the words of a stop.
     public static func removeFiles(
         context: ToolContext, label: String,
         leaseMinutes: Int = PickerSettings().leaseMinutes, snapshot: SessionsSnapshot? = nil,
@@ -343,7 +353,15 @@ public enum TokenAccounts {
         let now = Date()
         let leaseStore = LeaseStore(context: context)
         let leases = try leaseStore.current(now: now, leaseMinutes: 525_600)
-        let span = Double(max(1, leaseMinutes)) * 60
+        let minutes = max(1, leaseMinutes)
+        let span = Double(minutes) * 60
+        let recent = leases.filter { now.timeIntervalSince($0.at) < span }
+        // Another label's open pick, such as a renamed account's, whose file stays as written.
+        let own = Set(leases.filter { $0.label == label }.map(\.id))
+        let others = Set(recent.filter { $0.label != label }.map(\.id)).subtracting(own)
+        try LaunchFiles.requireOthersAsWritten(
+            context: context, label: label, othersLeased: others, leaseMinutes: minutes,
+            kept: .nothingDeleted)
         let dropsLeases = leases.contains(where: { $0.label == label })
         if dropsLeases { try leaseStore.requireSaveable() }
         let readings = ReadingStore(context: context)
@@ -355,12 +373,11 @@ public enum TokenAccounts {
         try before()
         // A recent pick's file is kept as a tombstone so its session can still start. A folder
         // account's files hold no token, so its remove drops them and the leases together.
-        let open =
-            keepsRecentPicks
-            ? Set(leases.filter { now.timeIntervalSince($0.at) < span }.map(\.id)) : []
+        let open = keepsRecentPicks ? Set(recent.map(\.id)) : []
         let launch = try LaunchFiles.removeAll(
             context: context, label: label,
-            snapshot: snapshot ?? SessionsReader.read(context: context), leased: open)
+            snapshot: snapshot ?? SessionsReader.read(context: context), leased: open,
+            othersLeased: others)
         let kept = Kept.after(
             tokenFile: TokenStore.isThere(context: context, label: label), account: hasAccount())
         // A tombstone written since may have taken an access list from its folder.
@@ -371,7 +388,14 @@ public enum TokenAccounts {
         {
             throw stop
         }
-        guard try LaunchFiles.filesHoldingAToken(context: context, label: label) == 0 else {
+        // The first check again, for a file another program changed since.
+        try LaunchFiles.requireOthersAsWritten(
+            context: context, label: label, othersLeased: others, leaseMinutes: minutes,
+            kept: kept)
+        guard
+            try LaunchFiles.filesHoldingAToken(
+                context: context, label: label, othersLeased: others) == 0
+        else {
             throw ToolError(LaunchFiles.notClearedForRemoveText(label: label, kept: kept))
         }
         let temporaries = try TokenStore.deleteWriterLeftovers(context: context)
@@ -409,7 +433,7 @@ public enum TokenAccounts {
         }
         return Removed(
             tokenFile: token, launchFiles: launch.deleted, launchFilesKept: launch.tombstoned,
-            launchEntriesSkipped: launch.skipped,
+            otherPicksLeft: launch.othersKept, launchEntriesSkipped: launch.skipped,
             temporariesLeft: temporaries + launch.temporariesLeft)
     }
 

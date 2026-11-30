@@ -726,8 +726,11 @@ one that took an access list entry that denies you `readattr` while the person s
 the old token, so the save replaces it and reports a replace, with the same lines and event. A
 tombstone (below) is never revived, and a launch file that
 carries no token, such as one that a pick of a renamed `login` account left under its old label
-(Renaming, below), never gains one. A launch file that does not parse is never left on the old
-token unsaid: one a session record names becomes a tombstone, and any other is deleted. The
+(Renaming, below), never gains one. Each is left only while its bytes are exactly what the tool
+wrote: a tombstone's, or a pick's with no name a caller's `env` may not hold. A launch file that
+does not parse, holds a zero byte, or reads as a tombstone or as a file with no token but holds
+other bytes, such as one with a repeated key or saved in another text encoding, is never left on
+the old token unsaid: one a session record names becomes a tombstone, and any other is deleted. The
 replace lists the label's launch files again under the pick lock before it finishes, so a file that
 a pick wrote during the rewrite is not missed, and the writer's leftover temporary files in
 `tokens/` and that label's launch folder are deleted. A launch file or a temporary file that the
@@ -798,6 +801,20 @@ is labelled so. When the folder checks refuse `tokens/`, `launch/` or the label'
 another reason, such as a link, a file, another user's folder, one wider than 0700 or a `launch/`
 that cannot be searched, the remove also stops before it writes or deletes anything, with the
 writer's refusal, so a `folder` account keeps its links. So does a lease file that cannot be read.
+So does a launch file of another label's open pick in the label's launch folder, such as one that a
+renamed `login` account's pick left there (Renaming, below), that may hold a token: one whose bytes
+are not exactly what the tool writes for a tombstone of the label or for a pick of a `login` account
+under the label, with no top-level key but the caller settings keys and `disableAllHooks` set to
+`false` and no name that a caller's `env` may not hold, so that a repeated key, another text
+encoding, a zero byte or other spacing stops it; one that holds the label's token in a key or a
+string; one that cannot be read; and any such file while the token file is there but cannot be
+read. Only the label's own token is looked for, whole within one key or string: another account's
+token under an allowed name, or the label's in another form, such as base64 or split across two
+values, is not found. `remove` never changes the launch file of another account's open pick, so
+that stop names each such file, says that nothing was deleted, and says to run
+`agent-balancer remove <label>` again once that pick's lease ends, with the lease length in minutes
+from `picker.leaseMinutes`: the file then counts as one of the label's own, and the rerun clears it
+as (a) below does.
 When the label has leases, a lease file or a `state/` folder in which the writer could not save it,
 such as a locked one, stops it before it deletes anything too, with the writer's refusal for it, and
 a `folder` account keeps its links there as well. That check makes and deletes an empty file in
@@ -817,13 +834,16 @@ append-only flag does not prevent that entry: the first still never meets an app
 since deleting that entry fails there first, with a refusal that names `chflags`, but the second
 can, and its `chmod -N` then fails until `chflags nouchg,nouappnd` runs on that folder. A rerun with
 no config entry left also goes ahead while such a file is there, and stops on it. Then it works in
-this order: (a) a launch file of the label that a session record names, or whose lease has not
-ended, or any launch file when the records cannot be read cleanly, is overwritten with a tombstone,
-and every other launch file of the label is deleted; (b) the launch files are listed again and (a)
+this order: (a) a launch file of another label's open pick is left as its pick wrote it, any other
+launch file of the label that a session record names, or whose lease has not ended, or any such
+launch file when the records cannot be read cleanly, is overwritten with a tombstone, and every
+other launch file of the label is deleted; (b) the launch files are listed again and (a)
 is repeated for any file a `pick` wrote meanwhile; (c) every remaining file is read back, and the
 remove stops when one still holds a token or when a launch file that (a) could not overwrite is
-still there, whatever it holds, or, with the text of the check before any delete, when a launch file
-it cannot check is there, such as a tombstone that took an access list from its folder; a launch
+still there, whatever it holds, where a launch file of the label's own holds none only while its
+bytes are exactly a tombstone's and one of another label's open pick is checked again as before (a),
+or, with the text of the check before any delete, when a launch file it cannot check is there, such
+as a tombstone that took an access list from its folder; a launch
 file that (a) could not overwrite or delete, as a lock or an append-only flag on the label's launch
 folder or on the file, an access list entry that denies you `delete_child` on the folder or `delete`
 on the file, or a folder at 0500 makes it, is still there, and the text of that stop says what it
@@ -859,7 +879,10 @@ until the lock is gone. A crash after any step leaves a state that `remove <labe
 rerun, also when the config entry is already gone, and `doctor` lists a token file that has no
 account. A tombstone is valid JSON, mode 0600, in the launch file's shape, with the
 token variable set to the literal `invalid` and no other secret: a session that reads it fails to
-sign in instead of falling back to the stored login. This keeps a launch file in place while any
+sign in instead of falling back to the stored login. The read-back, a token save and `uninstall`
+take a file for a tombstone only while its bytes are exactly what the tool writes for one, so a file
+that only reads as one, such as one with another credential name beside the token variable, may
+hold a token. This keeps a launch file in place while any
 session record names it, live or not, and still leaves no file holding the old token; upkeep deletes
 a tombstone once no record names it and it is older than `picker.leaseMinutes`. `remove` says the
 same about the token living on. `remove` on any kind also deletes that label's launch files, leases
@@ -941,12 +964,19 @@ takes that label, which fails closed for it, until they end with their picks aft
 `picker.leaseMinutes`, and `remove <label>` deletes both. A launch file that a pick made before the
 rename stays where it was written while its lease is open, and a session started from it keeps the
 old label in its environment. A token saved later under the old label is never written into such
-a file, which carries none (Replacing, above), and `remove <old label>` keeps it as a tombstone
-while its lease is open, as it keeps the label's own (Removing, above), so a session that starts
-from it after that fails to sign in. When the account removed under the old label is a `folder`
-account, whose remove keeps no launch file for an open lease (5.1), that file goes with the
-label's own unless a session record names it or the records cannot be read cleanly, and a session
-that would start from it finds no settings file. The account's history lines follow its
+a file, which carries none (Replacing, above). `remove <old label>`, whatever kind of account it
+removes, leaves such a file as its pick wrote it, byte for byte and with no token variable added,
+while its lease is open, so a session that starts from it still runs on the renamed account; it
+clears the label's own launch files as before (Removing, above), and upkeep deletes the file once
+its lease has ended and no session record names it (4A.6); a `remove <old label>` after the lease
+has ended clears it as one of the label's own. It leaves the file only while its bytes are exactly
+the bytes a pick under that label writes, or a tombstone's for that label: a file there that may
+hold a token, such as one with a credential name, a repeated key, another text encoding, a zero
+byte or the label's token, stops the remove at the first check, before it changes anything, with
+the token file, the account and a `folder` account's links kept, and one changed after that check
+stops it at the read-back (Removing, (c)). While such a file is there, a `remove <old label>` with
+no account left under that label still goes ahead, leaves the file, and says again that it removed
+what was left of the label. The account's history lines follow its
 `accountKey` (10.4), and an account added later under the old label starts with no reading, no
 lease and none of those lines.
 
@@ -1148,6 +1178,11 @@ because the hook record covers that folder's settings; any other value makes `li
 folder is also refused when it is a link or is not owned by the user. `remove` on a folder account
 deletes the registry entry, the label's launch files (a recent pick's file included, because none
 holds a token) and its leases, forgets the label's manifest entries, and never touches the folder.
+It leaves a launch file of another account's open pick under the label, such as one that a renamed
+`login` account's pick left there, as that pick wrote it, and when such a file may hold a token at
+the first check it stops before it changes anything, the links included (4A.4, Renaming); one
+changed after that check stops it at the read-back (4A.4, Removing (c)), with the links forgotten
+as below.
 It forgets the entries before it deletes anything, so a stop part way leaves an account that counts
 as not linked, which fails closed, and when the account was linked, the stop's text says its links
 were forgotten and that `agent-balancer link <label>` records them again.
@@ -3541,7 +3576,7 @@ file deletion outside the no-follow writer.
 | T20 | A stored token is read by another process that runs as the user, by a backup or by a sync tool, and stays usable for up to a year | 0600 files in 0700 folders; `tokens/` and `launch/` are marked as excluded from backups; `doctor` warns when the data folder sits inside a synced folder. Against code that runs as the user this is advisory, and it is the same exposure as Claude Code's own fallback credential file |
 | T21 | A token reaches output: `pick`'s JSON, an error text, a log line, the history, the app, a crash report | Only the `Tokens` and `Launch` modules read a token, and they return paths, never values. `pick` prints the launch file's path only. The scrubber runs on every captured buffer; `TokenCapture` reads the `claude setup-token` child's raw output first |
 | T22 | A caller's settings JSON carries a key that switches hooks off, changes permissions or chooses another account, into a launch file not visible in the typed line | `pick` accepts only allowlisted top-level keys (`env` by default) and only `env` names listed in `launch.envNames` (empty by default), never the protected names such as `CLAUDE_CONFIG_DIR`, the login locations, any `CLAUDE_CODE_*` name, `PATH`, `NODE_OPTIONS`, loader, proxy and certificate variables, and refuses without writing anything (4A.2). The config lists may hold only those keys and names, checked when the config loads and at pick time |
-| T23 | Launch files pile up, each with a token, or one outlives its account | The upkeep rule in 4A.6; `remove` deletes every file of the label, or stops, keeping the account, while a file it cannot check or delete may hold a token (4A.4); a token replace rewrites them, or names each one it could not check, rewrite or delete and `login` exits 1; `uninstall` removes both folders, or says what it left that may hold a token and exits 1; `pick` and `run` name a launch file they wrote and could not check or delete; a write that stops names its temporary file when it cannot delete it, `refresh` names each one its upkeep could not delete, and `doctor` names each one a delete would fail on and exits 1; `doctor` prints the count, each launch file it cannot check included where it can list the folder or a session names the file, names each launch folder it cannot check, and prints the oldest age, never a file's content |
+| T23 | Launch files pile up, each with a token, or one outlives its account | The upkeep rule in 4A.6; `remove` deletes every file of the label, or stops, keeping the account, while a file it cannot check or delete may hold a token (4A.4), and leaves the launch file of another account's open pick under the label only while its bytes are exactly the bytes a pick under that label writes, or a tombstone's; a token replace rewrites them, or names each one it could not check, rewrite or delete and `login` exits 1; `uninstall` removes both folders, or says what it left that may hold a token and exits 1; `pick` and `run` name a launch file they wrote and could not check or delete; a write that stops names its temporary file when it cannot delete it, `refresh` names each one its upkeep could not delete, and `doctor` names each one a delete would fail on and exits 1; `doctor` prints the count, each launch file it cannot check included where it can list the folder or a session names the file, names each launch folder it cannot check, and prints the oldest age, never a file's content |
 | T24 | Something in the caller's environment beats the recipe: a worker bills another account, or lands in a folder with no hooks | The ambient rule (4A.3): folder-only picks under an inherited `CLAUDE_CONFIG_DIR`, `backgroundOnly` under an inherited credential name, a refused typed line under a stored-login name or a hooks-off name, `unsetEnv` for launchers, and a person launch without the protected group. The post-launch check in section 16 item 4 catches a launch that landed in the wrong folder. The profile base folders `HOME` and `XDG_CONFIG_HOME` stay (6.2) |
 | T25 | A folder account with a missing link runs sessions with no hooks | `pick` runs `verify` on a folder account before every recipe and refuses on any broken or missing link, and a never-linked folder is always refused; `run` refuses the same way |
 | T26 | Any chat that can run `pick` learns the path of a file that holds a token, and can read it; a token session can print its own token | Not prevented by the tool, and said so. Same-user limit as T16 and T20: the user's own policy is the boundary. The Limits section of `docs/GUIDE.md` gives a deny-rule snippet for `~/.agent-balancer/tokens/` and `~/.agent-balancer/launch/` |

@@ -343,6 +343,15 @@
   label's lease entries cannot be dropped after the save, it exits 1 with a text that says the label
   changed and names those entries in `state/leases.json`, and every open pick still counts for the
   new label. The architecture states the order and what each failure leaves.
+- `remove <old label>` after a rename now leaves the launch file of the renamed `login` account's
+  recent pick under that label as the pick wrote it, byte for byte, whatever kind of account it
+  removes, so that pending session still starts. Before, a `token` account's remove turned the file
+  into a tombstone and a `folder` account's deleted it. While such a file holds anything but the
+  bytes the tool writes, such as a repeated key, another text encoding, a credential name or the
+  removed token, `remove` stops before it changes anything and names the file. `remove`'s read-back,
+  a token save and `uninstall` now take a file for a tombstone only when its bytes are exactly what
+  the tool writes for one, and a token save clears a file that only reads as one or as a file
+  without a token instead of leaving it.
 
 ## 1.1.0
 

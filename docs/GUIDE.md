@@ -219,6 +219,13 @@ why and names each copy that is still there.
   a restore from a backup that brought the reading back without the token file.
   `agent-balancer remove <label>` deletes the token file and the stored reading, and deletes the
   label's launch files except one a session may still read, which stays with no token in it.
+  A launch file that another account's recent pick left under the label, such as a pick made
+  before a login account was renamed away from it, stays as it is while its bytes are the bytes a
+  pick under the label writes. Only the label's own token is looked for in it, so another
+  account's token in one of its values is not found. When such a file may hold a token, such as
+  one changed by hand, it stops before it changes anything and names the file and the length of a
+  pick's lease: run `agent-balancer remove <label>` again once that pick's lease ends, and the file
+  then goes with the label's own launch files.
   When an access list, a folder mode or a lock keeps it from checking the token file, a launch file
   of the label or their folders, or from saving the lease file, it stops before it deletes anything
   and names that folder or file and the commands that let it go on, the one that unlocks a locked

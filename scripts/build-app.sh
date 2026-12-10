@@ -18,6 +18,16 @@ BIN="$(swift build -c release --product AgentBalancerBar --show-bin-path)/AgentB
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp -f "$BIN" "$APP/Contents/MacOS/AgentBalancerBar"
 
+# The shipped app holds no README capture code: only scripts/capture-readme.sh builds it, with a
+# compile-time flag. Checked before the binary first runs, from its strings read into a file
+# first, so a failed read stops the build.
+strings -a "$APP/Contents/MacOS/AgentBalancerBar" > build/app-strings.txt
+if grep -E 'AB_CAPTURE_|ReadmeCapture|readme-capture|CGWindowListCreateImage' build/app-strings.txt \
+  > /dev/null; then
+  echo "the app binary holds README capture code" >&2
+  exit 1
+fi
+
 # The app binary draws the icon sizes through the no-follow writer. It creates the folder itself.
 "$BIN" --iconset "$ROOT/build/AppIcon.iconset"
 iconutil -c icns "build/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"

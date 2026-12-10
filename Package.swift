@@ -40,7 +40,7 @@ let package = Package(
         ),
         .testTarget(
             name: "CLITests",
-            dependencies: ["Core"],
+            dependencies: ["Core", "AgentBalancerBar"],
             swiftSettings: ownSettings
         ),
     ]

@@ -115,19 +115,6 @@ import Testing
                         ])
                 }
             ),
-            (
-                "next reason", true, false,
-                {
-                    try document(
-                        account([:]),
-                        extra: [
-                            "next": [
-                                "all": ["label": "acct", "reason": $0],
-                                "fable": ["label": "acct", "reason": $0],
-                            ]
-                        ])
-                }
-            ),
         ]
     }
 

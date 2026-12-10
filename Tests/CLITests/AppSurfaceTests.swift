@@ -405,7 +405,7 @@ extension AppSurfaceTests {
 
     @Test func theOpenWindowReadsTheStatusOnTheFileLoopWhenKeyAndFromWhenItOpens() throws {
         let app = try Self.source("AppModel.swift")
-        let setUp = try #require(Self.block(after: "init()", in: app))
+        let setUp = try #require(Self.block(after: "init(dock:", in: app))
         #expect(
             setUp.contains(
                 "controller.afterFileRead = { [manage] in manage.statusMayHaveChanged() }"))
@@ -418,12 +418,11 @@ extension AppSurfaceTests {
         #expect(key.contains("model.statusMayHaveChanged()"))
         #expect(key.contains("(window.sheetParent ?? window).title == \"Manage accounts\""))
         #expect(window.contains("WindowDock(title: \"Manage accounts\")"))
-        // Only an open window reads on those beats, so appearing must mark it open.
-        let appear = try #require(Self.block(after: ".onAppear", in: window))
-        #expect(appear.contains("model.windowOpened()"))
-        #expect(!appear.contains("model.reload()"))
-        let disappear = try #require(Self.block(after: ".onDisappear", in: window))
-        #expect(disappear.contains("model.windowClosed()"))
+        // Only an open window reads on those beats, so opening it must mark it open.
+        let opener = try #require(Self.block(after: "func present()", in: window))
+        #expect(opener.contains("if !model.isOpen { model.windowOpened() }"))
+        let closed = try #require(Self.block(after: "private func closed()", in: window))
+        #expect(closed.contains("model.windowClosed()"))
     }
 }
 
@@ -447,7 +446,8 @@ extension AppSurfaceTests {
     @Test func theDockFollowsTheWindowOnlyThroughTheViewModel() throws {
         let app = try Self.source("AppModel.swift")
         #expect(
-            app.contains("ManageViewModel(context: context, dock: { DockMode.apply(shown: $0) })"))
+            app.contains("ManageViewModel(context: context, dock: dock)"))
+        #expect(app.contains("dock: { DockMode.apply(shown: $0) }, host: .live())"))
         let window = try Self.source("Manage/ManageWindow.swift")
         let apply = try #require(Self.block(after: "static func apply(shown: Bool)", in: window))
         #expect(apply.contains("NSApp.setActivationPolicy(.regular)"))

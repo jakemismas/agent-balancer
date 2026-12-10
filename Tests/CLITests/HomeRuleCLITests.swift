@@ -96,7 +96,7 @@ extension AppSurfaceTests {
     /// reader of the data folder, exists.
     @Test func theAppTakesItsContextFromTheHomeRuleBeforeItReadsAnything() throws {
         let app = try Self.source("AppModel.swift")
-        let start = try #require(Self.block(after: "init()", in: app))
+        let start = try #require(Self.block(after: "init(dock:", in: app))
         let context = try #require(start.range(of: "context = try ToolContext.current()"))
         let printed = try #require(start.range(of: "print(error.localizedDescription)"))
         let ended = try #require(start.range(of: "exit(1)"))

@@ -9,10 +9,12 @@ import SwiftUI
 final class AppModel {
     let controller: MenuController
     let manage: ManageViewModel
-    private(set) var loginItemOn = false
-    private(set) var loginItemError: String?
+    let manageOpener: ManageOpener
+    let loginItem = LoginItem(service: MainAppLoginItem())
+    var loginItemOn: Bool { loginItem.isOn }
+    var loginItemError: String? { loginItem.error }
 
-    init() {
+    init(dock: @escaping @MainActor (Bool) -> Void, host: ManageWindowHost) {
         let context: ToolContext
         do {
             context = try ToolContext.current()
@@ -22,31 +24,26 @@ final class AppModel {
             exit(1)
         }
         controller = MenuController(context: context)
-        manage = ManageViewModel(context: context, dock: { DockMode.apply(shown: $0) })
+        manage = ManageViewModel(context: context, dock: dock)
+        manageOpener = ManageOpener(model: manage, copy: { AppModel.place($0) }, host: host)
         controller.afterFileRead = { [manage] in manage.statusMayHaveChanged() }
         refreshLoginItem()
         controller.start()
     }
 
     func refreshLoginItem() {
-        loginItemOn = SMAppService.mainApp.status == .enabled
+        loginItem.refresh()
     }
 
     func toggleLoginItem() {
-        do {
-            if loginItemOn {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
-            }
-            loginItemError = nil
-        } catch {
-            loginItemError = "Could not change Open at login."
-        }
-        refreshLoginItem()
+        loginItem.toggle()
     }
 
     func copy(_ text: String) {
+        Self.place(text)
+    }
+
+    static func place(_ text: String) {
         let board = NSPasteboard.general
         board.clearContents()
         board.setString(text, forType: .string)
@@ -60,44 +57,97 @@ final class AppModel {
             copy: { [weak self] in self?.copy($0) ?? () },
             manage: { [manage] label in
                 if let label { manage.select(label) } else { manage.reload() }
-            })
+            },
+            openManage: { [manageOpener] in manageOpener.present() })
     }
 }
 
-enum ManageWindowID { static let value = "manage" }
-
-/// A Window scene opens at launch on macOS 14. The window opens only after the person asks for
-/// it, and any other first appearance closes it so the app stays menu bar only.
+/// Open at login, through a service a test can stand in for, so no test touches the system's.
 @MainActor
-enum ManageWindowGate {
-    static var requested = false
+protocol LoginItemService {
+    var isEnabled: Bool { get }
+    func register() throws
+    func unregister() throws
 }
 
+struct MainAppLoginItem: LoginItemService {
+    var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
+    func register() throws { try SMAppService.mainApp.register() }
+    func unregister() throws { try SMAppService.mainApp.unregister() }
+}
+
+@MainActor @Observable
+final class LoginItem {
+    private let service: LoginItemService
+    private(set) var isOn = false
+    private(set) var error: String?
+
+    init(service: LoginItemService) {
+        self.service = service
+    }
+
+    func refresh() {
+        isOn = service.isEnabled
+    }
+
+    func toggle() {
+        do {
+            if isOn {
+                try service.unregister()
+            } else {
+                try service.register()
+            }
+            error = nil
+        } catch {
+            self.error = "Could not change Open at login."
+        }
+        refresh()
+    }
+}
+
+/// The app has no scene that shows anything: the menu and the Manage accounts window are the
+/// app's own AppKit windows. The Settings scene stays empty, and its menu item is removed.
 struct AgentBalancerBarApp: App {
-    @State private var model = AppModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        MenuBarExtra {
-            MenuPanel(model: model)
-        } label: {
-            Image(nsImage: MenuIcon.image())
+        Settings { EmptyView() }
+            .commands { CommandGroup(replacing: .appSettings) {} }
+    }
+}
+
+/// Puts the menu in the menu bar once the app has launched. The model is made on first use, by
+/// the menu or by the first window that needs it.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    @MainActor lazy var model = AppModel(
+        dock: { DockMode.apply(shown: $0) }, host: .live())
+    @MainActor private var menu: StatusMenu?
+
+    /// Closing Manage accounts leaves the app running in the menu bar.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        menu = StatusMenu.inMenuBar { [model] heightChanged in
+            MenuPanel(model: model, heightChanged: heightChanged)
         }
-        .menuBarExtraStyle(.window)
-        Window("Manage accounts", id: ManageWindowID.value) {
-            ManageWindowView(model: model.manage, copy: model.copy)
-        }
-        .windowResizability(.contentMinSize)
+        #if README_CAPTURE
+            if let menu { ReadmeCapture.begin(menu: menu, model: model) }
+        #endif
     }
 }
 
 /// Reads the model in its own body, since on macOS 14 a scene body read left the panel stale.
 struct MenuPanel: View {
     let model: AppModel
+    var heightChanged: (CGFloat) -> Void = { _ in }
 
     var body: some View {
         PanelView(
             screen: model.controller.screen, refreshState: model.controller.refreshState,
             loginItemOn: model.loginItemOn, loginItemError: model.loginItemError,
-            actions: model.actions)
+            actions: model.actions, heightChanged: heightChanged
+        )
     }
 }

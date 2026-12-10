@@ -263,7 +263,7 @@ public struct FolderKind: AccountKindHandler {
                 issues: [
                     Issue(
                         .loginRejected, .error,
-                        "Login rejected. Run `agent-balancer login \(Display.safe(account.label, limit: 32))` in Terminal."
+                        Messages.folderLoginRejected(account.label)
                     )
                 ], emailDigest: account.emailDigest)
         }

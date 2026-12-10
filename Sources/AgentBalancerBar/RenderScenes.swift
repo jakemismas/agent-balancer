@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 /// Fixed data for the render tool. The labels main, personal, lab, spare-a and spare-b and
-/// example.com addresses only, because the README pictures reuse this file. The first scene is
+/// example.com addresses only, because the README scenes reuse this file. The first scene is
 /// the mock of design/render.html.
 enum RenderScenes {
     static let now = ISO8601DateFormatter().date(from: "2026-11-09T21:13:00Z") ?? Date()
@@ -97,7 +97,7 @@ enum RenderScenes {
         AnyView(
             PanelView(
                 screen: screen, refreshState: refresh, loginItemOn: login, loginItemError: nil,
-                actions: PanelActions(), stepsOpen: steps, heightCap: 2000))
+                actions: PanelActions(), stepsOpen: steps, visibleHeight: { _ in 2000 }))
     }
 
     @MainActor static func all() -> [(String, AnyView)] {

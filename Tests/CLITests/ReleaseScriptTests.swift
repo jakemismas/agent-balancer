@@ -853,14 +853,14 @@ import Testing
         "jobs:\n  check:\n    concurrency:\n      group: \(ciGroup)\n"
         + "      cancel-in-progress: \(ciCancel)\n"
     static let ciCheckJobGroup =
-        "    timeout-minutes: 20\n    concurrency:\n      group: ci-check\n"
+        "    timeout-minutes: 60\n    concurrency:\n      group: ci-check\n"
         + "      cancel-in-progress: false\n"
     static let ciLastLine = "        run: brew uninstall local/ab/agent-balancer\n"
     static let ciLastLineAndAThirdJob =
         ciLastLine + "\n  lint:\n      runs-on: macos-26\n      concurrency: lint\n"
         + "      steps:\n        - run: true\n"
     static let lacksCheckLimit =
-        "must give its check job the line timeout-minutes: 20, unquoted with no comment"
+        "must give its check job the line timeout-minutes: 60, unquoted with no comment"
     static let lacksInstallLimit =
         "must give its install job a line timeout-minutes: N, N from 1 to 359,"
         + " unquoted with no comment"
@@ -879,30 +879,30 @@ import Testing
     }
 
     @Test(arguments: [
-        ("    timeout-minutes: 20\n", "", ReleaseScriptTests.lacksCheckLimit),
+        ("    timeout-minutes: 60\n", "", ReleaseScriptTests.lacksCheckLimit),
         (
-            "    timeout-minutes: 20\n", "    timeout-minutes: 19\n",
+            "    timeout-minutes: 60\n", "    timeout-minutes: 59\n",
             ReleaseScriptTests.lacksCheckLimit
         ),
         (
-            "    timeout-minutes: 20\n", "    timeout-minutes: 21\n",
+            "    timeout-minutes: 60\n", "    timeout-minutes: 61\n",
             ReleaseScriptTests.lacksCheckLimit
         ),
         (
-            "    timeout-minutes: 20\n", "    timeout-minutes: 0\n",
+            "    timeout-minutes: 60\n", "    timeout-minutes: 0\n",
             ReleaseScriptTests.lacksCheckLimit
         ),
         (
-            "    timeout-minutes: 20\n", "    timeout-minutes: 360\n",
+            "    timeout-minutes: 60\n", "    timeout-minutes: 360\n",
             ReleaseScriptTests.lacksCheckLimit
         ),
         (
-            "    timeout-minutes: 20\n", "    timeout-minutes: \"20\"\n",
+            "    timeout-minutes: 60\n", "    timeout-minutes: \"60\"\n",
             ReleaseScriptTests.lacksCheckLimit
         ),
         (
-            "    timeout-minutes: 20\n    steps:\n",
-            "    steps:\n      - name: Limit\n        timeout-minutes: 20\n        run: true\n",
+            "    timeout-minutes: 60\n    steps:\n",
+            "    steps:\n      - name: Limit\n        timeout-minutes: 60\n        run: true\n",
             ReleaseScriptTests.lacksCheckLimit
         ),
         ("    timeout-minutes: 30\n", "", ReleaseScriptTests.lacksInstallLimit),
@@ -950,7 +950,7 @@ import Testing
             ReleaseScriptTests.lacksCancel
         ),
         (
-            "    timeout-minutes: 20\n", ReleaseScriptTests.ciCheckJobGroup,
+            "    timeout-minutes: 60\n", ReleaseScriptTests.ciCheckJobGroup,
             "must not set concurrency in its check job"
         ),
         (

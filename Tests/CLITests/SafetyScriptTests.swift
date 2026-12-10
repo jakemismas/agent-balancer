@@ -230,6 +230,11 @@ import Testing
                 rule: "write", path: "Sources/Core/Paths/Other.swift",
                 body: "try d.wri" + "te(to: u)\n"),
             Plant(rule: "email", path: "skill/x.md", body: "pat@" + "contoso" + ".test\n"),
+            // The scripts are read too: one makes the made-up homes the README pictures show.
+            Plant(rule: "email", path: "scripts/x.sh", body: "pat@" + "contoso" + ".test\n"),
+            Plant(
+                rule: "orgid", path: "scripts/x.sh",
+                body: "123e4567" + "-e89b-" + "12d3-a456-" + "426614174000\n"),
             Plant(
                 rule: "orgid", path: "skill/x.md",
                 body: "123e4567" + "-e89b-" + "12d3-a456-" + "426614174000\n"),
@@ -458,6 +463,8 @@ import Testing
             Plant(rule: "none", path: "Sources/Core/A/A.swift", body: "let x = 1\n"), into: root)
         try Self.write(
             Plant(rule: "none", path: "docs/x.md", body: "mail test@example.com\n"), into: root)
+        try Self.write(
+            Plant(rule: "none", path: "scripts/x.sh", body: "echo test@example.com\n"), into: root)
         let result = try Self.runScript(root: root)
         #expect(result.status == 0, "\(String(decoding: result.stdout, as: UTF8.self))")
     }

@@ -25,11 +25,19 @@ check, the release check and the secret scan, and fails on any step. It needs gi
 `PATH` and fails without it. CI runs the same script on every pull request.
 
 `scripts/build-app.sh` builds the menu bar app into `build/`. `scripts/render-views.sh` builds the
-app and the command line tool, draws the app's views into `build/renders/`, copies the README
-pictures that run drew into `docs/media/` and runs the README check; the pictures show made-up
-accounts only. Both scripts work from the checkout's real path, so they also run from a checkout
-opened through a link. Both exit 1 in a clone inside the home's `.claude` folder, since the app
-writes nothing there.
+app and the command line tool, draws the app's views into `build/renders/` and runs the README
+check. Both scripts work from the checkout's real path, so they also run from a checkout opened
+through a link. Both exit 1 in a clone inside the home's `.claude` folder, since the app writes
+nothing there.
+
+`scripts/capture-readme.sh` makes the README pictures in `docs/media/` from the running app: a
+capture build of the app opens the menu and Manage accounts over a made-up backdrop, once per
+picture, in a fresh made-up home from `scripts/readme-fixture.sh`, so the pictures show made-up
+accounts only. It also writes the README's status transcript from the pictured home, so the two
+agree. Run it on a Retina screen while you are signed in and the screen is unlocked; it needs no
+permission, and the shipped app holds none of its code. It refuses to run unless `agent-balancer`
+is installed at `/opt/homebrew/bin` or `/usr/local/bin`, where Manage accounts looks for it, and it
+refuses an output folder that is your home or inside its `.claude` or `.agent-balancer`.
 
 ## Safety rules
 
@@ -47,8 +55,8 @@ writes nothing there.
 - Tokens are read only by the `Tokens` and `Launch` modules: no other source and no test names the
   token or launch folders.
 - Only the `Paths` module reads files, and only the no-follow writer writes or deletes them.
-- Sources, tests, docs, the skill file and the Markdown files at the top of the repository use
-  example.com email addresses only and hold no organization id.
+- Sources, tests, docs, the skill file, the scripts and the Markdown files at the top of the
+  repository use example.com email addresses only and hold no organization id.
 
 The scan matches names in the text, so it catches only what it names. Keep these by hand as
 well: pictures and tests use made-up accounts only, and never put a real token, address or home

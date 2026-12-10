@@ -23,6 +23,9 @@ import Testing
         let tool: URL
         let log: URL
 
+        /// A held command waits for its release, in 0.05-second steps, as long as a test may.
+        static let holdSteps = Int(MainActorWait.ceiling / 0.05)
+
         init(
             refreshExit: Int = 0, refreshError: String? = nil, mode: Int = 0o755,
             first step: Step = .none
@@ -41,11 +44,11 @@ import Testing
             case .setUp: first = "mv '\(root)/staged.json' '\(root)/config.json'"
             case .hang: first = "exec sleep 30"
             case .holdOnceSetUp:
-                // Bounded, so a failed test leaves no fake behind.
+                // Bounded, and over once the home is gone, so a failed test leaves no fake behind.
                 first = """
                     if [ -e '\(root)/config.json' ]; then
                       n=0
-                      while [ ! -e '\(home.path)/go' ] && [ $n -lt 600 ]; do
+                      while [ -d '\(home.path)' ] && [ ! -e '\(home.path)/go' ] && [ $n -lt \(Self.holdSteps) ]; do
                         sleep 0.05
                         n=$((n + 1))
                       done
@@ -139,7 +142,7 @@ import Testing
         try fake.writeStatus(generatedAt: Date().addingTimeInterval(-3 * 3600))
         let controller = MenuController(context: fake.context, runner: fake.runner)
         controller.start()
-        let saw = await Self.waitFor(300) { fake.calls().contains("refresh") }
+        let saw = await Self.waitFor(MainActorWait.ceiling) { fake.calls().contains("refresh") }
         controller.stop()
         #expect(saw)
     }
@@ -165,7 +168,7 @@ import Testing
         timing.statusPollSeconds = 0.3
         let controller = MenuController(context: fake.context, runner: fake.runner, timing: timing)
         controller.start()
-        let saw = await Self.waitFor(300) {
+        let saw = await Self.waitFor(MainActorWait.ceiling) {
             fake.calls().filter { $0 == "refresh" }.count >= 2
                 && fake.calls().contains("status --cached")
         }
@@ -357,12 +360,17 @@ import Testing
         async throws
     {
         let fake = try Fake(refreshExit: 1, refreshError: Self.setupError, first: .holdOnceSetUp)
-        let controller = MenuController(context: fake.context, runner: fake.runner)
+        var timing = MenuTiming()
+        // As long as the fake holds it, so a busy main actor cannot time the held refresh out.
+        timing.refreshTimeoutSeconds = MainActorWait.ceiling
+        let controller = MenuController(context: fake.context, runner: fake.runner, timing: timing)
         await controller.refreshNow()
         #expect(controller.refreshState == .failed(Self.setupError))
         try fake.writeConfig()
         let task = Task { await controller.refreshNow() }
-        let running = await Self.waitFor(5) { controller.refreshState == .running }
+        let running = await Self.waitFor(MainActorWait.ceiling) {
+            controller.refreshState == .running
+        }
         controller.reload()
         #expect(running)
         #expect(controller.refreshState == .running)

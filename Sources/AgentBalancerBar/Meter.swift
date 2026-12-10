@@ -7,11 +7,12 @@ struct MeterBar: View {
     let model: MeterModel
     let palette: Palette
 
-    private var fill: AnyShapeStyle {
+    /// Every fill is one flat color.
+    private var fill: Color {
         switch model.tone {
-        case .normal: AnyShapeStyle(palette.barFill)
-        case .warn: AnyShapeStyle(palette.warn)
-        case .crit: AnyShapeStyle(palette.crit)
+        case .normal: palette.accent
+        case .warn: palette.warn
+        case .crit: palette.crit
         }
     }
 
@@ -38,7 +39,7 @@ struct MeterBar: View {
                     }
                     RoundedRectangle(cornerRadius: 3)
                         .strokeBorder(
-                            palette.estimate, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])
+                            palette.text2, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])
                         )
                         .frame(width: w * min(1, max(0, possible)), height: 8)
                 }
@@ -51,19 +52,58 @@ struct MeterBar: View {
     }
 }
 
-/// The small question mark that explains a label on hover or keyboard focus.
+/// The small question mark that explains a label. Hovering shows its sentences as the system's
+/// help tag; a click, or Space while it has keyboard focus, shows them in a small popover.
 struct TipMark: View {
     let text: String
     let palette: Palette
+    @State private var shown = false
 
     var body: some View {
-        Text("?")
-            .font(.ui(9, .bold))
-            .foregroundStyle(palette.text3)
-            .frame(width: 14, height: 14)
-            .overlay(Circle().stroke(palette.text3, lineWidth: 1))
-            .help(text)
-            .accessibilityLabel("More info")
-            .accessibilityHint(text)
+        TipButton(text: text, palette: palette, shown: $shown)
+            .popover(isPresented: $shown) { TipPopover(text: text) }
+    }
+}
+
+/// The question mark itself: a button whose whole circle takes the click and the hover, with the
+/// sentences as its help tag and its VoiceOver hint.
+struct TipButton: View {
+    let text: String
+    let palette: Palette
+    @Binding var shown: Bool
+
+    var body: some View {
+        Button {
+            shown.toggle()
+        } label: {
+            Text("?")
+                .font(.ui(9, .bold))
+                .foregroundStyle(palette.text2)
+                .frame(width: 14, height: 14)
+                .overlay(Circle().stroke(palette.text2, lineWidth: 1))
+                .contentShape(Circle())
+                .contentShape(.focusEffect, Circle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled(false)
+        .help(text)
+        .accessibilityLabel("More info")
+        .accessibilityHint(text)
+    }
+}
+
+/// The popover's text, wrapped in a narrow column so a two-sentence tip reads at a glance.
+struct TipPopover: View {
+    static let width: CGFloat = 240
+    static let padding: CGFloat = 12
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.ui(12))
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: Self.width, alignment: .leading)
+            .padding(Self.padding)
     }
 }

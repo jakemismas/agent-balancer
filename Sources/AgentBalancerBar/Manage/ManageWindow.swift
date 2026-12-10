@@ -52,18 +52,7 @@ struct ManageWindowView: View {
             // Esc stays off while `remove` runs, like the Cancel button.
             .interactiveDismissDisabled(model.busy)
         }
-        .onAppear {
-            guard ManageWindowGate.requested else {
-                NSApp.windows.first { $0.title == "Manage accounts" }?.close()
-                return
-            }
-            model.windowOpened()
-        }
-        .onDisappear {
-            ManageWindowGate.requested = false
-            Task { await model.finishEndDate() }
-            model.windowClosed()
-        }
+        .onDisappear { Task { await model.finishEndDate() } }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
             note in
             // The window or one of its sheets became key, so a change made in Terminal shows.
@@ -74,11 +63,16 @@ struct ManageWindowView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) {
             note in
-            // Leaving the window ends an edit of the end date, as leaving the picker does.
+            // Leaving the window ends an edit of the end date, as leaving the picker does. Where
+            // key status went is read once it has landed, a turn later.
             guard let window = note.object as? NSWindow, window.title == "Manage accounts" else {
                 return
             }
-            Task { await model.finishEndDate() }
+            DispatchQueue.main.async {
+                guard EndDateEditEnd.keyLeft(window) else { return }
+                EndDateEditEnd.handOn(window)
+                Task { await model.finishEndDate() }
+            }
         }
     }
 
@@ -106,6 +100,164 @@ struct ManageWindowView: View {
                 if let label = model.selection { model.stepEndDate(label: label, to: date) }
             },
             finishEndDate: { Task { await model.finishEndDate() } })
+    }
+}
+
+/// What the opener needs of the window it owns.
+@MainActor
+protocol ManageWindowHandle: AnyObject {
+    var isVisible: Bool { get }
+    var isMiniaturized: Bool { get }
+    func restore()
+    func bringToFront()
+}
+
+/// The calls that make the window and activate the app. Both are required, so a test supplies
+/// its own and never reaches a real window.
+@MainActor
+struct ManageWindowHost {
+    /// Makes the window around `content`, not yet shown. `closed` runs after the window closes.
+    var makeWindow:
+        (_ content: AnyView, _ closed: @escaping @MainActor @Sendable () -> Void)
+            -> ManageWindowHandle
+    var activate: () -> Void
+
+    /// The app's own calls, in one place so no test builds them by accident.
+    static func live() -> ManageWindowHost {
+        ManageWindowHost(
+            makeWindow: { content, closed in LiveManageWindow(content: content, closed: closed) },
+            activate: { NSApp.activate(ignoringOtherApps: true) })
+    }
+}
+
+/// The window itself, an AppKit window around the Manage accounts content, made on demand.
+@MainActor
+final class LiveManageWindow: ManageWindowHandle {
+    static let title = "Manage accounts"
+    private let window: NSWindow
+    private let closer: ManageWindowCloser
+
+    init(content: AnyView, closed: @escaping @MainActor @Sendable () -> Void) {
+        closer = ManageWindowCloser(closed: closed)
+        let controller = NSHostingController(rootView: content)
+        // The content's own minimum size becomes the window's, as a scene's content size did.
+        controller.sizingOptions = [.minSize]
+        window = ManageNSWindow(contentViewController: controller)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.title = Self.title
+        window.isReleasedWhenClosed = false
+        window.isRestorable = false
+        // Activation is only a request, so help tags must not need the app to be active.
+        window.allowsToolTipsWhenApplicationIsInactive = true
+        window.setContentSize(NSSize(width: 720, height: 480))
+        window.center()
+        window.delegate = closer
+    }
+
+    var isVisible: Bool { window.isVisible }
+    var isMiniaturized: Bool { window.isMiniaturized }
+    func restore() { window.deminiaturize(nil) }
+    func bringToFront() { window.makeKeyAndOrderFront(nil) }
+}
+
+/// The window's delegate. Every close, by the close button, Command-W or a call, runs through
+/// `windowWillClose`, which takes focus from the field being edited, so the date it shows reaches
+/// the view model before the opener saves it.
+@MainActor
+final class ManageWindowCloser: NSObject, NSWindowDelegate {
+    private let closed: @MainActor @Sendable () -> Void
+
+    init(closed: @escaping @MainActor @Sendable () -> Void) {
+        self.closed = closed
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        // The date picker hands on digits still being typed when it loses focus, not on a close.
+        (notification.object as? NSWindow)?.makeFirstResponder(nil)
+        // Told one turn after the window has gone, so the opener can tell it from a newer open.
+        Task { @MainActor [closed] in closed() }
+    }
+}
+
+/// The Manage accounts window. It says which window holds key status, so the end of a date edit
+/// can tell the date picker's own calendar from anywhere else.
+final class ManageNSWindow: NSWindow {
+    /// The window that holds key status now; a test gives its own.
+    var keyHolder: @MainActor () -> NSWindow? = { NSApp.keyWindow }
+}
+
+/// How the Manage window stopping being key ends an edit of the end date. The picker hands on
+/// digits still being typed only when it loses focus, so the window takes focus from it, and the
+/// date it shows reaches the view model before the save. Its calendar opens in a panel of its own
+/// that takes key status while the date is still being edited, so key status passing there, or
+/// back, ends nothing.
+@MainActor
+enum EndDateEditEnd {
+    /// True when key status has gone to neither `window` nor the date picker's calendar.
+    static func keyLeft(_ window: NSWindow) -> Bool {
+        let holder = (window as? ManageNSWindow)?.keyHolder() ?? NSApp.keyWindow
+        guard let holder else { return true }
+        return holder !== window && !isPickerCalendar(holder)
+    }
+
+    /// The date picker's calendar: a panel, not a sheet, with date pickers of its own.
+    static func isPickerCalendar(_ window: NSWindow) -> Bool {
+        guard window is NSPanel, window.sheetParent == nil else { return false }
+        return holdsPicker(window.contentView?.superview ?? window.contentView)
+    }
+
+    private static func holdsPicker(_ view: NSView?) -> Bool {
+        guard let view else { return false }
+        return view is NSDatePicker || view.subviews.contains { holdsPicker($0) }
+    }
+
+    /// Takes focus from the date picker, which hands on the date it shows as it goes.
+    static func handOn(_ window: NSWindow) {
+        if window.firstResponder is NSDatePicker { window.makeFirstResponder(nil) }
+    }
+}
+
+/// Opens the Manage accounts window, or brings it to the front when it is open. The window is
+/// made the first time it is asked for, never at launch, and there is only ever one. Opening it
+/// marks the view model open, which shows the Dock icon, then activates the app and makes the
+/// window key; the close of the window puts the app back in the menu bar only.
+@MainActor
+final class ManageOpener {
+    private let model: ManageViewModel
+    private let copy: (String) -> Void
+    private let host: ManageWindowHost
+    private var window: ManageWindowHandle?
+
+    init(model: ManageViewModel, copy: @escaping (String) -> Void, host: ManageWindowHost) {
+        self.model = model
+        self.copy = copy
+        self.host = host
+    }
+
+    var hasWindow: Bool { window != nil }
+
+    func present() {
+        let shown = window ?? makeWindow()
+        window = shown
+        if shown.isMiniaturized { shown.restore() }
+        if !model.isOpen { model.windowOpened() }
+        host.activate()
+        shown.bringToFront()
+    }
+
+    private func makeWindow() -> ManageWindowHandle {
+        host.makeWindow(
+            AnyView(ManageWindowView(model: model, copy: copy))
+        ) { [weak self] in self?.closed() }
+    }
+
+    /// Saves the end date edit the close ended, then puts the app back in the menu bar. A close
+    /// that arrives after the window was opened again belongs to the earlier open, so a window
+    /// that is up or minimized is left open, and the edit is still saved.
+    private func closed() {
+        Task { await model.finishEndDate() }
+        if let window, window.isVisible || window.isMiniaturized { return }
+        if model.isOpen { model.windowClosed() }
     }
 }
 

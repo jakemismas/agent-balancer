@@ -31,8 +31,12 @@ struct AddSheetContent: View {
             form
             if !steps.isEmpty { stepList }
             if let note, note.isError {
-                Text(note.text).font(.ui(11.5)).foregroundStyle(palette.crit)
-                    .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
+                HStack(alignment: .top, spacing: 6) {
+                    StatusMark(kind: .error, palette: palette).padding(.top, 2)
+                    Text(note.text).font(.ui(11.5)).foregroundStyle(palette.text1)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, 8)
             } else if let note {
                 Text(note.text).font(.ui(11)).foregroundStyle(palette.text2).padding(.top, 6)
             }
@@ -40,7 +44,6 @@ struct AddSheetContent: View {
         }
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 12)
         .frame(width: 418)
-        .background(palette.winBg)
         .foregroundStyle(palette.text1)
     }
 
@@ -111,14 +114,12 @@ struct AddSheetContent: View {
             FieldBox {
                 Text(text.wrappedValue.isEmpty ? " " : text.wrappedValue)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .foregroundStyle(added || busy ? palette.text3 : palette.text1)
+                    .foregroundStyle(added || busy ? palette.text2 : palette.text1)
             }
         } else {
-            FieldBox {
-                TextField(name, text: text).textFieldStyle(.plain).disabled(added || busy)
-                    .autocorrectionDisabled()
-                    .accessibilityLabel(name)
-            }
+            TextField(name, text: text).textFieldStyle(.roundedBorder).disabled(added || busy)
+                .autocorrectionDisabled()
+                .accessibilityLabel(name)
         }
     }
 
@@ -152,7 +153,7 @@ struct AddSheetContent: View {
         }
         .padding(.top, 9).padding(.top, 1)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .top) { Rectangle().fill(palette.sep).frame(height: 1) }
+        .overlay(alignment: .top) { Rectangle().fill(palette.separator).frame(height: 1) }
         .padding(.top, 10)
     }
 
@@ -190,7 +191,7 @@ struct StepMarker: View {
         let palette = Palette.of(scheme)
         ZStack {
             Circle().fill(done ? palette.good : .clear)
-            Circle().stroke(done ? Color.clear : palette.fieldBorder, lineWidth: 1)
+            Circle().stroke(done ? Color.clear : palette.text2, lineWidth: 1)
             if done {
                 Text("\u{2713}").font(.ui(10, .bold)).foregroundStyle(palette.triangleMark)
             } else {
@@ -230,12 +231,10 @@ struct RemoveSheetContent: View {
                 if flat {
                     FieldBox { Text(draft.typed).frame(maxWidth: .infinity, alignment: .leading) }
                 } else {
-                    FieldBox {
-                        TextField("Label", text: $draft.typed).textFieldStyle(.plain)
-                            .disabled(busy)
-                            .autocorrectionDisabled()
-                            .accessibilityLabel("Type the label to confirm")
-                    }
+                    TextField("Label", text: $draft.typed).textFieldStyle(.roundedBorder)
+                        .disabled(busy)
+                        .autocorrectionDisabled()
+                        .accessibilityLabel("Type the label to confirm")
                 }
             }
             HStack(spacing: 8) {
@@ -250,7 +249,6 @@ struct RemoveSheetContent: View {
         }
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 12)
         .frame(width: 418)
-        .background(palette.winBg)
         .foregroundStyle(palette.text1)
     }
 }

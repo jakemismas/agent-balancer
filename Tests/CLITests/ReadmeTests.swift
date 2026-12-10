@@ -3,8 +3,8 @@ import Foundation
 import Testing
 
 /// README.md, docs/GUIDE.md and CONTRIBUTING.md hold every point each must make, in its order;
-/// the README check fails on each thing it guards and the render script publishes only its own
-/// pictures; and the README pictures come from made-up accounts in states the status writer can
+/// the README check fails on each thing it guards and the render script never writes the README
+/// pictures; and the README scenes come from made-up accounts in states the status writer can
 /// produce.
 @Suite struct ReadmeTests {
     static let labels = ["main", "personal", "lab", "spare-a", "spare-b"]
@@ -561,7 +561,7 @@ import Testing
                     [
                         "swift build -c release", "the README check", "the release check",
                         "builds the app and the command line tool",
-                        "copies the README pictures that run drew into `docs/media/`",
+                        "makes the README pictures in `docs/media/` from the running app",
                     ]
                 ),
                 (
@@ -646,8 +646,12 @@ import Testing
             let data = try #require(fm.contents(atPath: path.path), "\(picture)")
             #expect(data.prefix(4) == Data([0x89, 0x50, 0x4E, 0x47]))
         }
+        // The pictures come from the running app; the render tool never writes them.
         let render = try Self.read("scripts/render-views.sh")
-        #expect(render.contains("docs/media"))
+        #expect(!render.contains("cp "))
+        #expect(render.contains("never writes there"))
+        let capture = try Self.read("scripts/capture-readme.sh")
+        #expect(capture.contains(#"cp "$RUN/pictures/$name.png" "docs/media/$name.png""#))
         let bin = try #require(Support.builtBinary())
         let temp = try Support.makeTempDir()
         defer { try? fm.removeItem(at: temp) }
@@ -665,7 +669,7 @@ import Testing
             [
                 "scripts/check-readme.sh", "README.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md",
                 "SECURITY.md", "LICENSE", "docs/CONTRACT.md", "docs/ARCHITECTURE.md", guide,
-                "docs/ORCHESTRATORS.md",
+                "docs/ORCHESTRATORS.md", "scripts/readme-fixture.sh",
             ] + LeakShapes.sceneSources + LeakShapes.picturePaths + extra
         for file in files {
             let to = root.appendingPathComponent(file)
@@ -736,6 +740,7 @@ import Testing
         let readmeScenes = "Sources/AgentBalancerBar/ReadmeScenes.swift"
         let manageScenes = "Sources/AgentBalancerBar/Manage/ManageScenes.swift"
         let renderScenes = "Sources/AgentBalancerBar/RenderScenes.swift"
+        let fixtureTool = "scripts/readme-fixture.sh"
         let picture = "docs/media/menu-light.png"
         let comment = Array("Comment".utf8) + [0]
         func edit(_ name: String, _ key: String, _ file: String, _ old: String, _ new: String)
@@ -1131,6 +1136,44 @@ import Testing
                     in: readmeScenes,
                     under: $0)
             },
+            // The fixture tool makes the homes the README pictures are taken in.
+            edit(
+                "an account outside the fixture in a fixture tool row", account, fixtureTool,
+                "spare-a token pool", "work token pool"),
+            edit(
+                "an account outside the fixture opening a fixture tool list", account,
+                fixtureTool, "ROWS=\"main login main", "ROWS=\"work login main"),
+            edit(
+                "an address outside example.com in the fixture tool",
+                "holds an address other than", fixtureTool, "$label@" + "example.com",
+                "$label@" + "example.org"),
+            edit(
+                "an example.com address of no fixture label in the fixture tool",
+                "holds an address other than", fixtureTool, "$label@" + "example.com",
+                "account@" + "example.com"),
+            edit(
+                "a name outside ASCII as an address in the fixture tool", script, fixtureTool,
+                "$label@" + "example.com", "\(name)@" + "example.com"),
+            edit(
+                "a home path in the fixture tool", "source holds a path outside", fixtureTool,
+                "\"sharedSource\": \"~/.claude\"",
+                "\"sharedSource\": \"/Users/" + "someone/.claude\""),
+            edit(
+                "another path under HOME in the fixture tool", "source holds a path outside",
+                fixtureTool, "$HOME/fake-claude.log", "$HOME/Documents/fake-claude.log"),
+            GuardCase(name: "a fixture tool with no account row", key: "has no account row") {
+                try "#!/usr/bin/env bash\n".write(
+                    to: $0.appendingPathComponent(fixtureTool), atomically: true, encoding: .utf8)
+            },
+            GuardCase(name: "a missing fixture tool", key: "missing scene source") {
+                try FileManager.default.removeItem(at: $0.appendingPathComponent(fixtureTool))
+            },
+            GuardCase(name: "a banned string in the fixture tool", key: "source holds a banned") {
+                try Self.banList(under: $0)
+                try Self.replace(
+                    "of the made-up accounts.", with: "of the made-up accounts. Zanzibar",
+                    in: fixtureTool, under: $0)
+            },
         ]
     }
 
@@ -1149,6 +1192,7 @@ import Testing
             ("Sources/AgentBalancerBar/ReadmeScenes.swift", "Soonest weekly reset:"),
             ("Sources/AgentBalancerBar/Manage/ManageScenes.swift", "\"-lab@" + "example.com\""),
             ("Sources/AgentBalancerBar/RenderScenes.swift", "Same reset times as main."),
+            ("scripts/readme-fixture.sh", "# Shared settings of the made-up accounts."),
         ]
         var expected: [String] = []
         let (status, cleaned, printed) = try Self.checkCopy { root in
@@ -1351,10 +1395,10 @@ import Testing
         }
     }
 
-    /// The render script builds the CLI its check needs, as a fresh clone requires, and copies
-    /// into docs/media/ only the pictures its own run drew: a scene that stops rendering fails
-    /// the run instead of publishing a picture left from an earlier one.
-    @Test func theRenderScriptBuildsTheCLIAndCopiesOnlyPicturesItsRunDrew() throws {
+    /// The render script builds the CLI its check needs, as a fresh clone requires, and never
+    /// writes docs/media/: the README pictures come from the running app, so a run leaves each of
+    /// them as it was, with or without renders left from an earlier run.
+    @Test func theRenderScriptBuildsTheCLIAndLeavesTheReadmePicturesAlone() throws {
         let fm = FileManager.default
         let cli = try #require(Support.builtBinary())
         let names = LeakShapes.picturePaths.map {
@@ -1368,10 +1412,6 @@ import Testing
             defer { for dir in [root, temp, tools] { try? fm.removeItem(at: dir) } }
             try Self.copyReadmeFiles(to: root, extra: ["scripts/render-views.sh"])
             try Self.writeTool(Self.fakeApp, to: bin.appendingPathComponent("AgentBalancerBar"))
-            let old = Data("old".utf8)
-            for name in names {
-                try old.write(to: root.appendingPathComponent("docs/media/\(name).png"))
-            }
             var render = names
             if stale {
                 // Renders left by an earlier run, and a run that no longer draws the menu.
@@ -1396,23 +1436,18 @@ import Testing
             let calls = try String(contentsOf: log, encoding: .utf8)
             #expect(calls.contains("build --product agent-balancer\n"), "\(stale)")
             for name in names {
-                let copied = try Data(
+                let kept = try Data(
                     contentsOf: root.appendingPathComponent("docs/media/\(name).png"))
-                let drawn = try Data(contentsOf: pictures.appendingPathComponent("\(name).png"))
-                #expect(copied == (stale ? old : drawn), "\(stale) \(name)")
+                let before = try Data(contentsOf: pictures.appendingPathComponent("\(name).png"))
+                #expect(kept == before, "\(stale) \(name)")
             }
-            if stale {
-                #expect(out.status == 1, "\(printed)")
-                #expect(printed.contains("missing build/renders/readme-menu-light.png"))
-            } else {
-                #expect(out.status == 0, "\(printed)")
-            }
+            #expect(out.status == 0, "\(stale) \(printed)")
         }
     }
 
     // MARK: The fixture
 
-    /// The status documents the README pictures are drawn from, by name, as written.
+    /// The status documents of the README's states the render tool draws, by name, as written.
     static func fixture() throws -> [(name: String, text: String)] {
         let source = try read("Sources/AgentBalancerBar/ReadmeScenes.swift")
         return source.matches(of: /static let (\w+) = """\n([\s\S]*?)\n *"""/).map {
@@ -1536,7 +1571,7 @@ import Testing
             }
         }
 
-        // The first picture is healthy: no banner, three rows, each ok with no error or warning, and
+        // The first scene is healthy: no banner, three rows, each ok with no error or warning, and
         // one account in use.
         let hero = try #require(docs.first { $0.name == "hero" })
         let heroDoc = try Self.object(hero.text)

@@ -21,7 +21,7 @@ public struct MeterModel: Equatable, Sendable {
 }
 
 public struct RowNote: Equatable, Sendable {
-    public enum Style: Equatable, Sendable { case info, warning }
+    public enum Style: Equatable, Sendable { case info, warning, limit }
     public var text: String
     public var style: Style
 }
@@ -58,6 +58,8 @@ public struct RowModel: Equatable, Sendable, Identifiable {
     public var roleBadge: String
     public var isMain: Bool
     public var endBadge: String?
+    /// True when the end badge carries the warning mark (`MenuFormat.endWarns`).
+    public var endWarns: Bool = false
     public var inUseText: String?
     public var body: RowBody
     public var notes: [RowNote]
@@ -65,11 +67,47 @@ public struct RowModel: Equatable, Sendable, Identifiable {
     public var dimmed: Bool
 }
 
+/// One row of the Next launch section: the picked account's label with what it is next for at
+/// the trailing edge, or the no-room line, which draws in the secondary color.
+public struct NextRow: Equatable, Sendable {
+    public var title: String
+    public var detail: String
+    public var picked: Bool
+
+    public init(title: String, detail: String, picked: Bool) {
+        self.title = title
+        self.detail = detail
+        self.picked = picked
+    }
+}
+
+/// The Next launch section: one row per pick, one row when one account is next for both, and one
+/// "No account has room" row with nothing trailing when neither pick has an account.
 public struct NextModel: Equatable, Sendable {
-    public var allLabel: String
-    public var allReason: String
-    public var fableLabel: String
-    public var fableReason: String
+    public var rows: [NextRow]
+
+    public init(rows: [NextRow]) { self.rows = rows }
+
+    public static let noRoom = "No account has room"
+
+    public static func picks(all: String?, fable: String?) -> NextModel {
+        switch (all, fable) {
+        case (nil, nil):
+            return NextModel(rows: [NextRow(title: noRoom, detail: "", picked: false)])
+        case (let a?, let f?) where a == f:
+            return NextModel(rows: [
+                NextRow(
+                    title: MenuBuilder.shownLabel(a), detail: "All models and Fable", picked: true)
+            ])
+        default:
+            return NextModel(rows: [row(all, "All models"), row(fable, "Fable")])
+        }
+    }
+
+    private static func row(_ label: String?, _ detail: String) -> NextRow {
+        guard let label else { return NextRow(title: noRoom, detail: detail, picked: false) }
+        return NextRow(title: MenuBuilder.shownLabel(label), detail: detail, picked: true)
+    }
 }
 
 public struct BannerModel: Equatable, Sendable {
@@ -141,6 +179,45 @@ public enum MenuFormat {
         let parts = isoDate.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return nil }
         return (parts[0], parts[1], parts[2])
+    }
+
+    /// How many days before an end date its badge starts to carry the warning mark.
+    static let endWarningDays = 3
+
+    /// An account's end date as the menu and the Manage list show it: "Dec 10", or "Dec 10,
+    /// 2027" once it is a year or more from today either way, or with no clock, since the month
+    /// and day alone would then read as a nearer day.
+    public static func endDay(_ isoDate: String, now: Date?) -> String {
+        guard let short = dayIfDate(isoDate), let parts = dateParts(isoDate) else {
+            return day(isoDate)
+        }
+        if let now, let days = daysUntil(isoDate, now: now), abs(days) < 365 { return short }
+        return "\(short), \(parts.year)"
+    }
+
+    /// True from 3 days before an end date on, judged by the whole date, and for a date that
+    /// cannot be read or with no clock.
+    public static func endWarns(_ isoDate: String, now: Date?) -> Bool {
+        guard let now, let days = daysUntil(isoDate, now: now) else { return true }
+        return days <= endWarningDays
+    }
+
+    /// Days from the local day of `now` to the day `isoDate` names: 0 on that day, 1 on the day
+    /// before, negative once it has passed. Nil for anything but a real day.
+    static func daysUntil(_ isoDate: String, now: Date) -> Int? {
+        guard let end = dateParts(isoDate) else { return nil }
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = LocalTime.zone
+        let today = local.dateComponents([.year, .month, .day], from: now)
+        // Both days as UTC midnights, so a daylight saving change never moves the count.
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        guard
+            let from = utc.date(
+                from: DateComponents(year: today.year, month: today.month, day: today.day)),
+            let to = utc.date(from: DateComponents(year: end.year, month: end.month, day: end.day))
+        else { return nil }
+        return utc.dateComponents([.day], from: from, to: to).day
     }
 
     /// "just now", "2 min ago", "2 h ago", "3 d ago"
@@ -240,7 +317,7 @@ public enum MenuBuilder {
 
     static func accounts(_ snapshot: StatusSnapshot, _ inputs: MenuInputs) -> AccountsScreen {
         let staleAfter = staleAfterSeconds(backgroundMinutes: inputs.backgroundMinutes)
-        let rows = snapshot.accounts.map { row($0, staleAfter: staleAfter) }
+        let rows = snapshot.accounts.map { row($0, staleAfter: staleAfter, now: inputs.now) }
         var banner: BannerModel?
         if let b = snapshot.banner {
             banner = BannerModel(text: plain(b.text), command: command(in: b.text))
@@ -251,11 +328,7 @@ public enum MenuBuilder {
         }
         var next: NextModel?
         if let n = snapshot.next {
-            next = NextModel(
-                allLabel: shownLabel(n.all.label ?? "none"),
-                allReason: Display.safe(n.all.reason, limit: 240),
-                fableLabel: shownLabel(n.fable.label ?? "none"),
-                fableReason: Display.safe(n.fable.reason, limit: 240))
+            next = NextModel.picks(all: n.all.label, fable: n.fable.label)
         }
         var updated: String?
         if let at = snapshot.generatedAt {
@@ -315,6 +388,27 @@ public enum MenuBuilder {
         }
     }
 
+    /// The text of an error row without its own title repeated at its start ("Login rejected. Sign
+    /// in again." or "Login rejected, or the plan has ended." under "Login rejected"), so the
+    /// screen says it once. A leading sentence or clause goes, and the rest starts with a capital.
+    /// A text that is only the title becomes empty, and a screen shows no line for it.
+    static func text(_ text: String, under title: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        let bare = trimmed.hasSuffix(".") ? String(trimmed.dropLast()) : trimmed
+        if bare.compare(title, options: [.caseInsensitive]) == .orderedSame { return "" }
+        for separator in [". ", ": ", ", "] {
+            let lead = title + separator
+            guard trimmed.count > lead.count,
+                trimmed.prefix(lead.count).compare(lead, options: [.caseInsensitive])
+                    == .orderedSame
+            else { continue }
+            let rest = trimmed.dropFirst(lead.count).drop(while: { $0 == " " })
+            guard let first = rest.first else { continue }
+            return first.uppercased() + rest.dropFirst()
+        }
+        return text
+    }
+
     static func title(for code: String) -> String {
         let words = Display.safe(code, limit: 64).replacingOccurrences(of: "_", with: " ")
         return words.prefix(1).uppercased() + words.dropFirst()
@@ -359,13 +453,17 @@ public enum MenuBuilder {
         }
     }
 
-    static func row(_ a: AccountSnapshot, staleAfter: Double) -> RowModel {
+    static func row(_ a: AccountSnapshot, staleAfter: Double, now: Date? = nil) -> RowModel {
         let isMain = a.role == "main"
         var endBadge: String?
+        var endWarns = false
         if let ends = a.endsAt, !ends.isEmpty {
-            endBadge = "ends " + MenuFormat.day(ends)
+            endBadge = "ends " + MenuFormat.endDay(ends, now: now)
+            endWarns = MenuFormat.endWarns(ends, now: now)
         } else if a.endingSoon {
             endBadge = "ending soon"
+            // With no date the end may be weeks away, so the mark waits until the account ends.
+            endWarns = a.state == "ended"
         }
         var inUse: String?
         if let n = a.inUse?.count, n > 0 { inUse = "\(n) in use" }
@@ -376,9 +474,10 @@ public enum MenuBuilder {
         let body: RowBody
         if a.state == "error", let e = a.error, e.code != "settings_changed" {
             // The window has nothing to change for a login account.
+            let shownTitle = title(for: e.code)
             body = .error(
                 ErrorModel(
-                    title: title(for: e.code), text: plain(e.text),
+                    title: shownTitle, text: text(plain(e.text), under: shownTitle),
                     steps: steps(code: e.code, label: a.label, kind: a.kind),
                     manageable: manageableCodes.contains(e.code) && a.kind != Kind.login))
         } else if a.state == "ended" {
@@ -387,7 +486,7 @@ public enum MenuBuilder {
             body = .meters(meters(a, weekly: weekly, used: used))
             if a.state == "limited" {
                 let until = a.limited?.until.map { " until " + MenuFormat.when($0) } ?? ""
-                notes.append(RowNote(text: "Limited\(until).", style: .warning))
+                notes.append(RowNote(text: "Limited\(until).", style: .limit))
             }
             var hasStaleWarning = false
             for w in a.warnings where !hiddenWarnings.contains(w.code) {
@@ -410,7 +509,7 @@ public enum MenuBuilder {
         return RowModel(
             label: shownLabel(a.label), email: a.email.map { Display.safe($0) },
             roleBadge: isMain ? "main" : "pool", isMain: isMain, endBadge: endBadge,
-            inUseText: inUse, body: body, notes: notes, dimmed: dimmed)
+            endWarns: endWarns, inUseText: inUse, body: body, notes: notes, dimmed: dimmed)
     }
 
     static func tone(_ used: Double) -> MeterTone {

@@ -517,10 +517,7 @@ enum Transitions {
             guard let code = StateCode(rawValue: record.code) else { continue }
             if code == .planChanged && ending { continue }
             if code == .loginRejected && ending {
-                add(
-                    code,
-                    "Login rejected, or the plan has ended. Sign in again in Terminal; if it will not sign in, the plan has ended."
-                )
+                add(code, Messages.loginRejectedEnding)
             } else {
                 add(code, record.text)
             }

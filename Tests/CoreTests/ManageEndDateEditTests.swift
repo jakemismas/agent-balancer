@@ -31,7 +31,7 @@ extension ManageViewModelTests {
         #expect(fake.calls().count == 1)
     }
 
-    @Test @MainActor func anEditThatEndsWhileACommandRunsIsKeptAndSavedAtTheNextEnd()
+    @Test @MainActor func anEditThatEndsWhileACommandRunsIsKeptAndSavedWhenThatCommandIsDone()
         async throws
     {
         let fake = try Fake()
@@ -44,12 +44,15 @@ extension ManageViewModelTests {
         await vm.finishEndDate()
         #expect(vm.endDateEdit == EndDateEdit(label: "tok-ok", date: "2027-01-25"))
         #expect(await first.value)
-        await vm.finishEndDate()
-        #expect(vm.endDateEdit == nil)
+        // The end that came while it ran is saved once it is done, with no later end.
+        await Self.waitUntil(seconds: MainActorWait.ceiling) {
+            Self.commands(fake).count == 2 && !vm.busy
+        }
         #expect(
-            fake.calls() == [
+            Self.commands(fake) == [
                 "config set tok-ok ending-soon true", "config set tok-ok ends 2027-01-25",
             ])
+        #expect(vm.endDateEdit == nil)
     }
 
     @Test @MainActor func anEndChoiceClickedDuringAnEditReplacesIt() async throws {
@@ -60,5 +63,62 @@ extension ManageViewModelTests {
         await vm.changeEnds(label: "fol-ok", to: .soon)
         await vm.finishEndDate()
         #expect(fake.calls() == ["config set fol-ok ending-soon true"])
+    }
+
+    /// A step with no day is what the field reports when the picker raised a date typed before
+    /// today to its minimum: the edit is dropped, nothing is saved and the panel shows the stored
+    /// date again. A step for another account leaves this one's edit alone.
+    @Test @MainActor func aStepWithNoDayDropsTheEditSoNothingIsSaved() async throws {
+        let fake = try Fake()
+        let vm = Self.model(fake)
+        vm.selection = "tok-date"
+        vm.stepEndDate(label: "tok-date", to: "2027-01-25")
+        vm.stepEndDate(label: "tok-ok", to: "")
+        #expect(vm.endDateEdit == EndDateEdit(label: "tok-date", date: "2027-01-25"))
+        vm.stepEndDate(label: "tok-date", to: "")
+        #expect(vm.endDateEdit == nil)
+        #expect(vm.panel?.ends == .on("2026-11-16"))
+        await vm.finishEndDate()
+        #expect(fake.calls().isEmpty && vm.bar == nil)
+        // Nor does a text that is no real day start an edit.
+        for text in ["2027-02-30", "2027-1-5", "soon", "2027-01-25 "] {
+            vm.stepEndDate(label: "tok-date", to: text)
+            #expect(vm.endDateEdit == nil, "\(text)")
+        }
+        await vm.finishEndDate()
+        #expect(fake.calls().isEmpty && vm.bar == nil)
+    }
+
+    /// Every day from three weeks before today to three weeks after, for an account whose stored
+    /// end is a week out: an edit is saved exactly when its day is today or later and is not the
+    /// stored one. A day before today is all the picker's raised minimum can be once midnight has
+    /// passed, so it is dropped with no command and no new bar.
+    @Test @MainActor func anEndSavesADayFromTodayOnThatDiffersFromTheStoredOne() async throws {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd"
+        // The tool takes today or later in this Mac's own zone.
+        let today = format.string(from: Self.now)
+        let fake = try Fake()
+        let vm = Self.model(fake)
+        vm.selection = "tok-date"
+        var saved: [String] = []
+        for offset in -21...21 {
+            let day = format.string(from: Self.now.addingTimeInterval(Double(offset) * 86_400))
+            let bar = vm.bar
+            vm.stepEndDate(label: "tok-date", to: day)
+            await vm.finishEndDate()
+            if day >= today && day != "2026-11-16" {
+                saved.append("config set tok-date ends \(day)")
+                #expect(vm.bar?.command == "agent-balancer config set tok-date ends \(day)")
+            } else {
+                #expect(vm.bar == bar, "\(day)")
+            }
+            #expect(Self.commands(fake) == saved, "\(day)")
+            #expect(vm.endDateEdit == nil, "\(day)")
+            // The fake tool writes nothing, so the stored day stays the same throughout.
+            #expect(vm.panel?.ends == .on("2026-11-16"), "\(day)")
+        }
+        #expect(saved.count > 15)
     }
 }

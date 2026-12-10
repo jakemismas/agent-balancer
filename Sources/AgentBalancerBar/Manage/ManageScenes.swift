@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Fixed data for the render tool: the frames of design/render.html for the Manage accounts
 /// window. The labels main, personal, lab, spare-a and spare-b and example.com addresses only,
-/// because the README pictures reuse this file.
+/// because the README scenes reuse this file.
 enum ManageScenes {
     static let now = RenderScenes.now
     static let barTime = ISO8601DateFormatter().date(from: "2026-11-09T21:12:00Z") ?? Date()
@@ -255,29 +255,23 @@ struct WindowFrame<Content: View>: View {
                 }
             }
             .frame(height: 38).frame(maxWidth: .infinity)
-            .background(palette.winBg)
-            .overlay(alignment: .bottom) { Rectangle().fill(palette.sep).frame(height: 1) }
+            MenuSeparator()
             content
         }
         .foregroundStyle(palette.text1)
         .frame(width: 648)
-        .clipShape(RoundedRectangle(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).stroke(palette.panelBorder, lineWidth: 0.5))
+        .background(RenderSurface.window)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }
 
 extension View {
-    /// A sheet drawn alone: rounded, with the window border.
+    /// A sheet drawn alone: rounded.
     func sheetFrame() -> some View { modifier(SheetFrame()) }
 }
 
 private struct SheetFrame: ViewModifier {
-    @Environment(\.colorScheme) private var scheme
-
     func body(content: Content) -> some View {
-        let palette = Palette.of(scheme)
-        content
-            .clipShape(RoundedRectangle(cornerRadius: 11))
-            .overlay(RoundedRectangle(cornerRadius: 11).stroke(palette.panelBorder, lineWidth: 0.5))
+        content.background(RenderSurface.window).clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }

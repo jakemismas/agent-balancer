@@ -2,9 +2,9 @@ import Core
 import SwiftUI
 
 /// The inside of the Manage accounts window: the account list on the left, the panel for the
-/// selected account's kind on the right, and the bar with the last command at the bottom, each
-/// part on its own glass blocks with the aurora showing between them. The title bar belongs to
-/// the real window (and to the frame the render tool draws).
+/// selected account's kind on the right, and the bar with the last command at the bottom, on the
+/// system's own window background. Where the panel groups settings it uses the system's grouped
+/// form. The title bar belongs to the real window (and to the frame the render tool draws).
 struct ManageContent: View {
     let rows: [ManageListRow]
     let selection: String?
@@ -23,38 +23,39 @@ struct ManageContent: View {
     private var palette: Palette { Palette.of(scheme) }
 
     var body: some View {
-        VStack(spacing: Backing.gap) {
-            if let offReason { offStrip(offReason) }
-            HStack(alignment: .top, spacing: Backing.gap) {
+        VStack(spacing: 0) {
+            if let offReason {
+                offStrip(offReason)
+                MenuSeparator()
+            }
+            HStack(alignment: .top, spacing: 0) {
                 sidebar.frame(width: 196)
+                Rectangle().fill(palette.separator).frame(width: 1)
                 detail.frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .frame(minHeight: 346)
+            MenuSeparator()
             footer
         }
-        .padding(Backing.gap)
-        .background(GlassSurface(services: Aurora.services(ofAccounts: rows.map(\.label))))
         .foregroundStyle(palette.text1)
     }
 
     private func offStrip(_ reason: String) -> some View {
         HStack(spacing: 8) {
-            WarnTriangle(color: palette.crit, mark: palette.triangleMark)
-                .frame(width: 11, height: 10)
+            StatusMark(kind: .error, palette: palette)
             Text(reason).font(.ui(11.5)).foregroundStyle(palette.text1)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: Backing.radius).fill(palette.errBg))
-        .backing(.alert)
+        .padding(.horizontal, 16).padding(.vertical, 8)
     }
 
     // MARK: Sidebar
 
     private var sidebar: some View {
-        VStack(spacing: Backing.gap) {
+        VStack(spacing: 0) {
             listBody
             Spacer(minLength: 0)
+            MenuSeparator()
             tools
         }
     }
@@ -68,17 +69,18 @@ struct ManageContent: View {
                 action: actions.openRemove)
             Spacer(minLength: 0)
         }
-        .backing(.list)
+        .padding(.horizontal, 4)
     }
 
     @ViewBuilder private var listBody: some View {
-        let list = VStack(spacing: Backing.gap) {
+        let list = VStack(spacing: 2) {
             ForEach(rows) { row in
                 AccountListRow(
                     row: row, selected: row.label == selection,
                     select: { actions.select(row.label) })
             }
         }
+        .padding(8)
         if flat {
             list
         } else {
@@ -92,7 +94,6 @@ struct ManageContent: View {
         Button(action: action) {
             Text(glyph).font(.ui(16)).foregroundStyle(palette.text1)
                 .frame(width: 32, height: 26)
-                .overlay(alignment: .trailing) { Rectangle().fill(palette.sep).frame(width: 1) }
                 .opacity(enabled ? 1 : 0.4)
                 .contentShape(Rectangle())
         }
@@ -107,8 +108,7 @@ struct ManageContent: View {
                 panel: panel, endsDate: $endsDate, actions: actions, removeEnabled: removeEnabled)
         } else {
             Text(notice ?? "Pick an account.").font(.ui(12)).foregroundStyle(palette.text2)
-                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .backing(.section)
+                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -126,19 +126,17 @@ struct ManageContent: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
                 if let bar {
-                    Text(bar.ok ? "\u{2713}" : "\u{2715}").font(.ui(11, .bold))
-                        .foregroundStyle(bar.ok ? palette.good : palette.crit)
+                    if bar.ok {
+                        Text("\u{2713}").font(.ui(11, .bold)).foregroundStyle(palette.good)
+                    } else {
+                        StatusMark(kind: .error, palette: palette, spoken: false)
+                    }
                     Text("Last change, \(ManageFooter.time(bar.at)):").font(.ui(11))
                         .foregroundStyle(palette.text2)
                     if !bar.command.isEmpty {
                         Text(bar.command).font(.ui(11, mono: true)).foregroundStyle(palette.text1)
                             .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                            .padding(.horizontal, 7).padding(.vertical, 2)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(palette.fieldBg))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5).stroke(
-                                    palette.fieldBorder, lineWidth: 0.5))
                     } else {
                         Spacer(minLength: 0)
                     }
@@ -149,13 +147,12 @@ struct ManageContent: View {
             }
             // Wrapped whole, so a stop text keeps every command it names.
             if let bar, !bar.ok, !bar.text.isEmpty {
-                Text(bar.text).font(.ui(11)).foregroundStyle(palette.crit)
+                Text(bar.text).font(.ui(11)).foregroundStyle(palette.text1)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .backing(.footer)
+        .padding(.horizontal, 16).padding(.vertical, 8)
         .help(bar?.text ?? "")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(barSpoken)
@@ -184,10 +181,8 @@ struct AccountListRow: View {
             HStack(spacing: 8) {
                 Circle().fill(row.signedIn ? palette.good : palette.crit).frame(width: 8, height: 8)
                     .overlay(
-                        Circle().stroke(
-                            selected ? palette.onAccent.opacity(0.9) : .clear, lineWidth: 1.5
-                        )
-                        .padding(-1.5))
+                        Circle().stroke(selected ? palette.selectedRing : .clear, lineWidth: 1.5)
+                            .padding(-1.5))
                 VStack(alignment: .leading, spacing: 0) {
                     Text(row.label).font(.ui(13, .semibold))
                     Text(row.subtitle).font(.ui(10.5))
@@ -198,13 +193,10 @@ struct AccountListRow: View {
             }
             .foregroundStyle(selected ? palette.onAccent : palette.text1)
             .padding(.horizontal, 8).padding(.vertical, 6)
-            .background {
-                RoundedRectangle(cornerRadius: Backing.radius)
-                    .fill(selected ? palette.accentRing : .clear)
-                RoundedRectangle(cornerRadius: Backing.radius).inset(by: 1)
-                    .fill(selected ? palette.accent : .clear)
-            }
-            .backing(.list)
+            .background(
+                RoundedRectangle(cornerRadius: MenuMetrics.highlightRadius)
+                    .fill(selected ? palette.accentFill : .clear)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -227,20 +219,28 @@ struct ManagePanelView: View {
     private var palette: Palette { Palette.of(scheme) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Backing.gap) {
+        VStack(alignment: .leading, spacing: 0) {
             heading
-            group("Sign-in") { signIn }
-            problemBox
-            if panel.kind == .token { group("Token") { token } }
-            if panel.kind == .folder {
-                group("Folder") { folder }
-                group("Shared settings") { shared }
+            if flat {
+                VStack(alignment: .leading, spacing: 14) { sections }.padding(.horizontal, 16)
+                Spacer(minLength: 0)
+            } else {
+                Form { sections }.formStyle(.grouped)
             }
-            if panel.kind != .login {
-                group("Ends") { ends }
-                removeGroup
-            }
-            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder private var sections: some View {
+        group("Sign-in") { signIn }
+        problemBox
+        if panel.kind == .token { group("Token") { token } }
+        if panel.kind == .folder {
+            group("Folder") { folder }
+            group("Shared settings") { shared }
+        }
+        if panel.kind != .login {
+            group("Ends") { ends }
+            removeGroup
         }
     }
 
@@ -259,35 +259,45 @@ struct ManagePanelView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .backing(.section)
+        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
     }
 
     @ViewBuilder private var problemBox: some View {
         if let problem = panel.problem {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(problem.title).font(.ui(11.5, .semibold)).foregroundStyle(palette.crit)
-                Text(problem.text).font(.ui(11.5)).foregroundStyle(palette.text1)
-                    .fixedSize(horizontal: false, vertical: true)
+            let body = VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 6) {
+                    StatusMark(kind: .error, palette: palette).padding(.top, 2)
+                    Text(problem.title).font(.ui(11.5, .semibold)).foregroundStyle(palette.text1)
+                }
+                if !problem.text.isEmpty {
+                    Text(problem.text).font(.ui(11.5)).foregroundStyle(palette.text1)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 StepsView(steps: problem.steps, palette: palette, copy: actions.copy)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: Backing.radius).fill(palette.errBg))
-            .backing(.alert)
+            if flat { body } else { Section { body } }
         }
     }
 
-    private func group<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content)
-        -> some View
-    {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.ui(11, .semibold)).foregroundStyle(palette.text2)
-            content()
+    /// A titled group: a section of the system's grouped form, or in the render tool, which cannot
+    /// draw the form, its title over its rows.
+    @ViewBuilder private func group<Content: View>(
+        _ title: String, @ViewBuilder _ content: () -> Content
+    ) -> some View {
+        if flat {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).sectionHeaderStyle()
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Section {
+                content()
+            } header: {
+                Text(title).sectionHeaderStyle()
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .backing(.section)
     }
 
     /// The state, then the button, or the command to run in Terminal on its own line so it is
@@ -333,11 +343,7 @@ struct ManagePanelView: View {
         HStack(spacing: 8) {
             Text(panel.folderPath ?? "").font(.ui(11, mono: true)).foregroundStyle(palette.text1)
                 .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                .padding(.horizontal, 7).padding(.vertical, 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 5).fill(palette.fieldBg))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5).stroke(palette.fieldBorder, lineWidth: 0.5))
             if let path = panel.folderPath {
                 CopyChip(text: path, what: "folder path", copy: actions.copy)
             }
@@ -399,7 +405,7 @@ struct ManagePanelView: View {
     }
 
     @ViewBuilder private var removeGroup: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let body = VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Spacer(minLength: 0)
                 ChromeButton(
@@ -413,38 +419,37 @@ struct ManagePanelView: View {
                 }
             }
         }
-        .padding(10)
-        .backing(.section)
+        if flat { body } else { Section { body } }
     }
 }
 
 /// The date of the "On" end choice. The real window uses the system date picker, which takes
 /// today or later; the render tool draws the same text in a field because it cannot draw the
 /// picker. The picker reports each date it passes through to `changed`, and `ended` once the
-/// edit is over: it lost focus or went away.
+/// edit is over: it lost focus or went away. A date typed before today, such as a part year,
+/// the picker raises to its minimum; `changed` then gets no date, and the field shows its date
+/// again.
 struct EndDateField: View {
     @Binding var iso: String
     let enabled: Bool
     let changed: (String) -> Void
     var ended: () -> Void = {}
     @FocusState private var editing: Bool
+    /// Counts the raised dates refused, so the field draws its own date again.
+    @State private var refused = 0
     @Environment(\.flatMaterials) private var flat
     @Environment(\.colorScheme) private var scheme
-
-    private static let format: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
+    @Environment(\.timeZone) private var timeZone
 
     var body: some View {
         if flat {
             let palette = Palette.of(scheme)
-            FieldBox { Text(longText).foregroundStyle(palette.text3) }
+            FieldBox { Text(longText).foregroundStyle(palette.text2) }
         } else {
+            let _ = refused
+            let days = EndDateDays(timeZone: timeZone)
             DatePicker(
-                "End date", selection: dateBinding, in: Calendar.current.startOfDay(for: Date())...,
+                "End date", selection: dateBinding(days), in: days.minimum(now: Date())...,
                 displayedComponents: .date
             )
             .labelsHidden().datePickerStyle(.compact).disabled(!enabled)
@@ -456,20 +461,79 @@ struct EndDateField: View {
     }
 
     private var longText: String {
-        guard let date = Self.format.date(from: iso) else { return Display.safe(iso, limit: 32) }
-        let out = DateFormatter()
-        out.locale = Locale(identifier: "en_US_POSIX")
-        out.dateFormat = "MMM d, yyyy"
-        return out.string(from: date)
+        guard let parts = EndDateDays.parts(iso) else { return Display.safe(iso, limit: 32) }
+        let months = DateFormatter()
+        months.locale = Locale(identifier: "en_US_POSIX")
+        let month = months.shortMonthSymbols[parts.month - 1]
+        return "\(month) \(parts.day), \(parts.year)"
     }
 
-    private var dateBinding: Binding<Date> {
+    private func dateBinding(_ days: EndDateDays) -> Binding<Date> {
         Binding(
-            get: { Self.format.date(from: iso) ?? Date() },
+            get: { days.noon(iso) ?? days.noon(of: Date()) },
             set: {
-                let text = Self.format.string(from: $0)
+                guard !days.isRaised($0, now: Date()) else {
+                    refused += 1
+                    changed("")
+                    return
+                }
+                let text = days.iso($0)
                 iso = text
                 changed(text)
             })
+    }
+}
+
+/// The end date field's days. The stored date is a Gregorian `YYYY-MM-DD`, so the field reads and
+/// writes it in the Gregorian calendar in the picker's own time zone, whatever calendar the
+/// picker shows; a day starts at the same moment in each. Its dates sit at noon, built from the
+/// day's parts, so every day has one even where a clock change skips midnight. The picker's
+/// earliest moment is the start of today, and the only date it lands on there by itself is one it
+/// raised from before today; one typed or picked keeps its noon.
+struct EndDateDays {
+    let calendar: Calendar
+
+    init(timeZone: TimeZone) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        self.calendar = calendar
+    }
+
+    /// The year, month and day of a `YYYY-MM-DD` text, or nil when it is not one.
+    static func parts(_ iso: String) -> (year: Int, month: Int, day: Int)? {
+        let pieces = iso.split(separator: "-", omittingEmptySubsequences: false)
+        guard pieces.count == 3, pieces[0].count == 4, pieces[1].count == 2, pieces[2].count == 2,
+            let year = Int(pieces[0]), let month = Int(pieces[1]), let day = Int(pieces[2]),
+            (1...12).contains(month), (1...31).contains(day)
+        else { return nil }
+        return (year, month, day)
+    }
+
+    /// Noon of the day `iso` names, or nil when it names no real day.
+    func noon(_ iso: String) -> Date? {
+        guard let parts = Self.parts(iso) else { return nil }
+        let wanted = DateComponents(year: parts.year, month: parts.month, day: parts.day, hour: 12)
+        guard let date = calendar.date(from: wanted), self.iso(date) == iso else { return nil }
+        return date
+    }
+
+    func noon(of moment: Date) -> Date {
+        var parts = calendar.dateComponents([.year, .month, .day], from: moment)
+        parts.hour = 12
+        return calendar.date(from: parts) ?? moment
+    }
+
+    func iso(_ date: Date) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    /// The picker's earliest moment, the start of today.
+    func minimum(now: Date) -> Date { calendar.startOfDay(for: now) }
+
+    /// A date the picker raised to its minimum: the start of a day no later than today. A
+    /// minimum left from before midnight counts too.
+    func isRaised(_ date: Date, now: Date) -> Bool {
+        date == calendar.startOfDay(for: date) && date <= minimum(now: now)
     }
 }

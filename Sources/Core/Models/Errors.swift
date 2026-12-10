@@ -818,6 +818,20 @@ public enum Messages {
     public static let probeLoginRejected =
         "Login rejected. Sign in to this account again, then run `agent-balancer refresh`."
 
+    /// The `login_rejected` text of an account that is ending: a rejected sign-in may also be the
+    /// plan's end.
+    public static let loginRejectedEnding =
+        "Login rejected, or the plan has ended. Sign in again in Terminal; if it will not sign in, the plan has ended."
+
+    /// The `login_rejected` text of a folder account's sign-in check.
+    public static func folderLoginRejected(_ label: String) -> String {
+        "Login rejected. Run `agent-balancer login \(Display.safe(label, limit: 32))` in Terminal."
+    }
+
+    /// The `login_rejected` text of the default login's sign-in check.
+    public static let loginAccountRejected =
+        "Login rejected. Run `claude` and sign in again, then run `agent-balancer refresh`."
+
     /// The durable token rejections, as a person types the path.
     public static let tokenRejectionsPlace = "~/.agent-balancer/state/token-rejections.json"
 

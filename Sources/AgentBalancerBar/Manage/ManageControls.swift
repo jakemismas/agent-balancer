@@ -17,50 +17,81 @@ struct ManageActions {
 
 enum ChromeStyle { case normal, primary, danger }
 
-/// A push button in the look of design/render.html.
+/// A push button. The primary one is flat copper under white text; a danger one is outlined text in
+/// the system red with the destructive role; the others are the system's own bordered buttons.
 struct ChromeButton: View {
     let title: String
     var style: ChromeStyle = .normal
     var small = false
     var enabled = true
     var accessibility: String?
+    var outlined = false
     let action: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.flatMaterials) private var flat
 
     private var palette: Palette { Palette.of(scheme) }
 
     var body: some View {
-        Button(action: action) {
-            Text(title).font(.ui(small ? 11 : 12))
-                .foregroundStyle(ink)
-                .padding(.horizontal, small ? 8 : 11).padding(.vertical, small ? 1 : 3)
-                .background {
-                    if let ring { RoundedRectangle(cornerRadius: 6).fill(ring) }
-                    RoundedRectangle(cornerRadius: 6).inset(by: ring == nil ? 0 : 1).fill(fill)
-                }
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6).stroke(
-                        style == .primary ? Color.clear : palette.fieldBorder, lineWidth: 0.5)
-                )
-                .opacity(enabled ? 1 : 0.45)
-                .contentShape(Rectangle())
+        if style == .primary {
+            Button(action: action) {
+                label.foregroundStyle(palette.onAccent)
+                    .padding(.horizontal, small ? 8 : 11).padding(.vertical, small ? 1 : 3)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(palette.accentFill))
+                    .opacity(enabled ? 1 : 0.45)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).disabled(!enabled).accessibilityLabel(accessibility ?? title)
+        } else if outlined || flat || style == .danger {
+            // Outlined text: the menu's height never depends on a system control, and a danger
+            // button keeps its red because the bordered bezel on macOS 14 draws none and is grey in dark.
+            Button(role: role, action: action) {
+                label.foregroundStyle(ink)
+                    .padding(.horizontal, small ? 8 : 11).frame(height: small ? 19 : 22)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6).stroke(palette.separator, lineWidth: 1)
+                    )
+                    .opacity(enabled ? 1 : 0.45)
+                    .contentShape(Rectangle())
+                    .contentShape(.focusEffect, RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(OutlinedButtonStyle()).focusEffectDisabled(false).disabled(!enabled)
+            .accessibilityLabel(accessibility ?? title)
+        } else {
+            Button(role: role, action: action) { label }
+                .buttonStyle(.bordered).controlSize(small ? .small : .regular)
+                .disabled(!enabled).accessibilityLabel(accessibility ?? title)
         }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .accessibilityLabel(accessibility ?? title)
     }
 
-    private var fill: Color { style == .primary ? palette.accent : palette.btnBg }
+    private var label: some View { Text(title).font(.ui(small ? 11 : 12)) }
 
-    /// An inactive button needs no 3:1 edge, so a disabled one keeps its plain faded fill.
-    private var ring: Color? { style == .primary && enabled ? palette.accentRing : nil }
+    private var role: ButtonRole? { style == .danger ? .destructive : nil }
 
-    private var ink: Color {
-        switch style {
-        case .normal: return palette.text1
-        case .primary: return palette.onAccent
-        case .danger: return palette.crit
-        }
+    /// The outlined button has no system chrome to draw the role, so a danger one takes the red.
+    private var ink: Color { style == .danger ? Self.dangerInk(scheme) : palette.text1 }
+
+    /// The increased-contrast light red in Apple's Human Interface Guidelines color table (macOS 26
+    /// and later), because the plain red reads under 3:1 on the form's row on macOS 14.
+    static let dangerRedLight = Color(.sRGB, red: 233.0 / 255, green: 21.0 / 255, blue: 45.0 / 255)
+
+    /// A danger button's label ink: the light red above, and in dark the system red.
+    static func dangerInk(_ scheme: ColorScheme) -> Color {
+        scheme == .light ? dangerRedLight : Color(nsColor: .systemRed)
+    }
+}
+
+/// The outlined button's style: the label and outline dim while the button is pressed, as a system
+/// button reacts. The system focus ring comes with the button when Keyboard navigation is on.
+struct OutlinedButtonStyle: ButtonStyle {
+    static let pressedOpacity = 0.6
+
+    func makeBody(configuration: Configuration) -> some View {
+        Self.look(configuration.label, pressed: configuration.isPressed)
+    }
+
+    static func look<Content: View>(_ content: Content, pressed: Bool) -> some View {
+        content.opacity(pressed ? pressedOpacity : 1)
     }
 }
 
@@ -71,9 +102,8 @@ struct RadioDot: View {
     var body: some View {
         let palette = Palette.of(scheme)
         ZStack {
-            Circle().fill(on ? palette.accent : palette.fieldBg)
-            Circle().stroke(on ? palette.accentRing : palette.radioRing, lineWidth: 1)
-            if on { Circle().fill(palette.onAccent).frame(width: 5.5, height: 5.5) }
+            Circle().stroke(on ? palette.accent : palette.text2, lineWidth: 1.5)
+            if on { Circle().fill(palette.accent).frame(width: 6, height: 6) }
         }
         .frame(width: 13, height: 13)
     }
@@ -112,7 +142,7 @@ extension RadioRow where Trailing == EmptyView {
     }
 }
 
-/// A command in a mono field with a Copy button. With `fill` the field takes the line's width.
+/// A command in mono type with a Copy button. With `fill` the line takes the width.
 struct CommandField: View {
     let command: String
     var fill = false
@@ -124,11 +154,7 @@ struct CommandField: View {
         HStack(spacing: 8) {
             Text(command).font(.ui(11, mono: true)).foregroundStyle(palette.text1)
                 .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                .padding(.horizontal, 7).padding(.vertical, 2)
                 .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 5).fill(palette.fieldBg))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5).stroke(palette.fieldBorder, lineWidth: 0.5))
             CopyChip(text: command, what: "command", copy: copy)
         }
     }
@@ -140,11 +166,13 @@ struct CopyChip: View {
     /// What the chip copies, such as "command" or "folder path".
     let what: String
     let copy: (String) -> Void
+    var outlined = false
     @State private var copied = false
 
     var body: some View {
         ChromeButton(
-            title: copied ? "Copied" : "Copy", small: true, accessibility: "Copy \(what)"
+            title: copied ? "Copied" : "Copy", small: true, accessibility: "Copy \(what)",
+            outlined: outlined
         ) {
             copy(text)
             copied = true
@@ -156,6 +184,8 @@ struct CopyChip: View {
     }
 }
 
+/// A text field's stand-in in the render tool, which cannot draw the system field: the text with
+/// the field's outline.
 struct FieldBox<Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(\.colorScheme) private var scheme
@@ -165,11 +195,11 @@ struct FieldBox<Content: View>: View {
         content
             .font(.ui(12)).foregroundStyle(palette.text1)
             .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: 5).fill(palette.fieldBg))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.fieldBorder, lineWidth: 0.5))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.separator, lineWidth: 1))
     }
 }
 
+/// MAIN in the account list and on the panel's heading, by `BadgeStyle`.
 struct SmallBadge: View {
     let text: String
     let main: Bool
@@ -178,15 +208,26 @@ struct SmallBadge: View {
 
     var body: some View {
         let palette = Palette.of(scheme)
-        Text(text.uppercased()).font(.ui(10, .semibold)).tracking(0.2)
-            .foregroundStyle(
-                selected ? palette.onAccent : (main ? palette.badgeMainInk : palette.text2)
-            )
-            .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(
-                RoundedRectangle(cornerRadius: 5).fill(
-                    selected
-                        ? palette.onAccentBadge : (main ? palette.badgeMainBg : palette.badgeBg)
-                ))
+        let filled = BadgeStyle.current == .filled
+        HStack(spacing: 3) {
+            if main && !filled {
+                Circle().fill(selected ? palette.onAccent : palette.accent).frame(
+                    width: 6, height: 6)
+            }
+            Text(text.uppercased()).font(.ui(10, .semibold)).tracking(0.2)
+        }
+        .foregroundStyle(
+            selected
+                ? palette.onAccent : (main && filled ? palette.badgeMainInk : palette.text2)
+        )
+        .padding(.horizontal, filled ? 6 : 0).padding(.vertical, filled ? 1 : 0)
+        .background(
+            RoundedRectangle(cornerRadius: 5).fill(
+                !filled
+                    ? .clear
+                    : (selected
+                        ? palette.onAccent.opacity(0.08)
+                        : (main ? palette.badgeMainBg : palette.badgeBg))
+            ))
     }
 }

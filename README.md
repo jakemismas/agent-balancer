@@ -54,9 +54,9 @@ signed in and two or more Claude accounts.
 
    ```text
    $ agent-balancer status --cached
-   main [login, main] ok week 41.0% 5h 18.0% resets Fri 9:00 AM in use 1
-   personal [token, pool] ok week 47.0% 5h 9.0% resets Tue 9:00 AM in use 0
-   lab [token, pool] ok week 22.0% 5h 4.0% resets Wed 6:00 PM in use 0
+   main [login, main] ok week 41.0% 5h 18.0% resets Sun 3:00 AM in use 0
+   personal [token, pool] ok week 47.0% 5h 9.0% resets Wed 11:00 PM in use 0
+   lab [token, pool] ok week 22.0% 5h 4.0% resets Fri 8:00 AM in use 0
    next: personal
    next for fable: lab
    ```

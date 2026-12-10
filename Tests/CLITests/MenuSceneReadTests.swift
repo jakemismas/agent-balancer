@@ -39,15 +39,18 @@ import Testing
 
     @Test func theMenuPanelReadsTheControllerAndTheLoginItemInItsOwnBody() throws {
         let app = try AppSurfaceTests.source("AppModel.swift")
+        // The menu bar item hosts the panel view itself; no scene body builds it.
+        let launch = try #require(
+            AppSurfaceTests.block(after: "func applicationDidFinishLaunching", in: app))
+        #expect(launch.contains("MenuPanel(model: model, heightChanged: heightChanged)"))
         let scene = try #require(AppSurfaceTests.block(after: "var body: some Scene", in: app))
-        let content = try #require(AppSurfaceTests.block(after: "MenuBarExtra", in: scene))
-        #expect(content.contains("MenuPanel(model: model)"))
+        #expect(!scene.contains("MenuPanel"))
         let panel = try #require(AppSurfaceTests.block(after: "struct MenuPanel: View", in: app))
         let body = try #require(AppSurfaceTests.block(after: "var body: some View", in: panel))
         for read in [
             "screen: model.controller.screen", "refreshState: model.controller.refreshState",
             "loginItemOn: model.loginItemOn", "loginItemError: model.loginItemError",
-            "actions: model.actions",
+            "actions: model.actions, heightChanged: heightChanged",
         ] {
             #expect(body.contains(read), "\(read)")
         }

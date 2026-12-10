@@ -3,9 +3,9 @@ import Core
 import SwiftUI
 
 /// The render flags of the app binary, run by scripts/render-views.sh and scripts/build-app.sh.
-/// `--render <dir>` draws each view with `ImageRenderer` at 2x, light and dark, with the aurora
-/// still at its first phase under the glass tint in place of the system glass, the README's first
-/// picture below a strip of menu bar, and the tile icon alone at eight sizes. `--iconset <dir>`
+/// `--render <dir>` draws each view with `ImageRenderer` at 2x, light and dark, on flat stand-ins
+/// for the system's menu material and window background, the first README scene below a
+/// strip of menu bar, and the tile icon alone at eight sizes. `--iconset <dir>`
 /// draws the app icon sizes. Both
 /// write only into a folder that `RenderOutput` accepts (under the current folder's `build`
 /// folder, with no `..`, no link and no folder named `.claude` or `.agent-balancer` on its path
@@ -98,7 +98,7 @@ enum RenderMode {
         LocalTime.zone = TimeZone(identifier: "America/Los_Angeles")!
         for (name, scene) in RenderScenes.all() {
             for scheme in [ColorScheme.light, .dark] {
-                let backdrop = Palette.of(scheme).page
+                let backdrop = RenderSurface.page(scheme)
                 let framed = scene.padding(16).background(backdrop)
                 guard let data = png(framed, scheme: scheme, scale: 2) else {
                     throw ToolError("Could not draw \(name).")
@@ -180,7 +180,7 @@ struct MenuBarFrame<Content: View>: View {
             }
             content.padding(.top, 6).padding(.horizontal, 16).padding(.bottom, 16)
         }
-        .background(Palette.of(scheme).page)
+        .background(RenderSurface.page(scheme))
     }
 }
 
@@ -195,5 +195,34 @@ struct MenuBarStrip: View {
         }
         .padding(.horizontal, 10).frame(width: 60, height: 26)
         .background(scheme == .dark ? Color(white: 0.12) : Color(white: 0.9))
+    }
+}
+
+/// What the render tool draws in place of the system's own surfaces, which it cannot draw: flat
+/// colors sampled from the running app on the system's menu material and window background.
+enum RenderSurface {
+    static func page(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Palette.rgb(0x141415) : Palette.rgb(0xE6E6E9)
+    }
+
+    static var menu: some View { Stand(menu: true) }
+    static var window: some View { Stand(menu: false) }
+
+    private struct Stand: View {
+        let menu: Bool
+        @Environment(\.colorScheme) private var scheme
+
+        var body: some View {
+            let dark = scheme == .dark
+            let color =
+                menu
+                ? Palette.rgb(dark ? 0x2D2D2F : 0xF3F4F6)
+                : Palette.rgb(dark ? 0x1E1E1E : 0xECECEC)
+            if menu {
+                RoundedRectangle(cornerRadius: MenuShape.radius, style: MenuShape.style).fill(color)
+            } else {
+                Rectangle().fill(color)
+            }
+        }
     }
 }

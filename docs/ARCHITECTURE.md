@@ -66,9 +66,9 @@ These rules hold in every slice. Breaking one is a critical defect.
     `example.com`.
 
 `scripts/check-safety.sh` scans `Sources/` for rules 1, 2, 4, 7, 9 and 10 as text, checks that only
-the readers rule 3 names open the settings file, and scans
-`Sources/`, `Tests/`, `docs/` and `skill/` for emails and organization ids. Rules 3, 5, 6, 8, 11
-and 12 are behavior, and tests cover them.
+the readers rule 3 names open the settings file, and scans `Sources/`, `Tests/`, `docs/`, `skill/`
+and `scripts/` for emails and organization ids. Rules 3, 5, 6, 8, 11 and 12 are behavior, and tests
+cover them.
 
 ## 4. Architecture and module map
 
@@ -126,20 +126,18 @@ agent-balancer/
                    `status.json` and `StatusReader`, which reads it and checks `config.json` through
                    the no-follow reader), `MenuBuilder` (the row, header, banner and empty-state
                    models, the tip texts, the time and percent formats) and `MenuController`
-                   (launch refresh, the refresh timer, the `status --cached` poll, Refresh now),
-                   and `Aurora` (the table of services accounts sign in to, the one function
-                   that turns the accounts' services and the appearance into the aurora's
-                   colors, the aurora's fields and when it moves)
+                   (launch refresh, the refresh timer, the `status --cached` poll, Refresh now)
     agent-balancer/          CLI (swift-argument-parser)
       Commands/    one file per command: Init, Doctor, Config, Link, Refresh, Pick, Status, Events,
                    History, Add, Login, Remove, Run, Uninstall, and the `Shared` helper that ends a writing command with the status
                    rebuild
-    AgentBalancerBar/        SwiftUI MenuBarExtra app (window style, LSUIElement): the views, the
-                             palette (design/render.html's tokens plus the glass tints), the
+    AgentBalancerBar/        SwiftUI menu bar app (LSUIElement): its menu bar item and borderless
+                             menu panel (`StatusMenu.swift`), the views, the
+                             palette (design/render.html's tokens: the copper accent and the status colors), the
                              template icon, `UsagePage.swift`
                              (the one http literal), and the render flags of the same binary:
-                             `--render <dir>` (each view at 2x, light and dark, the aurora still
-                             and each block's tint in place of the system glass, and the tile
+                             `--render <dir>` (each view at 2x, light and dark, on flat stand-ins
+                             for the system's menu material and window background, and the tile
                              icon alone at eight sizes) and
                              `--iconset <dir>` (the app icon sizes); both write through the
                              no-follow writer, into a folder under the current folder's
@@ -162,23 +160,26 @@ agent-balancer/
                              folder that comes to name it, stops the run. The render scenes
                              hold made-up data only: `RenderScenes.swift` and
                              `Manage/ManageScenes.swift` draw the frames of design/render.html,
-                             and `ReadmeScenes.swift` holds the four status documents the
-                             README pictures are drawn from. Tests rebuild each row of
+                             and `ReadmeScenes.swift` holds the four status documents of the
+                             README's states, which the render tool draws as flat previews (the
+                             README pictures come from the running app through
+                             scripts/capture-readme.sh). Tests rebuild each row of
                              `Manage/ManageScenes.swift` and of the two documents the Manage window
                              draws through the status writer's own build, and the README test
                              checks the rows of the two menu documents against the writer's
-                             rules as it states them. The README's first picture shows the menu
+                             rules as it states them. The readme-hero render shows the menu
                              below a strip of menu bar on a plain desktop; the render tool draws
                              that strip and desktop, the app never does, and the panel draws
-                             its aurora at a fixed phase, with each block on its tint, over that
-                             plain desktop
+                             on a flat stand-in for the menu material over that plain desktop
   skill/agent-balancer/SKILL.md   the skill file for a user's Claude (4A.7)
   scripts/check.sh           the test command: typecheck, format lint, tests, the safety scan
                              (`scripts/check-safety.sh`), the README check, the release check
                              and the secret scan
   scripts/build-app.sh       build/AgentBalancerBar.app: release build, hand-made bundle, iconutil
                              icon, ad hoc signature, no Xcode; it refuses a written Info.plist
-                             that declares a scripting, URL, service, document or extension key
+                             that declares a scripting, URL, service, document or extension key,
+                             and a binary whose strings hold README capture code, before that
+                             binary first runs
   scripts/package-release.sh the release files in build/release/: the app zip, the CLI archive,
                              SHA256SUMS and the formula filled from packaging/agent-balancer.rb;
                              `--dry-run` publishes nothing and points the formula at the folder
@@ -206,9 +207,28 @@ agent-balancer/
                              launches on it and installs the skill; docs/CONTRACT.md is the
                              full contract
   scripts/render-views.sh    builds the app and the CLI, runs the render flag into
-                             build/renders/ (an older render of a README picture is deleted
-                             first), copies the four README pictures that run drew, light and
-                             dark, into docs/media/ and runs the README check with that CLI
+                             build/renders/ and runs the README check with that CLI; it never
+                             writes docs/media/
+  scripts/capture-readme.sh  the README pictures in docs/media/ from the running app: a capture
+                             build (`-DREADME_CAPTURE`, its own build folder; the shipped binary
+                             holds none of it) runs once per picture in a fresh made-up home,
+                             started with env -i after the home is checked by its real path,
+                             opens the menu or Manage accounts by the app's own code over a
+                             made-up backdrop window and saves the window server's picture of
+                             the app's own windows, which needs no permission; `--set next`
+                             pictures the menu with each Next launch shape
+  scripts/readme-fixture.sh  one made-up home for scripts/capture-readme.sh: example.com accounts,
+                             fake token files, folder accounts and a fake claude in .local/bin that
+                             prints canned usage; it refuses a folder that exists, and one whose
+                             real path is the home or inside its .claude or .agent-balancer, before
+                             it makes anything
+  scripts/capture-guard.sh   the checks the capture script and the fixture tool source: the real
+                             home from the user database by its real path, never HOME; a folder
+                             refused by the real path of its nearest existing parent when it is the
+                             home or inside its .claude or .agent-balancer, in any letter case; and
+                             a fixture home that passes only when this run made it, with the run's
+                             marker, a fake claude that is a plain file with one link, and no link
+                             out in a full list of its links
   scripts/check-readme.sh    the README check. Its rules on characters, code and links read
                              README.md and docs/GUIDE.md, which holds the detail the README links
                              to. Each holds only printable ASCII and tabs. The
@@ -242,23 +262,27 @@ agent-balancer/
                              that word is on the check's word list. Each local file that an
                              inline link or picture, or a src or srcset attribute, names exists,
                              read from the folder of the file that names it.
-                             The pictures carry no compressed chunk, and their metadata chunks
-                             hold no absolute path of two or more parts (also right after a URL's
-                             scheme and host), home path (`~/`, `~user/` or `$HOME/`), address
-                             outside example.com, org id or token. The scene sources the pictures
-                             are drawn from (`ReadmeScenes.swift`, `ManageScenes.swift`,
-                             `RenderScenes.swift`) hold only printable ASCII and tabs, so a name
-                             in another script cannot slip past the word list, and name accounts
-                             only by the labels main, personal, lab, spare-a and spare-b; every
-                             word with a letter in
-                             their strings and comments, lowercased and ISO times aside, is a
-                             label or on the check's word list; and they hold only those labels'
+                             The pictures carry no compressed chunk, and their metadata chunks hold
+                             no absolute path of two or more parts (also right after a URL's scheme
+                             and host), home path (`~/`, `~user/` or `$HOME/`), address outside
+                             example.com, org id or token. The scene sources are
+                             scripts/readme-fixture.sh, which makes the made-up homes the pictures
+                             are taken in, and the Swift files the render tool draws the README
+                             states from (`ReadmeScenes.swift`, `ManageScenes.swift`,
+                             `RenderScenes.swift`). They hold only printable ASCII and tabs, so a
+                             name in another script cannot slip past the label, word and address
+                             rules, and name accounts only by the labels main, personal, lab,
+                             spare-a and spare-b. The fixture tool's account rows start with those
+                             labels, its only addresses are `$label` or a label at example.com, and
+                             it names only its own paths. Every word with a letter in the Swift
+                             files' strings and comments, lowercased and ISO times aside, is a label
+                             or on the check's word list, and they hold only those labels'
                              example.com addresses, each with at most one leading hyphen, and the
-                             fixture's paths. When the local
-                             banned-string list is present, neither the metadata nor the scene
-                             sources may hold a banned string. With no binary given, it builds
-                             the CLI when the CLI is missing
-  docs/media/                the README pictures, PNG, light and dark, of made-up accounts only
+                             fixture's paths. When the local banned-string list is present, neither
+                             the metadata nor the scene sources may hold a banned string. With no
+                             binary given, it builds the CLI when the CLI is missing
+  docs/media/                the README pictures, PNG, light and dark, of made-up accounts only,
+                             made from the running app by scripts/capture-readme.sh
   CONTRIBUTING.md            tools, build and check, the safety rules the scan enforces, issue
                              first, landing, license
   Tests/
@@ -278,8 +302,7 @@ Build notes: run `scripts/check-safety.sh` after each module. CLI tests use
 `Support.builtBinary()` and a fake `claude` at `.local/bin/claude` under a temporary `HOME`, fail
 with a clear message when the binary is missing, and never run the real `claude`. The test command
 stays `scripts/check.sh` and the install check stays unchanged. `scripts/check.sh` runs the README
-check (`scripts/check-readme.sh`), and `scripts/render-views.sh` runs it again after it copies the
-pictures.
+check (`scripts/check-readme.sh`), and `scripts/render-views.sh` runs it again after its renders.
 
 Data flow: readers run `claude` (auth status, probe) and write one reading file per account. Every
 command that writes under the data folder ends by rebuilding `state/status.json` atomically.
@@ -2758,9 +2781,23 @@ empty lists, and the events record keeps only each label's newest line.
   menu bar uses `design/icons/splitter-tile-menu.svg`, a template image (black plus alpha, 18
   points) with the same silhouette and two lamps and without the chevrons, which blur at that
   size.
-- **Header:** "Next launch: <label>" and "Next Fable: <label>" with reasons in small text (from the
-  status document's `next`). The menu shows nothing about the main account's reserve line. The
-  numbers stay in `status --json` as `reserve` (10.1) for a caller.
+- **Next launch:** a section under the title, from the status document's `next`, laid out as
+  system menus lay out theirs: the "Next launch" header, then one row per pick with the account's
+  label and, at the trailing edge in secondary text, what it is next for ("All models", "Fable").
+  One account next for both is one row, "All models and Fable". A pick with no account reads "No
+  account has room" in the secondary color, and when neither pick has one the section holds that
+  one row with nothing at the trailing edge. The picker's reason stays out of the menu, and `pick`
+  and `status` print it as before. The menu shows nothing about the main account's reserve line.
+  The numbers stay in `status --json` as `reserve` (10.1) for a caller.
+- **Opening and closing:** the menu is the app's own item in the menu bar and a borderless panel
+  under it. A press on the item opens the panel and a second press closes it, and the item shows
+  its pressed state while the panel is open. The panel also closes on a click anywhere outside
+  it, on Escape, when another app or another Space becomes active, when another window of the
+  app takes the keyboard, and when Manage accounts opens from it. It opens at the item's leading
+  edge, 2 points below the menu bar, inside the visible frame of the screen whose menu bar was
+  pressed, and sits at the menu level over full-screen apps and on every Space, out of the window
+  cycle. The panel takes the keyboard without making the app active, so Command-R, Command-comma
+  and Command-Q work while it is open, and it never puts the app in the Dock or the app switcher.
 - **Empty and first-run states:** no config yet: one card "Run `agent-balancer init`" with a Copy
   button; config but no readings: rows say "Reading accounts" until the first probe finishes; CLI
   not found: an error card with the lookup paths tried; a CLI the lookup refuses: an error card with
@@ -2779,24 +2816,39 @@ empty lists, and the events record keeps only each label's newest line.
   umask, which Homebrew keeps for an administrator. Like the runner, the app starts the path found,
   so a link swapped between the check and the start runs another program (6.2). No executable path
   comes from config.
-- **Size:** the popover caps at the visible screen height minus 40 points and scrolls inside;
-  every command shown has a Copy button. Open at login is a checkmark item in the menu, off until
+- **Size:** the panel is as tall as its content while that fits within 75% of the visible height
+  (no menu bar, no Dock) of the screen its window is on, and it neither scrolls nor shows a scroll
+  bar then. Taller content stops at 75% and scrolls inside. The height comes from the content's own
+  geometry, and the cap is read again when the window moves to another screen, when the displays
+  change, when the window is shown and just before the panel opens on a screen; before the window
+  exists, the screen under the pointer stands in. The panel takes each new height with its top
+  edge in place and stays clear until it has the height for the screen it opens on, so it never
+  shows at another size. Every command shown has a Copy button. Open at login is a checkmark item in the menu, off until
   the user turns it on. The refresh interval is changed with
   `agent-balancer config set refresh.backgroundMinutes <n>` in a terminal; the app writes no file.
 - **Rows:** one per account: label and email, role badge (main or pool), two thin meters (all
   models, Fable), reset times, an in-use marker with a count. Error rows show the error text and a
   fix action; an ending account shows "ends Nov 16". The row does not show the account's kind; the
   Manage accounts window does.
-- **Text rule for every screen:** short labels. A ? icon beside a label shows one or two sentences
-  on hover or keyboard focus, and only where the label does not explain itself.
+- **Text rule for every screen:** short labels. A ? icon beside a label shows one or two sentences,
+  and only where the label does not explain itself: as the system's help tag on hover, and in a
+  small popover on a click, or on Space when keyboard navigation reaches it. VoiceOver reads it as a
+  "More info" button with the sentences as its hint.
 - **Fable meter:** a solid meter from the Fable reading. Only before an account's first Fable
   reading: a hatched span for "possibly used" and the label "up to N% used (est.)" (7.4).
 - **Actions:** Refresh now (runs `agent-balancer refresh`, shows progress, then the rebuilt status
   or the CLI's error text), Manage accounts, Open usage page (the one claude.ai usage URL, opened
   in the browser), Open at login, Quit.
-- **Manage accounts window:** one ordinary window. While it is open the app shows the tool's icon
-  in the Dock. Left: the account list with sign-in state and plus and minus buttons. Right: the
-  panel for the selected account's kind.
+- **Manage accounts window:** one ordinary window. While it is open the app shows the tool's icon in
+  the Dock. Left: the account list with sign-in state and plus and minus buttons. Right: the panel
+  for the selected account's kind. The panel's row and Command-comma open it, or bring it to the
+  front, restoring it if it is minimized. It is an AppKit window the app makes the first time it is
+  asked for (never at launch) and keeps, with the Manage content in a hosting controller, so SwiftUI
+  has no scene that shows a window: the app's one scene is an empty Settings scene with its menu
+  item removed. Opening marks the model open (Dock icon), activates the app and makes the window
+  key; the window shows help tags even when the system leaves the app inactive; the window's close
+  marks it closed, and a close that arrives after a newer open is ignored. A refresh speaks its
+  start and end through VoiceOver only while the menu is shown.
   - *Token panel:* sign-in state and "Sign in again" (runs `agent-balancer login <label>`, or
     shows that command on its own line with a Copy button), the estimated token expiry with a tip
     that says the token sits in a file under `~/.agent-balancer` and is used only while no other
@@ -2853,12 +2905,19 @@ empty lists, and the events record keeps only each label's newest line.
     any state: the tool keeps one end marker per account, so that one save sets the new marker and
     clears the other (7.1). A failed change leaves the markers as they were; the window reads the
     status again and the bar names the command that failed. The steps the date picker reports
-    while its date is edited run nothing, and the panel shows the date being edited; the edit
-    runs one `config set <label> ends <date>`, for the date it ended on, when it ends: the picker
-    loses focus or goes away, the window closes or stops being key, or another account is
-    selected. So a date part way through an edit, today included, is never saved. An edit that
-    ends while another command runs waits for the next end, and an end choice clicked during an
-    edit replaces it.
+    while its date is edited run nothing, and the panel shows the date being edited. When the edit
+    ends, by any route (the close button, Command-W or any other close, focus leaving the field,
+    another account selected, or the window no longer key: the ? beside the field, another app, a
+    sheet or the menu bar panel taking key status; the picker's own calendar does not end it),
+    focus leaves the picker first, so it hands on any digits still being typed, and one
+    `config set <label> ends <date>` saves the date the field shows once the edit ends: a part cut
+    short by Delete keeps the digits left, and a part emptied is filled back in from the picker's
+    own date. The date is written as a Gregorian `YYYY-MM-DD` in the picker's time zone,
+    whichever calendar the picker shows. The one value refused is the picker's clamp to its
+    minimum, the start of today, which it gives for a date typed before today: a part-typed year
+    or a date before today saves nothing, and the field returns to the stored date. A date equal
+    to the stored one runs nothing. An edit that ends while another command runs is saved when
+    that command ends, and an end choice clicked during an edit replaces it.
   - **Sign-in state:** a folder account counts as signed in only with evidence: it is linked, and
     its status row carries the plan tier. The tool records the tier only from a sign-in check
     (`auth status`) that placed the expected account's sign-in in the folder itself, and a check
@@ -2964,8 +3023,9 @@ empty lists, and the events record keeps only each label's newest line.
     Cancel and Esc are off on both sheets while their command runs, and the view model refuses to
     close a sheet then; a sheet replaced while a command runs keeps the new form and starts no
     sign-in.
-  - **Renders and the design frame:** the render scenes add the aurora and the blocks, which
-    design/render.html does not draw, and otherwise draw the window as design/render.html does,
+  - **Renders and the design frame:** the render scenes draw the system's menu material,
+    window background, grouped form, bordered buttons and text fields as flat stand-ins, since
+    the render tool cannot draw them, and otherwise draw the window as design/render.html does,
     with these forms kept. The login account's list row reads "Your login" in every frame,
     as the token frame has it, where the folder frame reads "Signed in". Once an account is
     added, the Add sheet dims its Kind and Ends choices and draws its Label and Email fields off,
@@ -2975,32 +3035,45 @@ empty lists, and the events record keeps only each label's newest line.
     says the sign-in is gone. The shared-settings tip reads as the frame's.
   - **Display-safe text:** every string from `status.json` that the menu or the window shows
     (labels, emails, end dates, error and warning codes and texts, the banner, the next-launch
-    labels and reasons) passes the display-safe pass, so a control or bidi character shows as an
+    labels) passes the display-safe pass, so a control or bidi character shows as an
     escape and an over-long value is cut, and so does the tool's output in the bar, cut at 240
     characters except a failed `remove`'s, which the bar shows whole and wrapped. The window
     lists only accounts whose label is a plain label, shows a plan tier only in the plain tier
     shape, and shows and copies a folder path it makes from the label and the data folder, never
     the status file's `configDir`. A signed-out account shows when the tool first saw it signed
     out (`stateSince`), as "Signed out at 12:40 PM" or "Signed out since today, 12:40 PM".
-- **Look:** system font, macOS menu spacing, light and dark from the system, hover highlight on
-  rows, full keyboard navigation, VoiceOver labels on meters. Behind the menu panel and the
-  Manage accounts window, an aurora of soft color fields drifts and turns on one clock, with no
-  cycle under 15 seconds, at full strength under a tint of at most 30 percent. Its colors come
-  from the services the accounts sign in to (Claude today: coral with a rose and an amber
-  companion), each at one OKLCH lightness and chroma per appearance, in hue order, with a
-  midpoint step in any gap over 90 degrees. It stands still with Reduce Motion on and stops while
-  the menu is closed and the window is hidden or minimized. Each block of text sits on its own
-  Liquid Glass on macOS 26 and later and on the standard translucent material on macOS 14 and 15,
-  8 points from the next, with the aurora showing between and around the blocks: in the menu the
-  header, the next launch box, each account and the two groups of menu items; in the window each
-  account in the list, the add and remove buttons, each section of the account's settings and the
-  last change bar. Each kind of block's glass tint is the lowest that keeps, over the aurora's
-  darkest and brightest colors, every text at full strength and every mark drawn in a text color
-  (a status dot, a warning triangle, a tip mark, the refresh mark) at 4.5:1 or more, and every
-  graphical mark (the bars, the estimate dashes, the radio and selection rings and the mark inside a
-  warning triangle) at 3:1 or more; as before, a stale row's dimmed lines read lower. The bars, the
-  main badge, the next launch box, the selected row and the radio controls are graphite; amber, red
-  and green keep their status meanings.
+- **Look:** system font, the spacing of macOS menus, light and dark from the system, full keyboard
+  navigation, VoiceOver labels on meters. The menu panel is clear and borderless, and its one
+  surface is the system's Liquid Glass on macOS 26 and later and the system's menu material on macOS
+  14 and 15, clipped to one rounded shape whose corner is 15 points on macOS 26 and later, as
+  measured on the system's Battery and Wi-Fi menus, and the system's own menu corner on macOS 14 and
+  15. The window server draws the panel's shadow from that shape. The Manage accounts window draws
+  on the standard window background. Both use the system's label colors for text and its separator
+  color for the thin lines between sections, so the app draws no background, border, shadow or
+  gradient of its own. A menu section is set off by a separator, with its header in the secondary
+  label color, bold; the rows are 22 points tall and the text and separators sit 14 points from each
+  side, as in the system's Battery and Wi-Fi menus. The account settings in the window sit in the
+  system's grouped form, and its other buttons and fields are the system's own. The accent is the
+  icon's copper, flat: the usage bars, the main mark, the radio controls and the pointer's row take
+  it, and the copper under white text (the selected row and the primary button) keeps that text at
+  4.5:1; the bars and marks are a lighter copper in dark mode and a darker one in light mode. A bar
+  and a mark keep 3:1, with 3 percent to spare, against the menu panel measured over a real backdrop
+  (a macOS 14 VM, light and dark) and the window; over a see-through material a floor holds only on
+  the backdrops it was measured on, so the contrast tests name the source of each reference. The
+  normal, warning and critical bars stay apart by color, and a warning or critical bar shows its
+  mark beside its percentage, so the three never differ by hue alone. MAIN, POOL and the end date
+  are text alone (`BadgeStyle` switches them to a fill). The end date shows its year once it is a
+  year or more from today, before or after. The badge warns from 3 days before its end date
+  (calendar days before the date it shows, from local midnight) and once the end has passed; ending
+  soon has no date, so its badge warns only once the account has ended. Unlike sign-in warnings,
+  which count time to their end instant, the badge counts calendar days, because a person who reads
+  "ENDS DEC 12" expects the warning 3 days before Dec 12. A status shows as a mark in the system's
+  convention (an amber filled triangle for a warning, a red filled octagon for a limit near or
+  reached or an error, a green or red dot) beside words in the system's label colors, so it never
+  rests on color alone; the dark green dot is the system's green. VoiceOver reads a mark as
+  "warning", "near limit" (a critical bar below 100 percent), "limit reached" or "error", and skips
+  it where the words beside it already say so. A stale row dims its text only; its bars, dots and
+  marks keep full strength.
 - **Data:** reads `~/.agent-balancer/state/status.json` and checks whether `config.json` exists.
   A percent in `status.json` that is not a finite number from 0 to 100 reads as missing: a
   missing weekly share draws no meter, a missing Fable share no solid Fable meter, and an estimate
@@ -3717,7 +3790,8 @@ Threat numbers are not reused or renumbered.
   org id or org field, an address other than a made-up account's at example.com (one leading
   hyphen allowed, as in the README check), a path the
   fixture does not own, a named session) over every chunk of the README pictures but their pixel
-  data, compressed text inflated, and over the scene sources the pictures are drawn from.
+  data, compressed text inflated, and over the scene sources the render tool draws the README
+  states from.
 - **Safety script tests:** `scripts/check-safety.sh` is tested with planted violations for each
   rule, assembled at runtime in a temporary tree. The script passes on the real tree. Its address
   and org id scans also read the Markdown files at the top of the repository, and its attribution

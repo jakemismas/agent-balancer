@@ -65,7 +65,8 @@ extension ManageViewModelTests {
             let doubted = label == "fol-doubt"
             let own =
                 MenuBuilder.plain(text) + (doubted ? " " + ManageBuilder.possiblyRejectedText : "")
-            let reason = placed ? own : ManageBuilder.notPlacedText
+            // The title is not said twice: a text that opens with it loses that opening.
+            let reason = MenuBuilder.text(placed ? own : ManageBuilder.notPlacedText, under: title)
             #expect(problem.text == reason, "\(label)")
             #expect(account(label)?.error?.code == code)
             if doubted {
@@ -74,6 +75,7 @@ extension ManageViewModelTests {
                 #expect(problem.steps.steps.isEmpty && problem.steps.command == nil, "\(label)")
             }
         }
+        #expect(try panel("main").problem?.text == "Probe timed out.")
         // Control and bidi characters never reach the panel as they are.
         let hook = try #require(try panel("tok-hook").problem?.text)
         #expect(!hook.unicodeScalars.contains { $0.value == 0x202E || $0.value == 0x07 })
@@ -84,6 +86,35 @@ extension ManageViewModelTests {
         // Signed in, signed out and not signed in have no problem block.
         for label in ["fol-ok", "fol-out", "fol-new"] {
             #expect(try panel(label).problem == nil, "\(label)")
+        }
+    }
+
+    /// The window's problem box says its title once, and nothing at all where Core's text is only
+    /// the title. A rejected login never reaches this box (it reads as signed out), so the texts
+    /// here are the check's own.
+    @Test @MainActor func theProblemBoxSaysItsTitleOnceAndAnEmptyTextDrawsNothing() throws {
+        let texts: [(String, String, Bool)] = [
+            ("chk-mail", Messages.signInEmailMissing, false),
+            ("chk-bare", "Check failed.", true),
+        ]
+        let accounts = texts.map { label, text, _ in
+            """
+            { "label": "\(label)", "role": "pool", "kind": "folder", "fullLogin": true,
+              "linked": true, "state": "error", "signInCheck": "signed_in",
+              "error": { "code": "check_failed", "text": "\(text)" } }
+            """
+        }
+        let json = """
+            { "schemaVersion": 1, "generatedAt": "2026-11-09T21:10:00Z", "banner": null,
+              "accounts": [ \(accounts.joined(separator: ",")) ] }
+            """
+        let vm = Self.model(try Fake(statusJson: json))
+        for (label, _, bare) in texts {
+            vm.selection = label
+            let problem = try #require(vm.panel?.problem, "\(label)")
+            #expect(problem.title == "Check failed", "\(label)")
+            #expect(!problem.text.lowercased().hasPrefix("check failed"), "\(label)")
+            if bare { #expect(problem.text == "", "\(label)") }
         }
     }
 
@@ -105,8 +136,8 @@ extension ManageViewModelTests {
         vm.selection = "fol-mail"
         let mail = try #require(vm.panel?.problem)
         #expect(mail.title == "Check failed")
-        #expect(mail.text == ManageBuilder.noEmailText)
-        #expect(mail.text.contains("reported no email"))
+        #expect(mail.text == MenuBuilder.text(ManageBuilder.noEmailText, under: "Check failed"))
+        #expect(mail.text.hasPrefix("The sign-in reported no email"))
         // Another code over the doubt hides its cause, so the folder text stays.
         vm.selection = "fol-over"
         #expect(try #require(vm.panel?.problem).text == ManageBuilder.notPlacedText)

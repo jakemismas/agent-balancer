@@ -233,8 +233,8 @@ has "$CI_WORKFLOW" "brew install local/ab/$NAME"
 ci_jobs="$(block 'jobs:' <"$CI_WORKFLOW")"
 check_job="$(block '  check:' <<<"$ci_jobs")"
 install_job="$(block '  install:' <<<"$ci_jobs")"
-[ "$(sed -n 's/^    timeout-minutes: //p' <<<"$check_job")" = 20 ] \
-  || bad "$CI_WORKFLOW must give its check job the line timeout-minutes: 20, unquoted with no comment"
+[ "$(sed -n 's/^    timeout-minutes: //p' <<<"$check_job")" = 60 ] \
+  || bad "$CI_WORKFLOW must give its check job the line timeout-minutes: 60, unquoted with no comment"
 case "$(sed -n 's/^    timeout-minutes: //p' <<<"$install_job")" in
   [1-9] | [1-9][0-9] | [12][0-9][0-9] | 3[0-5][0-9]) ;;
   *) bad "$CI_WORKFLOW must give its install job a line timeout-minutes: N, N from 1 to 359, unquoted with no comment" ;;

@@ -2,13 +2,13 @@ import Core
 import Foundation
 import SwiftUI
 
-/// The pictures of the README, drawn from status documents written out in full. Every row,
-/// badge and meter the pictures show is a state the status writer can produce at the document's
-/// `generatedAt` time. Made-up accounts only: the labels main, personal, lab, spare-a and
-/// spare-b, their example.com addresses and their own folders.
+/// The README scenes, drawn by the render tool from status documents written out in full. Every
+/// row, badge and meter the pictures show is a state the status writer can produce at the
+/// document's `generatedAt` time. Made-up accounts only: the labels main, personal, lab, spare-a
+/// and spare-b, their example.com addresses and their own folders.
 enum ReadmeScenes {
-    /// The first of the README pictures: the menu half a minute after its last status poll, with
-    /// three accounts, all ok, no warnings, and inUse count one on the main account.
+    /// The first README scene: the menu half a minute after its last status poll, with three
+    /// accounts, all ok, no warnings, and inUse count one on the main account.
     static let hero = """
         {
           "schemaVersion": 1, "generatedAt": "2026-11-09T21:12:30Z", "banner": null,
@@ -211,7 +211,7 @@ enum ReadmeScenes {
         ]
     }
 
-    /// The first of the README pictures, drawn under the menu bar by the render tool.
+    /// The first README scene, drawn under the menu bar by the render tool.
     @MainActor static func underBar() -> [(String, AnyView)] {
         [("readme-hero", RenderScenes.panel(RenderScenes.screen(hero)))]
     }

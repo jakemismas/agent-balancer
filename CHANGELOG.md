@@ -2,12 +2,17 @@
 
 ## 1.3.0
 
-- The app's orange accent is now graphite, and its warm grays are cool grays. The first text gray
-  and the card, window, field and button backgrounds keep their lightness and lose their warm tint.
-  The icon keeps its shapes, with a copper tile, a white face and dark eyes and chevrons, and the
-  warning, critical and good colors keep their amber, red and green. A row greyed for a stale
-  reading keeps its main badge at full strength. The README pictures and the design reference show
-  the new colors.
+- The app's accent follows the copper icon. The usage bars, the main mark, the selected row, the
+  primary buttons and the chosen options draw in flat copper, one copper under white text, and the
+  bars and marks a lighter copper in dark mode and a darker one in light mode. A status shows as a
+  mark in the system's convention, an amber filled triangle for a warning, a red filled octagon for
+  a limit near or reached or an error, or a green or red dot, beside words in the system's label
+  colors, and a warning or critical usage bar shows its mark beside its percentage. VoiceOver reads
+  a mark as warning, near limit (a critical bar below 100 percent), limit reached or error, unless
+  the words beside it already say so. VoiceOver reads each usage bar once, and an error says its
+  title once, not again at the start of its text. A row greyed for a stale reading dims its text
+  only; its bars, dots, marks and main mark keep full strength. The README pictures and the design
+  reference show the new look.
 - `config set <label> no-limit five_hour` says an account's plan has no 5-hour limit, and
   `no-limit none` takes it back. While the account's stored reading has no 5-hour window, `pick`
   and the status's `next` judge it on its weekly use: it ranks with the accounts that have a
@@ -336,25 +341,59 @@
   test of a binary, the window lengths, the probe's arguments, Claude Code's variable names, the
   account kind families, the token and sign-in time limits and the scrubber's secret prefixes
   each have one named place, and every command, file, text and JSON field stays the same.
+- For contributors: the new panel and window tests put no window on screen and take no focus. The
+  menu panel is ordered in, made key and ordered out through a presenter every caller must pass, the
+  Manage window, the Dock icon and app activation come only from calls the app passes in, and the
+  panel height tests lay the panel out without showing it. A test fails when a test source, a string
+  interpolation included, calls a method that orders a window in, makes it key or main, changes its
+  visibility or full screen, activates or hides the app, changes its activation policy, makes a
+  status item, runs a modal or a sheet, opens a file panel or a pop-up menu, or asks the workspace
+  to open something, and when a test names the app's real Manage window or Dock calls, builds the
+  app's delegate or its live panel presenter, or makes its menu bar item.
+- For contributors: CI's check job may run for up to 60 minutes, up from 20, and the release
+  check fails when that limit is not 60 minutes. The release workflow's job, which runs the same
+  check before it packages, may run for up to 90 minutes, up from 45; no check pins that limit.
+  The Manage accounts end date tests drive real windows through every way an edit ends: they take
+  about 8 minutes on a recent Mac and 15 minutes or more on CI's runners, where 20 minutes stopped
+  the check before they finished.
 - The tile icon keeps its two eyes and its chevrons at small sizes: below 64 points the app draws
   each eye at least 2 points across and each chevron at least 1.25 points thick, so the menu header
   and the Manage accounts window's title show the eyes the desktop icon has. From 64 points the
   drawing is the design file's own.
-- The menu panel and the Manage accounts window show an aurora of soft color fields at full
-  strength that drifts slowly, with no cycle under 15 seconds, and each block of text in them sits
-  on its own Liquid Glass on macOS 26 and later and on the standard translucent material on macOS
-  14 and 15, with the aurora showing between and around the blocks. The tile icon is copper. The
-  usage bars, the main badge, the next launch box, the selected account and the radio controls are
-  neutral graphite, and the aurora carries the color,
-  coral with a rose and an amber companion for Claude, at one OKLCH lightness and chroma. The aurora
-  stands still with Reduce Motion on and stops while the menu is closed and the window is hidden
-  or minimized. Every text at full strength keeps 4.5:1 contrast or more on its block's glass, so
-  the second and third text grays, red and green are darker in light mode and lighter in dark mode,
-  and the amber warning text is darker in light mode. As before, a row greyed for a stale reading
-  reads lower. Amber, red and green keep their status meanings.
-- A usage bar in its amber warning color is darker in light mode, and the ring of an unselected
-  radio control is darker in light mode and lighter in dark mode, so each stands out at 3:1 or
-  more against its track or its background.
+- The menu is a borderless panel under the app's menu bar icon, drawn on one surface, the system's
+  Liquid Glass on macOS 26 and later and the system's menu material on macOS 14 and 15, in one
+  rounded shape with the system's shadow: 15-point continuous corners on macOS 26 and later, as on
+  the system's Battery and Wi-Fi menus, and the 10-point continuous corner of macOS 14's Control
+  Center menus on macOS 14 and 15. The icon shows as pressed while the menu is open, and the menu
+  closes on a second click on the icon, a click elsewhere, Escape, another app or Space and opening
+  Manage accounts. Each time it opens, it starts at the top of its list, as the system's menus do.
+  Choosing Manage accounts in the menu, or pressing Command-comma while the menu is open, opens the
+  Manage accounts window in front, or brings it to the front, restored, when it is already open or
+  minimized. The app makes that window only when it is asked for, so no window appears at launch or
+  at login, and the app has no Settings item. The Manage accounts window draws on the standard
+  window background. Its Remove buttons, in the window and in the confirm sheet, draw their label in
+  red, in the neutral outline of the set-up Copy buttons, on every macOS version, with no bezel,
+  because red on the system's bordered button reads under 2:1 in dark mode and macOS 14 drew it
+  without red: the system red in dark mode, and in light mode the darker increased-contrast red of
+  Apple's color guidelines, because the plain red reads under 3:1 on the grouped rows of the window
+  on macOS 14. Outlined buttons dim while pressed and show the system focus ring when Keyboard
+  navigation is on. The menu and the window follow light and dark mode, with the system's label
+  colors and separator. Each section of the menu is set off by a thin separator, as in the system's
+  own menus, and Next launch has a bold header in the secondary label color; the account settings
+  sit in a grouped form under headers in the same style. No fill, border or shadow of the app's own
+  is drawn behind them, and apart from the icon no gradient is drawn in the menu or the window:
+  every bar, button and mark is one flat color. The copper bars and marks keep 3:1 contrast or more,
+  with 3 percent to spare, against the menu panel measured over a real backdrop and the window, in
+  light and dark mode, and the text on a copper fill keeps 4.5:1. The main, pool and ends-soon
+  badges are text alone.
+- While a refresh runs, the refresh arrow in the menu's header turns, for a refresh the timer starts
+  too, and when the refresh ends the arrow stops and the time of the update fades in; with Reduce
+  Motion on, the arrow pulses instead. While the menu is shown, VoiceOver says Refreshing, then
+  Updated or Refresh failed.
+  The menu used to add a Refreshing... row under its header while a refresh ran, which changed its
+  height.
+- A usage bar in its amber warning color is darker in light mode, so it stands out at 3:1 or more
+  against its track and the measured light backgrounds.
 - When `disableAllHooks` or a hooks-off name in the default folder's settings `env` switches hooks
   off, the `settings_changed` text of `status`, `doctor`, `pick`, `run`, `verify`, `link <label>`
   and the menu banner names that setting, says that it is set in `~/.claude/settings.json`, in its
@@ -378,6 +417,41 @@
   account shares now exits 1 and changes nothing, where it exited 0 and could treat the change as
   a rename onto the other account. The architecture says that a refused save that drops a reading
   can record a second `limited` for the same limit.
+- On macOS 27 the menu opened as an empty strip, and 1.2.0 does the same there, because the height
+  the app measured for the menu never reached its window. On macOS 14 it opened at one fixed height
+  whatever it held, and cut off a taller menu. The menu now opens at its content's height, up to
+  75% of the visible height of the screen it opens on. It scrolls only past that, and shows no
+  scroll bar while it fits. It takes the screen of its own window each time it opens, and resizes
+  when the displays change.
+- The menu's Next launch section lists one row per pick: the account's label, with what it is next
+  for at the trailing edge, "All models" or "Fable", or "All models and Fable" when one account is
+  next for both. A pick with no account reads "No account has room", and when neither has one the
+  section holds just that row. The picker's reason no longer shows in the menu; `pick` and
+  `status` print what they printed before.
+- A pool account's end badge shows its warning triangle only from 3 days before its end date and
+  once that date has passed, where it showed one always, and shows the year when the end is a year
+  or more away, for example "ENDS DEC 10, 2027"; the Manage accounts list shows the year the same
+  way. An account marked ending soon, with no date, shows the triangle only once it has ended.
+- In the Manage accounts window, when an end date edit ends, by closing the window with its close
+  button or Command-W, by moving to another control or by switching to another window or app, the
+  date the field shows once the edit ends is saved at once, digits still being typed included, and a
+  part emptied with Delete comes back as it was; a date typed after a click on the field used to be
+  saved only at the next close. A part-typed year or a date before today saves nothing, and the
+  field goes back to the saved date, where today's date could be saved in its place. An edit that
+  ends while another command runs, such as a sign-in, is saved when that command finishes. On a
+  daylight saving day that skips midnight the field shows the saved date, where it showed today.
+  Quitting the app while a date is being typed saves nothing, as before.
+- The ? beside a label in the Manage accounts window and its Add sheet opens a small popover with
+  its sentences on a click, or on Space when keyboard navigation reaches it, where a click did
+  nothing. Hovering still shows them as a help tag, and in the Manage accounts window now also while
+  another app is in front. VoiceOver reads it as a More info button, then the sentences.
+- Known issues in the Manage accounts window: picking today in the end date's calendar keeps the
+  saved date (to end an account today, type the date), and after Escape closes that calendar the
+  window can stop answering clicks until you switch to another app and back.
+- `scripts/capture-readme.sh` makes the README pictures from a capture build of the app with made-up
+  accounts, over a made-up backdrop, and `scripts/render-views.sh` no longer writes them. The
+  capture refuses any home it did not just make, and the README check and the safety scan read
+  `scripts/readme-fixture.sh`.
 
 ## 1.2.0
 

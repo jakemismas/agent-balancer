@@ -157,6 +157,60 @@ import Testing
         #expect(try error("login_rejected", label: "a b; rm").steps.command == nil)
     }
 
+    /// The row's title comes from the code, so a text that starts with the same words would say
+    /// them twice on the screen. The status file and the command line keep the whole text.
+    @Test func anErrorRowSaysItsTitleOnceAndKeepsTheRestOfItsText() throws {
+        func shown(_ code: String, _ text: String) throws -> ErrorModel {
+            let a = """
+                { "label": "pool-e", "role": "pool", "state": "error",
+                  "error": { "code": "\(code)", "text": "\(text)" },
+                  "weekly": { "usedPercent": null, "source": "none" } }
+                """
+            let row = try #require(Self.rows(Self.json(a)).first)
+            guard case .error(let e) = row.body else {
+                Issue.record("expected an error body")
+                return ErrorModel(title: "", text: "", steps: StepsModel(steps: [], command: nil))
+            }
+            return e
+        }
+        // The texts Core itself writes for a rejected login, each under its title.
+        let real: [(String, String)] = [
+            (
+                Messages.loginRejectedEnding,
+                "Or the plan has ended. Sign in again in Terminal; if it will not sign in, the plan has ended."
+            ),
+            (
+                Messages.folderLoginRejected("pool-e"),
+                "Run agent-balancer login pool-e in Terminal."
+            ),
+            (
+                Messages.loginAccountRejected,
+                "Run claude and sign in again, then run agent-balancer refresh."
+            ),
+            (
+                Messages.probeLoginRejected,
+                "Sign in to this account again, then run agent-balancer refresh."
+            ),
+        ]
+        for (core, expected) in real {
+            let row = try shown("login_rejected", core)
+            #expect(row.title == "Login rejected")
+            #expect(row.text == expected, "\(core)")
+            #expect(!row.text.lowercased().hasPrefix("login rejected"), "\(core)")
+        }
+        let failed = try shown("check_failed", "Check failed: probe timed out.")
+        #expect(failed.text == "Probe timed out.")
+        // Only the title: no text at all, in any letter case, with or without the period.
+        for bare in ["Login rejected.", "Login rejected", "login REJECTED.", " Login rejected. "] {
+            #expect(try shown("login_rejected", bare).text == "", "\(bare)")
+        }
+        // Other openings stay as they are.
+        #expect(try shown("token_missing", "No token saved.").text == "No token saved.")
+        #expect(try shown("login_rejected", "Some text.").text == "Some text.")
+        #expect(
+            try shown("login_rejected", "Login rejectedly. Go.").text == "Login rejectedly. Go.")
+    }
+
     @Test func warningRowsShowTheirTextAndStaleShowsOnOldReadings() throws {
         let a = """
             { "label": "p", "role": "pool", "state": "ok",
@@ -212,11 +266,72 @@ import Testing
             Issue.record("expected accounts")
             return
         }
-        #expect(a.next?.allLabel == "a")
-        #expect(a.next?.allReason == "r1")
-        #expect(a.next?.fableLabel == "none")
-        #expect(a.next?.fableReason == "r2")
+        #expect(
+            a.next
+                == NextModel(rows: [
+                    NextRow(title: "a", detail: "All models", picked: true),
+                    NextRow(title: "No account has room", detail: "Fable", picked: false),
+                ]))
         #expect(a.updatedText == "Updated 2 min ago")
+    }
+
+    /// The Next launch section: one row per pick with what it is next for, one row when one
+    /// account is next for both, and one plain no-room row when neither has an account. The
+    /// picker's reason never reaches the menu.
+    @Test func nextLaunchShowsOneRowPerPickAndNoReason() throws {
+        func screen(all: String, fable: String) throws -> NextModel {
+            let json = """
+                { "schemaVersion": 1, "generatedAt": "2026-11-09T21:11:00Z", "banner": null,
+                  "next": {
+                    "all": { "label": \(all), "reason": "Soonest weekly reset: resets Tue 9:00 AM." },
+                    "fable": { "label": \(fable), "reason": "No account has room." } },
+                  "accounts": [ \(Self.okAccount) ] }
+                """
+            guard case .accounts(let a) = Self.screen(json) else {
+                Issue.record("expected accounts")
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return try #require(a.next)
+        }
+        let two = try screen(all: "\"a\"", fable: "\"b\"")
+        #expect(
+            two
+                == NextModel(rows: [
+                    NextRow(title: "a", detail: "All models", picked: true),
+                    NextRow(title: "b", detail: "Fable", picked: true),
+                ]))
+        let both = try screen(all: "\"a\"", fable: "\"a\"")
+        #expect(
+            both
+                == NextModel(rows: [
+                    NextRow(title: "a", detail: "All models and Fable", picked: true)
+                ]))
+        let fableNone = try screen(all: "\"a\"", fable: "null")
+        #expect(
+            fableNone
+                == NextModel(rows: [
+                    NextRow(title: "a", detail: "All models", picked: true),
+                    NextRow(title: "No account has room", detail: "Fable", picked: false),
+                ]))
+        let allNone = try screen(all: "null", fable: "\"b\"")
+        #expect(
+            allNone
+                == NextModel(rows: [
+                    NextRow(title: "No account has room", detail: "All models", picked: false),
+                    NextRow(title: "b", detail: "Fable", picked: true),
+                ]))
+        let none = try screen(all: "null", fable: "null")
+        #expect(
+            none
+                == NextModel(rows: [
+                    NextRow(title: "No account has room", detail: "", picked: false)
+                ]))
+        for model in [two, both, fableNone, allNone, none] {
+            for row in model.rows {
+                #expect(!row.title.contains("reset") && !row.title.contains("room."))
+                #expect(!row.detail.contains("reset") && !row.detail.contains("room."))
+            }
+        }
     }
 
     @Test func settingsChangedIsOneBannerAndNoErrorRows() throws {

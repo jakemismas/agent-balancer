@@ -137,6 +137,11 @@ final class TestHome {
     var runner: ClaudeRunner { ClaudeRunner(context: context) }
 }
 
+enum MainActorWait {
+    /// Every suite shares the main actor, which a slow runner can keep busy for many minutes.
+    static let ceiling: TimeInterval = 20 * 60
+}
+
 /// The last sentence of a text for an entry the tool cannot check, as a person reads it.
 enum OwnList {
     static let one =

@@ -302,6 +302,8 @@ public final class ManageViewModel {
     public var endsDate: String
     /// The end date the panel's picker is part way through editing, if any.
     public private(set) var endDateEdit: EndDateEdit?
+    /// An end of that edit came while another command ran, so it is saved once that one is done.
+    @ObservationIgnored private var endWaits = false
 
     @ObservationIgnored public let settings: ManageSettings
     @ObservationIgnored private let reader: StatusReader
@@ -487,6 +489,10 @@ public final class ManageViewModel {
         bar = ManageBar(command: shown, ok: ok, text: text, at: clock())
         busy = false
         reload()
+        if endWaits {
+            endWaits = false
+            Task { await finishEndDate() }
+        }
         return ok
     }
 
@@ -582,17 +588,33 @@ public final class ManageViewModel {
         await run(Self.endCommand(label: label, to: choice))
     }
 
-    /// One step the panel's date picker reports while its date is edited, such as each digit
-    /// typed into the year. It runs nothing, so a date part way through an edit, today included,
-    /// is never saved.
+    /// One step the panel's date picker reports while its date is edited: the day the field
+    /// shows, such as after each digit typed into the year. It runs nothing. A step with no day,
+    /// which the field reports when the picker raised a date typed before today to its minimum,
+    /// drops the edit, so nothing is saved and the panel shows the stored date again.
     public func stepEndDate(label: String, to date: String) {
+        guard ConfigValidator.isValidDate(date) else {
+            if endDateEdit?.label == label { endDateEdit = nil }
+            return
+        }
         endDateEdit = EndDateEdit(label: label, date: date)
     }
 
-    /// The end of the edit: one `config set <label> ends <date>` for the date the edit finished
-    /// on. While another command runs, the edit waits for the next end.
+    /// The end of the edit: one `config set <label> ends <date>` for the day the field showed when
+    /// the edit ended. A day before today, all a raised date can be once midnight has passed,
+    /// and the stored day itself save nothing. An end that comes while another command runs is
+    /// saved when that command is done.
     public func finishEndDate() async {
-        guard let edit = endDateEdit, !busy else { return }
+        guard let edit = endDateEdit else { return }
+        guard !busy else {
+            endWaits = true
+            return
+        }
+        let stored = accounts.first { $0.label == edit.label }?.endsAt
+        guard ConfigValidator.isTodayOrLater(edit.date, now: clock()), edit.date != stored else {
+            endDateEdit = nil
+            return
+        }
         await changeEnds(label: edit.label, to: .on(edit.date))
     }
 
@@ -937,6 +959,12 @@ public enum ManageBuilder {
     /// and doubted since names a rejected sign-in as a possible cause, with the command that signs
     /// it in again.
     static func problem(_ a: AccountSnapshot, state: SignIn) -> ErrorModel? {
+        guard var found = rawProblem(a, state: state) else { return nil }
+        found.text = MenuBuilder.text(found.text, under: found.title)
+        return found
+    }
+
+    private static func rawProblem(_ a: AccountSnapshot, state: SignIn) -> ErrorModel? {
         let folder = panelKind(a) == .folder
         let ended = folder && a.state == "ended" ? endedNote(a) : nil
         func withEnd(_ text: String) -> String { ended.map { text + " " + $0 } ?? text }
@@ -1016,8 +1044,8 @@ public enum ManageBuilder {
         }
     }
 
-    static func endText(_ a: AccountSnapshot) -> String? {
-        if let ends = a.endsAt, !ends.isEmpty { return "ends " + MenuFormat.day(ends) }
+    static func endText(_ a: AccountSnapshot, now: Date) -> String? {
+        if let ends = a.endsAt, !ends.isEmpty { return "ends " + MenuFormat.endDay(ends, now: now) }
         if a.endingSoon { return "ending soon" }
         return nil
     }
@@ -1032,7 +1060,7 @@ public enum ManageBuilder {
     /// with these words.
     static func endedText(_ a: AccountSnapshot, now: Date) -> String {
         if let ends = a.endsAt, let end = Picker.endsAtEnd(ends), now >= end {
-            return "ended " + MenuFormat.day(ends)
+            return "ended " + MenuFormat.endDay(ends, now: now)
         }
         return "ended"
     }
@@ -1079,7 +1107,7 @@ public enum ManageBuilder {
     public static func listRow(_ a: AccountSnapshot, now: Date) -> ManageListRow {
         let kind = panelKind(a)
         let state = signInState(a)
-        let end = folderEnded(a) ? endedText(a, now: now) : endText(a)
+        let end = folderEnded(a) ? endedText(a, now: now) : endText(a, now: now)
         func withEnd(_ base: String) -> String { end.map { base + " \u{00B7} " + $0 } ?? base }
         let subtitle: String
         switch state {

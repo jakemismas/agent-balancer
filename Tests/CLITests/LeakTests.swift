@@ -264,7 +264,7 @@ struct LeakShapeError: Error, CustomStringConvertible {
 }
 
 /// The leak shapes as patterns, for files that hold no planted canary: the text chunks of the
-/// README pictures and the scene sources they are drawn from. A hit names the shape, never the
+/// README pictures and the scene sources of the README scenes. A hit names the shape, never the
 /// text, so a real value never reaches a log.
 enum LeakShapes {
     static let labels = ["main", "personal", "lab", "spare-a", "spare-b"]

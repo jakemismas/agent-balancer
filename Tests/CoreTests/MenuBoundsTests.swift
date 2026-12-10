@@ -103,7 +103,9 @@ extension MenuControllerTests {
             try fake.writeStatus(generatedAt: Date().addingTimeInterval(-age))
             let controller = MenuController(context: fake.context, runner: fake.runner)
             controller.start()
-            let saw = await Self.waitFor(300) { fake.calls().contains("refresh") }
+            let saw = await Self.waitFor(MainActorWait.ceiling) {
+                fake.calls().contains("refresh")
+            }
             controller.stop()
             #expect(saw, "\(minutes)")
         }

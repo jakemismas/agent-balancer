@@ -24,7 +24,7 @@ public struct LoginKind: AccountKindHandler {
                 issues: [
                     Issue(
                         .loginRejected, .error,
-                        "Login rejected. Run `claude` and sign in again, then run `agent-balancer refresh`."
+                        Messages.loginAccountRejected
                     )
                 ], emailDigest: account.emailDigest)
         }

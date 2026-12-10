@@ -29,10 +29,14 @@
 # - Pictures: the eight PNGs exist and carry no compressed chunk, and their metadata chunks hold no
 #   absolute path of two or more parts (also right after a URL's scheme and host), home path (~/,
 #   ~user/ or $HOME/), address outside example.com, org id or token.
-# - Scene sources the pictures are drawn from: only printable ASCII and tabs, accounts named only
-#   by the five made-up labels, every word with a letter in their strings and comments
-#   (lowercased, ISO times aside) a label or on the word list below, and only those labels'
-#   example.com addresses (each with at most one leading hyphen) and the fixture's paths.
+# - Scene sources: scripts/readme-fixture.sh, which makes the made-up homes the README pictures
+#   are taken in, and the Swift files the render tool draws the README states from. Each holds
+#   only printable ASCII and tabs and names accounts only by the five made-up labels. The fixture
+#   tool's account rows start with those labels, its only addresses are $label or a label at
+#   example.com, and it names only its own paths. Every word with a letter in the Swift files'
+#   strings and comments (lowercased, ISO times aside) is a label or on the word list below, and
+#   they hold only those labels' example.com addresses (each with at most one leading hyphen) and
+#   the fixture's paths.
 # - When the local banned-string list is present, neither the metadata nor the scene sources hold
 #   a banned string.
 # Usage: check-readme.sh [path to the agent-balancer binary]
@@ -470,10 +474,19 @@ EOF
   done
 done
 
-# Scene sources: the pictures are drawn from the README fixture and the scene strings it reuses,
-# so every label, word, address and path in these files must be the fixture's. Hits are not
-# printed, so a real label or address never reaches a log; a word hit prints only line numbers.
+# Scene sources: the README pictures are taken in the made-up homes scripts/readme-fixture.sh
+# makes, and the render tool draws the README states from the README fixture and the scene strings
+# it reuses, so every label, address and path in these files, and every word of the Swift ones,
+# must be the fixture's. Hits are not printed, so a real label or address never reaches a log; a
+# word hit prints only line numbers.
+FIXTURE_TOOL="scripts/readme-fixture.sh"
 FIXTURE_PATHS="^(~/\.agent-balancer/accounts/($LABELS)/\.claude|/Users/example|/opt/homebrew/bin/agent-balancer|/usr/local/bin/agent-balancer)$"
+# The fixture tool's paths: the made-up home's shared source, the fake claude's folder, data and
+# log, and the system programs and device it names.
+TOOL_PATHS='^(~/\.claude|~/\.local/bin|\$HOME/\.local/fake-claude|\$HOME/fake-claude\.log|/bin/sh|/dev/urandom|/usr/bin/env)$'
+# A fixture tool account row: its label, then its kind (or a variable that holds one), its role and
+# its 5-hour use, at the start of a line or of a quoted list.
+TOOL_ROW='^[[:space:]]*([A-Z_]+=")?[^[:space:]"]+[[:space:]]+(login|token|folder|\$[A-Z_]+)[[:space:]]+[^[:space:]]+[[:space:]]+[0-9.$-]'
 README_SCENES="Sources/AgentBalancerBar/ReadmeScenes.swift"
 SCENES="$README_SCENES Sources/AgentBalancerBar/Manage/ManageScenes.swift Sources/AgentBalancerBar/RenderScenes.swift"
 # Every word of the scenes' strings and comments, lowercased, that has the shape of a label
@@ -496,7 +509,7 @@ menu-steps meter minute missing mock moment new next no none not nov null of ok 
 other out over own path pictures place plan plantier pm poll pool possible
 possibleleftpercentofcap probe produce ran read readingsage readme readme-hero
 readme-manage-folders readme-manage-tokens readme-menu reads real reason refresh rejected remove render reserve reset
-resets resetsat reuse right role room rounded row rows run s same scene schemaversion selected
+resets resetsat reuse right role room rounded row rows run s same scene scenes schemaversion selected
 sessions set settings shared sheet show shows sign sign-in signed signed-in signincheck since so
 soon soonest source starts state statesince statesjson status stay stops terminal text the their
 them
@@ -532,41 +545,51 @@ if [ -f "$README_SCENES" ]; then
   [ -z "$(outside "$reused" '^(ManageScenes|RenderScenes)\.$')" ] \
     || bad "$README_SCENES reuses a scene file this check does not read"
 fi
-for src in $SCENES; do
+for src in $FIXTURE_TOOL $SCENES; do
   [ -f "$src" ] || { bad "missing scene source $src"; continue; }
   # The word and address rules below read ASCII only, so a name in another script would pass them.
   nonascii="$(grep -n $'[^\t -~]' "$src" | cut -d: -f1 | tr '\n' ' ' | sed 's/ $//' || true)"
   [ -z "$nonascii" ] || bad "$src holds a character that is not printable ASCII or a tab, on lines $nonascii"
-  # Where the scenes name an account: JSON and Swift label fields, selections, typed labels,
-  # opened steps, account folder paths and the command lines in texts.
-  labels="$(
-    grep -oE '\\?"label\\?":[[:space:]]*\\?"[^"\\]*' "$src" | sed -E 's/.*"//' || true
-    grep -oE '(label|selection|typed)[[:space:]]*(==|=|:)[[:space:]]*"[^"]*"' "$src" \
-      | sed -E 's/.*"([^"]*)"$/\1/' || true
-    grep -oE 'steps:[[:space:]]*\[[^]]*\]' "$src" | grep -oE '"[^"]*"' | tr -d '"' || true
-    grep -oE 'accounts/[^/"\\[:space:]]+/' "$src" | sed -E 's|^accounts/||; s|/$||' || true
-    grep -oE 'agent-balancer (config (set|set-main|clear-main)|add|login|link|unlink|remove|verify|run) [a-z][a-z0-9-]*' "$src" \
-      | awk '{print $NF}' || true
-  )"
+  if [ "$src" = "$FIXTURE_TOOL" ]; then
+    # A tool with no row this rule reads fails, so a row of a new shape never passes unread.
+    labels="$(grep -E "$TOOL_ROW" "$src" | sed -E 's/^[[:space:]]*([A-Z_]+=")?([^[:space:]"]+).*/\2/' || true)"
+    [ -n "$labels" ] || bad "$src has no account row this check reads"
+    addressed='^(\$label|'"$LABELS"')@example\.com$'
+    places="$TOOL_PATHS"
+  else
+    # Where the scenes name an account: JSON and Swift label fields, selections, typed labels,
+    # opened steps, account folder paths and the command lines in texts.
+    labels="$(
+      grep -oE '\\?"label\\?":[[:space:]]*\\?"[^"\\]*' "$src" | sed -E 's/.*"//' || true
+      grep -oE '(label|selection|typed)[[:space:]]*(==|=|:)[[:space:]]*"[^"]*"' "$src" \
+        | sed -E 's/.*"([^"]*)"$/\1/' || true
+      grep -oE 'steps:[[:space:]]*\[[^]]*\]' "$src" | grep -oE '"[^"]*"' | tr -d '"' || true
+      grep -oE 'accounts/[^/"\\[:space:]]+/' "$src" | sed -E 's|^accounts/||; s|/$||' || true
+      grep -oE 'agent-balancer (config (set|set-main|clear-main)|add|login|link|unlink|remove|verify|run) [a-z][a-z0-9-]*' "$src" \
+        | awk '{print $NF}' || true
+    )"
+    allowed="$(printf '%s main personal lab spare-a spare-b' "$SCENE_WORDS" | tr '\n' ' ')"
+    unknown="$(free_text "$src" | awk -v allowed="$allowed" '
+      BEGIN { n = split(allowed, w, / +/); for (i = 1; i <= n; i++) ok[w[i]] = 1 }
+      {
+        tab = index($0, "\t"); text = substr($0, tab + 1); gsub(/\\\([^)]*\)/, " ", text)
+        gsub(/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9](:[0-9][0-9])?(\.[0-9]+)?Z?/, " ", text)
+        n = split(text, t, /[^A-Za-z0-9-]+/)
+        for (i = 1; i <= n; i++) {
+          word = tolower(t[i]); sub(/^-+/, "", word)
+          if (word ~ /^[a-z0-9][a-z0-9-]*$/ && word ~ /[a-z]/ && !(word in ok)) print substr($0, 1, tab - 1)
+        }
+      }' | sort -nu | tr '\n' ' ' | sed 's/ $//')"
+    [ -z "$unknown" ] || bad "$src has a word that is neither a fixture label nor in SCENE_WORDS, on lines $unknown"
+    # One leading hyphen is allowed, for the scene of an email that login will not pass on.
+    addressed="^-?($LABELS)@example\.com$"
+    places="$FIXTURE_PATHS"
+  fi
   [ -z "$(outside "$labels" "^($LABELS)$")" ] || bad "$src names an account outside the fixture"
-  allowed="$(printf '%s main personal lab spare-a spare-b' "$SCENE_WORDS" | tr '\n' ' ')"
-  unknown="$(free_text "$src" | awk -v allowed="$allowed" '
-    BEGIN { n = split(allowed, w, / +/); for (i = 1; i <= n; i++) ok[w[i]] = 1 }
-    {
-      tab = index($0, "\t"); text = substr($0, tab + 1); gsub(/\\\([^)]*\)/, " ", text)
-      gsub(/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9](:[0-9][0-9])?(\.[0-9]+)?Z?/, " ", text)
-      n = split(text, t, /[^A-Za-z0-9-]+/)
-      for (i = 1; i <= n; i++) {
-        word = tolower(t[i]); sub(/^-+/, "", word)
-        if (word ~ /^[a-z0-9][a-z0-9-]*$/ && word ~ /[a-z]/ && !(word in ok)) print substr($0, 1, tab - 1)
-      }
-    }' | sort -nu | tr '\n' ' ' | sed 's/ $//')"
-  [ -z "$unknown" ] || bad "$src has a word that is neither a fixture label nor in SCENE_WORDS, on lines $unknown"
-  # One leading hyphen is allowed, for the scene of an email that login will not pass on.
-  addresses="$(grep -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]+' "$src" || true)"
-  [ -z "$(outside "$addresses" "^-?($LABELS)@example\.com$")" ] \
+  addresses="$(grep -oE '[A-Za-z0-9._%+$-]+@[A-Za-z0-9.-]+\.[A-Za-z]+' "$src" || true)"
+  [ -z "$(outside "$addresses" "$addressed")" ] \
     || bad "$src holds an address other than a fixture label at example.com"
-  [ -z "$(outside "$(paths_in "$src")" "$FIXTURE_PATHS")" ] || bad "$src source holds a path outside the fixture"
+  [ -z "$(outside "$(paths_in "$src")" "$places")" ] || bad "$src source holds a path outside the fixture"
   if banned_in "$src"; then bad "$src source holds a banned string"; fi
 done
 

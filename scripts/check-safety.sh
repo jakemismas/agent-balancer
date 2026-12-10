@@ -126,9 +126,10 @@ fi
 TEXT_DIRS="Sources Tests docs skill"
 ROOT_DOCS="README.md CONTRIBUTING.md CHANGELOG.md SECURITY.md CODE_OF_CONDUCT.md"
 
-# Emails: only example.com addresses may appear. -H keeps the file name on a hit in a single file,
-# so the report prints a place and never the matching text.
-for d in $TEXT_DIRS $ROOT_DOCS; do
+# Emails: only example.com addresses may appear, in the scripts too, since one of them makes the
+# made-up homes the README pictures show. -H keeps the file name on a hit in a single file, so the
+# report prints a place and never the matching text.
+for d in $TEXT_DIRS scripts $ROOT_DOCS; do
   [ -e "$d" ] || continue
   hits=$(grep -rHEnIo '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+' "$d" 2>/dev/null \
     | grep -Eiv '@([A-Za-z0-9-]+\.)*example\.com$' || true)

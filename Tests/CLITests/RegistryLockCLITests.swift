@@ -299,8 +299,9 @@ extension TokenAccountsCLITests {
                 let vm = ManageViewModel(
                     context: context, runner: CLIRunner(context: context, candidates: [wrapper]))
                 await vm.changeEnds(label: "acct", to: choice)
+                // The version check before each command is not a change.
                 let calls = ((try? String(contentsOf: log, encoding: .utf8)) ?? "")
-                    .split(separator: "\n")
+                    .split(separator: "\n").filter { $0 != "--version" }
                 #expect(calls.count == 1, "\(place)")
                 #expect(vm.bar?.ok == true, "\(place)")
                 let account = try #require(try store(cli).loadRequired().account("acct"))

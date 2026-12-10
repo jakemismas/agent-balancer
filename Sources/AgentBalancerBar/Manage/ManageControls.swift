@@ -13,6 +13,7 @@ struct ManageActions {
     var stepEndDate: (String) -> Void = { _ in }
     /// The end of that edit, which runs one command for the last date.
     var finishEndDate: () -> Void = {}
+    var setShowFable: (Bool) -> Void = { _ in }
 }
 
 enum ChromeStyle { case normal, primary, danger }
@@ -169,9 +170,12 @@ struct CopyChip: View {
     var outlined = false
     @State private var copied = false
 
+    /// What VoiceOver hears: for a command, what the command does.
+    var spoken: String { what == "command" ? CopyLabel.command(text) : "Copy \(what)" }
+
     var body: some View {
         ChromeButton(
-            title: copied ? "Copied" : "Copy", small: true, accessibility: "Copy \(what)",
+            title: copied ? "Copied" : "Copy", small: true, accessibility: spoken,
             outlined: outlined
         ) {
             copy(text)

@@ -6,13 +6,15 @@ struct AgentBalancer: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "agent-balancer",
         abstract: "Spread Claude Code work across your subscription accounts.",
-        version: Version.current,
+        // The second line is the interface the menu app checks (docs/CONTRACT.md).
+        version: ToolInterface.versionText,
         subcommands: [
             InitCommand.self, DoctorCommand.self, ConfigCommand.self, LinkCommand.self,
             UnlinkCommand.self, VerifyCommand.self,
             RefreshCommand.self, PickCommand.self, StatusCommand.self, EventsCommand.self,
             HistoryCommand.self, AddCommand.self, LoginCommand.self, RemoveCommand.self,
-            RunCommand.self, UninstallCommand.self,
+            RunCommand.self, UninstallCommand.self, SignInCheckCommand.self,
+            SignInNotedCommand.self,
         ]
     )
 }

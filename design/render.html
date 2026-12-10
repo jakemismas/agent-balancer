@@ -343,8 +343,8 @@
     </div>
 
     <div class="legend">
-      <b>Reading the meters.</b> All models: weekly use.
-      Fable: weekly Fable use, read once a day. Before an account's first Fable reading, the dashed span is what might already be used and the label states the most that may be used.
+      <b>Reading the meters.</b> 5 hours: use in the five-hour window, hidden for an account set to no-limit five_hour. All models: weekly use.
+      Fable, shown only when the Fable setting is on: weekly Fable use, read once a day. Before an account's first Fable reading, the dashed span is what might already be used and the label states the most that may be used.
     </div>
   </section>
 
@@ -510,6 +510,7 @@
 <script>
   const MOCK = {
     schemaVersion: 1,
+    settings: { showFable: false },
     generatedAt: "2026-11-09T21:11:00Z",
     pick: {
       all: { label: "personal", reason: "Soonest weekly reset with room: Tue 9:00 AM, 48% room." },
@@ -517,19 +518,23 @@
     },
     accounts: [
       { label: "main", email: "main@example.com", kind: "main", state: "ok", error: null, warnings: [],
+        fiveHour: { usedPercent: 18.0, resetsAt: "2026-11-10T01:00:00Z", source: "probe", readAt: "2026-11-09T21:12:40Z" },
         weekly: { usedPercent: 41.0, resetsAt: "2026-11-13T17:00:00Z", source: "probe", readAt: "2026-11-09T21:12:40Z" },
         fable: { usedPercent: 12.0, resetsAt: "2026-11-13T17:00:00Z", guaranteedLeftPercentOfCap: null, possibleLeftPercentOfCap: null, source: "probe" },
         inUse: { count: 1, sessions: [{ name: "build-1" }] }, endsAt: null,
         reserve: { linePercent: 66.0, marginPercent: 5, launchAllowed: true, daysLeft: 3.8 } },
       { label: "personal", email: "personal@example.com", kind: "pool", state: "ok", error: null, warnings: [],
+        fiveHour: { usedPercent: 87.0, resetsAt: "2026-11-10T00:00:00Z", source: "probe", readAt: "2026-11-09T21:05:02Z" },
         weekly: { usedPercent: 47.0, resetsAt: "2026-11-10T17:00:00Z", source: "probe", readAt: "2026-11-09T21:05:02Z" },
         fable: { usedPercent: 93.0, resetsAt: "2026-11-10T17:00:00Z", guaranteedLeftPercentOfCap: null, possibleLeftPercentOfCap: null, source: "probe" },
         inUse: { count: 0, sessions: [] }, endsAt: null, reserve: null },
       { label: "lab", email: "lab@example.com", kind: "pool", state: "ok", error: null, warnings: [],
+        fiveHour: { usedPercent: 6.0, resetsAt: "2026-11-10T02:00:00Z", source: "probe", readAt: "2026-11-09T21:11:58Z" },
         weekly: { usedPercent: 22.0, resetsAt: "2026-11-12T02:00:00Z", source: "snapshot", readAt: "2026-11-09T21:11:58Z" },
         fable: { usedPercent: 8.0, resetsAt: "2026-11-12T02:00:00Z", guaranteedLeftPercentOfCap: null, possibleLeftPercentOfCap: null, source: "probe" },
         inUse: { count: 2, sessions: [{ name: "qa-2" }, { name: "build-2" }] }, endsAt: null, reserve: null },
       { label: "spare-a", email: "spare-a@example.com", kind: "pool", state: "ok", error: null, warnings: [],
+        noLimit: ["five_hour"], fiveHour: null,
         weekly: { usedPercent: 61.0, resetsAt: "2026-11-12T22:00:00Z", source: "probe", readAt: "2026-11-09T20:58:30Z" },
         fable: { usedPercent: null, guaranteedLeftPercentOfCap: 0.0, possibleLeftPercentOfCap: 78.0, source: "estimate" },
         inUse: { count: 0, sessions: [] }, endsAt: "2026-11-16", reserve: null },
@@ -546,6 +551,12 @@
     let h = d.getHours(); const m = d.getMinutes(); const ap = h >= 12 ? "PM" : "AM";
     h = h % 12 || 12;
     return DAY[d.getDay()] + " " + h + ":" + String(m).padStart(2, "0") + " " + ap;
+  }
+  // A reset on the day of the reading shows the time alone, as the app does.
+  function whenShort(iso) {
+    const d = new Date(iso), n = new Date(MOCK.generatedAt);
+    if (d.toDateString() !== n.toDateString()) return when(iso);
+    return when(iso).replace(/^[A-Za-z]{3} /, "");
   }
   function dayOnly(isoDate) {
     const [y, mo, da] = isoDate.split("-").map(Number);
@@ -567,6 +578,20 @@
     if (acct.reserve && u + acct.reserve.marginPercent > acct.reserve.linePercent) return "warn";
     if (u >= 80) return "warn";
     return "";
+  }
+
+  function toneOf(used) { return used >= 95 ? "crit" : used >= 80 ? "warn" : ""; }
+
+  function fiveHourMeter(acct) {
+    const f = acct.fiveHour;
+    if (!f || f.usedPercent === null || f.usedPercent === undefined) return "";
+    if ((acct.noLimit || []).indexOf("five_hour") >= 0) return "";
+    const sev = toneOf(f.usedPercent);
+    const label = acct.label + ", 5 hours, " + pct(f.usedPercent) + " used, resets " + whenShort(f.resetsAt);
+    return '<div class="mrow"><span class="mk">5 hours</span>' +
+      '<div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + f.usedPercent + '" aria-label="' + esc(label) + '">' +
+      '<div class="fill ' + sev + '" style="width:' + f.usedPercent + '%"></div></div>' +
+      '<span class="mv">' + (sev === "crit" ? critIcon() : sev ? warnIcon("var(--warn)") : "") + pct(f.usedPercent) + ' used</span></div>';
   }
 
   function weeklyMeter(acct) {
@@ -613,8 +638,12 @@
     if (acct.state === "error" || !acct.weekly) {
       body = '<div class="err">' + critIcon() + '<div class="t"><b>' + esc(((acct.error && acct.error.code) || "error").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())) + '</b><br>' + esc(acct.error ? acct.error.text : "No reading yet.") + '</div><button class="fix" type="button">Show steps</button></div>';
     } else {
-      body = weeklyMeter(acct) + fableMeter(acct) +
-        '<div class="meta">Resets ' + when(acct.weekly.resetsAt) + '</div>';
+      const five = fiveHourMeter(acct);
+      const fable = MOCK.settings.showFable && acct.fable ? fableMeter(acct) : "";
+      const resets = five && acct.fiveHour.resetsAt
+        ? "5 hours resets " + whenShort(acct.fiveHour.resetsAt) + " &middot; All models resets " + when(acct.weekly.resetsAt)
+        : "Resets " + when(acct.weekly.resetsAt);
+      body = five + weeklyMeter(acct) + fable + '<div class="meta">' + resets + '</div>';
     }
     return '<div class="row" tabindex="0">' +
       '<div class="r1"><span class="label">' + esc(acct.label) + '</span>' + kind + ends +

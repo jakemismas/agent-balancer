@@ -1,0 +1,122 @@
+{
+  "accounts" : [
+    {
+      "accountKey" : "key-main",
+      "configDir" : null,
+      "email" : "main@example.com",
+      "endingSoon" : false,
+      "endsAt" : null,
+      "error" : null,
+      "fable" : {
+        "guaranteedLeftPercentOfCap" : null,
+        "possibleLeftPercentOfCap" : null,
+        "resetsAt" : "2026-11-13T21:10:00Z",
+        "source" : "probe",
+        "usedPercent" : 31
+      },
+      "fiveHour" : {
+        "readAt" : "2026-11-09T21:06:00Z",
+        "resetsAt" : "2026-11-09T23:40:00Z",
+        "source" : "probe",
+        "usedPercent" : 9
+      },
+      "fiveHourSuggestion" : null,
+      "fullLogin" : true,
+      "inUse" : {
+        "count" : 0,
+        "sessions" : [
+
+        ]
+      },
+      "kind" : "login",
+      "label" : "main",
+      "limited" : null,
+      "linked" : null,
+      "loginExpiresAt" : null,
+      "loginExpiresSource" : null,
+      "planTier" : null,
+      "readingsAge" : 240,
+      "reserve" : null,
+      "role" : "pool",
+      "signIn" : null,
+      "state" : "ok",
+      "stateSince" : "2026-11-09T21:10:00Z",
+      "warnings" : [
+
+      ],
+      "weekly" : {
+        "readAt" : "2026-11-09T21:06:00Z",
+        "resetsAt" : "2026-11-11T21:10:00Z",
+        "source" : "probe",
+        "usedPercent" : 22
+      },
+      "windows" : [
+        {
+          "name" : "five_hour",
+          "readAt" : "2026-11-09T21:06:00Z",
+          "resetsAt" : "2026-11-09T23:40:00Z",
+          "source" : "probe",
+          "usedPercent" : 9
+        },
+        {
+          "name" : "seven_day",
+          "readAt" : "2026-11-09T21:06:00Z",
+          "resetsAt" : "2026-11-11T21:10:00Z",
+          "source" : "probe",
+          "usedPercent" : 22
+        },
+        {
+          "name" : "seven_day_overage_included",
+          "readAt" : "2026-11-09T21:05:00Z",
+          "resetsAt" : "2026-11-13T21:10:00Z",
+          "source" : "probe",
+          "usedPercent" : 31
+        },
+        {
+          "name" : "alpha_extra",
+          "readAt" : "2026-11-09T21:06:00Z",
+          "resetsAt" : null,
+          "source" : "probe",
+          "usedPercent" : 0
+        },
+        {
+          "name" : "seven_day_opus",
+          "readAt" : "2026-11-09T21:06:00Z",
+          "resetsAt" : "2026-11-12T21:10:00Z",
+          "source" : "probe",
+          "usedPercent" : 7.3
+        },
+        {
+          "name" : "seven_day_sonnet",
+          "readAt" : "2026-11-09T21:06:00Z",
+          "resetsAt" : "2026-11-12T21:10:00Z",
+          "source" : "probe",
+          "usedPercent" : 4
+        },
+        {
+          "name" : "zeta_extra",
+          "readAt" : "2026-11-09T21:06:00Z",
+          "resetsAt" : "2026-11-19T21:10:00Z",
+          "source" : "probe",
+          "usedPercent" : 1
+        }
+      ]
+    }
+  ],
+  "banner" : null,
+  "generatedAt" : "2026-11-09T21:10:00Z",
+  "next" : {
+    "all" : {
+      "label" : "main",
+      "reason" : "Soonest weekly reset: resets Wed 9:10 PM."
+    },
+    "fable" : {
+      "label" : "main",
+      "reason" : "Soonest weekly reset: resets Wed 9:10 PM. Fable at least 68% of cap left."
+    }
+  },
+  "schemaVersion" : 1,
+  "settings" : {
+    "showFable" : true
+  }
+}

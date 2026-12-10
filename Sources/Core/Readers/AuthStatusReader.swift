@@ -7,12 +7,17 @@ public struct AuthStatus: Equatable, Sendable {
     public var planTier: String?
     public var subscriptionType: String?
     public var loginExpiresAt: Date?
+    /// The earlier end of the sign-in, from the "Sign-in ends: between" line of the text form;
+    /// nil when that line is missing or does not parse. `loginExpiresAt` is the later end.
+    public var signInEndsFirst: Date?
     public var configDirectory: String?
 
     public init(
         loggedIn: Bool, email: String? = nil, planTier: String? = nil,
-        subscriptionType: String? = nil, loginExpiresAt: Date? = nil, configDirectory: String? = nil
+        subscriptionType: String? = nil, loginExpiresAt: Date? = nil,
+        signInEndsFirst: Date? = nil, configDirectory: String? = nil
     ) {
+        self.signInEndsFirst = signInEndsFirst
         self.loggedIn = loggedIn
         self.email = email
         self.planTier = planTier
@@ -108,6 +113,68 @@ public enum AuthStatusReader {
                 ))
         }
         if output.status != 0 { status.loggedIn = false }
+        if status.loggedIn, status.loginExpiresAt != nil {
+            status.signInEndsFirst = readSignInEnds(
+                runner: runner, configDir: configDir, timeout: timeout,
+                loginExpiresAt: status.loginExpiresAt)
+        }
         return .status(status)
+    }
+
+    /// Runs `claude auth status --text` in the same folder and returns the earlier sign-in end,
+    /// or nil when the call fails or its line does not parse.
+    static func readSignInEnds(
+        runner: ClaudeRunner, configDir: URL?, timeout: TimeInterval, loginExpiresAt: Date?
+    ) -> Date? {
+        guard
+            let output = try? runner.run(
+                arguments: ["auth", "status", "--text"], configDir: configDir, timeout: timeout),
+            !output.timedOut, output.status == 0
+        else { return nil }
+        return parseSignInEnds(output.stdout, loginExpiresAt: loginExpiresAt)
+    }
+
+    /// The first date of the one "Sign-in ends: between <date> and <date>" line, as 00:00 UTC of
+    /// that day. Nil, never a guess, when the line is missing or repeated, when it has any other
+    /// shape (one date, extra spaces, month names, reversed dates), when its dates are not real,
+    /// or when it disagrees with the JSON end, which must be present and the later one.
+    static func parseSignInEnds(_ text: String, loginExpiresAt: Date?) -> Date? {
+        guard let latest = loginExpiresAt else { return nil }
+        let prefix = "Sign-in ends:"
+        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map(String.init).filter { $0.hasPrefix(prefix) }
+        guard lines.count == 1, let line = lines.first else { return nil }
+        let day = "([0-9]{4}-[0-9]{2}-[0-9]{2})"
+        let pattern = "\\ASign-in ends: between \(day) and \(day)(?: \\(([^()]*)\\))?\\z"
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+            let match = regex.firstMatch(
+                in: line, range: NSRange(line.startIndex..., in: line)),
+            let first = Range(match.range(at: 1), in: line).flatMap({ utcDay(String(line[$0])) }),
+            let second = Range(match.range(at: 2), in: line).flatMap({ utcDay(String(line[$0])) }),
+            first <= second, second <= latest
+        else { return nil }
+        if let range = Range(match.range(at: 3), in: line) {
+            guard let stated = date(String(line[range])),
+                abs(stated.timeIntervalSince(latest)) < 1
+            else { return nil }
+        }
+        return first
+    }
+
+    /// 00:00 UTC of a real calendar day written yyyy-MM-dd, within the plausible range.
+    static func utcDay(_ text: String) -> Date? {
+        let parts = text.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        guard
+            let date = calendar.date(
+                from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+        else { return nil }
+        let back = calendar.dateComponents([.year, .month, .day], from: date)
+        guard back.year == parts[0], back.month == parts[1], back.day == parts[2],
+            plausibleSeconds.contains(date.timeIntervalSince1970)
+        else { return nil }
+        return date
     }
 }

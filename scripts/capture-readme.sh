@@ -164,7 +164,8 @@ typed() {
   local h=$1 answer=$2
   shift 2
   check_home "$h"
-  printf '%s\n' "$answer" | script -q /dev/null env -i HOME="$h" \
+  # The pipe stays open a second: script can send the end of input ahead of a line with it.
+  { printf '%s\n' "$answer"; sleep 1; } | script -q /dev/null env -i HOME="$h" \
     PATH="$h/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$h/tmp/" LANG=en_US.UTF-8 \
     TERM=dumb "$CLI" "$@"
 }

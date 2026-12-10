@@ -23,8 +23,11 @@ final class AppModel {
             print(error.localizedDescription)
             exit(1)
         }
-        controller = MenuController(context: context)
-        manage = ManageViewModel(context: context, dock: dock)
+        let notices = SignInNoticeCenter(notifier: SystemSignInNotifier())
+        // One runner, so the window reads the menu's latest check of the tool's version.
+        let runner = CLIRunner(context: context)
+        controller = MenuController(context: context, runner: runner, signInNotices: notices)
+        manage = ManageViewModel(context: context, runner: runner, dock: dock)
         manageOpener = ManageOpener(model: manage, copy: { AppModel.place($0) }, host: host)
         controller.afterFileRead = { [manage] in manage.statusMayHaveChanged() }
         refreshLoginItem()

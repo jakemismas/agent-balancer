@@ -351,9 +351,10 @@ import Testing
                 #expect(line.contains("what: \""), "\(path): \(line)")
             }
         }
-        #expect(chips == 3)
+        #expect(chips == 4)
         let controls = try Self.source("Manage/ManageControls.swift")
-        #expect(controls.contains("accessibility: \"Copy \\(what)\""))
+        #expect(controls.contains("accessibility: spoken"))
+        #expect(controls.contains("\"Copy \\(what)\""))
         let content = try Self.source("Manage/ManageContent.swift")
         #expect(content.contains("what: \"folder path\""))
     }
@@ -446,7 +447,7 @@ extension AppSurfaceTests {
     @Test func theDockFollowsTheWindowOnlyThroughTheViewModel() throws {
         let app = try Self.source("AppModel.swift")
         #expect(
-            app.contains("ManageViewModel(context: context, dock: dock)"))
+            app.contains("ManageViewModel(context: context, runner: runner, dock: dock)"))
         #expect(app.contains("dock: { DockMode.apply(shown: $0) }, host: .live())"))
         let window = try Self.source("Manage/ManageWindow.swift")
         let apply = try #require(Self.block(after: "static func apply(shown: Bool)", in: window))

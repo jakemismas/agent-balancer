@@ -12,6 +12,7 @@ import Testing
 @Suite(.serialized) struct RefreshAnimationTests {
     static let states: [(String, RefreshState)] = [
         ("idle", .idle), ("running", .running), ("failed", .failed("Refresh timed out.")),
+        ("rejected", .rejected(ToolRejection(tool: ToolVersion(release: "1.4.0", interface: 3)))),
     ]
 
     @Test func theSymbolSpinsOnlyWhileARefreshRuns() {
@@ -38,6 +39,11 @@ import Testing
         #expect(RefreshMotion.announcement(from: .idle, to: .idle) == nil)
         #expect(RefreshMotion.announcement(from: .running, to: .running) == nil)
         #expect(RefreshMotion.announcement(from: .idle, to: failed) == nil)
+        // A current tool that did not accept the refresh fails it too.
+        let rejected = RefreshState.rejected(ToolRejection(tool: nil))
+        #expect(RefreshMotion.announcement(from: .running, to: rejected) == "Refresh failed")
+        #expect(RefreshMotion.announcement(from: rejected, to: .running) == "Refreshing")
+        #expect(RefreshMotion.announcement(from: .idle, to: rejected) == nil)
     }
 
     @Test func theSymbolDrawsItsMotionOnlyFromTheMapping() throws {

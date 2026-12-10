@@ -184,7 +184,8 @@ import Testing
         let out = try cli.run(["status", "--json"])
         #expect(out.status == 0)
         let calls = argsLog(cli)
-        #expect(calls.count == 1 && calls[0].hasPrefix("auth status"))
+        // One call for the JSON and one for the text form, both of the login account only.
+        #expect(calls.count == 2 && calls.allSatisfy { $0.hasPrefix("auth status") })
         #expect(!calls.contains { $0.contains("-p") })
         let pool = try #require(try rows(out).first { $0["label"] as? String == "pool-a" })
         #expect((pool["error"] as? [String: Any])?["code"] as? String == "token_missing")

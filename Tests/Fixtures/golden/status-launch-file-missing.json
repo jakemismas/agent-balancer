@@ -15,6 +15,7 @@
         "usedPercent" : null
       },
       "fiveHour" : null,
+      "fiveHourSuggestion" : null,
       "fullLogin" : false,
       "inUse" : {
         "count" : 1,
@@ -35,6 +36,14 @@
       "readingsAge" : null,
       "reserve" : null,
       "role" : "pool",
+      "signIn" : {
+        "command" : null,
+        "endsAt" : "2027-11-09T21:10:00Z",
+        "endsSource" : "token-estimate",
+        "latestEndsAt" : null,
+        "level" : "ok",
+        "notifiedEndsAt" : null
+      },
       "state" : "ok",
       "stateSince" : null,
       "warnings" : [
@@ -48,7 +57,10 @@
         "resetsAt" : null,
         "source" : "none",
         "usedPercent" : null
-      }
+      },
+      "windows" : [
+
+      ]
     }
   ],
   "banner" : null,
@@ -63,5 +75,8 @@
       "reason" : "No account has room. pool-a: no weekly reading"
     }
   },
-  "schemaVersion" : 1
+  "schemaVersion" : 1,
+  "settings" : {
+    "showFable" : false
+  }
 }

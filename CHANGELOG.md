@@ -452,6 +452,56 @@
   accounts, over a made-up backdrop, and `scripts/render-views.sh` no longer writes them. The
   capture refuses any home it did not just make, and the README check and the safety scan read
   `scripts/readme-fixture.sh`.
+- Each account row shows a "5 hours" meter with its percentage used and its reset time whenever the
+  account has a five-hour reading, with the same tones, marks, contrast and VoiceOver reading as the
+  other meters; an account set with `config set <label> no-limit five_hour` shows none. The reset
+  line under the meters names the five-hour and the weekly reset on one line, for example "5 hours
+  resets 5:00 PM" beside "All models resets Fri 9:00 AM".
+- When an account's readings span seven days or more and none carried a five-hour window, its row,
+  the Manage accounts window and `status` suggest
+  `agent-balancer config set <label> no-limit five_hour`, with a Copy button in the app. Nothing
+  sets it for you. History is pruned to `history.retentionDays` at most once a day, so a short
+  retention can keep the suggestion from showing.
+- The Fable meter is hidden by default. "Show Fable meter" in the Manage accounts window, or
+  `agent-balancer config set menu.showFable true`, shows it again without a restart; `config show`
+  lists the setting. The picker's Fable choice and the Next launch Fable row work either way.
+- `agent-balancer --version` prints a second line, `interface 2`, and the menu app reads that number
+  at launch and before each command to know which commands the tool has. When the command line tool
+  is out of date for the app, the menu and the Manage accounts window show one notice, "The command
+  line tool is out of date. Update it to use every feature:", then `brew upgrade agent-balancer`
+  with a Copy button and a line naming both versions and interfaces, and Show Fable meter stays off
+  until the tool is updated. A newer tool, or a failed sign-in, is never shown as out of date. When
+  a current tool does not accept a command, the menu and the window say so, offer
+  `agent-balancer doctor` with a Copy button and name both versions. Turning on Show Fable meter
+  with an older tool used to show the tool's raw usage text.
+- Sign-in warnings start from the earliest end Claude Code documents: `claude auth status --text`
+  gives a login's end as a range, and the JSON form gives only the later date, from which login and
+  folder accounts were warned 7 days before. A row now shows a notice from 14 days before the
+  earliest end, a warning from 3 days and an error once the sign-in has ended, for login, folder and
+  token accounts alike, with the exact command to run (`claude auth login` or
+  `agent-balancer login <label>`) and a Copy button. The app posts one macOS notification when an
+  account first reaches a warning or an error, and none again until the account signs in again, even
+  when a later check reads only the later date. It re-checks every sign-in end once a day with the
+  new `agent-balancer signin-check`, which runs only `claude auth status`, tries again an hour after
+  a check fails, and never runs it during its own refresh. `signin-check` says when a check could
+  not be made, keeps the stored state as from an earlier check and exits 1; a signed-out account is
+  reported as signed out. The app writes no file for its notices: the new
+  `agent-balancer signin-noted <label> --ends-at <instant>` records the sign-in a notice was given
+  for.
+- `status --json` and `status.json` list every stored usage window of each account with its name,
+  percentage used, reset time, reading time and source, including windows the menu does not show;
+  the sign-in end, level and command as `signIn` (with `notifiedEndsAt`); the five-hour suggestion;
+  and the Fable setting as `settings.showFable`. `docs/CONTRACT.md` documents each field, and
+  existing fields keep their names and meanings; `docs/ORCHESTRATORS.md` shows one read for an
+  orchestrator. `status` prints the five-hour suggestion under its row. The `login_expiring` warning
+  and event follow the earliest documented end, one event per end day.
+- `config set refresh.backgroundMinutes` or `config set menu.showFable` with an extra word after the
+  value prints the usage line and exits 1, where it answered that no account had that label.
+- VoiceOver reads each Copy button for a command by what the command does, for example "Copy the
+  command that sets no five-hour limit for work", where it read only "Copy command".
+- VoiceOver names the account on each row's Show steps button, for example "Show steps for pool-c"
+  and then "Hide steps for pool-c", so the buttons of different rows can be told apart; the button
+  still shows "Show steps".
 
 ## 1.2.0
 

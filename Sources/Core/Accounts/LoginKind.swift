@@ -3,7 +3,6 @@ import Foundation
 /// The `login` kind: the login Claude Code already stores for the default folder.
 public struct LoginKind: AccountKindHandler {
     public let kind = Kind.login
-    static let expiryWarningDays = 7.0
 
     public init() {}
 
@@ -30,7 +29,7 @@ public struct LoginKind: AccountKindHandler {
         }
         var check = AccountCheck(
             planTier: status.planTier, loginExpiresAt: status.loginExpiresAt, signedIn: true,
-            emailDigest: account.emailDigest)
+            emailDigest: account.emailDigest, signInEndsFirst: status.signInEndsFirst)
         // A stored claude.ai sign-in reports its email, so an expected email is always compared:
         // a missing one fails like a different one.
         // An account with no recorded email cannot be told from another sign-in, so it fails.
@@ -54,12 +53,13 @@ public struct LoginKind: AccountKindHandler {
                     "Plan is \(Display.safe(actual, limit: 40)), expected \(Display.safe(expected, limit: 40))."
                 ))
         }
-        if let expires = status.loginExpiresAt {
-            let days = expires.timeIntervalSince(now) / 86_400
-            if days <= expiryWarningDays {
-                check.issues.append(
-                    Issue(.loginExpiring, .warning, "Login expires \(shortDate(expires))."))
-            }
+        if let sign = SignIn.status(
+            kind: account.kind, label: account.label, tokenEnds: nil,
+            textEnds: status.signInEndsFirst, loginExpiresAt: status.loginExpiresAt,
+            ended: false, rejected: false, now: now),
+            let text = SignIn.warningText(sign, now: now)
+        {
+            check.issues.append(Issue(.loginExpiring, .warning, text))
         }
         return check
     }

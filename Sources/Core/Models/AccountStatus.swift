@@ -29,6 +29,51 @@ public struct WindowStatus: Encodable, Equatable, Sendable {
     }
 }
 
+/// One stored usage window of a status row, in the order of `AccountStatus.windows`.
+public struct NamedWindowStatus: Encodable, Equatable, Sendable {
+    public var name: String
+    public var usedPercent: Double?
+    public var resetsAt: Date?
+    /// `probe`, `estimate` or `none`.
+    public var source: String
+    public var readAt: Date?
+
+    private enum CodingKeys: String, CodingKey { case name, usedPercent, resetsAt, readAt, source }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encodeNullable(usedPercent, forKey: .usedPercent)
+        try c.encodeNullable(resetsAt, forKey: .resetsAt)
+        try c.encodeNullable(readAt, forKey: .readAt)
+        try c.encode(source, forKey: .source)
+    }
+
+    /// Fixed windows first (`five_hour`, `seven_day`, the Fable window), then the rest by name.
+    public static func order(_ names: [String]) -> [String] {
+        let fixed = [WindowName.fiveHour, WindowName.sevenDay, WindowName.fable]
+        return fixed.filter(names.contains) + names.filter { !fixed.contains($0) }.sorted()
+    }
+}
+
+/// The `fiveHourSuggestion` object of a status row.
+extension FiveHourSuggestion: Encodable {
+    private enum CodingKeys: String, CodingKey { case since, command }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(since, forKey: .since)
+        try c.encode(command, forKey: .command)
+    }
+}
+
+/// The display settings `status --json` reports.
+public struct StatusSettings: Encodable, Equatable, Sendable {
+    public var showFable: Bool
+
+    public init(showFable: Bool) { self.showFable = showFable }
+}
+
 /// The Fable meter of a status row. With `source` `probe` only `usedPercent` and `resetsAt` are
 /// set; with `estimate` only the two bounds are.
 public struct FableStatus: Encodable, Equatable, Sendable {
@@ -151,6 +196,14 @@ public struct AccountStatus: Encodable, Equatable, Sendable {
     public var endsAt: String?
     public var loginExpiresAt: Date?
     public var loginExpiresSource: String?
+    /// The earliest sign-in end, its level and the command to sign in again. Null when no end is
+    /// known and the sign-in is not rejected or signed out.
+    public var signIn: SignInStatus? = nil
+    /// Every stored usage window: the five-hour, the weekly, the Fable window, then the rest by
+    /// name.
+    public var windows: [NamedWindowStatus] = []
+    /// Advice to set `no-limit five_hour`, or null.
+    public var fiveHourSuggestion: FiveHourSuggestion? = nil
     public var reserve: ReserveStatus?
     /// A folder account's last sign-in check result (`SignInSeen`), null before the first. Only
     /// folder rows carry the key.
@@ -161,7 +214,8 @@ public struct AccountStatus: Encodable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case label, email, role, kind, fullLogin, configDir, accountKey, endingSoon, linked, state,
             stateSince, limited, error, warnings, planTier, weekly, fable, fiveHour, readingsAge,
-            inUse, endsAt, loginExpiresAt, loginExpiresSource, reserve, signInCheck, noLimit
+            inUse, endsAt, loginExpiresAt, loginExpiresSource, signIn, windows, fiveHourSuggestion,
+            reserve, signInCheck, noLimit
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -189,6 +243,9 @@ public struct AccountStatus: Encodable, Equatable, Sendable {
         try c.encodeNullable(endsAt, forKey: .endsAt)
         try c.encodeNullable(loginExpiresAt, forKey: .loginExpiresAt)
         try c.encodeNullable(loginExpiresSource, forKey: .loginExpiresSource)
+        try c.encodeNullable(signIn, forKey: .signIn)
+        try c.encode(windows, forKey: .windows)
+        try c.encodeNullable(fiveHourSuggestion, forKey: .fiveHourSuggestion)
         try c.encodeNullable(reserve, forKey: .reserve)
         if kind == Kind.folder { try c.encodeNullable(signInCheck, forKey: .signInCheck) }
         if let noLimit { try c.encode(noLimit, forKey: .noLimit) }
@@ -223,9 +280,10 @@ public struct StatusDocument: Encodable, Equatable, Sendable {
     public var banner: StatusIssue?
     public var accounts: [AccountStatus]
     public var next: NextStatus
+    public var settings: StatusSettings = StatusSettings(showFable: false)
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, generatedAt, banner, accounts, next
+        case schemaVersion, generatedAt, banner, accounts, next, settings
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -235,6 +293,7 @@ public struct StatusDocument: Encodable, Equatable, Sendable {
         try c.encodeNullable(banner, forKey: .banner)
         try c.encode(accounts, forKey: .accounts)
         try c.encode(next, forKey: .next)
+        try c.encode(settings, forKey: .settings)
     }
 
     public static func encoder() -> JSONEncoder {

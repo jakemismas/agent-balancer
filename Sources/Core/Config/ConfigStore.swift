@@ -68,7 +68,7 @@ public struct ConfigStore: Sendable {
 
     private static let topKeys: Set<String> = [
         "schemaVersion", "sharedSource", "accounts", "probe", "refresh", "fable", "picker",
-        LaunchFiles.configKey, "history",
+        LaunchFiles.configKey, "history", "menu",
     ]
     private static let accountKeys: Set<String> = [
         "label", "kind", "role", "email", "expectedPlanTier", "accountKey", "reserve", "endsAt",
@@ -85,6 +85,7 @@ public struct ConfigStore: Sendable {
         "leaseMinutes", "expectedRunPercent", "endingSoonAssumeDays",
     ]
     private static let historyKeys: Set<String> = ["retentionDays"]
+    private static let menuKeys: Set<String> = ["showFable"]
     private static let launchKeys: Set<String> = ["settingsKeys", "envNames", "keepDays"]
     private static let reserveKeys: Set<String> = ["points", "marginPercent", "allowAbove90"]
 
@@ -123,6 +124,10 @@ public struct ConfigStore: Sendable {
         if let n = new["history"] as? [String: Any] {
             out["history"] = overlay(
                 old: old["history"] as? [String: Any] ?? [:], new: n, known: historyKeys)
+        }
+        if let n = new["menu"] as? [String: Any] {
+            out["menu"] = overlay(
+                old: old["menu"] as? [String: Any] ?? [:], new: n, known: menuKeys)
         }
         let oldAccounts = (old["accounts"] as? [[String: Any]]) ?? []
         var byKey: [String: [String: Any]] = [:]

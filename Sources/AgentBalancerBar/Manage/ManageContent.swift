@@ -16,6 +16,16 @@ struct ManageContent: View {
     var removeEnabled: Bool
     @Binding var endsDate: String
     let actions: ManageActions
+    /// The "Show Fable meter" setting as the status file holds it.
+    var showFable = false
+    /// The first line of the error of the last attempt to change it.
+    var fableError: String?
+    /// Set when a current tool did not accept that attempt; its lines stand in for the error.
+    var fableRejection: ToolRejection? = nil
+    /// An out-of-date command line tool, said once beside the setting it turns off.
+    var olderTool: ToolMismatch?
+    /// True while the tool is too old for the Fable setting.
+    var fableBlocked = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.flatMaterials) private var flat
@@ -34,6 +44,8 @@ struct ManageContent: View {
                 detail.frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .frame(minHeight: 346)
+            MenuSeparator()
+            settingsStrip
             MenuSeparator()
             footer
         }
@@ -112,50 +124,160 @@ struct ManageContent: View {
         }
     }
 
+    // MARK: Settings
+
+    /// The Fable meter setting. It follows the status file: a change runs the tool, and the
+    /// toggle shows the file's value once that is read.
+    private var settingsStrip: some View {
+        Group {
+            if let olderTool {
+                // Beside the checkbox it turns off, so the window keeps its minimum height.
+                HStack(alignment: .top, spacing: 16) {
+                    fableToggle
+                    ToolNotice(
+                        model: MenuBuilder.toolNotice(olderTool), palette: palette,
+                        copy: actions.copy)
+                }
+            } else if let fableRejection {
+                // Beside the checkbox, as the notice is, so the window keeps its minimum height
+                // while the bar shows the same lines.
+                HStack(alignment: .top, spacing: 16) {
+                    fableToggle
+                    ToolRejectionLines(
+                        rejection: fableRejection, palette: palette, copy: actions.copy)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    fableToggle
+                    if let fableError {
+                        Text(fableError).font(.ui(11)).foregroundStyle(palette.text1)
+                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 20).help(fableError).accessibilityHidden(true)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.vertical, 6)
+    }
+
+    /// The notice of an out-of-date command line tool, drawn the same here and in the menu: what
+    /// to do beside the warning triangle, then the command with its Copy button, then both
+    /// versions in small type when the tool named its own.
+    struct ToolNotice: View {
+        let model: BannerModel
+        let palette: Palette
+        let copy: (String) -> Void
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .top, spacing: 8) {
+                    StatusMark(kind: .warning, palette: palette).padding(.top, 2)
+                    Text(model.text).font(.ui(11.5)).foregroundStyle(palette.text1)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let command = model.command {
+                    // The Copy button sits on the command's line.
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(command).font(.ui(11, mono: true)).foregroundStyle(palette.text1)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let detail = model.detail {
+                                Text(detail).font(.ui(10.5)).foregroundStyle(palette.text2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        CopyChip(text: command, what: "command", copy: copy, outlined: true)
+                    }
+                    .padding(.leading, 19)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// What VoiceOver adds to the checkbox: the failure of the last change, which the line under
+    /// it shows silently. Nothing while the notice or a rejection's lines show, since VoiceOver
+    /// reads those itself.
+    nonisolated static func fableHint(
+        fableError: String?, olderTool: ToolMismatch?, rejection: ToolRejection? = nil
+    ) -> String {
+        guard olderTool == nil, rejection == nil, let fableError else { return "" }
+        return "Could not change it. " + fableError
+    }
+
+    @ViewBuilder private var fableToggle: some View {
+        let on = Binding(get: { showFable }, set: { actions.setShowFable($0) })
+        let hint = Self.fableHint(
+            fableError: fableError, olderTool: olderTool, rejection: fableRejection)
+        if flat {
+            // The render tool cannot draw the system checkbox, so it draws the same words and mark.
+            HStack(spacing: 6) {
+                Image(systemName: showFable ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(palette.text1)
+                Text("Show Fable meter").font(.ui(12))
+            }
+        } else {
+            Toggle("Show Fable meter", isOn: on).toggleStyle(.checkbox).font(.ui(12))
+                .disabled(!canAdd || fableBlocked).accessibilityHint(hint)
+        }
+    }
+
     // MARK: Footer
 
-    /// The bar read as one sentence: the command and its result or error text.
-    private var barSpoken: String {
+    /// The bar read as one sentence: the command and its result or error text. A rejection's
+    /// lines follow it and are read on their own.
+    nonisolated static func barSpoken(_ bar: ManageBar?) -> String {
         guard let bar else { return "No change yet." }
         let cmd = bar.command.isEmpty ? "" : " " + bar.command + "."
+        let said = bar.rejection == nil ? ": \(bar.text)" : "."
         return
-            "Last change at \(ManageFooter.time(bar.at)).\(cmd) \(bar.ok ? "Done" : "Failed"): \(bar.text)"
+            "Last change at \(ManageFooter.time(bar.at)).\(cmd) \(bar.ok ? "Done" : "Failed")\(said)"
     }
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
-                if let bar {
-                    if bar.ok {
-                        Text("\u{2713}").font(.ui(11, .bold)).foregroundStyle(palette.good)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    if let bar {
+                        if bar.ok {
+                            Text("\u{2713}").font(.ui(11, .bold)).foregroundStyle(palette.good)
+                        } else {
+                            StatusMark(kind: .error, palette: palette, spoken: false)
+                        }
+                        Text("Last change, \(ManageFooter.time(bar.at)):").font(.ui(11))
+                            .foregroundStyle(palette.text2)
+                        if !bar.command.isEmpty {
+                            Text(bar.command).font(.ui(11, mono: true))
+                                .foregroundStyle(palette.text1)
+                                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Spacer(minLength: 0)
+                        }
                     } else {
-                        StatusMark(kind: .error, palette: palette, spoken: false)
-                    }
-                    Text("Last change, \(ManageFooter.time(bar.at)):").font(.ui(11))
-                        .foregroundStyle(palette.text2)
-                    if !bar.command.isEmpty {
-                        Text(bar.command).font(.ui(11, mono: true)).foregroundStyle(palette.text1)
-                            .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
+                        Text("No change yet.").font(.ui(11)).foregroundStyle(palette.text2)
                         Spacer(minLength: 0)
                     }
-                } else {
-                    Text("No change yet.").font(.ui(11)).foregroundStyle(palette.text2)
-                    Spacer(minLength: 0)
+                }
+                // Wrapped whole, so a stop text keeps every command it names.
+                if let bar, !bar.ok, bar.rejection == nil, !bar.text.isEmpty {
+                    Text(bar.text).font(.ui(11)).foregroundStyle(palette.text1)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
             }
-            // Wrapped whole, so a stop text keeps every command it names.
-            if let bar, !bar.ok, !bar.text.isEmpty {
-                Text(bar.text).font(.ui(11)).foregroundStyle(palette.text1)
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Self.barSpoken(bar))
+            // Outside the sentence above, so VoiceOver reaches its Copy button.
+            if let bar, !bar.ok, let rejection = bar.rejection {
+                ToolRejectionLines(rejection: rejection, palette: palette, copy: actions.copy)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16).padding(.vertical, 8)
         .help(bar?.text ?? "")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(barSpoken)
     }
 }
 
@@ -233,6 +355,8 @@ struct ManagePanelView: View {
     @ViewBuilder private var sections: some View {
         group("Sign-in") { signIn }
         problemBox
+        expiringBox
+        fiveHourBox
         if panel.kind == .token { group("Token") { token } }
         if panel.kind == .folder {
             group("Folder") { folder }
@@ -274,6 +398,41 @@ struct ManagePanelView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 StepsView(steps: problem.steps, palette: palette, copy: actions.copy)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if flat { body } else { Section { body } }
+        }
+    }
+
+    /// The sign-in's end warning: its words under the mark of its level, and the steps with the
+    /// command and its Copy button.
+    @ViewBuilder private var expiringBox: some View {
+        if let note = panel.expiring {
+            let body = VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 6) {
+                    if let kind = SignInNoteView.mark(for: note.level) {
+                        StatusMark(kind: kind, palette: palette).padding(.top, 2)
+                    }
+                    Text(note.text).font(.ui(11.5)).foregroundStyle(palette.text1)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                if note.steps.command != nil {
+                    StepsView(steps: note.steps, palette: palette, copy: actions.copy)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if flat { body } else { Section { body } }
+        }
+    }
+
+    /// The advice to set no-limit for five hours: the sentence the CLI prints, and the command.
+    @ViewBuilder private var fiveHourBox: some View {
+        if let hint = panel.fiveHour {
+            let body = VStack(alignment: .leading, spacing: 4) {
+                Text(hint.text).font(.ui(11.5)).foregroundStyle(palette.text1)
+                    .fixedSize(horizontal: false, vertical: true)
+                CommandField(command: hint.command, fill: true, copy: actions.copy)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if flat { body } else { Section { body } }

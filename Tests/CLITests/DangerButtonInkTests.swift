@@ -291,9 +291,14 @@ import Testing
     }
 
     /// The app-owned Manage window opens at one size, set by this exact call.
-    @Test func theManageWindowOpensAt720By480() throws {
+    @MainActor @Test func theManageWindowOpensAt720By480OrTwentyOverItsMinimum() throws {
         let window = try AppSurfaceTests.source("Manage/ManageWindow.swift")
-        #expect(window.contains("window.setContentSize(NSSize(width: 720, height: 480))"))
+        #expect(window.contains("window.setContentSize(ManageWindowView.openingSize)"))
+        let opening = ManageWindowView.openingSize
+        let minimum = ManageWindowView.minimumSize
+        #expect(opening.width == 720)
+        #expect(opening.height == max(480, minimum.height + 20))
+        #expect(opening.width >= minimum.width)
     }
 
     static func sourceFiles() throws -> [(String, String)] {

@@ -82,9 +82,10 @@ import Testing
         var context: ToolContext { ToolContext(home: home, ambient: ambient) }
         var runner: CLIRunner { CLIRunner(context: context, candidates: [tool]) }
 
+        /// The calls made, without the version check the runner makes before each one.
         func calls() -> [String] {
             ((try? String(contentsOf: log, encoding: .utf8)) ?? "")
-                .split(separator: "\n").map(String.init)
+                .split(separator: "\n").map(String.init).filter { $0 != "--version" }
         }
 
         func failNext() {

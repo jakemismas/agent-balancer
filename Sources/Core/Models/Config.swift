@@ -145,6 +145,22 @@ public struct HistorySettings: Codable, Equatable, Sendable {
     }
 }
 
+/// What the menu and the Manage accounts window show. Fable stays hidden until this is on.
+public struct MenuSettings: Codable, Equatable, Sendable {
+    public static let showFableKey = "menu.showFable"
+    public var showFable: Bool
+
+    public init(showFable: Bool = false) {
+        self.showFable = showFable
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        showFable =
+            try c.decodeIfPresent(Bool.self, forKey: .showFable) ?? MenuSettings().showFable
+    }
+}
+
 /// `config.json`: labels, kinds, emails and rules. It holds no token, no launch template and no
 /// executable path.
 public struct Config: Codable, Equatable, Sendable {
@@ -161,6 +177,10 @@ public struct Config: Codable, Equatable, Sendable {
     public var picker: PickerSettings
     public var launch: LaunchSettings
     public var history: HistorySettings
+    public var menu: MenuSettings
+
+    /// Whether account rows show the Fable meter. The app and status read this.
+    public var showFable: Bool { menu.showFable }
 
     public init(
         schemaVersion: Int = Config.currentSchema,
@@ -168,7 +188,7 @@ public struct Config: Codable, Equatable, Sendable {
         accounts: [Account] = [], probe: ProbeSettings = ProbeSettings(),
         refresh: RefreshSettings = RefreshSettings(), fable: FableSettings = FableSettings(),
         picker: PickerSettings = PickerSettings(), launch: LaunchSettings = LaunchSettings(),
-        history: HistorySettings = HistorySettings()
+        history: HistorySettings = HistorySettings(), menu: MenuSettings = MenuSettings()
     ) {
         self.schemaVersion = schemaVersion
         self.sharedSource = sharedSource
@@ -179,10 +199,12 @@ public struct Config: Codable, Equatable, Sendable {
         self.picker = picker
         self.launch = launch
         self.history = history
+        self.menu = menu
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, sharedSource, accounts, probe, refresh, fable, picker, launch, history
+        case schemaVersion, sharedSource, accounts, probe, refresh, fable, picker, launch, history,
+            menu
     }
 
     public init(from decoder: Decoder) throws {
@@ -197,6 +219,7 @@ public struct Config: Codable, Equatable, Sendable {
         picker = try c.decodeIfPresent(PickerSettings.self, forKey: .picker) ?? PickerSettings()
         launch = try c.decodeIfPresent(LaunchSettings.self, forKey: .launch) ?? LaunchSettings()
         history = try c.decodeIfPresent(HistorySettings.self, forKey: .history) ?? HistorySettings()
+        menu = try c.decodeIfPresent(MenuSettings.self, forKey: .menu) ?? MenuSettings()
     }
 
     public func account(_ label: String) -> Account? {

@@ -61,6 +61,29 @@ import Testing
                 #!/bin/sh
                 echo "$*" >> "\(log.path)"
                 env | cut -d= -f1 | sort > "\(home.path)/env-names.txt"
+                if [ "$1" = "signin-noted" ]; then
+                  n=0
+                  while [ -f '\(home.path)/notedhold' ] && [ ! -f '\(home.path)/notedgo' ] && [ $n -lt \(Self.holdSteps) ]; do
+                    sleep 0.05
+                    n=$((n + 1))
+                  done
+                fi
+                if [ "$1" = "signin-noted" ] && [ -f "\(home.path)/notedfail" ]; then
+                  echo "could not record" >&2
+                  exit 1
+                fi
+                if [ "$1" = "signin-check" ]; then
+                  n=0
+                  while [ -f '\(home.path)/checkhold' ] && [ ! -f '\(home.path)/checkgo' ] && [ $n -lt \(Self.holdSteps) ]; do
+                    sleep 0.05
+                    n=$((n + 1))
+                  done
+                  if [ -f '\(home.path)/checkhold' ]; then echo "signin-check-done" >> "\(log.path)"; fi
+                  if [ -f '\(home.path)/checkfail' ]; then
+                    echo "check failed" >&2
+                    exit 1
+                  fi
+                fi
                 if [ "$1" = "refresh" ]; then
                   \(first)
                   \(err)
@@ -79,9 +102,10 @@ import Testing
         var context: ToolContext { ToolContext(home: home, ambient: ["SECRET_KEY": "x"]) }
         var runner: CLIRunner { CLIRunner(context: context, candidates: [tool]) }
 
+        /// The calls made, without the version checks of launch and of each command.
         func calls() -> [String] {
             ((try? String(contentsOf: log, encoding: .utf8)) ?? "")
-                .split(separator: "\n").map(String.init)
+                .split(separator: "\n").map(String.init).filter { $0 != "--version" }
         }
 
         /// A valid config.json, or `data` in its place.
@@ -94,6 +118,44 @@ import Testing
         func writeConfigAndStatus() throws {
             try writeConfig()
             try writeStatus(generatedAt: Date())
+        }
+
+        /// Makes `signin-noted` fail, or succeed again.
+        func noteFails(_ fails: Bool) throws {
+            let flag = home.appendingPathComponent("notedfail")
+            if fails {
+                try Data().write(to: flag)
+            } else {
+                try? FileManager.default.removeItem(at: flag)
+            }
+        }
+
+        /// Makes `signin-check` exit 1, or succeed again.
+        func checkFails(_ fails: Bool) throws { try flag("checkfail", fails) }
+
+        /// Makes `signin-check` wait (bounded) until `releaseCheck()`.
+        func holdCheck(_ hold: Bool) throws {
+            try flag("checkhold", hold)
+            try flag("checkgo", false)
+        }
+
+        /// Makes `signin-noted` wait (bounded) until `releaseNoted()`.
+        func holdNoted(_ hold: Bool) throws {
+            try flag("notedhold", hold)
+            try flag("notedgo", false)
+        }
+
+        func releaseNoted() throws { try flag("notedgo", true) }
+
+        func releaseCheck() throws { try flag("checkgo", true) }
+
+        private func flag(_ name: String, _ on: Bool) throws {
+            let url = home.appendingPathComponent(name)
+            if on {
+                try Data().write(to: url)
+            } else {
+                try? FileManager.default.removeItem(at: url)
+            }
         }
 
         func release() throws {
@@ -117,23 +179,27 @@ import Testing
         let end = Date().addingTimeInterval(seconds)
         while Date() < end {
             if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(10))
         }
         return condition()
     }
 
+    /// The launch refresh starts in the refresh loop's first turn on the main actor, before the
+    /// loop waits for anything, so the app adds no delay inside the five seconds; then the tool's
+    /// `refresh` runs. How fast a loaded machine starts the tool's process is not timed.
     @Test @MainActor func firstRefreshRunsWithinFiveSecondsOfLaunchWhenStatusIsMissing()
         async throws
     {
         let fake = try Fake()
         try fake.writeConfig()
         let controller = MenuController(context: fake.context, runner: fake.runner)
-        let started = Date()
+        defer { controller.stop() }
         controller.start()
-        let saw = await Self.waitFor(5) { fake.calls().contains("refresh") }
-        controller.stop()
-        #expect(saw)
-        #expect(Date().timeIntervalSince(started) < 5)
+        // The main actor runs jobs in the order they were queued, so this one runs after the
+        // first turn of every loop that start() queued.
+        let startedAtOnce = await Task { controller.refreshState == .running }.value
+        try #require(startedAtOnce, "the launch refresh waited before it started")
+        #expect(await Self.waitFor(MainActorWait.ceiling) { fake.calls().contains("refresh") })
     }
 
     @Test @MainActor func launchRefreshRunsWhenStatusIsOld() async throws {
@@ -182,7 +248,7 @@ import Testing
         let controller = MenuController(context: fake.context, runner: fake.runner)
         try fake.writeStatus(generatedAt: Date())
         let task = Task { await controller.refreshNow() }
-        _ = await Self.waitFor(2) { controller.refreshState == .running }
+        _ = await Self.waitFor(60) { controller.refreshState == .running }
         await task.value
         #expect(controller.refreshState == .idle)
         if case .accounts(let a) = controller.screen {

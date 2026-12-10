@@ -136,6 +136,12 @@ struct PanelView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             header.menuSection()
+            // An older command line tool: one notice with the fix, above the accounts.
+            if let notice = screen.notice {
+                MenuSeparator()
+                ManageContent.ToolNotice(model: notice, palette: palette, copy: actions.copy)
+                    .menuSection()
+            }
             switch screen {
             case .accounts(let a):
                 if let banner = a.banner {
@@ -209,6 +215,11 @@ struct PanelView: View {
                     StatusMark(kind: .error, palette: palette, spoken: false).padding(.top, 2)
                     Text(text).font(.ui(11)).foregroundStyle(palette.text2)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+            case .rejected(let rejection):
+                HStack(alignment: .top, spacing: 6) {
+                    StatusMark(kind: .error, palette: palette, spoken: false).padding(.top, 2)
+                    ToolRejectionLines(rejection: rejection, palette: palette, copy: actions.copy)
                 }
             case .idle, .running:
                 EmptyView()

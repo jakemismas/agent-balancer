@@ -81,13 +81,13 @@ import Testing
         #expect(subcommands.contains("pick"))
 
         var commands: [[String]] = []
-        for match in doc.matches(of: /`agent-balancer ([a-z]+)([^`]*)`/) {
+        for match in doc.matches(of: /`agent-balancer ([a-z-]+)([^`]*)`/) {
             commands.append(
                 [String(match.output.1)] + match.output.2.split(separator: " ").map(String.init))
         }
         // One line at a time, so a command line right below another is read too.
         for line in doc.split(separator: "\n") {
-            guard let match = line.wholeMatch(of: /[ ]*agent-balancer ([a-z]+)([^`]*)/) else {
+            guard let match = line.wholeMatch(of: /[ ]*agent-balancer ([a-z-]+)([^`]*)/) else {
                 continue
             }
             commands.append(
@@ -166,7 +166,15 @@ import Testing
             for key in settings.keys { keys.insert(section + "." + key) }
         }
         #expect(keys.contains("picker.leaseMinutes"))
-        let words: Set = ["claude", "typed", "fable", "lab"]
+        // The status fields the contract's table lists, each name on its own.
+        let statusNames = Set(
+            try StatusContractDocTests.tablePaths().flatMap {
+                $0.split(whereSeparator: { ".[]".contains($0) }).map(String.init)
+            }
+        ).union(["accounts", "label", "planTier", "readAt", "resetsAt", "usedPercent"])
+        let levels = Set(SignInLevel.allCases.map(\.rawValue))
+        let words = Set(["claude", "typed", "fable", "lab", Kind.token]).union(statusNames)
+            .union(levels)
         var names: [String] = []
         for line in Self.prose(try ReadmeTests.read(Self.page)) {
             // With `_` and `-`, so a snake-case or dashed slip of a field is read too.

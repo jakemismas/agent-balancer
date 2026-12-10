@@ -119,14 +119,14 @@ import Testing
         #expect(issues.first?.text == "Plan is max_5x, expected max_20x.")
     }
 
-    @Test func loginExpiringWithinSevenDays() {
+    @Test func loginExpiringWithinFourteenDays() {
         let now = Date()
         let soon = AuthStatus(
             loggedIn: true, email: "main@example.com", planTier: "max_20x",
             loginExpiresAt: now.addingTimeInterval(6 * 86_400))
         let later = AuthStatus(
             loggedIn: true, email: "main@example.com", planTier: "max_20x",
-            loginExpiresAt: now.addingTimeInterval(9 * 86_400))
+            loginExpiresAt: now.addingTimeInterval(15 * 86_400))
         let a = LoginKind.evaluate(soon, account: account, now: now)
         #expect(a.issues.map(\.code) == [.loginExpiring])
         #expect(a.issues.first?.severity == .warning)

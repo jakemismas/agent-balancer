@@ -23,9 +23,10 @@ extension ManageViewModelTests {
         return (exe, log)
     }
 
+    /// The calls logged, without the version check the runner makes before each one.
     static func lines(_ log: URL) -> [String] {
         ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n")
-            .map(String.init)
+            .map(String.init).filter { $0 != "--version" }
     }
 
     /// The row the real status builder writes for `label`.
@@ -311,7 +312,8 @@ extension ManageViewModelTests {
 
     @Test @MainActor func aSignInGetsTheLongTimeoutAndEveryOtherCommandTheShortOne() async throws {
         let fake = try Fake()
-        let slow = try Self.tool("sleep 1\necho Done.")
+        // It answers its version at once, as the real tool does; only the commands are slow.
+        let slow = try Self.tool("[ \"$1\" = \"--version\" ] && exit 0\nsleep 1\necho Done.")
         defer { try? FileManager.default.removeItem(at: slow.home) }
         let vm = ManageViewModel(
             context: fake.context, runner: CLIRunner(context: fake.context, candidates: [slow.exe]),

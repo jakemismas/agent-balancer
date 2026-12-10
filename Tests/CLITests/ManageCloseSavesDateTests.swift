@@ -83,7 +83,7 @@ import Testing
 
         var context: ToolContext { ToolContext(home: root, ambient: [:]) }
 
-        /// The commands run, without the version check a newer tool lookup makes before each.
+        /// The calls made, without the version check the runner makes before each one.
         func calls() -> [String] {
             ((try? String(contentsOf: log, encoding: .utf8)) ?? "")
                 .split(separator: "\n").map(String.init).filter { $0 != "--version" }

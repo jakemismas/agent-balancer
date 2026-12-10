@@ -20,6 +20,7 @@
         "source" : "probe",
         "usedPercent" : 96
       },
+      "fiveHourSuggestion" : null,
       "fullLogin" : true,
       "inUse" : {
         "count" : 0,
@@ -41,6 +42,7 @@
       "readingsAge" : 240,
       "reserve" : null,
       "role" : "pool",
+      "signIn" : null,
       "state" : "limited",
       "stateSince" : "2026-11-09T21:10:00Z",
       "warnings" : [
@@ -51,7 +53,23 @@
         "resetsAt" : "2026-11-11T21:10:00Z",
         "source" : "probe",
         "usedPercent" : 97
-      }
+      },
+      "windows" : [
+        {
+          "name" : "five_hour",
+          "readAt" : "2026-11-09T21:06:00Z",
+          "resetsAt" : "2026-11-09T23:40:00Z",
+          "source" : "probe",
+          "usedPercent" : 96
+        },
+        {
+          "name" : "seven_day",
+          "readAt" : "2026-11-09T21:06:00Z",
+          "resetsAt" : "2026-11-11T21:10:00Z",
+          "source" : "probe",
+          "usedPercent" : 97
+        }
+      ]
     }
   ],
   "banner" : null,
@@ -66,5 +84,8 @@
       "reason" : "No account has room. main: Limited until Wed 9:10 PM."
     }
   },
-  "schemaVersion" : 1
+  "schemaVersion" : 1,
+  "settings" : {
+    "showFable" : false
+  }
 }

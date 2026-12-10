@@ -33,6 +33,8 @@ public struct CurrentEntry: Codable, Equatable, Sendable {
     public var rejectedTokenStamp: String?
     public var planTier: String?
     public var loginExpiresAt: Date?
+    /// The earlier sign-in end the last placed check read from the text form, or nil.
+    public var signInEndsFirst: Date?
     /// An account marked `endingSoon` whose plan tier dropped. It stays set until the mark is off
     /// or the account's email changes.
     public var endedByPlan: Bool
@@ -130,6 +132,7 @@ public struct AuthObservation: Sendable {
     public var error: Issue?
     public var planTier: String?
     public var loginExpiresAt: Date?
+    public var signInEndsFirst: Date?
     public var signedIn: Bool
     /// `Account.emailDigest` of the account the check was made for. Nil counts as made for the
     /// account the rebuild folds it into.
@@ -139,8 +142,9 @@ public struct AuthObservation: Sendable {
 
     public init(
         error: Issue?, planTier: String?, loginExpiresAt: Date?, signedIn: Bool,
-        emailDigest: String? = nil, newSignIn: Bool = false
+        emailDigest: String? = nil, newSignIn: Bool = false, signInEndsFirst: Date? = nil
     ) {
+        self.signInEndsFirst = signInEndsFirst
         self.error = error
         self.planTier = planTier
         self.loginExpiresAt = loginExpiresAt
@@ -153,7 +157,7 @@ public struct AuthObservation: Sendable {
         self.init(
             error: check.issues.first { $0.severity == .error }, planTier: check.planTier,
             loginExpiresAt: check.loginExpiresAt, signedIn: check.signedIn,
-            emailDigest: check.emailDigest)
+            emailDigest: check.emailDigest, signInEndsFirst: check.signInEndsFirst)
     }
 
     /// What the check saw of the sign-in, or nil when it read no status (it could not run, or
@@ -325,6 +329,7 @@ enum Transitions {
         var limitedUntil: Date?
         var loginExpiresAt: Date?
         var loginExpiresSource: String?
+        var signIn: SignInStatus?
     }
 
     static let tokenLifeDays = TokenKind.lifeDays
@@ -395,6 +400,7 @@ enum Transitions {
             }
             if placed {
                 entry.loginExpiresAt = auth.loginExpiresAt
+                entry.signInEndsFirst = auth.signInEndsFirst
                 // A check that saw only the old sign-in leaves a probe's rejection standing.
                 if auth.newSignIn, entry.probeError?.code == StateCode.loginRejected.rawValue {
                     entry.probeError = nil
@@ -455,6 +461,7 @@ enum Transitions {
         if entry.emailDigest != digest {
             entry.planTier = nil
             entry.loginExpiresAt = nil
+            entry.signInEndsFirst = nil
             if entry.signInCheck == SignInSeen.signedIn.rawValue { entry.signInCheck = nil }
             entry.emailDigest = nil
             entry.endedByPlan = false
@@ -564,22 +571,33 @@ enum Transitions {
         var warnings: [Issue] = []
         var expires: Date?
         var source: String?
-        var threshold = LoginKind.expiryWarningDays
+        var tokenEnds: Date?
         if account.kind == Kind.token {
             if input.tokenUsable,
                 let start = TokenKind.createdAt(account, fileModified: input.tokenModified)
             {
                 expires = start.addingTimeInterval(tokenLifeDays * 86_400)
+                tokenEnds = expires
                 source = "estimate"
             }
-            threshold = TokenKind.expiryWarningDays
         } else if let at = entry.loginExpiresAt {
             expires = at
             source = "auth"
         }
-        if let expires, expires.timeIntervalSince(now) / 86_400 <= threshold {
-            warnings.append(
-                Issue(.loginExpiring, .warning, "Login expires \(LoginKind.shortDate(expires))."))
+        // Claude Code reports a sign-in as ended in `auth status`, and a probe's rejection stands
+        // for a sign-in the service refused.
+        let ended = entry.authError?.code == StateCode.loginRejected.rawValue
+        let rejected = entry.probeError?.code == StateCode.loginRejected.rawValue
+        func signIn(_ ended: Bool, _ rejected: Bool) -> SignInStatus? {
+            SignIn.status(
+                kind: account.kind, label: account.label, tokenEnds: tokenEnds,
+                textEnds: entry.signInEndsFirst, loginExpiresAt: entry.loginExpiresAt,
+                ended: ended, rejected: rejected, now: now)
+        }
+        // The warning follows the dates only: an ended or rejected sign-in already shows its own
+        // error on the row.
+        if let byDate = signIn(false, false), let text = SignIn.warningText(byDate, now: now) {
+            warnings.append(Issue(.loginExpiring, .warning, text))
         }
 
         let limitedAt = Double(config.picker.limitedAtPercent)
@@ -636,7 +654,8 @@ enum Transitions {
         }
         return Evaluation(
             state: state, error: error, warnings: warnings, limitedWindow: limit?.0,
-            limitedUntil: limit?.1.resetsAt, loginExpiresAt: expires, loginExpiresSource: source)
+            limitedUntil: limit?.1.resetsAt, loginExpiresAt: expires, loginExpiresSource: source,
+            signIn: signIn(ended, rejected))
     }
 
     static func ageText(_ seconds: TimeInterval) -> String {

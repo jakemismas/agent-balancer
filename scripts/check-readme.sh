@@ -504,7 +504,7 @@ hides home homebrew hook html hyphen icon if in inuse is it its kind label label
 launchallowed least left lights limited linepercent link linked local logged login loginexpiresat
 loginexpiressource made-up manage manage-add-folder manage-add-token manage-email-note
 manage-folder manage-remove
-manage-states manage-token manage-token-run marginpercent max menu menu-refreshing menu-states
+manage-states manage-token manage-token-run marginpercent max menu menu-states
 menu-steps meter minute missing mock moment new next no none not nov null of ok on one only opt or
 other out over own path pictures place plan plantier pm poll pool possible
 possibleleftpercentofcap probe produce ran read readingsage readme readme-hero
@@ -515,7 +515,7 @@ soon soonest source starts state statesince statesjson status stay stops termina
 them
 this three tier tile time timed times title to token tool traffic true tue two ultra under until
 updated used usedpercent users usr warnings was wed weekly when which whose will window with
-workers writer writes written wrong"
+workers writer writes written wrong five fivehour hour nolimit readat showfable"
 # The text of each string literal and comment of the Swift file $1, as "line<TAB>text".
 free_text() {
   awk '

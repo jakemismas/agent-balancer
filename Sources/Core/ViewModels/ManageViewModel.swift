@@ -28,7 +28,7 @@ public enum EndChoice: Equatable, Sendable {
     case on(String)
 }
 
-/// The six command shapes the window runs, and no others. `arguments` is nil when an input fails
+/// The seven command shapes the window runs, and no others. `arguments` is nil when an input fails
 /// the same rules the tool applies, so nothing odd reaches the tool as an argument. No case holds
 /// a token, and none can build `link`, `unlink`, `config set-main`, `config clear-main`, a change
 /// of email or label, or `--paste`.
@@ -39,6 +39,7 @@ public enum ManageCommand: Equatable, Sendable {
     case setEndingSoon(label: String, on: Bool)
     case login(label: String)
     case loginBrowser(label: String)
+    case setShowFable(Bool)
 
     public static let toolName = "agent-balancer"
 
@@ -76,6 +77,8 @@ public enum ManageCommand: Equatable, Sendable {
             return ConfigValidator.isValidLabel(label) ? ["login", label] : nil
         case .loginBrowser(let label):
             return ConfigValidator.isValidLabel(label) ? ["login", label, "--browser"] : nil
+        case .setShowFable(let on):
+            return ["config", "set", MenuSettings.showFableKey, on ? "true" : "false"]
         }
     }
 
@@ -185,6 +188,10 @@ public struct ManagePanel: Equatable, Sendable {
     public var signInNote: String? = nil
     /// The Terminal command that fixes what `signInNote` says, shown with a Copy button.
     public var signInNoteCommand: String? = nil
+    /// The sign-in's end warning, with the command that signs in again.
+    public var expiring: SignInNoteModel? = nil
+    /// The advice to set no-limit for five hours, with its command.
+    public var fiveHour: FiveHourHintModel? = nil
 }
 
 public struct ManageBar: Equatable, Sendable {
@@ -193,12 +200,18 @@ public struct ManageBar: Equatable, Sendable {
     /// The tool's first output line on success, or its scrubbed error text.
     public var text: String
     public var at: Date
+    /// Set when a current tool did not accept the command: the bar shows its lines, and `text`
+    /// holds them as one line.
+    public var rejection: ToolRejection?
 
-    public init(command: String, ok: Bool, text: String, at: Date) {
+    public init(
+        command: String, ok: Bool, text: String, at: Date, rejection: ToolRejection? = nil
+    ) {
         self.command = command
         self.ok = ok
         self.text = text
         self.at = at
+        self.rejection = rejection
     }
 }
 
@@ -295,6 +308,23 @@ public final class ManageViewModel {
     public private(set) var generatedAt: Date?
     public private(set) var busy = false
     public private(set) var bar: ManageBar?
+    /// The "Show Fable meter" setting as the status file holds it.
+    public private(set) var showFable = false
+    /// The first line of the error of the last attempt to change that setting, if it failed.
+    public private(set) var fableError: String?
+    /// Set when that attempt failed because a current tool did not accept it: the window shows
+    /// its lines beside the setting.
+    public private(set) var fableRejection: ToolRejection?
+    /// The value the failed change asked for; a later reading at that value clears the error.
+    private var fableFailedTarget: Bool?
+    /// True when the tool's mismatch failed that change, so the error goes once a check finds
+    /// the tool current.
+    private var fableFailedOnMismatch = false
+    /// True when the last command failed on the tool's mismatch.
+    @ObservationIgnored private var lastRunMismatch = false
+    /// What the last check found when the tool is older than this app: the window shows it once,
+    /// with its fix, and turns off only the settings that need the newer tool.
+    public private(set) var olderTool: ToolMismatch?
     public var selection: String?
     public var add: AddDraft?
     public var removeSheet: RemoveDraft?
@@ -352,22 +382,41 @@ public final class ManageViewModel {
     public var isOn: Bool { offReason == nil }
     public var canAct: Bool { isOn && !busy }
 
+    /// True while the last check found a tool too old for `config set menu.showFable`.
+    public var fableNeedsNewerTool: Bool {
+        guard let tool = olderTool?.tool,
+            let arguments = ManageCommand.setShowFable(!showFable).arguments()
+        else { return false }
+        return tool.speaks < ToolInterface.needed(arguments)
+    }
+
     // MARK: Reading
 
     public func reload() {
+        let found = runner.lookup().found
+        let older = runner.olderTool(at: found)
+        if older != olderTool { olderTool = older }
+        if fableFailedOnMismatch, let found, runner.version(at: found)?.isCurrent == true {
+            clearFableError()
+        }
         switch reader.load() {
         case .loaded(let snapshot):
             accounts = snapshot.accounts.filter { ConfigValidator.isValidLabel($0.label) }
             generatedAt = snapshot.generatedAt
+            showFable = snapshot.showFable
+            if fableError != nil, fableFailedTarget == showFable { clearFableError() }
             notice = accounts.isEmpty ? "No accounts yet. Use the plus button." : nil
         case .missing:
             accounts = []
+            showFable = false
             notice = "No accounts yet. Use the plus button."
         case .unreadable(let text):
             accounts = []
+            showFable = false
             notice = text
         case .newerSchema:
             accounts = []
+            showFable = false
             notice = "Update agent-balancer."
         }
         if let current = selection, !accounts.contains(where: { $0.label == current }) {
@@ -429,6 +478,7 @@ public final class ManageViewModel {
     @discardableResult
     public func run(_ command: ManageCommand) async -> Bool {
         let now = clock()
+        lastRunMismatch = false
         guard isOn else { return false }
         guard !busy else { return false }
         guard let arguments = command.arguments(now: now), let shown = command.display(now: now)
@@ -456,9 +506,12 @@ public final class ManageViewModel {
             .value
         var ok = false
         var text = ""
+        var rejection: ToolRejection?
         switch result {
         case .failure(let error):
             text = ManageViewModel.firstLine(error.localizedDescription)
+            lastRunMismatch = error is ToolMismatch
+            rejection = error as? ToolRejection
         case .success(let output):
             if output.timedOut {
                 text = "The command timed out."
@@ -486,7 +539,7 @@ public final class ManageViewModel {
                 if let answer { text = answer }
             }
         }
-        bar = ManageBar(command: shown, ok: ok, text: text, at: clock())
+        bar = ManageBar(command: shown, ok: ok, text: text, at: clock(), rejection: rejection)
         busy = false
         reload()
         if endWaits {
@@ -494,6 +547,32 @@ public final class ManageViewModel {
             Task { await finishEndDate() }
         }
         return ok
+    }
+
+    /// Sets the Fable meter setting through `config set menu.showFable`. The toggle follows the
+    /// file, so a failed run leaves it at the file's value and shows the run's first line.
+    public func setShowFable(_ on: Bool) async {
+        // Off while the tool is too old for the setting; the window says why and how to fix it.
+        guard !fableNeedsNewerTool else { return }
+        clearFableError()
+        let before = bar
+        let ok = await run(.setShowFable(on))
+        guard !ok else { return }
+        let failure = bar != before ? bar : nil
+        let text = failure?.text
+        // A reading already at the asked value makes the failure moot.
+        guard showFable != on else { return }
+        fableError = (text?.isEmpty == false ? text : nil) ?? "Could not change the setting."
+        fableRejection = failure?.rejection
+        fableFailedTarget = on
+        fableFailedOnMismatch = lastRunMismatch
+    }
+
+    private func clearFableError() {
+        fableError = nil
+        fableRejection = nil
+        fableFailedTarget = nil
+        fableFailedOnMismatch = false
     }
 
     /// The first line of `text` that is not empty, cut at 240 characters unless `whole`.
@@ -1189,6 +1268,10 @@ public enum ManageBuilder {
         case .signedIn: panel.signInText = "Signed in"
         }
         panel.problem = problem(a, state: state)
+        if let warning = a.warnings.first(where: { $0.code == "login_expiring" }) {
+            panel.expiring = MenuBuilder.signIn(a, text: MenuBuilder.plain(warning.text))
+        }
+        panel.fiveHour = MenuBuilder.fiveHourHint(a)
 
         switch kind {
         case .login:

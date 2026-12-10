@@ -28,7 +28,9 @@ takes four steps (newer versions may word them differently):
 
 Do these four steps again after each upgrade until the app is notarized. Upgrade the tool with
 `brew upgrade agent-balancer`, which works once the formula is trusted, and replace the app from
-the new zip.
+the new zip. When the tool is out of date for the app, the menu and Manage accounts say so, with
+that command to copy and both versions, and the Fable meter setting and the daily sign-in check
+stay off until you upgrade the tool.
 
 ## First five minutes
 
@@ -113,6 +115,35 @@ ranks with the accounts that have one; a five-hour reading still counts when one
 `agent-balancer config set <label> no-limit none` takes it back, and a new email on a login or
 folder account clears it. Set it only for a plan you know has no five-hour limit: on the main
 account, a limit the tool cannot read can lock you out until it resets.
+
+When an account has had readings for at least seven days and none of them carried a five-hour
+window, `agent-balancer status` prints a line under its row that says so and names that same
+command, and `agent-balancer status --json` carries the same advice for a program. The tool never
+runs it for you: run it only if you know the plan has no five-hour limit. With a short
+`history.retentionDays` the tool may not keep seven days of readings, so this line may not show.
+
+## Sign-in warnings
+
+A login or folder account signs in through Claude Code, and the sign-in ends on a date that
+`claude auth status` reports. In the Claude Code versions this release was tested with (2.1.341),
+that report gives a range, "Sign-in ends: between <date> and <date>", and Claude Code warns from the
+earlier date, so the tool warns from the earlier date too. A token account from `claude setup-token`
+ends one year after its token was made.
+
+For each kind of account, a row shows a notice from 14 days before the end, a warning from 3 days
+before and an error once the sign-in has ended. Each warning names the command to run in your own
+terminal: `claude auth login` for the login account and `agent-balancer login <label>` for a
+folder or token account. Run `agent-balancer signin-check` to look at every account's sign-in end
+again; it starts no usage probe.
+
+## Settings
+
+`agent-balancer config show` lists the settings. The Fable meter is hidden by default; run
+`agent-balancer config set menu.showFable true` to show it in the menu, and
+`agent-balancer config set menu.showFable false` to hide it again. The setting does not change which
+account `agent-balancer pick` chooses for a Fable launch. A program reads it as `settings.showFable`
+in `agent-balancer status --json`, next to each account's usage windows and sign-in state
+([ORCHESTRATORS.md](ORCHESTRATORS.md)).
 
 ## How it works
 

@@ -31,7 +31,9 @@ REAL_HOME="$(user_home)" || exit 1
 
 # One account per line: label, kind, role, 5-hour use, weekly use, Fable use (- for no reading),
 # hours to the weekly reset, mode (ok or rejected) and ends (-, soon, or days to its last day).
-# Use is a fraction of the cap, as the probe reports it.
+# Use is a fraction of the cap, as the probe reports it. Every account with a reading gets a 5-hour
+# window (its first column); the home sets no menu.showFable, so the app hides the Fable meter and
+# the Fable column only decides the Next launch for Fable line.
 MAIN="main login main 0.18 0.41 0.12 96 ok -"
 case "$NAME" in
   hero)

@@ -23,6 +23,7 @@
         "source" : "probe",
         "usedPercent" : 9
       },
+      "fiveHourSuggestion" : null,
       "fullLogin" : true,
       "inUse" : {
         "count" : 0,
@@ -40,6 +41,7 @@
       "readingsAge" : 240,
       "reserve" : null,
       "role" : "pool",
+      "signIn" : null,
       "state" : "error",
       "stateSince" : "2026-11-09T21:10:00Z",
       "warnings" : [
@@ -50,7 +52,23 @@
         "resetsAt" : "2026-11-11T21:10:00Z",
         "source" : "probe",
         "usedPercent" : 22
-      }
+      },
+      "windows" : [
+        {
+          "name" : "five_hour",
+          "readAt" : "2026-11-09T21:06:00Z",
+          "resetsAt" : "2026-11-09T23:40:00Z",
+          "source" : "probe",
+          "usedPercent" : 9
+        },
+        {
+          "name" : "seven_day",
+          "readAt" : "2026-11-09T21:06:00Z",
+          "resetsAt" : "2026-11-11T21:10:00Z",
+          "source" : "probe",
+          "usedPercent" : 22
+        }
+      ]
     },
     {
       "accountKey" : "key-pool-a",
@@ -70,6 +88,7 @@
         "usedPercent" : null
       },
       "fiveHour" : null,
+      "fiveHourSuggestion" : null,
       "fullLogin" : false,
       "inUse" : {
         "count" : 0,
@@ -87,6 +106,14 @@
       "readingsAge" : null,
       "reserve" : null,
       "role" : "pool",
+      "signIn" : {
+        "command" : null,
+        "endsAt" : "2027-11-09T21:10:00Z",
+        "endsSource" : "token-estimate",
+        "latestEndsAt" : null,
+        "level" : "ok",
+        "notifiedEndsAt" : null
+      },
       "state" : "error",
       "stateSince" : "2026-11-09T21:10:00Z",
       "warnings" : [
@@ -97,7 +124,10 @@
         "resetsAt" : null,
         "source" : "none",
         "usedPercent" : null
-      }
+      },
+      "windows" : [
+
+      ]
     }
   ],
   "banner" : {
@@ -115,5 +145,8 @@
       "reason" : "No account has room. main: Hook record missing. Run `agent-balancer link --accept-source-change` in Terminal. pool-a: Hook record missing. Run `agent-balancer link --accept-source-change` in Terminal."
     }
   },
-  "schemaVersion" : 1
+  "schemaVersion" : 1,
+  "settings" : {
+    "showFable" : false
+  }
 }

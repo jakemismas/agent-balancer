@@ -11,26 +11,30 @@ enum RenderScenes {
     static let sample = """
         {
           "schemaVersion": 1, "generatedAt": "2026-11-09T21:11:00Z", "banner": null,
+          "settings": { "showFable": false },
           "next": {
             "all": { "label": "personal", "reason": "Soonest weekly reset with room: Tue 9:00 AM, 48% room." },
             "fable": { "label": "lab", "reason": "personal: Fable 93% used; lab resets next." }
           },
           "accounts": [
             { "label": "main", "email": "main@example.com", "role": "main", "state": "ok",
+              "fiveHour": { "usedPercent": 18.0, "resetsAt": "2026-11-10T01:00:00Z", "source": "probe" },
               "weekly": { "usedPercent": 41.0, "resetsAt": "2026-11-13T17:00:00Z", "source": "probe" },
               "fable": { "usedPercent": 12.0, "resetsAt": "2026-11-13T17:00:00Z", "source": "probe" },
               "readingsAge": 120, "inUse": { "count": 1, "sessions": [] },
               "reserve": { "linePercent": 66.0, "marginPercent": 5, "launchAllowed": true, "daysLeft": 3.8 } },
             { "label": "personal", "email": "personal@example.com", "role": "pool", "state": "ok",
+              "fiveHour": { "usedPercent": 87.0, "resetsAt": "2026-11-10T00:00:00Z", "source": "probe" },
               "weekly": { "usedPercent": 47.0, "resetsAt": "2026-11-10T17:00:00Z", "source": "probe" },
               "fable": { "usedPercent": 93.0, "resetsAt": "2026-11-10T17:00:00Z", "source": "probe" },
               "readingsAge": 480, "inUse": { "count": 0, "sessions": [] } },
             { "label": "lab", "email": "lab@example.com", "role": "pool", "state": "ok",
+              "fiveHour": { "usedPercent": 6.0, "resetsAt": "2026-11-10T02:00:00Z", "source": "probe" },
               "weekly": { "usedPercent": 22.0, "resetsAt": "2026-11-12T02:00:00Z", "source": "probe" },
               "fable": { "usedPercent": 8.0, "resetsAt": "2026-11-12T02:00:00Z", "source": "probe" },
               "readingsAge": 60, "inUse": { "count": 2, "sessions": [] } },
             { "label": "spare-a", "email": "spare-a@example.com", "role": "pool", "state": "ok",
-              "endsAt": "2026-11-16",
+              "endsAt": "2026-11-16", "noLimit": ["five_hour"],
               "weekly": { "usedPercent": 61.0, "resetsAt": "2026-11-12T22:00:00Z", "source": "probe" },
               "fable": { "usedPercent": null, "guaranteedLeftPercentOfCap": 0.0, "possibleLeftPercentOfCap": 78.0, "source": "estimate" },
               "readingsAge": 900, "inUse": { "count": 0, "sessions": [] } },
@@ -110,7 +114,6 @@ enum RenderScenes {
                     screen(moreStates), refresh: .failed("Refresh failed: a probe timed out."),
                     login: false, steps: ["spare-b"])
             ),
-            ("menu-refreshing", panel(screen(sample), refresh: .running)),
             ("empty-first-run", panel(inputs(status: .missing, config: false), login: false)),
             ("empty-reading", panel(inputs(status: .missing), login: false)),
             ("empty-cli-missing", panel(inputs(status: .missing, cli: false), login: false)),

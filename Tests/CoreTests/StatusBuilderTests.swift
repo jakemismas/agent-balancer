@@ -213,7 +213,7 @@ import Testing
         try golden("fable-limited", built.document)
     }
 
-    @Test func loginExpiringWarnsWithinSevenDays() throws {
+    @Test func loginExpiringWarnsWithinFourteenDays() throws {
         var obs = StatusObservations()
         obs.auth["main"] = AuthObservation(
             error: nil, planTier: "max_20x", loginExpiresAt: now.addingTimeInterval(3 * 86_400),
@@ -526,10 +526,10 @@ extension StatusBuilderTests {
         #expect(row(tokenBuild(tokenAccount(createdDaysAgo: 100))).warnings.isEmpty)
     }
 
-    @Test func aLoginAccountStillWarnsOnlyWithinSevenDays() {
+    @Test func aLoginAccountWarnsOnlyWithinFourteenDays() {
         var obs = StatusObservations()
         obs.auth["main"] = AuthObservation(
-            error: nil, planTier: "max_20x", loginExpiresAt: now.addingTimeInterval(10 * 86_400),
+            error: nil, planTier: "max_20x", loginExpiresAt: now.addingTimeInterval(15 * 86_400),
             signedIn: true)
         let built = build([account()], readings: ["main": reading()], observations: obs)
         #expect(row(built).warnings.isEmpty)

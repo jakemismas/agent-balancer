@@ -150,6 +150,78 @@ import Testing
         await Self.expectPanel(hosted, height: content, scrolls: false, "after a larger screen")
     }
 
+    /// A menu of `count` accounts with two meters each (five hours and All models), three with
+    /// the Fable setting on, or one with no five-hour reading.
+    @MainActor static func menu(count: Int, meters: Int) -> MenuScreen {
+        let accounts = (0..<count).map { _ in
+            FiveHourMeterLookTests.account(
+                five: meters >= 2 ? 30 : nil, weekly: 41, stale: false, fable: meters >= 3)
+        }
+        return RenderScenes.screen(
+            FiveHourMeterLookTests.status(accounts, showFable: meters >= 3))
+    }
+
+    /// The 75 percent cap and the no-scroll rule hold with one, two and three meters per row:
+    /// the panel is its content while that fits within the cap, the cap past it, and it scrolls
+    /// only past the cap.
+    @Test func theCapAndTheNoScrollRuleHoldWithOneTwoAndThreeMetersPerRow() async {
+        var checked = 0
+        for meters in 1...3 {
+            for count in [1, 4, 8, 12] {
+                let screen = Self.menu(count: count, meters: meters)
+                let content = Self.contentHeight(screen)
+                for visible in [600, 700, 800, 900, 1000, 1200, 1600] as [CGFloat] {
+                    let cap = 0.75 * visible
+                    let hosted = Self.host(screen, Screen(visible))
+                    await Self.expectPanel(
+                        hosted, height: min(content, cap), scrolls: content > cap,
+                        "\(meters) meters, \(count) accounts, visible \(visible)")
+                    hosted.window.close()
+                    checked += 1
+                }
+            }
+        }
+        #expect(checked == 84)
+    }
+
+    @Test func eachMeterAddsTheSameHeightToEveryRow() {
+        for count in [1, 5, 12] {
+            let one = Self.contentHeight(Self.menu(count: count, meters: 1))
+            let two = Self.contentHeight(Self.menu(count: count, meters: 2))
+            let three = Self.contentHeight(Self.menu(count: count, meters: 3))
+            let step = (two - one) / CGFloat(count)
+            #expect(step >= 14 && step <= 24, "\(count) accounts: step \(step)")
+            #expect(abs((three - two) - (two - one)) <= CGFloat(count) * 6, "\(count) accounts")
+        }
+    }
+
+    /// A menu of `count` accounts, each with a sign-in warning and the five-hour advice.
+    @MainActor static func menuWithNotes(count: Int) -> MenuScreen {
+        let accounts = (0..<count).map { _ in
+            SignInRowLookTests.account(level: "warning", suggestion: true)
+        }
+        return RenderScenes.screen(FiveHourMeterLookTests.status(accounts))
+    }
+
+    /// The sign-in warning and the five-hour advice add lines to each row, and the cap and the
+    /// no-scroll rule still hold with them.
+    @Test func theCapAndTheNoScrollRuleHoldWithTheSignInAndAdviceLines() async {
+        for count in [1, 4, 8] {
+            let screen = Self.menuWithNotes(count: count)
+            let content = Self.contentHeight(screen)
+            let plain = Self.contentHeight(Self.menu(count: count, meters: 2))
+            #expect(content > plain, "\(count) accounts: \(content) against \(plain)")
+            for visible in [600, 900, 1600] as [CGFloat] {
+                let cap = 0.75 * visible
+                let hosted = Self.host(screen, Screen(visible))
+                await Self.expectPanel(
+                    hosted, height: min(content, cap), scrolls: content > cap,
+                    "\(count) accounts with notes, visible \(visible)")
+                hosted.window.close()
+            }
+        }
+    }
+
     /// What a test's screen answers, counting the reads that name a window.
     final class Reads {
         var windowReads = 0

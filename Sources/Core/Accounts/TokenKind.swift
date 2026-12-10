@@ -6,9 +6,6 @@ enum TokenKind {
     /// How many days a token from `claude setup-token` lasts, counted from `createdAt`.
     static let lifeDays = 365.0
 
-    /// How many days before a token's estimated end its row warns that the login expires.
-    static let expiryWarningDays = 14.0
-
     /// The time a token's year counts from: `tokenCreatedAt` when the config has it, else the last
     /// change of the token file (an account added before that field existed).
     static func createdAt(_ account: Account, fileModified: Date?) -> Date? {

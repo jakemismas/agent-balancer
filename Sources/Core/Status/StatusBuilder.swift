@@ -36,6 +36,8 @@ public enum StatusBuilder {
         observations: StatusObservations, sessions: SessionsSnapshot, tokens: [String: TokenInfo],
         launchExists: (LaunchRef) -> Bool, launchUnchecked: (LaunchRef) -> Bool = { _ in false },
         now: Date, folders: [String: FolderInfo] = [:],
+        suggestions: [String: FiveHourSuggestion] = [:],
+        notices: [String: Date] = [:],
         settingsFile: String = Config.defaultSharedSource + "/" + SharedItems.settingsName
     ) -> StatusBuild {
         var current = CurrentFile()
@@ -188,16 +190,15 @@ public enum StatusBuilder {
                 // An older reading, put back or read after a clock change, never dates it earlier.
                 next.lastReadingAt = max(next.lastReadingAt ?? seen, seen)
             }
-            if drafted == nil, let expires = evaluation.loginExpiresAt,
-                evaluation.warnings.contains(where: { $0.code == .loginExpiring })
+            if drafted == nil, let expires = evaluation.signIn?.endsAt,
+                let warning = evaluation.warnings.first(where: { $0.code == .loginExpiring })
             {
                 let day = Self.day(expires)
                 if day != entry.expiringNotified {
                     drafted = EventDraft(
                         label: account.label, accountKey: account.accountKey,
                         type: EventType.loginExpiring, code: nil, window: nil, resetsAt: nil,
-                        notBefore: known?.lastReadingAt,
-                        text: "Login expires \(LoginKind.shortDate(expires)).")
+                        notBefore: known?.lastReadingAt, text: warning.text)
                     next.expiringNotified = day
                 }
             }
@@ -236,6 +237,7 @@ public enum StatusBuilder {
             let row = Self.row(
                 account: account, config: config, reading: reading, entry: next,
                 evaluation: evaluation, inUse: inUse, now: now, folder: folders[account.label],
+                suggestion: suggestions[account.label], notifiedEndsAt: notices[account.label],
                 showSince: !(next.state == "ok" && next.lastReadingAt == nil))
             rows.append(row)
 
@@ -271,7 +273,8 @@ public enum StatusBuilder {
         }
         let document = StatusDocument(
             generatedAt: now, banner: banner, accounts: rows,
-            next: NextStatus(all: choice(all), fable: choice(fable)))
+            next: NextStatus(all: choice(all), fable: choice(fable)),
+            settings: StatusSettings(showFable: config.showFable))
         return StatusBuild(document: document, current: current, events: events, history: history)
     }
 
@@ -301,7 +304,9 @@ public enum StatusBuilder {
     static func row(
         account: Account, config: Config, reading: Reading?, entry: CurrentEntry,
         evaluation e: Transitions.Evaluation, inUse: InUseStatus, now: Date,
-        folder: FolderInfo? = nil, showSince: Bool
+        folder: FolderInfo? = nil, suggestion: FiveHourSuggestion? = nil,
+        notifiedEndsAt: Date? = nil,
+        showSince: Bool
     ) -> AccountStatus {
         func window(_ w: WindowReading?, source: String) -> WindowStatus? {
             w.map {
@@ -329,6 +334,19 @@ public enum StatusBuilder {
                 possibleLeftPercentOfCap: 100, resetsAt: nil, source: "estimate")
         }
 
+        var named: [String: NamedWindowStatus] = [:]
+        for (name, w) in reading?.windows ?? [:] {
+            named[name] = NamedWindowStatus(
+                name: name, usedPercent: Reading.round1(w.usedPercent), resetsAt: w.resetsAt,
+                source: source, readAt: w.readAt)
+        }
+        if let f = reading?.fable, f.source == ReadingSource.probe, let used = f.usedPercent {
+            named[WindowName.fable] = NamedWindowStatus(
+                name: WindowName.fable, usedPercent: Reading.round1(used), resetsAt: f.resetsAt,
+                source: ReadingSource.probe, readAt: f.readAt ?? reading?.readAt)
+        }
+        let windows = NamedWindowStatus.order(Array(named.keys)).compactMap { named[$0] }
+
         var limited: LimitedStatus?
         if e.state == "limited", let name = entry.limitedWindow {
             limited = LimitedStatus(
@@ -345,6 +363,8 @@ public enum StatusBuilder {
                 launchAllowed: used.map { $0 + Double(spec.marginPercent) <= line } ?? false,
                 daysLeft: days.map { (($0 * 10).rounded()) / 10 })
         }
+        var signIn = e.signIn
+        signIn?.notifiedEndsAt = notifiedEndsAt
         return AccountStatus(
             label: account.label, email: account.email, role: account.role, kind: account.kind,
             fullLogin: Kind.hasFullLogin(account.kind), configDir: folder?.display,
@@ -358,7 +378,8 @@ public enum StatusBuilder {
             fable: fable, fiveHour: window(reading?.fiveHour, source: source),
             readingsAge: reading.map { max(0, Int(now.timeIntervalSince($0.readAt))) },
             inUse: inUse, endsAt: account.endsAt, loginExpiresAt: e.loginExpiresAt,
-            loginExpiresSource: e.loginExpiresSource, reserve: reserve,
+            loginExpiresSource: e.loginExpiresSource, signIn: signIn, windows: windows,
+            fiveHourSuggestion: suggestion, reserve: reserve,
             signInCheck: account.kind == Kind.folder ? entry.signInCheck : nil,
             noLimit: account.noLimit)
     }
@@ -477,12 +498,22 @@ public enum StatusBuilder {
             presences[ref] = found
             return found
         }
+        // A current five-hour window ends the case, so only an account without one reads its
+        // history file.
+        var suggestions: [String: FiveHourSuggestion] = [:]
+        for account in config.accounts where readings[account.label]?.fiveHour == nil {
+            if let found = FiveHourSuggestion.load(account: account, context: context, now: now) {
+                suggestions[account.label] = found
+            }
+        }
         let built = build(
             config: config, readings: readings, previous: previous, observations: observations,
             sessions: sessions, tokens: tokens,
             launchExists: { presence($0) == .there },
             launchUnchecked: { presence($0) == .unchecked },
-            now: now, folders: folders, settingsFile: HookRecord.settingsShown(context))
+            now: now, folders: folders, suggestions: suggestions,
+            notices: SignInNoticeRecord(context: context).load(),
+            settingsFile: HookRecord.settingsShown(context))
 
         var current = built.current
         let events = EventLog(context: context)
@@ -868,6 +899,7 @@ public enum StatusBuilder {
                 .file(Layout.stateFolders, currentName, [.read, .replace]),
                 .file(Layout.stateFolders, statusName, [.replace]),
                 .file(Layout.stateFolders, rejectionsName, [.read, .replace]),
+                .file(Layout.stateFolders, SignInNoticeRecord.fileName, [.read]),
                 .file(Layout.locksFolders, recordsLockName, [.lock]),
                 .file(
                     Layout.stateFolders, EventLog.fileName, [.read, .replace, .append],

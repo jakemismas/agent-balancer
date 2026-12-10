@@ -37,8 +37,10 @@ extension ManageViewModelTests {
 
     @Test @MainActor func aBrowserSignInThatTimesOutSaysSoWhateverItPrintedFirst() async throws {
         let fake = try Fake()
+        // Like the real tool it answers its version at once; only the sign-in hangs.
         let slow = try Self.tool(
             """
+            [ "$1" = "--version" ] && exit 0
             echo "Error check_failed: printed before the time ran out."
             exec sleep 30
             """)

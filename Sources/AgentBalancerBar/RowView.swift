@@ -92,6 +92,7 @@ struct RowView: View {
     let copy: (String) -> Void
     let manage: ((String) -> Void)?
     @State private var showSteps: Bool
+    private let stepsOpen: Bool
 
     init(
         model: RowModel, palette: Palette, copy: @escaping (String) -> Void,
@@ -102,6 +103,7 @@ struct RowView: View {
         self.palette = palette
         self.copy = copy
         self.manage = manage
+        self.stepsOpen = stepsOpen
         _showSteps = State(initialValue: stepsOpen)
     }
 
@@ -146,6 +148,20 @@ struct RowView: View {
                 }
                 .padding(.top, 3).padding(.leading, note.style == .info ? 72 : 57)
             }
+            if let signIn = model.signIn {
+                SignInNoteView(
+                    model: signIn, label: model.label, palette: palette, copy: copy, dim: dim,
+                    stepsOpen: stepsOpen)
+            }
+            if let hint = model.fiveHourHint {
+                HStack(spacing: 8) {
+                    Text(hint.rowText).font(.ui(10.5)).foregroundStyle(palette.text2)
+                        .lineLimit(1).truncationMode(.tail).opacity(dim)
+                    Spacer(minLength: 0)
+                    CopyChip(text: hint.command, what: "command", copy: copy, outlined: true)
+                }
+                .padding(.top, 3).padding(.leading, 72)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
@@ -164,6 +180,9 @@ struct RowView: View {
     @ViewBuilder private var bodyView: some View {
         switch model.body {
         case .meters(let m):
+            if let five = m.fiveHour {
+                MeterLine(model: five, palette: palette, textOpacity: dim).padding(.top, 4)
+            }
             MeterLine(model: m.all, palette: palette, textOpacity: dim).padding(.top, 4)
             if let f = m.fable {
                 MeterLine(
@@ -173,6 +192,7 @@ struct RowView: View {
             }
             if let reset = m.resetText {
                 Text(reset).font(.ui(10.5)).foregroundStyle(palette.text2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4).padding(.leading, 72).opacity(dim)
                     .accessibilityHidden(true)
             }
@@ -192,8 +212,9 @@ struct RowView: View {
                     }
                     Spacer(minLength: 0)
                     ChromeButton(
-                        title: showSteps ? "Hide steps" : "Show steps", small: true, outlined: true,
-                        action: { showSteps.toggle() }
+                        title: StepsButton.title(open: showSteps), small: true,
+                        accessibility: StepsButton.spoken(open: showSteps, label: model.label),
+                        outlined: true, action: { showSteps.toggle() }
                     )
                     .fixedSize()
                 }
@@ -235,6 +256,14 @@ struct StepsView: View {
         }
         .padding(.leading, 19)
     }
+}
+
+/// The words of a row's Show steps button. VoiceOver also hears the account's label, since every
+/// row's button looks the same.
+enum StepsButton {
+    static func title(open: Bool) -> String { open ? "Hide steps" : "Show steps" }
+
+    static func spoken(open: Bool, label: String) -> String { "\(title(open: open)) for \(label)" }
 }
 
 struct MeterLine: View {
@@ -288,5 +317,67 @@ struct MeterLine: View {
     private var isEstimate: Bool {
         if case .estimate = model.kind { return true }
         return false
+    }
+}
+
+/// A row's sign-in warning: no mark for a notice, the warning triangle for a warning and the
+/// error octagon for an error, with the steps and the command to copy behind "Show steps".
+struct SignInNoteView: View {
+    let model: SignInNoteModel
+    /// The row's account, which the Show steps button names to VoiceOver.
+    let label: String
+    let palette: Palette
+    let copy: (String) -> Void
+    var dim = 1.0
+    @State private var showSteps: Bool
+
+    init(
+        model: SignInNoteModel, label: String, palette: Palette,
+        copy: @escaping (String) -> Void, dim: Double = 1, stepsOpen: Bool = false
+    ) {
+        self.model = model
+        self.label = label
+        self.palette = palette
+        self.copy = copy
+        self.dim = dim
+        _showSteps = State(initialValue: stepsOpen)
+    }
+
+    /// The mark of each level; a notice has none.
+    static func mark(for level: SignInShown) -> StatusMark.Kind? {
+        switch level {
+        case .notice: nil
+        case .warning: .warning
+        case .error: .error
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 8) {
+                // The mark and the words read as one line, so the level is spoken once.
+                HStack(alignment: .top, spacing: 4) {
+                    if let kind = Self.mark(for: model.level) {
+                        StatusMark(kind: kind, palette: palette)
+                    }
+                    Text(model.text).font(.ui(10.5)).foregroundStyle(palette.text2).opacity(dim)
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
+                if model.steps.command != nil {
+                    ChromeButton(
+                        title: StepsButton.title(open: showSteps), small: true,
+                        accessibility: StepsButton.spoken(open: showSteps, label: label),
+                        outlined: true, action: { showSteps.toggle() }
+                    )
+                    .fixedSize()
+                }
+            }
+            .padding(.leading, model.level == .notice ? 72 : 57)
+            if showSteps, model.steps.command != nil {
+                StepsView(steps: model.steps, palette: palette, copy: copy).padding(.leading, 53)
+            }
+        }
+        .padding(.top, 3)
     }
 }

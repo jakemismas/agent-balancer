@@ -20,6 +20,7 @@ struct ConfigCommand: ParsableCommand {
             print("sharedSource: \(Display.safe(config.sharedSource))")
             print("probe.safeMode: \(config.probe.safeMode)")
             print("refresh.backgroundMinutes: \(config.refresh.backgroundMinutes)")
+            print("menu.showFable: \(config.menu.showFable) (default false)")
             for a in config.accounts {
                 print("account \(Display.safe(a.label))")
                 print("  kind: \(Display.safe(a.kind))")
@@ -102,6 +103,7 @@ struct ConfigCommand: ParsableCommand {
             discussion: """
                 config set <label> email|ends|ending-soon|label|no-limit <value>
                 config set refresh.backgroundMinutes <n>
+                config set menu.showFable true|false
                 An account keeps one end marker: `ends <date>` clears ending-soon, `ending-soon
                 true` clears the date, and `ends none` clears both. `no-limit five_hour` says the
                 account's plan has no 5-hour limit; `no-limit none` takes it back.
@@ -159,9 +161,17 @@ struct ConfigCommand: ParsableCommand {
                 config.refresh.backgroundMinutes = minutes
                 return ["refresh.backgroundMinutes is \(minutes)."]
             }
-            guard words.count == 3 else {
+            if words.count == 2, words[0] == MenuSettings.showFableKey {
+                guard words[1] == "true" || words[1] == "false" else {
+                    throw ToolError("menu.showFable must be true or false.")
+                }
+                config.menu.showFable = words[1] == "true"
+                return ["menu.showFable is \(words[1])."]
+            }
+            let globalKeys = ["refresh.backgroundMinutes", MenuSettings.showFableKey]
+            guard words.count == 3, !globalKeys.contains(words[0]) else {
                 throw ToolError(
-                    "Usage: config set <label> email|ends|ending-soon|label|no-limit <value>, or config set refresh.backgroundMinutes <n>."
+                    "Usage: config set <label> email|ends|ending-soon|label|no-limit <value>, or config set refresh.backgroundMinutes <n>, or config set menu.showFable true|false."
                 )
             }
             let label = words[0]

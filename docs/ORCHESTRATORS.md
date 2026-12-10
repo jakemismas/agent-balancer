@@ -177,6 +177,72 @@ spends no model call, so use it for every periodic read. Plain `agent-balancer s
 check sign-in state. For changes, keep the `cursor` of each `agent-balancer events --json` answer
 and pass it back with `--after`. [CONTRACT.md](CONTRACT.md#what-changed) has the rules.
 
+### Usage, sign-in state and settings in one read
+
+One `agent-balancer status --json --cached` answer holds all three, so a scheduler needs no other
+call. A made-up row for a login account, cut to the fields below:
+
+```json
+{
+  "accounts" : [
+    {
+      "fiveHourSuggestion" : null,
+      "label" : "work",
+      "planTier" : "max_20x",
+      "signIn" : {
+        "command" : "claude auth login",
+        "endsAt" : "2026-12-20T00:00:00Z",
+        "endsSource" : "auth-text",
+        "latestEndsAt" : "2026-12-23T02:29:01Z",
+        "level" : "notice"
+      },
+      "windows" : [
+        { "name" : "five_hour", "readAt" : "2026-12-09T09:00:00Z", "resetsAt" : "2026-12-09T13:00:00Z", "source" : "probe", "usedPercent" : 18.0 },
+        { "name" : "seven_day", "readAt" : "2026-12-09T09:00:00Z", "resetsAt" : "2026-12-12T02:00:00Z", "source" : "probe", "usedPercent" : 41.0 },
+        { "name" : "seven_day_opus", "readAt" : "2026-12-09T09:00:00Z", "resetsAt" : "2026-12-12T02:00:00Z", "source" : "probe", "usedPercent" : 12.5 }
+      ]
+    }
+  ],
+  "settings" : { "showFable" : false }
+}
+```
+
+- `windows` lists every usage window of the account, each with its percentage used, its reset time
+  and when it was read, including windows the menu does not show. Look a window up by `name`, and
+  never assume a name is there.
+- `planTier` is the plan. It is null for a `token` account and when no sign-in check has placed it.
+- `signIn` is null only when no end is known and the sign-in is not in error. A rejected or
+  signed-out account with no end gets `level` `error`, its `command` and a null `endsAt`.
+  Otherwise `endsAt` is the earliest end that Claude Code
+  documents, and `level` is `ok`, `notice` (14 days before the end), `warning` (3 days before) or
+  `error` (ended). While `level` is not `ok`, `command` is the command that signs the account in
+  again. Tell a person to run it in their own terminal; never run it yourself.
+- `fiveHourSuggestion` is null, or advice that an account whose readings never carried a 5-hour
+  window may have none. A person decides: its `command` is theirs to run.
+- `settings` holds the display settings. `showFable` is the `menu.showFable` setting.
+
+A sketch in Python that lists the accounts needing a sign-in and the windows above 80 percent:
+
+```python
+import json
+import subprocess
+
+done = subprocess.run(
+    ["agent-balancer", "status", "--json", "--cached"],
+    capture_output=True, text=True, timeout=60)
+status = json.loads(done.stdout)
+for account in status["accounts"]:
+    sign_in = account["signIn"]
+    if sign_in is not None and sign_in["level"] != "ok":
+        print(account["label"], sign_in["level"], "run:", sign_in["command"])
+    for window in account["windows"]:
+        if window["usedPercent"] >= 80:
+            print(account["label"], window["name"], window["usedPercent"], window["resetsAt"])
+```
+
+`agent-balancer signin-check` checks every account's sign-in end again without a usage probe. Run
+it, then read `status --json --cached`, when a level matters before the next refresh.
+
 ## A typed launch
 
 A caller that types a command line, such as a Claude Code session that starts workers in a

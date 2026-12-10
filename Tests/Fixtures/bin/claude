@@ -62,6 +62,11 @@ case "$1" in
       n=0
       while [ ! -f "$dir/go-auth" ] && [ "$n" -lt 3000 ]; do sleep 0.1; n=$((n + 1)); done
     fi
+    # The text form reads the answer a test staged for it; with none, it prints no sign-in line.
+    if [ "$3" = "--text" ]; then
+      if [ -f "$dir/auth-text.txt" ]; then cat "$dir/auth-text.txt"; fi
+      exit 0
+    fi
     # A check of the default folder reads its own answer when a test staged one, so a login
     # account and a folder account can each be signed in at once.
     if [ -z "${CLAUDE_CONFIG_DIR+set}" ] && [ -f "$dir/auth-default.json" ]; then

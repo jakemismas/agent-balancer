@@ -13,7 +13,7 @@ enum RefreshMotion {
     static func symbol(for state: RefreshState, reduceMotion: Bool) -> RefreshSymbolMotion {
         switch state {
         case .running: return reduceMotion ? .pulse : .spin
-        case .idle, .failed: return .rest
+        case .idle, .failed, .rejected: return .rest
         }
     }
 
@@ -23,7 +23,7 @@ enum RefreshMotion {
         case (.running, .running): return nil
         case (_, .running): return "Refreshing"
         case (.running, .idle): return "Updated"
-        case (.running, .failed): return "Refresh failed"
+        case (.running, .failed), (.running, .rejected): return "Refresh failed"
         default: return nil
         }
     }

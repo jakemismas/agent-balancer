@@ -1,0 +1,98 @@
+{
+  "folder-error" : {
+    "command" : "agent-balancer login acct",
+    "endsAt" : "2026-12-04T12:00:00Z",
+    "endsSource" : "auth-text",
+    "latestEndsAt" : "2026-12-06T12:00:00Z",
+    "level" : "error",
+    "notifiedEndsAt" : null
+  },
+  "folder-notice" : {
+    "command" : "agent-balancer login acct",
+    "endsAt" : "2026-12-19T12:00:00Z",
+    "endsSource" : "auth-text",
+    "latestEndsAt" : "2026-12-21T12:00:00Z",
+    "level" : "notice",
+    "notifiedEndsAt" : null
+  },
+  "folder-ok" : {
+    "command" : null,
+    "endsAt" : "2027-02-07T12:00:00Z",
+    "endsSource" : "auth-text",
+    "latestEndsAt" : "2027-02-09T12:00:00Z",
+    "level" : "ok",
+    "notifiedEndsAt" : null
+  },
+  "folder-warning" : {
+    "command" : "agent-balancer login acct",
+    "endsAt" : "2026-12-11T12:00:00Z",
+    "endsSource" : "auth-text",
+    "latestEndsAt" : "2026-12-13T12:00:00Z",
+    "level" : "warning",
+    "notifiedEndsAt" : null
+  },
+  "login-error" : {
+    "command" : "claude auth login",
+    "endsAt" : "2026-12-04T12:00:00Z",
+    "endsSource" : "auth-text",
+    "latestEndsAt" : "2026-12-06T12:00:00Z",
+    "level" : "error",
+    "notifiedEndsAt" : null
+  },
+  "login-notice" : {
+    "command" : "claude auth login",
+    "endsAt" : "2026-12-19T12:00:00Z",
+    "endsSource" : "auth-text",
+    "latestEndsAt" : "2026-12-21T12:00:00Z",
+    "level" : "notice",
+    "notifiedEndsAt" : null
+  },
+  "login-ok" : {
+    "command" : null,
+    "endsAt" : "2027-02-07T12:00:00Z",
+    "endsSource" : "auth-text",
+    "latestEndsAt" : "2027-02-09T12:00:00Z",
+    "level" : "ok",
+    "notifiedEndsAt" : null
+  },
+  "login-warning" : {
+    "command" : "claude auth login",
+    "endsAt" : "2026-12-11T12:00:00Z",
+    "endsSource" : "auth-text",
+    "latestEndsAt" : "2026-12-13T12:00:00Z",
+    "level" : "warning",
+    "notifiedEndsAt" : null
+  },
+  "token-error" : {
+    "command" : "agent-balancer login acct",
+    "endsAt" : "2026-12-04T12:00:00Z",
+    "endsSource" : "token-estimate",
+    "latestEndsAt" : null,
+    "level" : "error",
+    "notifiedEndsAt" : null
+  },
+  "token-notice" : {
+    "command" : "agent-balancer login acct",
+    "endsAt" : "2026-12-19T12:00:00Z",
+    "endsSource" : "token-estimate",
+    "latestEndsAt" : null,
+    "level" : "notice",
+    "notifiedEndsAt" : null
+  },
+  "token-ok" : {
+    "command" : null,
+    "endsAt" : "2027-02-07T12:00:00Z",
+    "endsSource" : "token-estimate",
+    "latestEndsAt" : null,
+    "level" : "ok",
+    "notifiedEndsAt" : null
+  },
+  "token-warning" : {
+    "command" : "agent-balancer login acct",
+    "endsAt" : "2026-12-11T12:00:00Z",
+    "endsSource" : "token-estimate",
+    "latestEndsAt" : null,
+    "level" : "warning",
+    "notifiedEndsAt" : null
+  }
+}

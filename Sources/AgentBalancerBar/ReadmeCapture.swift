@@ -118,9 +118,9 @@
                 model.actions.openManage()
                 guard await wait(15, { manageWindow() != nil }), let window = manageWindow()
                 else { return fail("Manage accounts did not open") }
-                // The window at its smallest size, which the README's width is made for.
-                let least = window.contentMinSize
-                if least.width > 0, least.height > 0 { window.setContentSize(least) }
+                // The smallest size, which the README's width is made for. The content's
+                // constraints hold it; the window's own minimum reads zero.
+                window.setContentSize(ManageWindowView.minimumSize)
                 guard await steady(window) else { return fail("Manage accounts kept moving") }
                 return await shoot([window], around: window.frame, settings)
             }

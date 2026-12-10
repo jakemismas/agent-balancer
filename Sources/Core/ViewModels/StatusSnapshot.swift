@@ -61,6 +61,74 @@ public struct SnapshotFable: Decodable, Equatable, Sendable {
     }
 }
 
+/// One stored usage window of a row's `windows` list.
+public struct SnapshotStoredWindow: Decodable, Equatable, Sendable {
+    public var name: String
+    public var usedPercent: Double?
+    public var resetsAt: Date?
+    public var readAt: Date?
+    public var source: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case name, usedPercent, resetsAt, readAt, source
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        usedPercent = try SnapshotPercent.read(c, .usedPercent)
+        resetsAt = try c.decodeIfPresent(Date.self, forKey: .resetsAt)
+        readAt = try c.decodeIfPresent(Date.self, forKey: .readAt)
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+    }
+}
+
+/// A row's `signIn` object: when the sign-in ends and how near that is.
+public struct SnapshotSignIn: Decodable, Equatable, Sendable {
+    public var endsAt: Date
+    public var latestEndsAt: Date?
+    public var endsSource: String
+    public var level: String
+    public var command: String?
+    /// The end the last notice was given for; nil when none, or when the field is malformed.
+    public var notifiedEndsAt: Date?
+
+    private enum CodingKeys: String, CodingKey {
+        case endsAt, latestEndsAt, endsSource, level, command, notifiedEndsAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        endsAt = try c.decode(Date.self, forKey: .endsAt)
+        latestEndsAt = try c.decodeIfPresent(Date.self, forKey: .latestEndsAt)
+        endsSource = try c.decode(String.self, forKey: .endsSource)
+        level = try c.decode(String.self, forKey: .level)
+        command = try c.decodeIfPresent(String.self, forKey: .command)
+        notifiedEndsAt = (try? c.decodeIfPresent(Date.self, forKey: .notifiedEndsAt)) ?? nil
+    }
+}
+
+/// A row's `fiveHourSuggestion` object.
+public struct SnapshotFiveHourSuggestion: Decodable, Equatable, Sendable {
+    public var since: Date
+    public var command: String
+}
+
+/// The top-level `settings` object. A missing or odd `showFable` reads as false, so Fable stays
+/// hidden unless the file says otherwise.
+public struct SnapshotSettings: Decodable, Equatable, Sendable {
+    public var showFable: Bool
+
+    public init(showFable: Bool = false) { self.showFable = showFable }
+
+    private enum CodingKeys: String, CodingKey { case showFable }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        showFable = ((try? c.decodeIfPresent(Bool.self, forKey: .showFable)) ?? nil) ?? false
+    }
+}
+
 public struct SnapshotInUse: Decodable, Equatable, Sendable {
     public var count: Int?
 }
@@ -81,6 +149,13 @@ public struct AccountSnapshot: Decodable, Equatable, Sendable {
     public var warnings: [SnapshotIssue]
     public var weekly: SnapshotWindow?
     public var fable: SnapshotFable?
+    /// The five-hour window, same shape as `weekly`. Nil in a status written without it.
+    public var fiveHour: SnapshotWindow?
+    /// The window names the account is set to have no limit on, such as `five_hour`.
+    public var noLimit: [String]?
+    public var signIn: SnapshotSignIn?
+    public var windows: [SnapshotStoredWindow]?
+    public var fiveHourSuggestion: SnapshotFiveHourSuggestion?
     public var readingsAge: Int?
     public var inUse: SnapshotInUse?
     public var endsAt: String?
@@ -108,6 +183,7 @@ public struct AccountSnapshot: Decodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case label, email, role, endingSoon, state, limited, error, warnings, weekly, fable,
+            fiveHour, noLimit, signIn, windows, fiveHourSuggestion,
             readingsAge, inUse, endsAt, kind, fullLogin, configDir, linked, loginExpiresAt,
             loginExpiresSource, stateSince, planTier, signInCheck
     }
@@ -124,6 +200,14 @@ public struct AccountSnapshot: Decodable, Equatable, Sendable {
         warnings = try c.decodeIfPresent([SnapshotIssue].self, forKey: .warnings) ?? []
         weekly = try c.decodeIfPresent(SnapshotWindow.self, forKey: .weekly)
         fable = try c.decodeIfPresent(SnapshotFable.self, forKey: .fable)
+        // A field added later that is malformed reads as missing, so the rest of the row loads.
+        fiveHour = (try? c.decodeIfPresent(SnapshotWindow.self, forKey: .fiveHour)) ?? nil
+        noLimit = (try? c.decodeIfPresent([String].self, forKey: .noLimit)) ?? nil
+        signIn = (try? c.decodeIfPresent(SnapshotSignIn.self, forKey: .signIn)) ?? nil
+        windows = (try? c.decodeIfPresent([SnapshotStoredWindow].self, forKey: .windows)) ?? nil
+        fiveHourSuggestion =
+            (try? c.decodeIfPresent(SnapshotFiveHourSuggestion.self, forKey: .fiveHourSuggestion))
+            ?? nil
         readingsAge = try c.decodeIfPresent(Int.self, forKey: .readingsAge)
         inUse = try c.decodeIfPresent(SnapshotInUse.self, forKey: .inUse)
         endsAt = try c.decodeIfPresent(String.self, forKey: .endsAt)
@@ -167,6 +251,25 @@ public struct StatusSnapshot: Decodable, Equatable, Sendable {
     public var banner: SnapshotIssue?
     public var accounts: [AccountSnapshot]
     public var next: NextSnapshot?
+    /// Nil in a status written without it.
+    public var settings: SnapshotSettings?
+
+    /// Whether the menu shows the Fable meter: false unless the status says true.
+    public var showFable: Bool { settings?.showFable ?? false }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, generatedAt, banner, accounts, next, settings
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
+        generatedAt = try c.decodeIfPresent(Date.self, forKey: .generatedAt)
+        banner = try c.decodeIfPresent(SnapshotIssue.self, forKey: .banner)
+        accounts = try c.decode([AccountSnapshot].self, forKey: .accounts)
+        next = try c.decodeIfPresent(NextSnapshot.self, forKey: .next)
+        settings = (try? c.decodeIfPresent(SnapshotSettings.self, forKey: .settings)) ?? nil
+    }
 
     /// Reads a status document. A schema newer than this app reads is reported as such, before
     /// any other field is looked at. Anything else that does not decode is `unreadable`.

@@ -11,8 +11,29 @@ public struct MenuTiming: Sendable {
     public var refreshSecondsOverride: Double?
     public var refreshTimeoutSeconds: Double = 300
     public var statusTimeoutSeconds: Double = 60
+    /// Seconds between the daily sign-in checks.
+    public var signInCheckSeconds: Double = 86_400
+    /// Seconds between looks at whether a sign-in check is due.
+    public var signInPollSeconds: Double = 300
+    public var signInTimeoutSeconds: Double = 120
 
     public init() {}
+}
+
+/// When the sign-in check runs: once a day, a failed one again after an hour, and never twice
+/// within an hour.
+public enum SignInSchedule {
+    /// The least gap between two checks, whatever the timing says.
+    public static let floorSeconds = 3_600.0
+
+    /// True when no check has run, when a gap of at least `intervalSeconds` has passed, or when the
+    /// clock stepped back by more than that, so a clock set far back cannot hold the check off.
+    public static func due(now: Date, lastRun: Date?, intervalSeconds: Double) -> Bool {
+        guard let lastRun else { return true }
+        let gap = max(intervalSeconds, floorSeconds)
+        let elapsed = now.timeIntervalSince(lastRun)
+        return elapsed >= gap || elapsed <= -gap
+    }
 }
 
 /// The state behind the menu: it reads the status document, runs the tool's `refresh` at launch
@@ -35,11 +56,22 @@ public final class MenuController {
     @ObservationIgnored public var afterFileRead: (@MainActor () -> Void)?
     /// When set, replaces the sleep before each pass of the file loop, so a test can step it.
     @ObservationIgnored var fileWait: (@MainActor () async -> Void)?
+    /// The same for the sign-in loop.
+    @ObservationIgnored var signInWait: (@MainActor () async -> Void)?
+    @ObservationIgnored private var lastSignInCheck: Date?
+    /// True when the last check failed, so the next one is due after the floor, not a day.
+    @ObservationIgnored private var lastSignInCheckFailed = false
+    @ObservationIgnored private var signInCheckRunning = false
+    /// Refreshes asked while a check runs; each continues when the check ends.
+    @ObservationIgnored private var waitingForCheck: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private let signInNotices: SignInNoticeCenter?
 
     public init(
         context: ToolContext, runner: CLIRunner? = nil, timing: MenuTiming = MenuTiming(),
-        clock: @escaping @Sendable () -> Date = { Date() }
+        clock: @escaping @Sendable () -> Date = { Date() },
+        signInNotices: SignInNoticeCenter? = nil
     ) {
+        self.signInNotices = signInNotices
         self.reader = StatusReader(context: context)
         self.runner = runner ?? CLIRunner(context: context)
         self.timing = timing
@@ -59,27 +91,45 @@ public final class MenuController {
         let inputs = MenuInputs(
             configExists: reader.configExists(), cliFound: tool.found != nil,
             cliTried: runner.triedPaths, status: reader.load(), now: clock(),
-            backgroundMinutes: StatusReader.backgroundMinutes(config), cliRefusal: tool.refusal)
+            backgroundMinutes: StatusReader.backgroundMinutes(config), cliRefusal: tool.refusal,
+            olderTool: runner.olderTool(at: tool.found))
         if failedBeforeSetup && config != nil {
             failedBeforeSetup = false
             refreshState = .idle
         }
         let next = MenuBuilder.screen(inputs)
         if next != screen { screen = next }
+        if case .loaded(let snapshot) = inputs.status, let center = signInNotices {
+            let fresh = center.process(snapshot)
+            if !fresh.isEmpty { Task { [weak self] in await self?.recordNotices(fresh) } }
+        }
     }
 
     public func start() {
         guard tasks.isEmpty else { return }
         tasks = [
+            Task { [weak self] in await self?.checkTool() },
             Task { [weak self] in await self?.refreshLoop() },
             Task { [weak self] in await self?.statusLoop() },
             Task { [weak self] in await self?.fileLoop() },
+            Task { [weak self] in await self?.signInLoop() },
         ]
     }
 
     public func stop() {
         for t in tasks { t.cancel() }
         tasks = []
+    }
+
+    /// Asks the tool its version and interface at launch, as the runner does again before each
+    /// command, and shows an older tool's notice at once. Only the notice changes, so the next
+    /// read of the files still decides the rest.
+    func checkTool() async {
+        let runner = self.runner
+        _ = await Task.detached { runner.checkTool() }.value
+        var next = screen
+        next.notice = runner.olderTool(at: runner.lookup().found).map { MenuBuilder.toolNotice($0) }
+        if next != screen { screen = next }
     }
 
     private func refreshIntervalSeconds() -> Double {
@@ -136,10 +186,79 @@ public final class MenuController {
         }
     }
 
+    func signInLoop() async {
+        while !Task.isCancelled {
+            if let signInWait {
+                await signInWait()
+            } else {
+                try? await Task.sleep(for: .seconds(timing.signInPollSeconds))
+            }
+            if Task.isCancelled { return }
+            await checkSignInsIfDue()
+        }
+    }
+
+    /// Runs `agent-balancer signin-check` when a day has passed since the last one (an hour after
+    /// a failed one), and never while the app's own refresh runs or another check does. A refresh
+    /// asked during the check starts when it ends. The tool rebuilds the status itself, so the
+    /// result only reloads the screen.
+    func checkSignInsIfDue() async {
+        guard refreshState != .running, !signInCheckRunning else { return }
+        let now = clock()
+        let interval =
+            lastSignInCheckFailed ? SignInSchedule.floorSeconds : timing.signInCheckSeconds
+        guard SignInSchedule.due(now: now, lastRun: lastSignInCheck, intervalSeconds: interval)
+        else { return }
+        lastSignInCheck = now
+        signInCheckRunning = true
+        defer {
+            signInCheckRunning = false
+            let waiting = waitingForCheck
+            waitingForCheck = []
+            for next in waiting { next.resume() }
+        }
+        let runner = self.runner
+        let timeout = timing.signInTimeoutSeconds
+        let result = await Self.runOffMain { try runner.run(["signin-check"], timeout: timeout) }
+        if case .success(let output) = result, output.status == 0, !output.timedOut {
+            lastSignInCheckFailed = false
+        } else {
+            lastSignInCheckFailed = true
+        }
+        reload()
+        // A record that failed earlier is tried again here, once a day.
+        if let pending = signInNotices?.pending.keys.sorted(), !pending.isEmpty {
+            await recordNotices(pending)
+        }
+    }
+
+    /// Tells the tool a notice was given, so it keeps the record. A failure leaves the account
+    /// pending for the next daily check.
+    func recordNotices(_ labels: [String]) async {
+        let runner = self.runner
+        let timeout = timing.signInTimeoutSeconds
+        for label in labels where ConfigValidator.isValidLabel(label) {
+            guard let end = signInNotices?.pending[label] else { continue }
+            let instant = ISO8601DateFormatter().string(from: end)
+            let result = await Self.runOffMain {
+                try runner.run(["signin-noted", label, "--ends-at", instant], timeout: timeout)
+            }
+            if case .success(let output) = result, output.status == 0, !output.timedOut {
+                signInNotices?.recorded(label, end: end)
+            }
+        }
+        reload()
+    }
+
     /// Runs `agent-balancer refresh`, shows progress, then the rebuilt status or the tool's own
-    /// error text.
+    /// error text, or the rejection's lines when a current tool did not accept the call.
     public func refreshNow() async {
         if refreshState == .running { return }
+        if signInCheckRunning {
+            await withCheckedContinuation { waitingForCheck.append($0) }
+            // Another refresh may have started while this one waited.
+            if refreshState == .running { return }
+        }
         let beforeSetup = !reader.configExists()
         refreshState = .running
         failedBeforeSetup = false
@@ -147,6 +266,8 @@ public final class MenuController {
         let timeout = timing.refreshTimeoutSeconds
         let result = await Self.runOffMain { try runner.run(["refresh"], timeout: timeout) }
         switch result {
+        case .failure(let error as ToolRejection):
+            refreshState = .rejected(error)
         case .failure(let error):
             refreshState = .failed(Self.firstLine(error.localizedDescription))
         case .success(let output):

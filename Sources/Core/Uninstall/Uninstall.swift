@@ -468,7 +468,7 @@ extension Uninstall.Result {
 
 extension Uninstall {
     /// The names the tool writes in the folders `uninstall` empties, each from its writer:
-    /// `state/` holds the status rebuild's `status.json`, `current.json` and token rejections,
+    /// `state/` holds the status rebuild's `status.json`, `current.json`, token rejections and the sign-in notice record,
     /// the events record and the copies it sets aside, the leases, the pick log, the settings
     /// verdict, and the readings and their history in `readings/` and `history/`, one file per
     /// label; `logs/` holds the log; `backups/` the config backups; `probe/` one `p-<16 hex>`
@@ -485,7 +485,8 @@ extension Uninstall {
             case Layout.stateFolders:
                 let fixed: [String] = [
                     StatusBuilder.statusName, StatusBuilder.currentName,
-                    StatusBuilder.rejectionsName, EventLog.fileName, Layout.leasesName,
+                    StatusBuilder.rejectionsName, SignInNoticeRecord.fileName, EventLog.fileName,
+                    Layout.leasesName,
                     Layout.picksLogName, Layout.settingsSeenName,
                 ]
                 return fixed.contains(name) || EventLog.isSetAsideName(name) || temporary

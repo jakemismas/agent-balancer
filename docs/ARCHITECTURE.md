@@ -129,7 +129,7 @@ agent-balancer/
                    (launch refresh, the refresh timer, the `status --cached` poll, Refresh now)
     agent-balancer/          CLI (swift-argument-parser)
       Commands/    one file per command: Init, Doctor, Config, Link, Refresh, Pick, Status, Events,
-                   History, Add, Login, Remove, Run, Uninstall, and the `Shared` helper that ends a writing command with the status
+                   SignInCheck, History, Add, Login, Remove, Run, Uninstall, and the `Shared` helper that ends a writing command with the status
                    rebuild
     AgentBalancerBar/        SwiftUI menu bar app (LSUIElement): its menu bar item and borderless
                              menu panel (`StatusMenu.swift`), the views, the
@@ -322,7 +322,8 @@ hooks-off `env` names, never a value), to the rebuild: `init` with no issue, sin
 hooks it read, and `link --accept-source-change` when it records the hooks or finds nothing to
 accept. `link <label>` passes what the saved verdict says; the rebuild keeps it in
 `state/current.json` and carries it over for every rebuild that did not read the file. In the same way a sign-in check
-(`status` and `refresh` run `auth status` for each login and folder account) and a probe
+(`status`, `refresh`, `signin-check` and `login` run `auth status`, and its `--text` form,
+for each login and folder account they check) and a probe
 (`refresh`, `pick`) each pass their result, and a rebuild that observed nothing carries the last
 error over unchanged, so `status --cached` never invents a recovery. The rebuild that records a
 probe's `login_rejected` dates it to the stored reading it reads, or to its own second when it
@@ -751,8 +752,9 @@ and nothing is written: an account keeps one end marker (7.1).
    event.
 
 Expiry: a setup-token lasts one year. The tool shows `tokenCreatedAt` plus 365 days (the token
-file's last change when the account has no `tokenCreatedAt`) as `loginExpiresAt` with `loginExpiresSource: "estimate"`, warns `login_expiring` 14 days before, and
-shows `login_rejected` when a probe gets an auth error.
+file's last change when the account has no `tokenCreatedAt`) as `loginExpiresAt` with `loginExpiresSource: "estimate"`, and as `signIn.endsAt`
+with `signIn.endsSource: "token-estimate"` (10.1). It warns `login_expiring` from 14 days before that end, as a `notice` level, and
+from 3 days before, as a `warning` level (section 9), and shows `login_rejected` when a probe gets an auth error.
 
 Replacing: `login <label>` on an account that already has a token. The new token replaces the file
 in one rename, every live launch file of that label that carries a token is rewritten with it, and
@@ -1494,6 +1496,7 @@ strings only, so editing the script a command points to is not seen.
 | Source | Gives | Cost | When |
 |---|---|---|---|
 | `claude auth status --json` | Logged in or not, email, `planTier`, `subscriptionType`, `loginExpiresAt`, `configDirectory` | Free (no model call) | Every refresh, every login and folder account |
+| `claude auth status --text` | The "Sign-in ends: between <date> and <date>" line, whose first date is the earliest end of the sign-in (`signIn.endsAt`, 10.1) | Free (no model call) | Right after a `--json` answer that is logged in and holds `loginExpiresAt`, for the same account and folder; `refresh`, `status`, `signin-check` and `login` all read it through the same reader |
 | One-turn probe | `rate_limit_event.rate_limit_info`: status, `unifiedWindows.five_hour` and `seven_day` utilization (0 to 1 on the wire, or above 1 once use runs past a window's cap, which counts as 1; a negative or non-number value, minus infinity included, in any window with a valid name, is `check_failed`, and a number too large to read leaves its line unread, 6.2) and `resetsAt` | About $0.008 API-equivalent | When the stored reading is older than `picker.maxReadingAgeMinutes`, or a stored five-hour or weekly reset time has passed (`pick`); on `refresh --force` and a token account's `login` (its first check); and on `refresh` for an account whose sign-in a probe found rejected, as the status records it |
 
 The probe reports utilization as a fraction from 0 to 1, or above 1 once use runs past a window's
@@ -2016,6 +2019,53 @@ file in its refusal. This version has no command that schedules `refresh`
 for people who use only the CLI: `schedule install` and `schedule remove`, which would manage a
 user LaunchAgent, are parked for a later release.
 
+`agent-balancer signin-check` checks the sign-in ends again with no usage probe: it runs
+`claude auth status` for each `login` and `folder` account (6.1), works out each `token` account's
+estimated end from its token file's dates (4A.4, no `claude` process), rebuilds the status and
+prints one line for each account: the label, its `signIn.level`, its end (`yyyy-MM-dd`, UTC, with
+the later end after "to" when there is one) and the command to run when the level is not `ok`.
+A row with no known end prints "no sign-in end known". An account that `claude auth status`
+reports as signed out is a finished check with a bad result: the line says it is signed out, its
+`signIn.level` is `error`, and the command still exits 0. An account whose check could not be made
+(`claude` is missing, exits non-zero without a status, times out or prints output that does not
+parse) prints a line that says the check failed and why, and that what is stored comes from an
+earlier check; the stored state is kept, the other accounts are still checked and printed, and
+the command exits 1. It costs one `claude auth status` call
+for each `login` and `folder` account (two while the text line is read, 6.1) and no model call.
+
+`agent-balancer signin-noted <label> --ends-at <instant>` keeps the record of the sign-in the menu
+app has already given a notice for, so the app writes no file (sacred constraints 4 and 9).
+`--ends-at` is required and takes an ISO 8601 instant in the form `status.json` writes (for example
+`2027-01-07T02:29:01Z`): the notice key the app's notice was for, not the row's current one. The
+command records exactly that instant for the label, so a sign-in that changed between the notice
+and the record is never marked as noticed. It runs no `claude` process, no sign-in check and reads
+no credential. Under `locks/pick.lock`, like every registry writer, it saves the instant for the
+label in `state/signin-notices.json` through the no-follow writer, which also drops the entries of
+labels the registry no longer holds. It rebuilds the status and prints `<label>: sign-in notice
+recorded for <yyyy-MM-dd>.` (UTC) with exit 0. A label no account holds prints a plain line and
+exits 1 with nothing written, and a missing or unreadable `--ends-at` prints the command's usage
+line and exits 1 with nothing written. It has no chat-shell refusal: like `refresh` and
+`signin-check` it changes no consent or setting, and the menu app may run it from a session
+started in a chat.
+
+A sign-in's notice key is its `latestEndsAt`, or its `endsAt` when `latestEndsAt` is null: the
+date both of Claude Code's sources agree on, so a failed `--text` read (which moves `endsAt` from
+the earlier date to the later one) does not repeat a notice, and a new sign-in, which has a new
+end, does. A sign-in with no known end has no notice key and no notice. Every status rebuild reads
+the file and sets `signIn.notifiedEndsAt` of each row to the label's entry, the notice key of the
+sign-in the last notice was given for, or null (10.1). The app posts a notice when the row's level
+is `warning` or `error` and `notifiedEndsAt` differs from the row's notice key. A file that is
+missing, of another schema version or cannot be read as one counts as no entry, so a notice may
+repeat but is never lost to it, and the next write replaces it. A rename of an account moves its
+entry to the new label after the registry is saved, a change of its sign-in drops it, and `remove`
+drops it once the registry is saved; a drop or move that fails leaves a stale entry, which only
+repeats a notice and which the next `signin-noted` removes.
+
+The menu app runs `agent-balancer signin-check` once a day. A check that fails (the command exits
+1, or does not answer in time) is tried again after an hour; after a good one the next waits a day.
+The check never runs at the same time as the app's own refresh: a refresh asked while a check runs
+starts when the check ends, and a check due while a refresh runs waits for it.
+
 ## 7. The picker
 
 ### 7.1 Config
@@ -2044,7 +2094,8 @@ user LaunchAgent, are parked for a later release.
   "launch": { "settingsKeys": ["env"], "envNames": [], "keepDays": 35 },
   "probe": { "safeMode": true, "timeoutSeconds": 60, "passProxyEnv": false },
   "refresh": { "backgroundMinutes": 60 },
-  "history": { "retentionDays": 35 }
+  "history": { "retentionDays": 35 },
+  "menu": { "showFable": false }
 }
 ```
 
@@ -2105,13 +2156,19 @@ entry that is not a plain name, and an entry of either list that 4A.2 never allo
 add `crossSessionInbound` to `settingsKeys` and names of its own, such as `CLAUDE_ROLE` and
 `CLAUDE_CLIENT`, to `envNames`. A key missing from a section takes the default shown above.
 
-An account may also carry `"noLimit": ["five_hour"]`: the user's word that the account's plan has
-no 5-hour limit, which the tool cannot tell from a reading that lacks the window. It names windows
-as readings name them (6.2). This version accepts only `["five_hour"]`; the validator refuses every
+An account may also carry `"noLimit": ["five_hour"]`: the user's word that the account's plan has no
+5-hour limit, which the tool cannot tell from a reading that lacks the window. It names windows as
+readings name them (6.2). This version accepts only `["five_hour"]`; the validator refuses every
 other value, the empty list included. `config set <label> no-limit five_hour` adds it, and
 `config set <label> no-limit none` removes the key. No command sets it from a reading, and an
 earlier version ignores and keeps it. It changes a pick only while the stored reading holds no
-5-hour window (7.2 rules 5, 9 and 10).
+5-hour window (7.2 rules 5, 9 and 10). When an account's readings span at least 7 days and none
+carried a 5-hour window, its status row and `status --json` suggest the command (10.1,
+`fiveHourSuggestion`); nothing runs it.
+
+`menu.showFable` is `true` or `false` (default `false`) and says whether the menu shows the Fable
+meter. `config set menu.showFable true|false` changes it, and `config show` lists it.
+`status --json` reports it as `settings.showFable`; no picker rule and no `pick` answer reads it.
 
 `minRoomPercent` and every room figure are in percent of the weekly limit, except a Fable room
 read from a Fable reading, which `fable.minRoomPercentOfCap` compares in percent of the Fable cap
@@ -2299,6 +2356,9 @@ of the week, where `T` is all-models used. So:
 - As soon as a Fable reading exists, the exact value replaces the bound and the row says
   `source: probe`.
 
+The menu shows the Fable meter only while `menu.showFable` is true (7.1); the picker, `pick` and the
+`fable` field of the status do not read that setting.
+
 The menu shows a solid Fable meter when there is a reading. Only before an account's first Fable
 reading does it draw the possibly-used span hatched and label the row "Fable: up to 82% used
 (est.)". It never shows a single made-up number.
@@ -2369,7 +2429,7 @@ short scrubbed text the menu shows as is.
 | `check_failed` | a sign-in that reports no email for an account with an expected email (5.7), a default folder item of a folder account's link that cannot be checked (5.7), probe timeout, no `rate_limit_event`, unparsable output, `claude` missing, a reply with no weekly use (or no 5-hour use when one is named or stored), a bad value in any window with a valid name | error | "Check failed: probe timed out after 60 s." |
 | `limited` | probe status not `allowed`, or weekly or 5-hour use at or above `limitedAtPercent`; a full Fable sub-cap alone is the warning below | limited | "Limited until Wed 4:00 PM." |
 | `fable_limited` (warning) | Fable use is readable and at or above `limitedAtPercent` of the Fable cap; only Fable picks skip the account | ok | "Fable limited until Thu 9:00 AM." |
-| `login_expiring` (warning) | `loginExpiresAt` within 7 days; for a token account within 14 days of its estimated end (4A.4) | ok | "Login expires Dec 7." |
+| `login_expiring` (warning) | the row's earliest sign-in end, `signIn.endsAt` (10.1), within 14 days, for a `login`, `folder` or `token` account alike (4A.4 for a token account's estimated end). The row's `signIn.level` is `notice` from 14 days before that end and `warning` from 3 days before (`SignIn.noticeDays` and `SignIn.warningDays`) | ok | "Login expires Dec 7." Once the later end has passed: "Login ended Dec 7." |
 | `token_missing` | a token account whose token file is absent, is not a regular 0600 file owned by the user, or does not parse; also one whose token file has an access list that lets another user or group in, cannot be read or cannot be checked, or sits in a token folder the folder checks refuse or that you cannot search, which the text then names with its fix (4A.4) | error | "No token saved. Run `agent-balancer login pool-a` in Terminal." |
 | `not_linked` | a folder account that was never linked (4A.5) | error | "Settings not shared. Run `agent-balancer link spare` in Terminal." |
 | `possible_duplicate` (warning) | a token account whose weekly reset time equals another account's, both still ahead, and whose 5-hour reset time does too when both have one still ahead; with none ahead on a side, the weekly time alone decides (4A.4) | ok | "Same reset times as pool-a. If this is the same account, remove one." |
@@ -2388,7 +2448,7 @@ state of an account in `error` takes precedence over `limited`.
 
 Every change of `state`, every error code that appears or clears (one `settings_changed` error
 event per affected account, though the menu shows one banner), and the first sight of a
-`login_expiring` warning is also appended to the events record (sections 10.3 and 13). Event types
+`login_expiring` warning, once for each earliest end day, is also appended to the events record (sections 10.3 and 13). Event types
 are eight (10.3); every error code of this table travels as an `error` event carrying that `code`.
 
 ## 10. JSON schemas
@@ -2430,13 +2490,22 @@ numbers 0 to 100 with one decimal.
       "endsAt": null,
       "loginExpiresAt": "2026-12-07T10:08:56Z",
       "loginExpiresSource": "estimate",
+      "signIn": { "endsAt": "2026-12-07T10:08:56Z", "latestEndsAt": null, "endsSource": "token-estimate",
+                  "level": "ok", "command": null,
+                  "notifiedEndsAt": null },
+      "windows": [
+        { "name": "five_hour", "usedPercent": 9.0, "resetsAt": "2026-11-09T23:40:00Z", "readAt": "2026-11-09T21:06:12Z", "source": "probe" },
+        { "name": "seven_day", "usedPercent": 22.0, "resetsAt": "2026-11-12T02:00:00Z", "readAt": "2026-11-09T21:06:12Z", "source": "probe" }
+      ],
+      "fiveHourSuggestion": null,
       "reserve": null
     }
   ],
   "next": {
     "all":   { "label": "pool-a", "reason": "Soonest weekly reset: resets Wed 6:00 PM." },
     "fable": { "label": "pool-a", "reason": "Soonest weekly reset: resets Wed 6:00 PM. Fable room guaranteed at 56% of cap." }
-  }
+  },
+  "settings": { "showFable": false }
 }
 ```
 
@@ -2472,6 +2541,51 @@ Field rules:
   one (7.2).
 - `noLimit` is on a row only while its account's entry in `config.json` carries it (7.1), as the
   same list; other rows have no such key, and the menu app does not read it.
+- `windows` is every usage window of the account's stored reading (6.3), one entry per name,
+  each `{ "name", "usedPercent", "resetsAt", "readAt", "source" }`, in this order: `five_hour`,
+  `seven_day`, the Fable window `seven_day_overage_included`, then the other names sorted. The
+  reading keeps `five_hour`, `seven_day`, the Fable window and at most 14 other names (6.2).
+  `usedPercent` is rounded to one decimal; `resetsAt` is null when the reading holds none;
+  `readAt` is when that window's value was stored; `source` is the reading's `probe` or
+  `estimate`. The Fable window is listed only from a Fable probe reading, with `readAt` of that
+  reading and `usedPercent` as a share of the Fable cap (7.4), and the estimate is not a window.
+  A row with no reading has an empty list. `weekly`, `fable` and `fiveHour` keep their rules.
+- `signIn` is null when no end is known and the sign-in is not rejected or signed out, and
+  otherwise `{ "endsAt", "latestEndsAt", "endsSource", "level", "command", "notifiedEndsAt" }`.
+  `notifiedEndsAt` is the notice key (`latestEndsAt`, or `endsAt` when that is null) of the
+  sign-in the menu app last gave a notice for, from `state/signin-notices.json` (6.4), or null;
+  it is always encoded. A rejected or
+  signed-out sign-in with no known end has `level` `error`, its `command`, and null `endsAt`,
+  `latestEndsAt` and `endsSource`. `endsAt` is the earliest end
+  that Claude Code documents. For a `login` or `folder` account it is the first date of the line
+  "Sign-in ends: between <date> and <date>" of `claude auth status --text` (6.1), as 00:00 UTC of
+  that day, and `latestEndsAt` is `loginExpiresAt`, with `endsSource` `auth-text`. The tool takes
+  the text's date only when the line is the only one of its kind, has exactly that shape, holds
+  two real dates in order, and ends no later than the JSON end, and, when it names an instant in
+  brackets, names the JSON end. When the text gives nothing, `endsAt` is `loginExpiresAt`,
+  `latestEndsAt` is null and `endsSource` is `auth-json`. For a `token` account `endsAt` is the
+  estimate of 4A.4, `latestEndsAt` is null and `endsSource` is `token-estimate`. `level` is
+  `error` once `now` reaches `latestEndsAt` (`endsAt` when that is null), or when the account's
+  sign-in check reports a rejected login or its last probe found the sign-in rejected; else
+  `warning` when `endsAt` is 3 days or less away, `notice` when it is 14 days or less away, and
+  `ok`. The two day counts are `SignIn.warningDays` and `SignIn.noticeDays`, in one place.
+  `command` is null at `ok`, and otherwise `claude auth login` for a `login` account and
+  `agent-balancer login <label>` for a `folder` or `token` account. `loginExpiresAt` and
+  `loginExpiresSource` keep their rules above. The `login_expiring` warning follows `endsAt` and
+  the level (section 9). The level is worked out at every rebuild from the stored ends and the
+  clock, so `status --cached` moves it without a new check. `signin-check` is the command that
+  makes the check again without a usage probe (6.4).
+- `fiveHourSuggestion` is null, or `{ "since", "command" }` for an account whose stored
+  readings span at least 7 days, none of which carried a 5-hour window, and whose `noLimit` does
+  not list `five_hour`. `since` is the time of the first full reading (a probe reading with a
+  weekly window) of the account's current key in `state/history/<label>.jsonl` (13), and
+  `command` is `agent-balancer config set <label> no-limit five_hour`. A history line with a
+  5-hour window at any time ends the case, and so does a current reading that holds one. The
+  status rebuild reads one history file for each account that has no 5-hour window in its
+  reading and no `noLimit`; a missing or unreadable file gives null. Nothing sets `noLimit`
+  from it: only `config set` does (7.1). `status` prints one line under the row with the advice.
+- `settings` is `{ "showFable": <boolean> }`, the `menu.showFable` key of `config.json` (7.1),
+  false when the key is missing.
 - `stateSince` is when the tool first saw the current `state` with its error code. It is null for
   an `ok` account until a rebuild has read a reading of it or dated a probe's rejection of it
   (section 4), so an account whose rejection was recorded before its first reading, such as a
@@ -2505,7 +2619,7 @@ Field rules:
   `--cached`), `pick`, `run` (once it has written its launch file), `verify`, `refresh` (for each
   `login` and `folder` account whose reading did not fail, every time it runs), `init`,
   `login` for a folder account (the check of a folder it refuses as signed in already, and the
-  one after its sign-in), `link <label>` (once its links are made) and
+  one after its sign-in), `link <label>` (once its links are made), `signin-check` and
   `config set <label> email`. Only a check that placed the expected sign-in, for the current
   email, feeds `expectedPlanTier` (7.1), `loginExpiresAt` and the ending-soon plan drop
   (section 9). The row leaves it null while the account's last check or probe says
@@ -2713,7 +2827,8 @@ The record of state changes. It answers "what changed since I last looked": the 
   section 4), or null. The real change lies between the two, so "limited since" is only as exact
   as the readings are frequent.
 - `window` and `resetsAt` are set on `limited` and `limit_cleared` only. `login_expiring` is
-  written once per expiry date.
+  written once for each earliest end day (`signIn.endsAt`, 10.1), with the text of the row's
+  warning.
 - Events come oldest first, at most `--limit` (default 200). `text` is scrubbed like every status
   text; an event never holds an email, an organization id, a session name or a path. An empty
   answer is exit 0.
@@ -2802,7 +2917,9 @@ empty lists, and the events record keeps only each label's newest line.
   button; config but no readings: rows say "Reading accounts" until the first probe finishes; CLI
   not found: an error card with the lookup paths tried; a CLI the lookup refuses: an error card with
   the refusal and its fix, which the Manage accounts window shows as its reason too; a status file
-  with a newer `schemaVersion`: "Update agent-balancer". Never an empty window.
+  with a newer `schemaVersion`: "Update agent-balancer"; a CLI at an older interface than the app:
+  one notice under the title, over whatever else shows, with the rows as the status file has them.
+  Never an empty window.
 - **Finding the CLI:** the app looks only at `/opt/homebrew/bin/agent-balancer`, then
   `/usr/local/bin/agent-balancer`, after the test the runner applies to the `claude` binary (6.2):
   the owner and mode test and the access list test of its real target, and a lookup that stops is
@@ -2816,6 +2933,40 @@ empty lists, and the events record keeps only each label's newest line.
   umask, which Homebrew keeps for an administrator. Like the runner, the app starts the path found,
   so a link swapped between the check and the start runs another program (6.2). No executable path
   comes from config.
+- **Checking the CLI:** at launch, and again before each command, the runner asks the tool it
+  found for `--version` and reads the release and the `interface` line (docs/CONTRACT.md, Version
+  and interface), in any case, with or without a colon and with spaces or tabs before the number.
+  It waits 2 seconds for the answer. A tool that does not stop when told to takes up to 2 seconds
+  more to end, and output held open by a process it left behind up to 2 more, so one check takes
+  up to 6 seconds; no check runs on the main thread, so the menu and the window stay responsive.
+  An answer that judges nothing (none in time, a failed run, no release on its first line, or a
+  line that starts with `interface` and cannot be read as the word and a number, such as
+  `interfaces 2`) keeps the last answer while the same file, by device, inode, size and
+  modification time, is at the path; a new file it leaves unjudged, and its calls run. A
+  call that needs a later interface than the tool speaks is not run and fails with one line, "The
+  command line tool is out of date. Update it to use every feature: brew upgrade agent-balancer".
+  The menu and the Manage accounts window show one notice, drawn by one view: those words beside a
+  warning triangle, then `brew upgrade agent-balancer` with a Copy button, then a small line with
+  both versions, such as "Tool 1.3.0 (interface 1), app 1.3.0 (interface 2).", left out when the
+  tool named no release. The menu shows it under the title; the window shows it beside the Fable
+  meter setting, which it turns off. Nothing else turns off: the other calls of an out-of-date tool
+  run as before, and a tool at the app's interface or a later one is never shown the notice. A
+  failed command whose answer is the tool's own usage text (a line that is its parser's
+  `Usage: agent-balancer` line, or that starts `Error: Usage:`) fails with the same one line when
+  the tool is out of date or unjudged. When the last check found the tool at the app's interface
+  or later, which lacks no call, it fails as a rejection instead: one view draws "The command
+  line tool did not accept this command.", then "Run agent-balancer doctor in Terminal for
+  details." with a Copy button for `agent-balancer doctor`, then the same small line with both
+  versions, where that text would have shown: in the menu's refresh error, in the Manage accounts
+  bar, and beside the Fable meter setting in place of the line under it, as the notice sits there,
+  so the window keeps its minimum size with both. No screen shows the usage text, and none tells
+  a current tool to update. The
+  rule reads these forms wherever a line came from: `claude`'s own `Usage: claude` line never
+  counts, and neither does the exit status alone; any other error shows as the tool printed it.
+  The menu and the window share one runner, so the window shows what the menu's last check
+  found, and a sentence under the setting that a mismatch caused goes once a check finds the tool
+  current. A rejection's lines beside the setting stay until the next change of the setting or a
+  reading at the asked value.
 - **Size:** the panel is as tall as its content while that fits within 75% of the visible height
   (no menu bar, no Dock) of the screen its window is on, and it neither scrolls nor shows a scroll
   bar then. Taller content stops at 75% and scrolls inside. The height comes from the content's own
@@ -2826,15 +2977,22 @@ empty lists, and the events record keeps only each label's newest line.
   shows at another size. Every command shown has a Copy button. Open at login is a checkmark item in the menu, off until
   the user turns it on. The refresh interval is changed with
   `agent-balancer config set refresh.backgroundMinutes <n>` in a terminal; the app writes no file.
-- **Rows:** one per account: label and email, role badge (main or pool), two thin meters (all
-  models, Fable), reset times, an in-use marker with a count. Error rows show the error text and a
+- **Rows:** one per account: label and email, role badge (main or pool), up to three thin meters
+  (5 hours, All models, Fable), reset times, an in-use marker with a count. The 5-hour meter shows
+  only while the account's reading holds a five-hour window and its `noLimit` does not list
+  `five_hour`. The Fable meter is hidden unless `menu.showFable` is true (`settings.showFable` in
+  the status, 10.1), and the setting changes nothing else about the row. When the status carries a
+  `fiveHourSuggestion` for the account, a line under its row and in the Manage accounts window
+  names the `no-limit five_hour` command, with a Copy button. Error rows show the error text and a
   fix action; an ending account shows "ends Nov 16". The row does not show the account's kind; the
   Manage accounts window does.
 - **Text rule for every screen:** short labels. A ? icon beside a label shows one or two sentences,
   and only where the label does not explain itself: as the system's help tag on hover, and in a
   small popover on a click, or on Space when keyboard navigation reaches it. VoiceOver reads it as a
   "More info" button with the sentences as its hint.
-- **Fable meter:** a solid meter from the Fable reading. Only before an account's first Fable
+- **Fable meter:** shown only while `menu.showFable` is true (false by default): a solid meter from
+  the Fable reading. The picker's Fable choice and the menu's Next launch Fable row work whatever
+  the setting is. Only before an account's first Fable
   reading: a hatched span for "possibly used" and the label "up to N% used (est.)" (7.4).
 - **Actions:** Refresh now (runs `agent-balancer refresh`, shows progress, then the rebuilt status
   or the CLI's error text), Manage accounts, Open usage page (the one claude.ai usage URL, opened
@@ -3374,7 +3532,8 @@ empty lists, and the events record keeps only each label's newest line.
   4. State, logs, backups and probe leftovers go, by these name rules, each taken from the code
      that writes the file:
      - `state/`: `status.json`, `current.json` and `token-rejections.json` (the status
-       rebuild; `refresh` also writes `token-rejections.json`), `events.jsonl` and the damaged
+       rebuild; `refresh` also writes `token-rejections.json`), `signin-notices.json`
+       (`signin-noted`), `events.jsonl` and the damaged
        records it sets aside, `events-damaged-<seconds>-<4 hex>.jsonl`, `leases.json`,
        `picks.log`, `settings-seen.json`, `readings/<label>.json` and `history/<label>.jsonl`, and
        the writer's temporary files in `state/`, `readings/` and `history/` once they are a minute
@@ -3498,6 +3657,9 @@ empty lists, and the events record keeps only each label's newest line.
   state/token-rejections.json      0600   each token account's probe rejection that stands: its
                                           label, random account key, time and the stamp of the
                                           token file it was for (4A.5); never a token
+  state/signin-notices.json        0600   each account label and the notice key of the
+                                          sign-in a notice was last given for
+                                          (`signin-noted`, 6.4); labels and dates only
   state/settings-seen.json         0600   the verdict a reader saved for `run`: hook entries,
                                           `disableAllHooks`, a key flag, the hooks-off `env` names
                                           (never a value) and the settings file's stamp (4A.5)
@@ -3801,7 +3963,7 @@ Threat numbers are not reused or renumbered.
 - **Golden JSON:** `status --json`, `pick --json`, `events --json` and `history --json` outputs for
   fixed scenarios, so schema changes show up in the diff.
 - **History and events:** transition tables (ok to limited and back, each error code appearing and
-  clearing, `login_expiring` once per expiry date, an account added and removed), the `notBefore`
+  clearing, `login_expiring` once per earliest end day, an account added and removed), the `notBefore`
   rule, `cursor`, `oldestSeq` and `gap` after pruning, retention, the 15 minute floor, and two
   rebuilds racing for the lock without a lost or doubled `seq`.
 - **Caller flag tests:** `pick --caller launcher` returns `launchPrefix: null`; without the flag,

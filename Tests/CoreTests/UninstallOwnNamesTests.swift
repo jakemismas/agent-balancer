@@ -138,6 +138,8 @@ extension UninstallTests {
         try NoFollowWriter(root: context.dataRoot).put(
             try EventLog.encoder().encode(rejection) + Data([0x0A]),
             folders: Layout.stateFolders, name: StatusBuilder.rejectionsName)
+        try SignInNoticeRecord(context: context).record(
+            label: "pool-a", end: now, keeping: ["pool-a"])
         try LeaseStore(context: context).save([
             Lease(
                 id: "l-0a0b0c0d", label: "pool-a", model: "default",
@@ -178,6 +180,7 @@ extension UninstallTests {
         let written = entries(t)
         for path in [
             "state/status.json", "state/current.json", "state/token-rejections.json",
+            "state/signin-notices.json",
             "state/events.jsonl", "state/leases.json",
             "state/picks.log", "state/settings-seen.json", "state/readings/pool-a.json",
             "state/history/pool-a.jsonl", "logs/agent-balancer.log", "locks/pick.lock",
@@ -199,6 +202,7 @@ extension UninstallTests {
                 && !folder.boolValue
         }
         #expect(stateFiles.contains("state/token-rejections.json"))
+        #expect(stateFiles.contains("state/signin-notices.json"))
         #expect(plan.stateFiles == stateFiles.count)
 
         let done = try Uninstall.run(context: context, leaseMinutes: 30, snapshot: .empty)

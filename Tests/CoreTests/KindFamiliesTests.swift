@@ -25,10 +25,10 @@ import Testing
         #expect(Kind.all.filter { !Kind.hasFullLogin($0) } == [Kind.token])
     }
 
-    @Test func theTokenAndLoginKindsHoldTheirTimeLimits() {
+    @Test func theSignInKindsHoldTheirTimeLimits() {
         #expect(TokenKind.lifeDays == 365)
-        #expect(TokenKind.expiryWarningDays == 14)
-        #expect(LoginKind.expiryWarningDays == 7)
+        #expect(SignIn.noticeDays == 14)
+        #expect(SignIn.warningDays == 3)
         #expect(Transitions.tokenLifeDays == TokenKind.lifeDays)
     }
 }

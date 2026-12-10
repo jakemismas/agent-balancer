@@ -635,16 +635,22 @@ import Testing
             "kind: kind, palette: palette, spoken: note.style != .limit",
             "kind: .error, palette: palette",
             "kind: kind, palette: palette",
+            "kind: kind, palette: palette",
         ],
         "PanelView.swift": [
+            // A failed refresh and a rejected one, beside their words; the login item's error.
             "kind: .error, palette: palette, spoken: false",
             "kind: .error, palette: palette, spoken: false",
+            "kind: .error, palette: palette, spoken: false",
+            // The banner's, which only ever shows an error.
             "kind: .error, palette: palette",
         ],
         "Manage/ManageContent.swift": [
             "kind: .error, palette: palette",
+            "kind: .warning, palette: palette",
             "kind: .error, palette: palette, spoken: false",
             "kind: .error, palette: palette",
+            "kind: kind, palette: palette",
         ],
         "Manage/ManageSheets.swift": ["kind: .error, palette: palette"],
     ]

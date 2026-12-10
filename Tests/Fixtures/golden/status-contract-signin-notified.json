@@ -1,0 +1,253 @@
+{
+  "accounts" : [
+    {
+      "accountKey" : "key-ok",
+      "configDir" : null,
+      "email" : "ok@example.com",
+      "endingSoon" : false,
+      "endsAt" : null,
+      "error" : null,
+      "fable" : {
+        "guaranteedLeftPercentOfCap" : null,
+        "possibleLeftPercentOfCap" : null,
+        "resetsAt" : null,
+        "source" : "none",
+        "usedPercent" : null
+      },
+      "fiveHour" : null,
+      "fiveHourSuggestion" : null,
+      "fullLogin" : true,
+      "inUse" : {
+        "count" : 0,
+        "sessions" : [
+
+        ]
+      },
+      "kind" : "login",
+      "label" : "ok",
+      "limited" : null,
+      "linked" : null,
+      "loginExpiresAt" : "2026-12-12T21:10:00Z",
+      "loginExpiresSource" : "auth",
+      "planTier" : "max_20x",
+      "readingsAge" : null,
+      "reserve" : null,
+      "role" : "pool",
+      "signIn" : {
+        "command" : null,
+        "endsAt" : "2026-12-09T21:10:00Z",
+        "endsSource" : "auth-text",
+        "latestEndsAt" : "2026-12-12T21:10:00Z",
+        "level" : "ok",
+        "notifiedEndsAt" : null
+      },
+      "state" : "ok",
+      "stateSince" : null,
+      "warnings" : [
+
+      ],
+      "weekly" : {
+        "readAt" : null,
+        "resetsAt" : null,
+        "source" : "none",
+        "usedPercent" : null
+      },
+      "windows" : [
+
+      ]
+    },
+    {
+      "accountKey" : "key-notice",
+      "configDir" : null,
+      "email" : "notice@example.com",
+      "endingSoon" : false,
+      "endsAt" : null,
+      "error" : null,
+      "fable" : {
+        "guaranteedLeftPercentOfCap" : null,
+        "possibleLeftPercentOfCap" : null,
+        "resetsAt" : null,
+        "source" : "none",
+        "usedPercent" : null
+      },
+      "fiveHour" : null,
+      "fiveHourSuggestion" : null,
+      "fullLogin" : true,
+      "inUse" : {
+        "count" : 0,
+        "sessions" : [
+
+        ]
+      },
+      "kind" : "login",
+      "label" : "notice",
+      "limited" : null,
+      "linked" : null,
+      "loginExpiresAt" : "2026-11-22T21:10:00Z",
+      "loginExpiresSource" : "auth",
+      "planTier" : "max_20x",
+      "readingsAge" : null,
+      "reserve" : null,
+      "role" : "pool",
+      "signIn" : {
+        "command" : "claude auth login",
+        "endsAt" : "2026-11-19T21:10:00Z",
+        "endsSource" : "auth-text",
+        "latestEndsAt" : "2026-11-22T21:10:00Z",
+        "level" : "notice",
+        "notifiedEndsAt" : null
+      },
+      "state" : "ok",
+      "stateSince" : null,
+      "warnings" : [
+        {
+          "code" : "login_expiring",
+          "text" : "Login expires Nov 19."
+        }
+      ],
+      "weekly" : {
+        "readAt" : null,
+        "resetsAt" : null,
+        "source" : "none",
+        "usedPercent" : null
+      },
+      "windows" : [
+
+      ]
+    },
+    {
+      "accountKey" : "key-warning",
+      "configDir" : null,
+      "email" : "warning@example.com",
+      "endingSoon" : false,
+      "endsAt" : null,
+      "error" : null,
+      "fable" : {
+        "guaranteedLeftPercentOfCap" : null,
+        "possibleLeftPercentOfCap" : null,
+        "resetsAt" : null,
+        "source" : "none",
+        "usedPercent" : null
+      },
+      "fiveHour" : null,
+      "fiveHourSuggestion" : null,
+      "fullLogin" : true,
+      "inUse" : {
+        "count" : 0,
+        "sessions" : [
+
+        ]
+      },
+      "kind" : "login",
+      "label" : "warning",
+      "limited" : null,
+      "linked" : null,
+      "loginExpiresAt" : "2026-11-14T21:10:00Z",
+      "loginExpiresSource" : "auth",
+      "planTier" : "max_20x",
+      "readingsAge" : null,
+      "reserve" : null,
+      "role" : "pool",
+      "signIn" : {
+        "command" : "claude auth login",
+        "endsAt" : "2026-11-11T21:10:00Z",
+        "endsSource" : "auth-text",
+        "latestEndsAt" : "2026-11-14T21:10:00Z",
+        "level" : "warning",
+        "notifiedEndsAt" : "2026-11-11T21:10:00Z"
+      },
+      "state" : "ok",
+      "stateSince" : null,
+      "warnings" : [
+        {
+          "code" : "login_expiring",
+          "text" : "Login expires Nov 11."
+        }
+      ],
+      "weekly" : {
+        "readAt" : null,
+        "resetsAt" : null,
+        "source" : "none",
+        "usedPercent" : null
+      },
+      "windows" : [
+
+      ]
+    },
+    {
+      "accountKey" : "key-ended",
+      "configDir" : null,
+      "email" : "ended@example.com",
+      "endingSoon" : false,
+      "endsAt" : null,
+      "error" : null,
+      "fable" : {
+        "guaranteedLeftPercentOfCap" : null,
+        "possibleLeftPercentOfCap" : null,
+        "resetsAt" : null,
+        "source" : "none",
+        "usedPercent" : null
+      },
+      "fiveHour" : null,
+      "fiveHourSuggestion" : null,
+      "fullLogin" : true,
+      "inUse" : {
+        "count" : 0,
+        "sessions" : [
+
+        ]
+      },
+      "kind" : "login",
+      "label" : "ended",
+      "limited" : null,
+      "linked" : null,
+      "loginExpiresAt" : "2026-11-08T21:10:00Z",
+      "loginExpiresSource" : "auth",
+      "planTier" : "max_20x",
+      "readingsAge" : null,
+      "reserve" : null,
+      "role" : "pool",
+      "signIn" : {
+        "command" : "claude auth login",
+        "endsAt" : "2026-11-05T21:10:00Z",
+        "endsSource" : "auth-text",
+        "latestEndsAt" : "2026-11-08T21:10:00Z",
+        "level" : "error",
+        "notifiedEndsAt" : "2026-10-31T21:10:00Z"
+      },
+      "state" : "ok",
+      "stateSince" : null,
+      "warnings" : [
+        {
+          "code" : "login_expiring",
+          "text" : "Login ended Nov 8."
+        }
+      ],
+      "weekly" : {
+        "readAt" : null,
+        "resetsAt" : null,
+        "source" : "none",
+        "usedPercent" : null
+      },
+      "windows" : [
+
+      ]
+    }
+  ],
+  "banner" : null,
+  "generatedAt" : "2026-11-09T21:10:00Z",
+  "next" : {
+    "all" : {
+      "label" : null,
+      "reason" : "No account has room. ok: no weekly reading notice: no weekly reading warning: no weekly reading ended: no weekly reading"
+    },
+    "fable" : {
+      "label" : null,
+      "reason" : "No account has room. ok: no weekly reading notice: no weekly reading warning: no weekly reading ended: no weekly reading"
+    }
+  },
+  "schemaVersion" : 1,
+  "settings" : {
+    "showFable" : false
+  }
+}

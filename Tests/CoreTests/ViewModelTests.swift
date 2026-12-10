@@ -7,7 +7,10 @@ import Testing
 @Suite(.localZone("America/Los_Angeles")) struct ViewModelTests {
     static let now = ISO8601DateFormatter().date(from: "2026-11-09T21:13:00Z")!
 
-    static func json(_ account: String, next: String? = nil, banner: String = "null") -> String {
+    /// The Fable meter is hidden by default, so the tests of that meter turn the setting on.
+    static func json(
+        _ account: String, next: String? = nil, banner: String = "null", showFable: Bool = true
+    ) -> String {
         let nextJson =
             next
                 ?? """
@@ -15,6 +18,7 @@ import Testing
                 """
         return """
             { "schemaVersion": 1, "generatedAt": "2026-11-09T21:11:00Z", "banner": \(banner),
+              "settings": { "showFable": \(showFable) },
               "next": \(nextJson), "accounts": [ \(account) ] }
             """
     }
@@ -222,7 +226,8 @@ import Testing
             """
         let row = try #require(Self.rows(Self.json(a)).first)
         let texts = row.notes.map(\.text)
-        #expect(texts.contains("Login expires Dec 7."))
+        #expect(row.signIn?.text == "Login expires Dec 7.")
+        #expect(!texts.contains("Login expires Dec 7."))
         #expect(texts.contains("Same reset times as pool-a."))
         #expect(!texts.contains("Settings carry an API key."))
         #expect(texts.contains("Last read 2 h ago."))

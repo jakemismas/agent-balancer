@@ -39,10 +39,53 @@ public struct ErrorModel: Equatable, Sendable {
     public var manageable: Bool = false
 }
 
+/// How a sign-in warning on a row looks: no mark for a notice, the triangle for a warning and the
+/// octagon for an error.
+public enum SignInShown: Equatable, Sendable {
+    case notice, warning, error
+
+    /// The level the status gives. Any other word, `ok` included, reads as a notice, since the
+    /// row only shows a sign-in note when the status carries its warning.
+    public init(level: String?) {
+        switch level {
+        case "warning": self = .warning
+        case "error": self = .error
+        default: self = .notice
+        }
+    }
+}
+
+/// A row's sign-in warning: its words, its level and the steps with the command to run.
+public struct SignInNoteModel: Equatable, Sendable {
+    public var level: SignInShown
+    public var text: String
+    /// No steps and no command when the status carried no command this app accepts.
+    public var steps: StepsModel
+}
+
+/// The advice to set no-limit for five hours, from the status's `fiveHourSuggestion`.
+public struct FiveHourHintModel: Equatable, Sendable {
+    /// The short line a row shows.
+    public var rowText: String
+    /// The sentence the CLI prints before the command, for the Manage accounts window.
+    public var text: String
+    public var command: String
+
+    /// The whole sentence the CLI prints.
+    public var sentence: String { text + " " + command }
+}
+
+/// The meters of a row, in the order they draw: five hours, all models, Fable.
 public struct MetersModel: Equatable, Sendable {
+    public var fiveHour: MeterModel? = nil
     public var all: MeterModel
     public var fable: MeterModel?
+    /// The reset line under the meters: the weekly reset alone, or each reset named with its
+    /// meter when the five-hour meter shows.
     public var resetText: String?
+
+    /// The meters in the order they draw.
+    public var ordered: [MeterModel] { [fiveHour, all, fable].compactMap { $0 } }
 }
 
 public enum RowBody: Equatable, Sendable {
@@ -65,6 +108,8 @@ public struct RowModel: Equatable, Sendable, Identifiable {
     public var notes: [RowNote]
     /// True when the reading is older than twice the refresh interval.
     public var dimmed: Bool
+    public var signIn: SignInNoteModel? = nil
+    public var fiveHourHint: FiveHourHintModel? = nil
 }
 
 /// One row of the Next launch section: the picked account's label with what it is next for at
@@ -113,6 +158,8 @@ public struct NextModel: Equatable, Sendable {
 public struct BannerModel: Equatable, Sendable {
     public var text: String
     public var command: String?
+    /// A small line under the command, such as the versions an out-of-date tool's notice names.
+    public var detail: String? = nil
 }
 
 public struct AccountsScreen: Equatable, Sendable {
@@ -120,6 +167,8 @@ public struct AccountsScreen: Equatable, Sendable {
     public var next: NextModel?
     public var banner: BannerModel?
     public var rows: [RowModel]
+    /// The notice of an older command line tool, shown under the title.
+    public var notice: BannerModel?
 }
 
 public struct CardModel: Equatable, Sendable {
@@ -127,17 +176,42 @@ public struct CardModel: Equatable, Sendable {
     public var text: String
     public var command: String?
     public var lines: [String]
+    /// The notice of an older command line tool, shown under the title.
+    public var notice: BannerModel?
 }
 
 public enum MenuScreen: Equatable, Sendable {
     case accounts(AccountsScreen)
     case card(CardModel)
+
+    /// The notice of an older command line tool, on either kind of screen.
+    public var notice: BannerModel? {
+        get {
+            switch self {
+            case .accounts(let a): a.notice
+            case .card(let c): c.notice
+            }
+        }
+        set {
+            switch self {
+            case .accounts(var a):
+                a.notice = newValue
+                self = .accounts(a)
+            case .card(var c):
+                c.notice = newValue
+                self = .card(c)
+            }
+        }
+    }
 }
 
 public enum RefreshState: Equatable, Sendable {
     case idle
     case running
     case failed(String)
+    /// A tool at this app's interface or later did not accept the refresh: the screen shows the
+    /// rejection's lines, never the tool's usage text.
+    case rejected(ToolRejection)
 }
 
 /// Every tip text the menu shows. A test lists them and sees none longer than two sentences.
@@ -229,6 +303,15 @@ public enum MenuFormat {
         return "\(Int((Double(s) / 86400).rounded())) d ago"
     }
 
+    /// The time of a reset that comes within a day: "3:00 PM" on the day of `now`, else `when`.
+    public static func resetWhen(_ date: Date, now: Date?) -> String {
+        guard let now else { return when(date) }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = LocalTime.zone
+        guard calendar.isDate(date, inSameDayAs: now) else { return when(date) }
+        return formatter("h:mm a").string(from: date)
+    }
+
     /// 41.0 becomes "41%", 12.5 stays "12.5%".
     public static func percent(_ value: Double) -> String {
         let rounded = (value * 10).rounded() / 10
@@ -246,10 +329,12 @@ public struct MenuInputs: Sendable {
     public var backgroundMinutes: Int
     /// The refusal, with its fix, of a tool that is there and fails the test, or nil.
     public var cliRefusal: String?
+    /// What the last check found when the tool is older than this app, or nil.
+    public var olderTool: ToolMismatch?
 
     public init(
         configExists: Bool, cliFound: Bool, cliTried: [String], status: StatusLoad, now: Date,
-        backgroundMinutes: Int, cliRefusal: String? = nil
+        backgroundMinutes: Int, cliRefusal: String? = nil, olderTool: ToolMismatch? = nil
     ) {
         self.configExists = configExists
         self.cliFound = cliFound
@@ -258,6 +343,7 @@ public struct MenuInputs: Sendable {
         self.now = now
         self.backgroundMinutes = backgroundMinutes
         self.cliRefusal = cliRefusal
+        self.olderTool = olderTool
     }
 }
 
@@ -267,8 +353,23 @@ public enum MenuBuilder {
     /// The error codes the Manage accounts window fixes.
     static let manageableCodes: Set<String> = ["login_rejected", "token_missing", "not_linked"]
 
-    /// Chooses what the window shows. It is never empty: every path ends in rows or a card.
+    /// Chooses what the window shows. It is never empty: every path ends in rows or a card. A
+    /// tool older than this app adds one notice with the fix and its own Copy button; the rows
+    /// stay as the status file has them.
     public static func screen(_ inputs: MenuInputs) -> MenuScreen {
+        var shown = content(inputs)
+        // Only a tool that is found can be older; a missing or refused one has its own card.
+        if inputs.cliFound, let older = inputs.olderTool { shown.notice = toolNotice(older) }
+        return shown
+    }
+
+    /// The notice of an out-of-date tool, the same in Manage accounts: what to do, the command
+    /// that updates it to copy, then both versions when the tool named its own.
+    public static func toolNotice(_ older: ToolMismatch) -> BannerModel {
+        BannerModel(text: older.lead, command: older.command, detail: older.detail)
+    }
+
+    static func content(_ inputs: MenuInputs) -> MenuScreen {
         if case .newerSchema = inputs.status {
             return .card(
                 CardModel(
@@ -317,7 +418,9 @@ public enum MenuBuilder {
 
     static func accounts(_ snapshot: StatusSnapshot, _ inputs: MenuInputs) -> AccountsScreen {
         let staleAfter = staleAfterSeconds(backgroundMinutes: inputs.backgroundMinutes)
-        let rows = snapshot.accounts.map { row($0, staleAfter: staleAfter, now: inputs.now) }
+        let rows = snapshot.accounts.map {
+            row($0, staleAfter: staleAfter, showFable: snapshot.showFable, now: inputs.now)
+        }
         var banner: BannerModel?
         if let b = snapshot.banner {
             banner = BannerModel(text: plain(b.text), command: command(in: b.text))
@@ -379,6 +482,24 @@ public enum MenuBuilder {
         return candidate
     }
 
+    /// The status's sign-in command when it is exactly Claude Code's own `claude auth login` or
+    /// `agent-balancer login` with the account's own safe label; anything else gives nil.
+    public static func allowedSignInCommand(_ command: String?, label: String) -> String? {
+        guard let command else { return nil }
+        if command == "claude auth login" { return command }
+        guard safeLabel(label), command == "agent-balancer login \(label)" else { return nil }
+        return command
+    }
+
+    /// The status's five-hour command when it is exactly the one command that sets no-limit for
+    /// this account's own safe label.
+    static func allowedFiveHourCommand(_ command: String, label: String) -> String? {
+        guard safeLabel(label), command == FiveHourSuggestion.command(label: label) else {
+            return nil
+        }
+        return command
+    }
+
     static func safeLabel(_ label: String) -> Bool {
         guard let first = label.unicodeScalars.first, label.count <= 64 else { return false }
         let alnum = CharacterSet.alphanumerics
@@ -419,8 +540,16 @@ public enum MenuBuilder {
 
     /// The steps for a code. A login account is the default folder's own sign-in: it has no
     /// folder of its own to relabel, and `agent-balancer login` refuses it.
-    static func steps(code: String, label: String, kind: String? = nil) -> StepsModel {
+    static func steps(
+        code: String, label: String, kind: String? = nil, signInCommand: String? = nil
+    ) -> StepsModel {
         let ok = safeLabel(label)
+        if code == "login_expiring" {
+            return StepsModel(
+                steps: [
+                    "Open Terminal.", "Run the command below and sign in.", "Choose Refresh now.",
+                ], command: allowedSignInCommand(signInCommand, label: label))
+        }
         switch (code, kind == Kind.login) {
         case ("login_rejected", true):
             return StepsModel(
@@ -453,7 +582,9 @@ public enum MenuBuilder {
         }
     }
 
-    static func row(_ a: AccountSnapshot, staleAfter: Double, now: Date? = nil) -> RowModel {
+    static func row(
+        _ a: AccountSnapshot, staleAfter: Double, showFable: Bool = false, now: Date? = nil
+    ) -> RowModel {
         let isMain = a.role == "main"
         var endBadge: String?
         var endWarns = false
@@ -469,6 +600,8 @@ public enum MenuBuilder {
         if let n = a.inUse?.count, n > 0 { inUse = "\(n) in use" }
 
         var notes: [RowNote] = []
+        var signInNote: SignInNoteModel?
+        var hint: FiveHourHintModel?
         let ageStale = Double(a.readingsAge ?? 0) > staleAfter
         var dimmed = false
         let body: RowBody
@@ -483,16 +616,22 @@ public enum MenuBuilder {
         } else if a.state == "ended" {
             body = .note(plain(a.error?.text ?? "Account ended."))
         } else if let weekly = a.weekly, let used = weekly.usedPercent {
-            body = .meters(meters(a, weekly: weekly, used: used))
+            body = .meters(
+                meters(a, weekly: weekly, used: used, showFable: showFable, now: now))
             if a.state == "limited" {
                 let until = a.limited?.until.map { " until " + MenuFormat.when($0) } ?? ""
                 notes.append(RowNote(text: "Limited\(until).", style: .limit))
             }
             var hasStaleWarning = false
             for w in a.warnings where !hiddenWarnings.contains(w.code) {
+                if w.code == "login_expiring" {
+                    if signInNote == nil { signInNote = signIn(a, text: plain(w.text)) }
+                    continue
+                }
                 if w.code == "stale" { hasStaleWarning = true }
                 notes.append(RowNote(text: plain(w.text), style: .warning))
             }
+            hint = fiveHourHint(a)
             if ageStale {
                 dimmed = true
                 if !hasStaleWarning, let age = a.readingsAge {
@@ -509,7 +648,31 @@ public enum MenuBuilder {
         return RowModel(
             label: shownLabel(a.label), email: a.email.map { Display.safe($0) },
             roleBadge: isMain ? "main" : "pool", isMain: isMain, endBadge: endBadge,
-            endWarns: endWarns, inUseText: inUse, body: body, notes: notes, dimmed: dimmed)
+            endWarns: endWarns, inUseText: inUse, body: body, notes: notes, dimmed: dimmed,
+            signIn: signInNote, fiveHourHint: hint)
+    }
+
+    /// The sign-in warning of a row: the status's own words, its level, and the steps with the
+    /// command only when the command is one this app accepts.
+    static func signIn(_ a: AccountSnapshot, text: String) -> SignInNoteModel {
+        let steps = steps(
+            code: "login_expiring", label: a.label, kind: a.kind, signInCommand: a.signIn?.command)
+        return SignInNoteModel(
+            level: SignInShown(level: a.signIn?.level), text: text,
+            steps: steps.command == nil ? StepsModel(steps: [], command: nil) : steps)
+    }
+
+    /// The five-hour advice of a row, or nil when there is none or its command is not the one
+    /// command this app accepts.
+    static func fiveHourHint(_ a: AccountSnapshot) -> FiveHourHintModel? {
+        guard let s = a.fiveHourSuggestion,
+            let command = allowedFiveHourCommand(s.command, label: a.label)
+        else { return nil }
+        let since = LoginKind.shortDate(s.since)
+        return FiveHourHintModel(
+            rowText: "No 5-hour limit seen since \(since)",
+            text: "No five-hour window seen since \(since). If this plan has none, run:",
+            command: command)
     }
 
     static func tone(_ used: Double) -> MeterTone {
@@ -518,7 +681,13 @@ public enum MenuBuilder {
         return .normal
     }
 
-    static func meters(_ a: AccountSnapshot, weekly: SnapshotWindow, used: Double) -> MetersModel {
+    /// The window name an account's `noLimit` holds to hide the five-hour meter.
+    static let fiveHourName = "five_hour"
+
+    static func meters(
+        _ a: AccountSnapshot, weekly: SnapshotWindow, used: Double, showFable: Bool = false,
+        now: Date? = nil
+    ) -> MetersModel {
         let label = shownLabel(a.label)
         let reset = weekly.resetsAt
         let resetWords = reset.map { ", resets " + MenuFormat.when($0) } ?? ""
@@ -527,8 +696,21 @@ public enum MenuBuilder {
             valueText: MenuFormat.percent(used) + " used",
             accessibilityLabel: "\(label), all models" + resetWords,
             accessibilityValue: MenuFormat.percent(used) + " used")
+        var fiveHour: MeterModel?
+        var fiveReset: Date?
+        if let five = a.fiveHour, let fu = five.usedPercent,
+            a.noLimit?.contains(fiveHourName) != true
+        {
+            fiveReset = five.resetsAt
+            let words = five.resetsAt.map { ", resets " + MenuFormat.resetWhen($0, now: now) } ?? ""
+            fiveHour = MeterModel(
+                name: "5 hours", kind: .solid(clamp(fu) / 100), tone: tone(fu),
+                valueText: MenuFormat.percent(fu) + " used",
+                accessibilityLabel: "\(label), 5 hours" + words,
+                accessibilityValue: MenuFormat.percent(fu) + " used")
+        }
         var fable: MeterModel?
-        if let f = a.fable {
+        if showFable, let f = a.fable {
             let fableReset = f.resetsAt ?? reset
             let fableResetWords = fableReset.map { ", resets " + MenuFormat.when($0) } ?? ""
             if let fu = f.usedPercent {
@@ -549,7 +731,22 @@ public enum MenuBuilder {
             }
         }
         return MetersModel(
-            all: allModels, fable: fable, resetText: reset.map { "Resets " + MenuFormat.when($0) })
+            fiveHour: fiveHour, all: allModels, fable: fable,
+            resetText: resetText(five: fiveHour == nil ? nil : fiveReset, weekly: reset, now: now))
+    }
+
+    /// One "Resets <time>" for the weekly window alone. With the five-hour meter, each reset is
+    /// named with its meter, so two times never read as one.
+    static func resetText(five: Date?, weekly: Date?, now: Date?) -> String? {
+        switch (five, weekly) {
+        case (nil, nil): return nil
+        case (nil, let w?): return "Resets " + MenuFormat.when(w)
+        case (let f?, nil): return "5 hours resets " + MenuFormat.resetWhen(f, now: now)
+        case (let f?, let w?):
+            return "5 hours resets " + MenuFormat.resetWhen(f, now: now)
+                + " \u{00B7} All models resets "
+                + MenuFormat.when(w)
+        }
     }
 
     static func clamp(_ v: Double) -> Double { min(100, max(0, v)) }

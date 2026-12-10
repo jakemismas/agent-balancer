@@ -29,11 +29,12 @@ body:
       description: The commands you ran or the clicks you made, in order.
     validations:
       required: true
-  - type: input
+  - type: textarea
     id: version
     attributes:
       label: agent-balancer version
-      description: Output of `agent-balancer --version`.
+      description: Output of `agent-balancer --version`, both lines.
+      render: text
     validations:
       required: true
   - type: dropdown

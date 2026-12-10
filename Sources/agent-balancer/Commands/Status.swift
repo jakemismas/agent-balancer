@@ -65,6 +65,11 @@ struct StatusCommand: ParsableCommand {
             if let names = a.noLimit {
                 print("  no-limit: \(Display.safe(names.joined(separator: ", ")))")
             }
+            if let suggestion = a.fiveHourSuggestion {
+                print(
+                    "  No five-hour window seen since \(LoginKind.shortDate(suggestion.since)). "
+                        + "If this plan has none, run: \(Display.safe(suggestion.command))")
+            }
             if let limited = a.limited {
                 print("  limited (\(Display.safe(limited.window))) until \(time(limited.until))")
             }

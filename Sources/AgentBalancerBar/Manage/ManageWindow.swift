@@ -8,14 +8,24 @@ struct ManageWindowView: View {
     @Bindable var model: ManageViewModel
     let copy: (String) -> Void
 
+    /// Tall enough for the body, the settings strip with a two-line error and the footer with a
+    /// three-line one (481 pt measured with 240 characters of short words, plus 4).
+    static let minimumSize = CGSize(width: 648, height: 485)
+
+    /// The size the window opens at: 720 by 480, or 20 pt over the minimum when that is taller.
+    static let openingSize = CGSize(
+        width: 720, height: max(480, minimumSize.height + 20))
+
     var body: some View {
         ManageContent(
             rows: model.rows, selection: model.selection, panel: model.panel,
             notice: model.notice, bar: model.bar, offReason: model.offReason,
             canAdd: model.canAct, removeEnabled: removeEnabled,
-            endsDate: $model.endsDate, actions: actions
+            endsDate: $model.endsDate, actions: actions, showFable: model.showFable,
+            fableError: model.fableError, fableRejection: model.fableRejection,
+            olderTool: model.olderTool, fableBlocked: model.fableNeedsNewerTool
         )
-        .frame(minWidth: 648, minHeight: 420)
+        .frame(minWidth: Self.minimumSize.width, minHeight: Self.minimumSize.height)
         .background(WindowDock(title: "Manage accounts"))
         .sheet(
             isPresented: Binding(
@@ -99,7 +109,8 @@ struct ManageWindowView: View {
             stepEndDate: { date in
                 if let label = model.selection { model.stepEndDate(label: label, to: date) }
             },
-            finishEndDate: { Task { await model.finishEndDate() } })
+            finishEndDate: { Task { await model.finishEndDate() } },
+            setShowFable: { on in Task { await model.setShowFable(on) } })
     }
 }
 
@@ -149,7 +160,7 @@ final class LiveManageWindow: ManageWindowHandle {
         window.isRestorable = false
         // Activation is only a request, so help tags must not need the app to be active.
         window.allowsToolTipsWhenApplicationIsInactive = true
-        window.setContentSize(NSSize(width: 720, height: 480))
+        window.setContentSize(ManageWindowView.openingSize)
         window.center()
         window.delegate = closer
     }

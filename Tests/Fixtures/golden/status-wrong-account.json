@@ -23,6 +23,7 @@
         "source" : "probe",
         "usedPercent" : 9
       },
+      "fiveHourSuggestion" : null,
       "fullLogin" : true,
       "inUse" : {
         "count" : 0,
@@ -40,6 +41,7 @@
       "readingsAge" : 240,
       "reserve" : null,
       "role" : "pool",
+      "signIn" : null,
       "state" : "error",
       "stateSince" : "2026-11-09T21:10:00Z",
       "warnings" : [
@@ -50,7 +52,23 @@
         "resetsAt" : "2026-11-11T21:10:00Z",
         "source" : "probe",
         "usedPercent" : 22
-      }
+      },
+      "windows" : [
+        {
+          "name" : "five_hour",
+          "readAt" : "2026-11-09T21:06:00Z",
+          "resetsAt" : "2026-11-09T23:40:00Z",
+          "source" : "probe",
+          "usedPercent" : 9
+        },
+        {
+          "name" : "seven_day",
+          "readAt" : "2026-11-09T21:06:00Z",
+          "resetsAt" : "2026-11-11T21:10:00Z",
+          "source" : "probe",
+          "usedPercent" : 22
+        }
+      ]
     }
   ],
   "banner" : null,
@@ -65,5 +83,8 @@
       "reason" : "No account has room. main: Folder is logged in as another account."
     }
   },
-  "schemaVersion" : 1
+  "schemaVersion" : 1,
+  "settings" : {
+    "showFable" : false
+  }
 }

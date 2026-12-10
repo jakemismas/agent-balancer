@@ -131,7 +131,7 @@ null `signInCheck` where the last check saw `signed_in`, until a check of the ne
 account's `planTier` follows the same rule. These commands record a check: `status` (not
 `status --cached`), `pick`, `run` (once it has written its launch file), `verify`, `refresh` (for
 each `login` and `folder` account whose reading did not fail, every time it runs), `init`,
-`login` for a folder account, `link <label>` (once its links are made) and
+`login` for a folder account, `link <label>` (once its links are made), `signin-check` and
 `config set <label> email`. `refresh` also probes again an account whose sign-in a probe found
 rejected, as the status records it, even when its reading is fresh. When a row's `login_rejected`
 error names an `agent-balancer` command, it is one of these, to run once the account is signed in
@@ -142,6 +142,99 @@ A row also carries `noLimit`, a list of usage window names (`["five_hour"]` in t
 while a person has set with `config set <label> no-limit five_hour` that the account's plan has no
 limit on them; rows without the setting have no such key. While such an account's reading holds no
 5-hour window, `pick` and `next` judge it on its weekly use.
+
+### Usage, sign-in state and settings in one document
+
+`status --json` carries each account's usage windows, its sign-in state and the display settings,
+so a caller reads one document. These fields are stable in schema version 1, and every field above
+keeps its name and meaning:
+
+| Field | Type | Notes |
+|---|---|---|
+| `accounts[].windows` | list | Every usage window of the account's stored reading, in this order: `five_hour`, `seven_day`, the Fable window `seven_day_overage_included`, then the rest by name. An account with no reading has an empty list. A caller never assumes a name is present |
+| `accounts[].windows[].name` | string | The window's name as the reading stores it |
+| `accounts[].windows[].usedPercent` | number | Percent used, 0 to 100 with one decimal. For the Fable window it is a share of the Fable cap, as `fable.usedPercent` is |
+| `accounts[].windows[].resetsAt` | string or null | ISO 8601 time the window resets, null when the reading holds none |
+| `accounts[].windows[].readAt` | string | ISO 8601 time that window's value was stored. A reading's age is `generatedAt` minus `readAt` |
+| `accounts[].windows[].source` | string | `probe` or `estimate`, the source of the reading |
+| `accounts[].signIn` | object or null | Null when no end is known for the account's sign-in and the sign-in is not rejected or signed out |
+| `accounts[].signIn.endsAt` | string or null | ISO 8601 time of the earliest end that Claude Code documents. Null only when `level` is `error` and no end is known |
+| `accounts[].signIn.latestEndsAt` | string or null | The later end, when Claude Code documents a range. Null when no range is documented, and always null when `endsAt` is null |
+| `accounts[].signIn.endsSource` | string or null | `auth-text`, `auth-json` or `token-estimate`. Null exactly when `endsAt` is null |
+| `accounts[].signIn.level` | string | `ok`, `notice`, `warning` or `error` |
+| `accounts[].signIn.command` | string or null | The command to run, set whenever `level` is not `ok` |
+| `accounts[].signIn.notifiedEndsAt` | string or null | ISO 8601 time of the notice key (`latestEndsAt`, or `endsAt` when that is null) of the sign-in the menu app last gave a notice for, as `agent-balancer signin-noted <label> --ends-at <instant>` recorded it. Null until a notice is recorded for the label, and after a change of the account's sign-in. It differs from the row's notice key once the sign-in's end moves |
+| `accounts[].fiveHourSuggestion` | object or null | Null unless the tool suggests that this account's plan has no 5-hour window |
+| `accounts[].fiveHourSuggestion.since` | string | ISO 8601 time of the first reading of the span |
+| `accounts[].fiveHourSuggestion.command` | string | The exact command to run |
+| `settings` | object | The display settings |
+| `settings.showFable` | boolean | The `menu.showFable` setting, false by default |
+
+The `windows` list holds every window the last probe stored: `five_hour`, `seven_day`, the Fable
+window and up to 14 others. The Fable window is listed only while a probe has read it; the estimate that stands in for it is
+not a window. `fiveHour`, `weekly` and `fable` stay as they were.
+
+`signIn` follows one rule for `login`, `folder` and `token` accounts. For a `login` or `folder`
+account, `endsAt` is the first date of the line "Sign-in ends: between <date> and <date>" that
+`claude auth status --text` prints, as 00:00 UTC of that day, and `latestEndsAt` is
+`loginExpiresAt`, the end `claude auth status --json` gives; `endsSource` is `auth-text`. When the
+text has no such line or the line does not parse, `endsAt` is `loginExpiresAt`, `latestEndsAt` is
+null and `endsSource` is `auth-json`. For a `token` account, `endsAt` is the token's creation
+plus 365 days, the one-year life of `claude setup-token`, `latestEndsAt` is null and `endsSource`
+is `token-estimate`. `loginExpiresAt` and `loginExpiresSource` keep their meaning: the later end,
+and `auth` or `estimate`.
+
+`level` is `error` once the time reaches `latestEndsAt` (`endsAt` when `latestEndsAt` is null), or
+when Claude Code reports the sign-in ended or rejected. Otherwise it is `warning` from 3 days
+before `endsAt`, `notice` from 14 days before, and `ok` before that. `command` is
+`claude auth login` for a `login` account and `agent-balancer login <label>` for a `folder` or
+`token` account. Run it in your own terminal; a caller never runs it. A level is worked out each
+time the status is built, so `status --json --cached` moves it as the end nears, from the end it
+last stored. `agent-balancer signin-check` checks every account's sign-in end again: it runs
+`claude auth status` for each `login` and `folder` account, works out each `token` account's end
+again, rebuilds the status and prints one line per account. It starts no usage probe, so it spends
+no model call. A `signIn` is also present, with `level` `error`, its `command` and null `endsAt`,
+`latestEndsAt` and `endsSource`, for a rejected or signed-out sign-in whose end was never read. So
+`signIn` is null only when no end is known and the sign-in is not in error. `signin-check` exits 1
+when `claude auth status` could not be run or read for any account, and says so on that account's
+line; a signed-out answer is a finished check and exits 0.
+
+`agent-balancer signin-noted <label> --ends-at <instant>` records `<instant>` as the notice key of
+the sign-in a notice was given for. `--ends-at` is required and takes an ISO 8601 instant in the
+form `status.json` writes. The command records exactly that instant, the key the notice was for
+and not the row's current one, rebuilds the status and prints `<label>: sign-in notice recorded
+for <yyyy-MM-dd>.` (UTC) on exit 0. It exits 1 with a plain line for a label no account holds, and
+with the usage line for a missing or unreadable `--ends-at`, and then changes nothing. It starts
+no `claude`, checks no sign-in and reads no credential, and it runs in a chat shell like `refresh`
+and `signin-check`, since it changes no consent or account setting. The menu app runs it after it
+posts a notice, so the app itself writes no file. A `login` account's rename carries the record to
+the new label; a change of its sign-in, or its removal, drops it.
+
+A sign-in's notice key is its `latestEndsAt`, or its `endsAt` when `latestEndsAt` is null: the
+date both of Claude Code's sources agree on, so a failed `--text` read does not repeat a notice
+and a new sign-in does. `notifiedEndsAt` holds the notice key of the sign-in the last notice was
+given for, or null when none was. The menu app posts a notice when `level` is `warning` or `error`
+and `notifiedEndsAt` differs from the row's notice key; a row with no end has no key and no notice.
+The app runs `signin-check` once a day, tries again after an hour when a check fails, and never
+runs one at the same time as its own refresh.
+
+A row's `login_expiring` warning, and the `login_expiring` event, follow `signIn.endsAt` and show
+while the level is `notice` or `warning`: "Login expires Dec 7." names the earliest end, even after
+that day has passed and before the later end. Once the later end has passed, the text is
+"Login ended Dec 7." with that date. A sign-in that Claude Code reports as ended or rejected shows
+its own error on the row instead. The event is written once for each earliest end day.
+
+`fiveHourSuggestion` is set when the account's stored readings span at least 7 days, none of them
+carried a 5-hour window, and its `noLimit` does not already list `five_hour`. Its `since` is the
+time of the first reading, and its `command` is
+`agent-balancer config set <label> no-limit five_hour`. Nothing sets the limit for the user: the
+text is advice, and a person who knows the plan has no 5-hour limit runs the command. Stored
+readings are pruned to `history.retentionDays` at most once a day, so a short retention can keep the
+span under 7 days and the suggestion unset.
+
+`settings.showFable` is the `menu.showFable` setting that the menu reads to show the Fable meter.
+`agent-balancer config set menu.showFable true` turns it on, and `false` is the default. It does not
+change the `fable` field.
 
 ## What changed
 
@@ -177,6 +270,46 @@ event can be stale, and only `pick` applies the checks that gate a launch.
 
 Separate callers are serialized only by the pick lock and the lease. Launch within the lease
 window or pick again.
+
+## Version and interface
+
+```
+agent-balancer --version
+```
+
+prints two lines: the release, such as `1.3.0`, then `interface 2`. The interface number names
+the commands, keys and options the tool answers. It rises when a release adds one that the menu
+app runs, and a later number keeps every call of an earlier one. A tool from before the number
+prints only the release and counts as interface 1. Interface 2 adds `signin-check`,
+`signin-noted` and `config set menu.showFable`. The release alone cannot tell them apart: 1.3.0
+rc1 and later builds of 1.3.0 all print `1.3.0`.
+
+The menu app asks the tool it found at launch and before each command it runs. When the tool
+speaks an older interface than the app, the menu and the Manage accounts window show one notice,
+the same in both: "The command line tool is out of date. Update it to use every feature:", then
+`brew upgrade agent-balancer` with a Copy button, then both versions, such as "Tool 1.3.0
+(interface 1), app 1.3.0 (interface 2).". The app does not run the calls that need the newer
+interface: the Fable meter setting, the daily sign-in check and the record of a sign-in notice.
+Its other calls run as before. A tool at the app's interface or a later one is never told to
+update.
+
+When a failed command answers with the tool's own usage text, a line that is its parser's
+`Usage: agent-balancer` line or that starts `Error: Usage:`, no screen shows that text. For a tool
+the last check found below the app's interface, or did not judge, the app shows "The command line
+tool is out of date. Update it to use every feature: brew upgrade agent-balancer" instead of that
+text. A tool at the app's interface or a later one lacks no call, so for it the app shows "The
+command line tool did not accept this command.", then "Run agent-balancer doctor in Terminal for
+details." with a Copy button for `agent-balancer doctor`, then the same small line with both
+versions, and gives no upgrade advice. It shows them where that text would have shown: in the
+menu's refresh error, in the Manage accounts bar, and beside the Fable meter setting in place of
+the line under it. The rule reads these forms wherever a line came from: `claude`'s own
+`Usage: claude` line never counts, nor does a run that succeeded. Every other error shows as the
+tool printed it.
+
+A tool that gives no answer to `--version` within 2 seconds, an answer without a release on its
+first line, or a line that starts with `interface` and that the app cannot read as `interface` and
+a number, such as `interfaces 2`, is not judged, and its calls run. Such an answer keeps what the
+last one said while the same file is at the path.
 
 ## Commands for people
 

@@ -427,6 +427,8 @@ public enum TokenAccounts {
                         label: label, tokenFile: token, account: hasAccount(),
                         once: "the registry can be saved"), to: error)
             }
+            // A stale entry only repeats a notice, so a failed drop never stops the remove.
+            try? SignInNoticeRecord(context: context).drop(label: label)
             // Only once the registry is saved, so an account it keeps never loses its picks, and
             // a stop above keeps a recent pick's file a tombstone on the rerun.
             if dropsLeases {
@@ -706,6 +708,7 @@ public enum TokenAccounts {
         var dropped: String?
         var signInChanged: String?
         var move: (step: LabelMove, old: String, new: String)?
+        var relabeled: (old: String, new: String, sameSignIn: Bool)?
         var saved = false
         var unfinished: String?
         var notTakenBack: [String] = []
@@ -724,6 +727,11 @@ public enum TokenAccounts {
                 guard let before,
                     let after = config.accounts.first(where: { $0.accountKey == before.accountKey })
                 else { return }
+                if after.label != before.label || changesSignIn(from: before, to: after) {
+                    relabeled = (
+                        before.label, after.label, !changesSignIn(from: before, to: after)
+                    )
+                }
                 if changesSignIn(from: before, to: after) {
                     probeLocks = try takeProbeLocks(
                         context: context, labels: [before.label], config: config)
@@ -740,6 +748,15 @@ public enum TokenAccounts {
                 }
             } afterSave: {
                 saved = true
+                // A stale entry only repeats a notice, so a failed move never undoes the change.
+                if let relabeled {
+                    let notices = SignInNoticeRecord(context: context)
+                    if relabeled.sameSignIn && relabeled.old != relabeled.new {
+                        try? notices.move(from: relabeled.old, to: relabeled.new)
+                    } else {
+                        try? notices.drop(label: relabeled.old)
+                    }
+                }
                 guard let move else { return }
                 do {
                     try move.step.finish()

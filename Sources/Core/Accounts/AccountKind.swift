@@ -12,14 +12,17 @@ public struct AccountCheck: Sendable {
     public var issues: [Issue]
     public var planTier: String?
     public var loginExpiresAt: Date?
+    /// The earlier sign-in end from the text form of `auth status`, or nil.
+    public var signInEndsFirst: Date?
     public var signedIn: Bool
     /// `Account.emailDigest` of the account the check was made for, also when it read no status.
     public var emailDigest: String?
 
     public init(
         issues: [Issue] = [], planTier: String? = nil, loginExpiresAt: Date? = nil,
-        signedIn: Bool = false, emailDigest: String? = nil
+        signedIn: Bool = false, emailDigest: String? = nil, signInEndsFirst: Date? = nil
     ) {
+        self.signInEndsFirst = signInEndsFirst
         self.issues = issues
         self.planTier = planTier
         self.loginExpiresAt = loginExpiresAt

@@ -89,8 +89,9 @@ public final class MenuController {
         let config = reader.validConfig()
         let tool = runner.lookup()
         let inputs = MenuInputs(
-            configExists: reader.configExists(), cliFound: tool.found != nil,
-            cliTried: runner.triedPaths, status: reader.load(), now: clock(),
+            configExists: reader.configExists(), configAccounts: config?.accounts.count,
+            cliFound: tool.found != nil, cliTried: runner.triedPaths, status: reader.load(),
+            now: clock(),
             backgroundMinutes: StatusReader.backgroundMinutes(config), cliRefusal: tool.refusal,
             olderTool: runner.olderTool(at: tool.found))
         if failedBeforeSetup && config != nil {

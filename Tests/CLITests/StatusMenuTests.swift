@@ -476,9 +476,12 @@ private struct TestContent: View {
 @MainActor
 @Suite(.serialized) struct StatusMenuKeyTests {
     final class Calls {
-        var refresh = 0, quit = 0, toggleLogin = 0
+        var refresh = 0, quit = 0, openManage = 0, addAccount = 0
         var manage: [String?] = []
         var copied: [String] = []
+        /// What Manage accounts and Add account were asked, each with whether the menu was open.
+        var events: [String] = []
+        var menuOpen: () -> Bool = { false }
     }
 
     static func menu(
@@ -489,18 +492,30 @@ private struct TestContent: View {
         let presenter = TestPresenter()
         let anchor = TestAnchor(rect: StatusMenuTests.item, screen: StatusMenuTests.screen)
         let actions = PanelActions(
-            refresh: { calls.refresh += 1 }, toggleLogin: { calls.toggleLogin += 1 },
-            quit: { calls.quit += 1 }, copy: { calls.copied.append($0) },
-            manage: { calls.manage.append($0) })
+            refresh: { calls.refresh += 1 }, quit: { calls.quit += 1 },
+            copy: { calls.copied.append($0) },
+            manage: {
+                calls.manage.append($0)
+                calls.events.append("manage \($0 ?? "nil"), open \(calls.menuOpen())")
+            },
+            openManage: {
+                calls.openManage += 1
+                calls.events.append("open Manage, open \(calls.menuOpen())")
+            },
+            addAccount: {
+                calls.addAccount += 1
+                calls.events.append("add account, open \(calls.menuOpen())")
+            })
         let menu = StatusMenu(
             anchor: anchor, tap: TestTap().tap, appCenter: NotificationCenter(),
             workspaceCenter: NotificationCenter(), screens: { [StatusMenuTests.screen] },
             presenter: presenter,
             content: { changed in
                 PanelView(
-                    screen: screen, refreshState: .idle, loginItemOn: false, loginItemError: nil,
-                    actions: actions, visibleHeight: { _ in visible }, heightChanged: changed)
+                    screen: screen, refreshState: .idle, actions: actions,
+                    visibleHeight: { _ in visible }, heightChanged: changed)
             })
+        calls.menuOpen = { [weak menu] in menu?.isOpen ?? false }
         return (menu, anchor, presenter)
     }
 
@@ -555,7 +570,50 @@ private struct TestContent: View {
             await StatusMenuTests.wait(for: "the menu to show") { menu.panel.alphaValue == 1 }
             #expect(try Self.press(",", in: menu.panel))
             #expect(calls.manage == [nil])
+            #expect(calls.events == ["manage nil, open true", "open Manage, open false"])
+            #expect(calls.addAccount == 0)
             #expect(!menu.isOpen && !presenter.isShown && !anchor.pressed)
+            menu.close()
+        }
+    }
+
+    /// Command-N is Add account: Manage accounts reloads while the menu is open, the menu
+    /// closes, then the app opens the window with its Add sheet, on any screen the menu shows.
+    @Test func commandNAddsAnAccountAndClosesTheMenu() async throws {
+        for screen in [
+            PanelHeightTests.sample, RenderScenes.inputs(status: .missing, config: false),
+        ] {
+            let calls = Calls()
+            let (menu, anchor, presenter) = Self.menu(calls, screen: screen)
+            menu.openMenu()
+            await StatusMenuTests.wait(for: "the menu to show") { menu.panel.alphaValue == 1 }
+            #expect(try Self.press("n", in: menu.panel))
+            #expect(calls.events == ["manage nil, open true", "add account, open false"])
+            #expect(calls.addAccount == 1 && calls.openManage == 0)
+            #expect(calls.refresh == 0 && calls.quit == 0)
+            #expect(!menu.isOpen && !presenter.isShown && !anchor.pressed)
+            menu.close()
+        }
+    }
+
+    /// Each of the four shortcuts runs its own action and no other.
+    @Test func eachShortcutRunsOnlyItsOwnAction() async throws {
+        let expected: [(String, String)] = [
+            ("r", "refresh"), ("n", "add account"), (",", "open Manage"), ("q", "quit"),
+        ]
+        for (key, action) in expected {
+            let calls = Calls()
+            let (menu, _, _) = Self.menu(calls)
+            menu.openMenu()
+            await StatusMenuTests.wait(for: "the menu to show") { menu.panel.alphaValue == 1 }
+            #expect(try Self.press(key, in: menu.panel), "\(key)")
+            let ran = [
+                ("refresh", calls.refresh), ("add account", calls.addAccount),
+                ("open Manage", calls.openManage), ("quit", calls.quit),
+            ]
+            for (name, count) in ran {
+                #expect(count == (name == action ? 1 : 0), "\(key): \(name) ran \(count)")
+            }
             menu.close()
         }
     }
@@ -630,7 +688,7 @@ private struct TestContent: View {
         }
     }
 
-    @Test func theRowTogglesTheLoginItemThroughTheService() {
+    @Test func theLoginItemTogglesThroughTheService() {
         let service = Service()
         let item = LoginItem(service: service)
         item.refresh()
@@ -644,17 +702,28 @@ private struct TestContent: View {
         #expect(!item.isOn && item.error == "Could not change Open at login.")
     }
 
-    @Test func theAppWiresTheRowToTheLoginItem() throws {
-        let app = try AppSurfaceTests.source("AppModel.swift")
-        #expect(app.contains("let loginItem = LoginItem(service: MainAppLoginItem())"))
-        #expect(app.contains("toggleLogin: { [weak self] in self?.toggleLoginItem() },"))
-        let toggle = try #require(AppSurfaceTests.block(after: "func toggleLoginItem()", in: app))
-        #expect(toggle.contains("loginItem.toggle()"))
+    /// The menu no longer offers Open at login or the usage page: neither row, nor the state or
+    /// the call behind it, is left in the panel or the app model. The login item's types stay
+    /// for the settings that take it over, and only they reach the system's service.
+    @Test func theMenuShowsNoOpenAtLoginOrUsagePageRow() throws {
         let panel = try AppSurfaceTests.source("PanelView.swift")
-        #expect(
-            ColorSchemeTests.folded(panel).contains(
-                "title: \"Open at login\", shortcut: loginItemOn ? \"\\u{2713}\" : \"\", palette: palette, checked: loginItemOn, action: actions.toggleLogin)"
-            ))
+        for gone in [
+            "Open at login", "Open usage page", "UsagePage", "openURL", "toggleLogin",
+            "loginItem", "checked",
+        ] {
+            #expect(!panel.contains(gone), "PanelView.swift still holds \(gone)")
+        }
+        let app = try AppSurfaceTests.source("AppModel.swift")
+        let model = try #require(AppSurfaceTests.block(after: "final class AppModel", in: app))
+        for gone in ["loginItem", "LoginItem(", "toggleLogin", "refreshLoginItem"] {
+            #expect(!model.contains(gone), "AppModel still holds \(gone)")
+        }
+        for kept in [
+            "protocol LoginItemService", "struct MainAppLoginItem: LoginItemService",
+            "final class LoginItem",
+        ] {
+            #expect(app.contains(kept), "\(kept)")
+        }
         // Only the seam's own type calls the system's service.
         for (path, text) in try AppSurfaceTests.appSources() {
             let calls = text.components(separatedBy: "SMAppService.mainApp").count - 1

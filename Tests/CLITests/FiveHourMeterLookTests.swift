@@ -52,8 +52,8 @@ import Testing
         return try PNGPixels(try #require(renderer.cgImage))
     }
 
-    /// The value column: the row's last 124 points, at 2x.
-    static let column = 2 * (Int(MenuMetrics.width) - 28 + 14 - 124)
+    /// The value column: the row's percentage column, at 2x.
+    static let column = 2 * (Int(MenuMetrics.width) - 28 + 14 - Int(MenuMetrics.valueColumn))
 
     /// Each percent in a grid, including each mark and the point just before it, gives the
     /// five-hour meter the mark every other meter gets, and the limit's octagon only at 100.

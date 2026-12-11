@@ -637,8 +637,9 @@ extension ManageViewModelTests {
             let end = place == "under account_ended" ? " Account ended." : ""
             #expect(panel.problem?.text == Messages.wrongAccount + end, "\(place)")
             #expect(panel.problem?.steps.steps == [Messages.signExpectedBackIn], "\(place)")
-            // The other account's plan never shows on this account's line.
-            #expect(panel.emailLine == "acct@example.com", "\(place)")
+            // The other account's plan never shows as this account's.
+            #expect(panel.account.email.value == "acct@example.com", "\(place)")
+            #expect(panel.account.plan.value == ManageBuilder.notKnown, "\(place)")
         }
 
         var got = try after(StatusObservations(auth: ["spare": other]))

@@ -83,11 +83,12 @@ public struct SnapshotStoredWindow: Decodable, Equatable, Sendable {
     }
 }
 
-/// A row's `signIn` object: when the sign-in ends and how near that is.
+/// A row's `signIn` object: when the sign-in ends and how near that is. A sign-in rejected or
+/// signed out before its end was read has no end, and keeps its level and command.
 public struct SnapshotSignIn: Decodable, Equatable, Sendable {
-    public var endsAt: Date
+    public var endsAt: Date?
     public var latestEndsAt: Date?
-    public var endsSource: String
+    public var endsSource: String?
     public var level: String
     public var command: String?
     /// The end the last notice was given for; nil when none, or when the field is malformed.
@@ -99,9 +100,9 @@ public struct SnapshotSignIn: Decodable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        endsAt = try c.decode(Date.self, forKey: .endsAt)
+        endsAt = try c.decodeIfPresent(Date.self, forKey: .endsAt)
         latestEndsAt = try c.decodeIfPresent(Date.self, forKey: .latestEndsAt)
-        endsSource = try c.decode(String.self, forKey: .endsSource)
+        endsSource = try c.decodeIfPresent(String.self, forKey: .endsSource)
         level = try c.decode(String.self, forKey: .level)
         command = try c.decodeIfPresent(String.self, forKey: .command)
         notifiedEndsAt = (try? c.decodeIfPresent(Date.self, forKey: .notifiedEndsAt)) ?? nil
@@ -131,11 +132,58 @@ public struct SnapshotSettings: Decodable, Equatable, Sendable {
 
 public struct SnapshotInUse: Decodable, Equatable, Sendable {
     public var count: Int?
+    /// The live sessions, each by the start of its id and its scrubbed name. Nil in a status
+    /// written without them, or when the list is malformed.
+    public var sessions: [SnapshotSession]?
+    /// True when the tool could not count the sessions cleanly.
+    public var unknown: Bool
+
+    private enum CodingKeys: String, CodingKey { case count, sessions, unknown }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        count = try c.decodeIfPresent(Int.self, forKey: .count)
+        // Fields added later read as missing when malformed, so the rest of the row loads.
+        sessions = (try? c.decodeIfPresent([SnapshotSession].self, forKey: .sessions)) ?? nil
+        unknown = ((try? c.decodeIfPresent(Bool.self, forKey: .unknown)) ?? nil) ?? false
+    }
+}
+
+/// One live session of a row's `inUse`.
+public struct SnapshotSession: Decodable, Equatable, Sendable {
+    public var id: String
+    public var name: String?
 }
 
 public struct SnapshotLimited: Decodable, Equatable, Sendable {
     public var window: String?
     public var until: Date?
+}
+
+/// The main account's `reserve`: the line its weekly use must stay under, with the margin, and
+/// whether that line lets a launch go to it now. Values that are not finite read as missing.
+public struct SnapshotReserve: Decodable, Equatable, Sendable {
+    public var linePercent: Double?
+    public var marginPercent: Double?
+    public var launchAllowed: Bool?
+    public var daysLeft: Double?
+
+    private enum CodingKeys: String, CodingKey {
+        case linePercent, marginPercent, launchAllowed, daysLeft
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func number(_ key: CodingKeys) -> Double? {
+            ((try? c.decodeIfPresent(Double.self, forKey: key)) ?? nil).flatMap {
+                $0.isFinite ? $0 : nil
+            }
+        }
+        linePercent = number(.linePercent)
+        marginPercent = number(.marginPercent)
+        launchAllowed = (try? c.decodeIfPresent(Bool.self, forKey: .launchAllowed)) ?? nil
+        daysLeft = number(.daysLeft)
+    }
 }
 
 public struct AccountSnapshot: Decodable, Equatable, Sendable {
@@ -159,6 +207,9 @@ public struct AccountSnapshot: Decodable, Equatable, Sendable {
     public var readingsAge: Int?
     public var inUse: SnapshotInUse?
     public var endsAt: String?
+    /// The main account's reserve line. Nil on a pool account, in a status written without it,
+    /// or when it is malformed.
+    public var reserve: SnapshotReserve?
     /// The fields below are only read by the Manage accounts window. All are optional so an older
     /// status file still decodes.
     public var kind: String?
@@ -184,8 +235,8 @@ public struct AccountSnapshot: Decodable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case label, email, role, endingSoon, state, limited, error, warnings, weekly, fable,
             fiveHour, noLimit, signIn, windows, fiveHourSuggestion,
-            readingsAge, inUse, endsAt, kind, fullLogin, configDir, linked, loginExpiresAt,
-            loginExpiresSource, stateSince, planTier, signInCheck
+            readingsAge, inUse, endsAt, reserve, kind, fullLogin, configDir, linked,
+            loginExpiresAt, loginExpiresSource, stateSince, planTier, signInCheck
     }
 
     public init(from decoder: Decoder) throws {
@@ -211,6 +262,7 @@ public struct AccountSnapshot: Decodable, Equatable, Sendable {
         readingsAge = try c.decodeIfPresent(Int.self, forKey: .readingsAge)
         inUse = try c.decodeIfPresent(SnapshotInUse.self, forKey: .inUse)
         endsAt = try c.decodeIfPresent(String.self, forKey: .endsAt)
+        reserve = (try? c.decodeIfPresent(SnapshotReserve.self, forKey: .reserve)) ?? nil
         kind = try c.decodeIfPresent(String.self, forKey: .kind)
         fullLogin = try c.decodeIfPresent(Bool.self, forKey: .fullLogin)
         configDir = try c.decodeIfPresent(String.self, forKey: .configDir)

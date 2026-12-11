@@ -182,7 +182,7 @@ extension AppSurfaceTests {
                         #expect(status == 0, "\(label)")
                         let files = try fm.contentsOfDirectory(
                             atPath: root.appendingPathComponent("repo/" + output).path)
-                        #expect(files.count == (flag == "--render" ? 48 : 10), "\(label)")
+                        #expect(files.count == (flag == "--render" ? 52 : 10), "\(label)")
                         if flag == "--render" {
                             // The flat previews of the README's states, by the pictures' names.
                             let readme = LeakShapes.picturePaths.map {

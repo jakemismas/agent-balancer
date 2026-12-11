@@ -41,7 +41,62 @@ import Testing
             "Copy the command agent-balancer config set -x no-limit five_hour"
         ),
         ("something unknown", "Copy the command something unknown"),
+        ("agent-balancer init", "Copy the command that registers the signed-in account"),
+        ("agent-balancer add ", "Copy the command that adds an account"),
+        ("agent-balancer add <label>", "Copy the command that adds an account"),
+        ("agent-balancer login ", "Copy the command that signs in an account"),
+        ("agent-balancer login <label>", "Copy the command that signs in an account"),
+        // Add main role runs this one in the window, so no Copy speaks for it.
+        (
+            "agent-balancer config set-main <label>",
+            "Copy the command agent-balancer config set-main <label>"
+        ),
+        // A main account's Role row shows this one, which only Terminal runs.
+        (
+            "agent-balancer config clear-main lab",
+            "Copy the command that removes the main role from lab"
+        ),
+        (
+            "agent-balancer config clear-main -x",
+            "Copy the command agent-balancer config clear-main -x"
+        ),
+        (
+            "agent-balancer config clear-main lab extra",
+            "Copy the command agent-balancer config clear-main lab extra"
+        ),
+        ("agent-balancer add lab", "Copy the command that adds lab"),
+        ("agent-balancer init --label lab", "Copy the command agent-balancer init --label lab"),
     ]
+
+    /// The setup commands that take a label, and what each says with its label left out.
+    nonisolated static let forAnAccount: [(String, String)] = [
+        ("agent-balancer add", "Copy the command that adds an account"),
+        ("agent-balancer login", "Copy the command that signs in an account"),
+    ]
+
+    /// Only the stem with one space, or with the placeholder, speaks for an account; the stem
+    /// alone, a second space, a trailing space after the placeholder or a real label do not.
+    @Test(arguments: forAnAccount) func aCommandLeftWithoutItsLabelSaysItActsOnAnAccount(
+        stem: String, spoken: String
+    ) {
+        let endings: [(String, Bool)] = [
+            ("", false), (" ", true), ("  ", false), (" <label>", true), (" <label> ", false),
+            (" <label", false), (" lab", false), (" lab ", false),
+        ]
+        for (ending, forAccount) in endings {
+            let command = stem + ending
+            #expect((CopyLabel.command(command) == spoken) == forAccount, "\"\(command)\"")
+        }
+    }
+
+    /// The setup's one command copies as shown and says what it does.
+    @Test func theSetupCommandCopiesAsShownAndSaysWhatItDoes() throws {
+        let command = SetupChecklist.first.command
+        #expect(command.copied == "agent-balancer init" && command.shown == command.copied)
+        let chip = CopyChip(text: command.copied, what: "command", copy: { _ in })
+        #expect(chip.spoken == "Copy the command that registers the signed-in account")
+        #expect(CopyLabel.command(command.shown) == chip.spoken)
+    }
 
     @Test(arguments: cases) func eachCommandIsSpokenByWhatItDoes(command: String, spoken: String) {
         #expect(CopyLabel.command(command) == spoken)

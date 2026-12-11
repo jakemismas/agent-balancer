@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Makes the README pictures in docs/media from the running app. A capture build of the app,
-# compiled with -DREADME_CAPTURE into its own build folder so the shipped app carries none of it,
-# runs once per picture against a fresh made-up home from scripts/readme-fixture.sh. It opens the
-# menu or Manage accounts through its own code over a made-up backdrop window and writes the
-# window server's picture of its own windows, which needs no permission. Light and dark come from
-# an appearance the capture build forces; the menu opens at the height the app gives it. With the
-# pictures, the README's status transcript becomes the hero fixture's own, so the two agree.
+# Makes the README pictures in docs/media, and seven of them in design/screenshots under the
+# design reference's names, from the running app. A capture build of the app, compiled with
+# -DREADME_CAPTURE into its own build folder so the shipped app carries none of it, runs once per
+# picture against a fresh made-up home from scripts/readme-fixture.sh. It opens the menu or Manage
+# accounts through its own code over a made-up backdrop window and writes the window server's
+# picture of its own windows, which needs no permission. Light and dark come from an appearance
+# the capture build forces; the menu opens at the height the app gives it. With the pictures, the
+# README's status transcript becomes the hero fixture's own, so the two agree.
 # Safety: each copy of the app starts with env -i and only HOME (a fixture this run made, checked
 # by its real path first), PATH with the fixture's fake claude first, TMPDIR inside the fixture,
 # LANG and its own capture settings. The script never uses open or LaunchServices, and the
@@ -14,9 +15,11 @@
 # script keeps the display awake while it runs.
 # Usage: capture-readme.sh [--set readme|next] [--only <picture>] [--out <folder>]
 #                          [--launcher <program>]
-#   --set readme   the eight README pictures, copied into docs/media (the default)
+#   --set readme   the eight README pictures, copied into docs/media, and seven of them into
+#                  design/screenshots under the design reference's names (the default)
 #   --set next     the menu with each Next launch shape, light and dark, left in the run folder
-#   --only         makes one picture of the set into the run folder and leaves docs/media alone
+#   --only         makes one picture of the set into the run folder and leaves docs/media and
+#                  design/screenshots alone
 #   --out          the folder for the app, the fixtures and the pictures (build/readme-capture)
 #   --launcher     starts each copy as `<program> <app> <home> AB_NAME=value ...` instead of
 #                  env -i, after the same checks
@@ -47,22 +50,22 @@ refuse() { echo "capture-readme: $*" >&2; exit 1; }
 # Picture, target, fixture, appearance, width in points (the README's width for it), account.
 case "$SET" in
   readme)
-    PICTURES="hero-light hero hero light 436 -
-hero-dark hero hero dark 436 -
-menu-light menu menu light 420 -
-menu-dark menu menu dark 420 -
-manage-tokens-light manage tokens light 680 spare-b
-manage-tokens-dark manage tokens dark 680 spare-b
-manage-folders-light manage folders light 680 spare-b
-manage-folders-dark manage folders dark 680 spare-b"
+    PICTURES="hero-light hero hero light 457 -
+hero-dark hero hero dark 457 -
+menu-light menu menu light 441 -
+menu-dark menu menu dark 441 -
+manage-tokens-light manage tokens light 752 spare-b
+manage-tokens-dark manage tokens dark 752 spare-b
+manage-folders-light manage folders light 752 spare-b
+manage-folders-dark manage folders dark 752 spare-b"
     ;;
   next)
-    PICTURES="next-split-light menu hero light 420 -
-next-split-dark menu hero dark 420 -
-next-both-light menu next-both light 420 -
-next-both-dark menu next-both dark 420 -
-next-one-light menu next-one light 420 -
-next-one-dark menu next-one dark 420 -"
+    PICTURES="next-split-light menu hero light 441 -
+next-split-dark menu hero dark 441 -
+next-both-light menu next-both light 441 -
+next-both-dark menu next-both dark 441 -
+next-one-light menu next-one light 441 -
+next-one-dark menu next-one dark 441 -"
     ;;
   *) refuse "unknown set $SET" ;;
 esac
@@ -232,11 +235,21 @@ $PICTURES
 EOF
 
 if [ "$SET" = readme ] && [ -z "$ONLY" ]; then
-  # Only a whole set reaches docs/media.
+  # Only a whole set reaches docs/media and design/screenshots.
   while read -r name _; do cp "$RUN/pictures/$name.png" "docs/media/$name.png"; done <<EOF
 $PICTURES
 EOF
-  echo "capture-readme: the eight pictures are in docs/media"
+  # The design reference keeps its own names; its render pictures show the menu and the hero.
+  while read -r shot name; do cp "$RUN/pictures/$name.png" "design/screenshots/$shot.png"; done <<EOF
+manage-folders-light manage-folders-light
+manage-folders-dark manage-folders-dark
+manage-tokens-light manage-tokens-light
+manage-tokens-dark manage-tokens-dark
+render-light menu-light
+render-dark menu-dark
+render-full-light hero-light
+EOF
+  echo "capture-readme: the eight pictures are in docs/media, seven of them in design/screenshots"
   # The README's status transcript of the pictured accounts: the hero fixture's own status.
   [ -s "$RUN/hero-status.txt" ] || refuse "no status of the hero fixture"
   awk -v out="$RUN/hero-status.txt" '

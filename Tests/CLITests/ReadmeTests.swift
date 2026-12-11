@@ -1542,7 +1542,13 @@ import Testing
             let generated = try #require(
                 (doc["generatedAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) })
             let rows = try #require(doc["accounts"] as? [[String: Any]])
-            let labels = name == "hero" ? Array(Self.labels.prefix(3)) : Self.labels
+            // The menu leaves out personal, as the capture's menu fixture does, so it fits its cap.
+            let labels =
+                switch name {
+                case "hero": Array(Self.labels.prefix(3))
+                case "menu": Self.labels.filter { $0 != "personal" }
+                default: Self.labels
+                }
             #expect(rows.compactMap { $0["label"] as? String } == labels, "\(name)")
             for row in rows {
                 let label = row["label"] as? String ?? ""

@@ -1,31 +1,51 @@
 import Core
 import SwiftUI
 
+/// The room in Manage accounts. Its groups sit on the window background with no box around
+/// them, so space alone sets one apart from the next: a group's last line sits about 34 points
+/// above the next title, as the system's menus set the lines either side of a separator 16 to
+/// 17 points from it, and a title sits about 22 points above its first row, the system's row.
+enum ManageMetrics {
+    /// Between one group and the next.
+    static let groupGap: CGFloat = 18
+    /// Under a group's title and between the rows of a group.
+    static let rowGap: CGFloat = 6
+    /// Between the accounts in the list.
+    static let listRowGap: CGFloat = 4
+    /// The detail pane's margin at each side and at the end of its groups.
+    static let detailInset: CGFloat = 16
+    /// Under the account's heading, the room before every other group.
+    static let headingBottom: CGFloat = groupGap
+    /// Above the setup. Its title row has room of its own above the text, so the title starts
+    /// where an account heading's name would, 14 points down.
+    static let setupTop: CGFloat = 10
+    /// The column of a detail row's name, wide enough for "Weekly all models", and the gap
+    /// after it, so every value of the panel starts at one x.
+    static let nameColumn: CGFloat = 112
+    static let nameGap: CGFloat = 10
+    /// Every usage bar's width, so their ends line up, a gap before each percentage.
+    static let barWidth: CGFloat = 140
+}
+
 /// The inside of the Manage accounts window: the account list on the left, the panel for the
-/// selected account's kind on the right, and the bar with the last command at the bottom, on the
-/// system's own window background. Where the panel groups settings it uses the system's grouped
-/// form. The title bar belongs to the real window (and to the frame the render tool draws).
+/// selected account's kind on the right, and the bar with the last command at the bottom, all on
+/// the system's own window background with no box or fill of the app's own. The title bar
+/// belongs to the real window (and to the frame the render tool draws).
 struct ManageContent: View {
     let rows: [ManageListRow]
     let selection: String?
     let panel: ManagePanel?
     let notice: String?
+    /// The setup, alone in the detail pane while no account is registered.
+    var setup: SetupChecklist? = nil
     let bar: ManageBar?
     let offReason: String?
     let canAdd: Bool
     var removeEnabled: Bool
+    /// True when the menu's fix opened the window on the selected account.
+    var revealSignIn = false
     @Binding var endsDate: String
     let actions: ManageActions
-    /// The "Show Fable meter" setting as the status file holds it.
-    var showFable = false
-    /// The first line of the error of the last attempt to change it.
-    var fableError: String?
-    /// Set when a current tool did not accept that attempt; its lines stand in for the error.
-    var fableRejection: ToolRejection? = nil
-    /// An out-of-date command line tool, said once beside the setting it turns off.
-    var olderTool: ToolMismatch?
-    /// True while the tool is too old for the Fable setting.
-    var fableBlocked = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.flatMaterials) private var flat
@@ -43,9 +63,9 @@ struct ManageContent: View {
                 Rectangle().fill(palette.separator).frame(width: 1)
                 detail.frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .frame(minHeight: 346)
-            MenuSeparator()
-            settingsStrip
+            // The details scroll in the window, so their length never sets its size; the render
+            // tool draws them whole.
+            .frame(minHeight: 346, idealHeight: flat ? nil : 346)
             MenuSeparator()
             footer
         }
@@ -85,7 +105,7 @@ struct ManageContent: View {
     }
 
     @ViewBuilder private var listBody: some View {
-        let list = VStack(spacing: 2) {
+        let list = VStack(spacing: ManageMetrics.listRowGap) {
             ForEach(rows) { row in
                 AccountListRow(
                     row: row, selected: row.label == selection,
@@ -117,53 +137,40 @@ struct ManageContent: View {
     @ViewBuilder private var detail: some View {
         if let panel {
             ManagePanelView(
-                panel: panel, endsDate: $endsDate, actions: actions, removeEnabled: removeEnabled)
+                panel: panel, endsDate: $endsDate, actions: actions, removeEnabled: removeEnabled,
+                revealSignIn: revealSignIn)
+        } else if let setup {
+            setupAlone(setup)
         } else {
             Text(notice ?? "Pick an account.").font(.ui(12)).foregroundStyle(palette.text2)
                 .padding(16).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    // MARK: Settings
-
-    /// The Fable meter setting. It follows the status file: a change runs the tool, and the
-    /// toggle shows the file's value once that is read.
-    private var settingsStrip: some View {
-        Group {
-            if let olderTool {
-                // Beside the checkbox it turns off, so the window keeps its minimum height.
-                HStack(alignment: .top, spacing: 16) {
-                    fableToggle
-                    ToolNotice(
-                        model: MenuBuilder.toolNotice(olderTool), palette: palette,
-                        copy: actions.copy)
-                }
-            } else if let fableRejection {
-                // Beside the checkbox, as the notice is, so the window keeps its minimum height
-                // while the bar shows the same lines.
-                HStack(alignment: .top, spacing: 16) {
-                    fableToggle
-                    ToolRejectionLines(
-                        rejection: fableRejection, palette: palette, copy: actions.copy)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    fableToggle
-                    if let fableError {
-                        Text(fableError).font(.ui(11)).foregroundStyle(palette.text1)
-                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                            .padding(.leading, 20).help(fableError).accessibilityHidden(true)
-                    }
-                }
+    /// With no account, the setup alone, then a notice of a status that could not be read.
+    @ViewBuilder private func setupAlone(_ setup: SetupChecklist) -> some View {
+        let pane = VStack(alignment: .leading, spacing: ManageMetrics.groupGap) {
+            ManageSetupSection(model: setup, copy: actions.copy)
+            if let notice {
+                Text(notice).font(.ui(12)).foregroundStyle(palette.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, ManageMetrics.detailInset)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.vertical, 6)
+        .padding(.bottom, ManageMetrics.detailInset)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        if flat {
+            pane
+        } else {
+            ScrollView(.vertical) { pane }
+        }
     }
 
-    /// The notice of an out-of-date command line tool, drawn the same here and in the menu: what
-    /// to do beside the warning triangle, then the command with its Copy button, then both
-    /// versions in small type when the tool named its own.
+    // MARK: Tool notice
+
+    /// The notice of an out-of-date command line tool, drawn the same in the menu and in App
+    /// Settings: what to do beside the warning triangle, then the command with its Copy button,
+    /// then both versions in small type when the tool named its own.
     struct ToolNotice: View {
         let model: BannerModel
         let palette: Palette
@@ -195,33 +202,6 @@ struct ManageContent: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    /// What VoiceOver adds to the checkbox: the failure of the last change, which the line under
-    /// it shows silently. Nothing while the notice or a rejection's lines show, since VoiceOver
-    /// reads those itself.
-    nonisolated static func fableHint(
-        fableError: String?, olderTool: ToolMismatch?, rejection: ToolRejection? = nil
-    ) -> String {
-        guard olderTool == nil, rejection == nil, let fableError else { return "" }
-        return "Could not change it. " + fableError
-    }
-
-    @ViewBuilder private var fableToggle: some View {
-        let on = Binding(get: { showFable }, set: { actions.setShowFable($0) })
-        let hint = Self.fableHint(
-            fableError: fableError, olderTool: olderTool, rejection: fableRejection)
-        if flat {
-            // The render tool cannot draw the system checkbox, so it draws the same words and mark.
-            HStack(spacing: 6) {
-                Image(systemName: showFable ? "checkmark.square.fill" : "square")
-                    .foregroundStyle(palette.text1)
-                Text("Show Fable meter").font(.ui(12))
-            }
-        } else {
-            Toggle("Show Fable meter", isOn: on).toggleStyle(.checkbox).font(.ui(12))
-                .disabled(!canAdd || fableBlocked).accessibilityHint(hint)
         }
     }
 
@@ -327,68 +307,169 @@ struct AccountListRow: View {
     }
 }
 
-/// The panel for one account: Sign-in, then Token or Folder and Shared settings, then Ends and
-/// Remove. A `login` account has only its sign-in state and role.
+/// The panel for one account: its heading with the usage page, then what the status says of the
+/// account in five titled groups, Account, Usage, Sign-in, Warnings and Details, and Remove, in
+/// one column that scrolls. VoiceOver reads each group's title as a header and each row as one
+/// element, its name first; a row's ?, button or Copy follows it on its own.
 struct ManagePanelView: View {
     let panel: ManagePanel
     @Binding var endsDate: String
     let actions: ManageActions
     let removeEnabled: Bool
+    /// True when the menu's fix opened the window on this account: the column scrolls the
+    /// Sign-in group to its top and VoiceOver moves to the group's title, once.
+    var revealSignIn = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.flatMaterials) private var flat
+    @AccessibilityFocusState private var signInFocused: Bool
+
+    /// The Sign-in group's place in the column, which the reveal scrolls to.
+    static let signInID = "sign-in"
 
     private var palette: Palette { Palette.of(scheme) }
 
     var body: some View {
+        if flat {
+            // The render tool draws a scroll view empty, so it draws the column whole.
+            column
+        } else {
+            ScrollView(.vertical) { column }
+                .modifier(
+                    SignInReveal(active: revealSignIn) {
+                        signInFocused = true
+                        actions.revealedSignIn()
+                    })
+        }
+    }
+
+    private var column: some View {
         VStack(alignment: .leading, spacing: 0) {
             heading
-            if flat {
-                VStack(alignment: .leading, spacing: 14) { sections }.padding(.horizontal, 16)
-                Spacer(minLength: 0)
-            } else {
-                Form { sections }.formStyle(.grouped)
-            }
+            VStack(alignment: .leading, spacing: ManageMetrics.groupGap) { sections }
+                .padding(.horizontal, ManageMetrics.detailInset)
+                .padding(.bottom, ManageMetrics.detailInset)
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     @ViewBuilder private var sections: some View {
-        group("Sign-in") { signIn }
-        problemBox
-        expiringBox
-        fiveHourBox
-        if panel.kind == .token { group("Token") { token } }
-        if panel.kind == .folder {
-            group("Folder") { folder }
-            group("Shared settings") { shared }
+        group("Account") { account }
+        group("Usage") { usage }
+        group("Sign-in", focused: $signInFocused) { signIn }.id(Self.signInID)
+        group("Warnings") { warnings }
+        group("Details") { details }
+        if panel.kind != .login { removeGroup }
+    }
+
+    /// The account's name and role, with the usage page at the end of the line.
+    private var heading: some View {
+        HStack(spacing: 7) {
+            Text(panel.label).font(.ui(16, .semibold))
+            SmallBadge(text: panel.roleBadge, main: panel.isMain)
+            Spacer(minLength: 8)
+            UsagePageButton(label: panel.label, openPage: actions.openUsagePage)
         }
-        if panel.kind != .login {
-            group("Ends") { ends }
-            removeGroup
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, ManageMetrics.detailInset).padding(.top, 14)
+        .padding(.bottom, ManageMetrics.headingBottom)
+    }
+
+    // MARK: Rows
+
+    /// A row's name, in the column every row of the panel shares.
+    private func rowName(_ name: String) -> some View {
+        Text(name).font(.ui(12)).foregroundStyle(palette.text2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: ManageMetrics.nameColumn, alignment: .leading)
+    }
+
+    /// The room before a line that sits under a row's value.
+    private var valueInset: CGFloat { ManageMetrics.nameColumn + ManageMetrics.nameGap }
+
+    /// A row: its name and its value, read as one element, then whatever acts on it, such as
+    /// its ?, read on its own.
+    private func detailRow<Trailing: View>(
+        _ row: DetailRow, @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: ManageMetrics.nameGap) {
+                rowName(row.name)
+                Text(row.value).font(.ui(13)).foregroundStyle(palette.text1)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(row.spoken)
+            trailing()
+            Spacer(minLength: 0)
         }
     }
 
-    /// The account's name, role and email.
-    private var heading: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 7) {
-                Text(panel.label).font(.ui(16, .semibold))
-                SmallBadge(text: panel.roleBadge, main: panel.isMain)
-            }
-            HStack(spacing: 6) {
-                if let email = panel.emailLine {
-                    Text(email).font(.ui(12)).foregroundStyle(palette.text2)
+    private func detailRow(_ row: DetailRow) -> some View {
+        detailRow(row) { EmptyView() }
+    }
+
+    // MARK: Account
+
+    private var account: some View {
+        VStack(alignment: .leading, spacing: ManageMetrics.rowGap) {
+            detailRow(panel.account.label)
+            detailRow(panel.account.kind)
+            detailRow(panel.account.role) {
+                if let control = panel.addMainRole {
+                    ChromeButton(
+                        title: "Add main role", small: true, enabled: control.enabled,
+                        accessibility: "Add the main role to \(panel.label)", outlined: true,
+                        action: actions.addMainRole
+                    )
+                    .help(ManageTips.addMainRole)
+                    .accessibilityHint(ManageTips.addMainRole)
+                    // The row keeps the height of a text row, so the group's rhythm holds.
+                    .padding(.vertical, -2)
                 }
+            }
+            if let command = panel.clearMainCommand { clearMain(command) }
+            if let reserve = panel.reserve { detailRow(reserve) }
+            detailRow(panel.account.email) {
                 if let tip = panel.emailTip { TipMark(text: tip, palette: palette) }
             }
+            detailRow(panel.account.plan)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
     }
+
+    /// The line over the Terminal command that takes a main account's role off.
+    static let clearMainLine = "To remove the main role, run this in Terminal."
+
+    /// How a main account's role comes off: in Terminal only, by the command shown with Copy.
+    private func clearMain(_ command: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(Self.clearMainLine).font(.ui(11)).foregroundStyle(palette.text2)
+                .fixedSize(horizontal: false, vertical: true)
+            CommandField(command: command, fill: true, copy: actions.copy)
+        }
+        .padding(.leading, valueInset)
+    }
+
+    // MARK: Usage
+
+    /// Each window's bar, percentage and reset, every bar as wide as the next so their ends line
+    /// up, then when the usage was last read.
+    private var usage: some View {
+        VStack(alignment: .leading, spacing: ManageMetrics.rowGap) {
+            ForEach(panel.usage) { row in UsageRowView(row: row, palette: palette) }
+            detailRow(panel.limited)
+            detailRow(panel.inUse)
+            detailRow(panel.lastChecked)
+        }
+        // A new reading shows at once here; the motion is the menu's.
+        .environment(\.menuIsShown) { false }
+    }
+
+    // MARK: Sign-in
 
     @ViewBuilder private var problemBox: some View {
         if let problem = panel.problem {
-            let body = VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .top, spacing: 6) {
                     StatusMark(kind: .error, palette: palette).padding(.top, 2)
                     Text(problem.title).font(.ui(11.5, .semibold)).foregroundStyle(palette.text1)
@@ -400,79 +481,73 @@ struct ManagePanelView: View {
                 StepsView(steps: problem.steps, palette: palette, copy: actions.copy)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if flat { body } else { Section { body } }
         }
     }
 
-    /// The sign-in's end warning: its words under the mark of its level, and the steps with the
-    /// command and its Copy button.
-    @ViewBuilder private var expiringBox: some View {
-        if let note = panel.expiring {
-            let body = VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .top, spacing: 6) {
-                    if let kind = SignInNoteView.mark(for: note.level) {
-                        StatusMark(kind: kind, palette: palette).padding(.top, 2)
-                    }
-                    Text(note.text).font(.ui(11.5)).foregroundStyle(palette.text1)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
-                if note.steps.command != nil {
-                    StepsView(steps: note.steps, palette: palette, copy: actions.copy)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if flat { body } else { Section { body } }
-        }
-    }
-
-    /// The advice to set no-limit for five hours: the sentence the CLI prints, and the command.
+    /// The advice to set no-limit for five hours: the sentence the CLI prints, and the command,
+    /// under the setting's value.
     @ViewBuilder private var fiveHourBox: some View {
         if let hint = panel.fiveHour {
-            let body = VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(hint.text).font(.ui(11.5)).foregroundStyle(palette.text1)
                     .fixedSize(horizontal: false, vertical: true)
                 CommandField(command: hint.command, fill: true, copy: actions.copy)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if flat { body } else { Section { body } }
+            .padding(.leading, valueInset)
         }
     }
 
-    /// A titled group: a section of the system's grouped form, or in the render tool, which cannot
-    /// draw the form, its title over its rows.
-    @ViewBuilder private func group<Content: View>(
-        _ title: String, @ViewBuilder _ content: () -> Content
+    /// A titled group: its title over its rows, on the window background like everything else.
+    /// With `focused`, VoiceOver can be moved to the title.
+    private func group<Content: View>(
+        _ title: String, focused: AccessibilityFocusState<Bool>.Binding? = nil,
+        @ViewBuilder _ content: () -> Content
     ) -> some View {
-        if flat {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(title).sectionHeaderStyle()
-                content()
+        VStack(alignment: .leading, spacing: ManageMetrics.rowGap) {
+            if let focused {
+                Text(title).sectionHeaderStyle().accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused(focused)
+            } else {
+                Text(title).sectionHeaderStyle().accessibilityAddTraits(.isHeader)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            Section {
-                content()
-            } header: {
-                Text(title).sectionHeaderStyle()
-            }
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Every warning the row carries, each its own row, or one row that says there is none.
+    private var warnings: some View {
+        VStack(alignment: .leading, spacing: ManageMetrics.rowGap) {
+            ForEach(Array(panel.warnings.enumerated()), id: \.offset) { _, row in detailRow(row) }
         }
     }
 
-    /// The state, then the button, or the command to run in Terminal on its own line so it is
-    /// never cut short.
+    /// The state, its ? and the button, then the command to run in Terminal on its own line so
+    /// it is never cut short; when the sign-in ends and how near that is; the command that signs
+    /// in again; a folder's shared settings; and the problem the status names.
     private var signIn: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: ManageMetrics.rowGap) {
             HStack(spacing: 8) {
-                Circle().fill(panel.signedIn ? palette.good : palette.crit).frame(
-                    width: 8, height: 8)
-                Text(panel.signInText).font(.ui(13)).lineLimit(1)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    rowName("State")
+                    Circle().fill(panel.signedIn ? palette.good : palette.crit).frame(
+                        width: 8, height: 8)
+                    // Wrapped whole, so a long state is never cut at the window's smallest width.
+                    Text(panel.signInText).font(.ui(13))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(DetailRow(name: "State", value: panel.signInText).spoken)
                 if let tip = panel.signInTip { TipMark(text: tip, palette: palette) }
                 Spacer(minLength: 0)
                 if let control = panel.signIn, control.mode == .run {
+                    // Kept whole, so the room the row lacks comes from the state, which wraps.
                     ChromeButton(
                         title: control.title, style: .primary, enabled: control.enabled,
-                        action: actions.signIn)
+                        action: actions.signIn
+                    )
+                    .fixedSize()
                 }
             }
             if let control = panel.signIn, control.mode == .showCommand {
@@ -480,45 +555,114 @@ struct ManagePanelView: View {
                     Text("In Terminal:").font(.ui(11)).foregroundStyle(palette.text2)
                     CommandField(command: control.command, fill: true, copy: actions.copy)
                 }
+                .padding(.leading, valueInset)
             }
             if let note = panel.signInNote {
                 Text(note).font(.ui(11)).foregroundStyle(palette.text2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, valueInset)
             }
             if let command = panel.signInNoteCommand {
                 CommandField(command: command, fill: true, copy: actions.copy)
+                    .padding(.leading, valueInset)
+            }
+            detailRow(panel.expires) {
+                if panel.kind == .token, let tip = panel.tokenTip {
+                    TipMark(text: tip, palette: palette)
+                }
+            }
+            detailRow(panel.latestEnd)
+            warningRow
+            if let command = panel.fixCommand {
+                HStack(spacing: ManageMetrics.nameGap) {
+                    rowName("Fix").accessibilityHidden(true)
+                    CommandField(command: command, fill: true, copy: actions.copy)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Fix")
+            }
+            if panel.kind == .folder { shared }
+            problemBox
+        }
+    }
+
+    /// The warning level in words beside the mark of its level, as the menu marks it.
+    private var warningRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: ManageMetrics.nameGap) {
+            rowName(panel.warning.name)
+            HStack(spacing: 6) {
+                if let level = panel.warningLevel, let kind = SignInNoteView.mark(for: level) {
+                    StatusMark(kind: kind, palette: palette)
+                }
+                Text(panel.warning.value).font(.ui(13)).foregroundStyle(palette.text1)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(panel.warning.spoken)
+    }
+
+    /// Whether the folder's settings are shared, with its ?, and the command that shares them.
+    private var shared: some View {
+        VStack(alignment: .leading, spacing: ManageMetrics.rowGap) {
+            HStack(spacing: 6) {
+                HStack(spacing: ManageMetrics.nameGap) {
+                    rowName("Shared settings")
+                    HStack(spacing: 8) {
+                        Circle().fill(panel.sharedOK ? palette.good : palette.crit).frame(
+                            width: 8, height: 8)
+                        Text(panel.sharedText ?? ManageBuilder.notKnown).font(.ui(13))
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(
+                    DetailRow(
+                        name: "Shared settings", value: panel.sharedText ?? ManageBuilder.notKnown
+                    ).spoken)
+                if let tip = panel.sharedTip { TipMark(text: tip, palette: palette) }
+            }
+            if let command = panel.linkCommand {
+                CommandField(command: command, copy: actions.copy).padding(.leading, valueInset)
             }
         }
     }
 
-    private var token: some View {
-        HStack(spacing: 6) {
-            Text(panel.tokenExpires ?? "").font(.ui(13))
-            if let tip = panel.tokenTip { TipMark(text: tip, palette: palette) }
+    // MARK: Details
+
+    /// When the account ends, the five-hour setting with its advice, and a folder's path. A login
+    /// account's end is only shown, since the window changes it for no login account.
+    private var details: some View {
+        VStack(alignment: .leading, spacing: ManageMetrics.rowGap) {
+            if panel.kind != .login {
+                // The choices carry the name for VoiceOver, so the column's word stays silent.
+                HStack(alignment: .firstTextBaseline, spacing: ManageMetrics.nameGap) {
+                    rowName("Ends").accessibilityHidden(true)
+                    ends
+                }
+            } else {
+                detailRow(panel.endsText)
+            }
+            detailRow(panel.noLimit)
+            fiveHourBox
+            if panel.kind == .folder { folder }
         }
     }
 
     private var folder: some View {
         HStack(spacing: 8) {
-            Text(panel.folderPath ?? "").font(.ui(11, mono: true)).foregroundStyle(palette.text1)
-                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: ManageMetrics.nameGap) {
+                rowName("Folder")
+                Text(panel.folderPath ?? ManageBuilder.notKnown).font(.ui(11, mono: true))
+                    .foregroundStyle(palette.text1)
+                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                DetailRow(name: "Folder", value: panel.folderPath ?? ManageBuilder.notKnown).spoken)
             if let path = panel.folderPath {
                 CopyChip(text: path, what: "folder path", copy: actions.copy)
-            }
-        }
-    }
-
-    private var shared: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Circle().fill(panel.sharedOK ? palette.good : palette.crit).frame(
-                    width: 8, height: 8)
-                Text(panel.sharedText ?? "").font(.ui(13))
-                if let tip = panel.sharedTip { TipMark(text: tip, palette: palette) }
-            }
-            if let command = panel.linkCommand {
-                CommandField(command: command, copy: actions.copy)
             }
         }
     }
@@ -563,8 +707,8 @@ struct ManagePanelView: View {
         return endsDate
     }
 
-    @ViewBuilder private var removeGroup: some View {
-        let body = VStack(alignment: .leading, spacing: 6) {
+    private var removeGroup: some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Spacer(minLength: 0)
                 ChromeButton(
@@ -578,7 +722,97 @@ struct ManagePanelView: View {
                 }
             }
         }
-        if flat { body } else { Section { body } }
+    }
+}
+
+/// Scrolls the panel's Sign-in group to the top of the column it wraps, or as near as the column
+/// scrolls, each time `active` turns on, then calls `revealed`.
+struct SignInReveal: ViewModifier {
+    let active: Bool
+    let revealed: () -> Void
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content.task(id: active) {
+                guard active else { return }
+                proxy.scrollTo(ManagePanelView.signInID, anchor: .top)
+                revealed()
+            }
+        }
+    }
+}
+
+/// One usage window in an account's details: the name beside the bar and its percentage, as the
+/// menu draws them, or beside the words for no reading, with the reset under the bar. VoiceOver
+/// reads it as one element.
+struct UsageRowView: View {
+    let row: UsageRow
+    let palette: Palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: ManageMetrics.nameGap) {
+                Text(row.name).font(.ui(12)).foregroundStyle(palette.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: ManageMetrics.nameColumn, alignment: .leading)
+                if let meter = row.meter {
+                    HStack(spacing: MenuMetrics.valueGap) {
+                        MeterBar(model: meter, palette: palette)
+                            .frame(width: ManageMetrics.barWidth)
+                        MeterValue(model: meter, palette: palette)
+                    }
+                } else {
+                    Text(row.value).font(.ui(13)).foregroundStyle(palette.text2)
+                }
+                Spacer(minLength: 0)
+            }
+            if let reset = row.reset {
+                Text(reset).font(.ui(11)).foregroundStyle(palette.text2)
+                    .padding(.leading, ManageMetrics.nameColumn + ManageMetrics.nameGap)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.spoken)
+    }
+}
+
+/// The setup in the detail pane: the menu's own view, so its words, its Copy button and what
+/// VoiceOver reads are the menu's, as one titled group on the window background at the pane's
+/// margins.
+struct ManageSetupSection: View {
+    let model: SetupChecklist
+    let copy: (String) -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        SetupChecklistView(model: model, palette: Palette.of(scheme), copy: copy)
+            .padding(.horizontal, ManageMetrics.detailInset)
+            .padding(.top, ManageMetrics.setupTop)
+    }
+}
+
+/// The account heading's way to claude.ai's usage page: an outlined button and the ? that says
+/// whose usage it shows. The page is one address for every account, so the browser shows the
+/// account signed in to it there, whichever heading asked.
+struct UsagePageButton: View {
+    static let title = "Open usage page"
+    static let tip = "Opens claude.ai's usage page for the account signed in to your browser."
+
+    let label: String
+    let openPage: (String) -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    /// What VoiceOver hears for the button: the title and the account it sits on.
+    var spoken: String { "\(Self.title) for \(label)" }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ChromeButton(
+                title: Self.title, small: true, accessibility: spoken, outlined: true,
+                action: { openPage(label) })
+            TipMark(text: Self.tip, palette: Palette.of(scheme))
+        }
+        .fixedSize()
     }
 }
 

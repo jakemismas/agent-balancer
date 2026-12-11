@@ -252,11 +252,12 @@ import Testing
             .setEnds(label: label, date: day), .setEndingSoon(label: label, on: true),
             .setEndingSoon(label: label, on: false), .login(label: label),
             .loginBrowser(label: label), .setShowFable(true), .setShowFable(false),
+            .setMain(label: label),
         ]
         for command in all {
             switch command {
             case .add, .removeAccount, .setEnds, .setEndingSoon, .login, .loginBrowser,
-                .setShowFable:
+                .setShowFable, .setMain:
                 break
             }
         }

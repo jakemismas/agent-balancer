@@ -37,7 +37,7 @@ import Testing
         #expect(app.contains("    func copy(_ text: String) {\n"))
     }
 
-    @Test func theMenuPanelReadsTheControllerAndTheLoginItemInItsOwnBody() throws {
+    @Test func theMenuPanelReadsTheControllerInItsOwnBody() throws {
         let app = try AppSurfaceTests.source("AppModel.swift")
         // The menu bar item hosts the panel view itself; no scene body builds it.
         let launch = try #require(
@@ -49,14 +49,15 @@ import Testing
         let body = try #require(AppSurfaceTests.block(after: "var body: some View", in: panel))
         for read in [
             "screen: model.controller.screen", "refreshState: model.controller.refreshState",
-            "loginItemOn: model.loginItemOn", "loginItemError: model.loginItemError",
             "actions: model.actions, heightChanged: heightChanged",
         ] {
             #expect(body.contains(read), "\(read)")
         }
+        // The login item left the menu, so the panel reads nothing of it.
+        #expect(!body.contains("login"))
     }
 
-    /// Without it the panel's body would not redraw for a change of Open at login.
+    /// The panel reads the model in its own body, so any state the model holds redraws it.
     @Test func theAppModelStaysAMainActorObservableClass() throws {
         let app = try AppSurfaceTests.source("AppModel.swift")
         #expect(app.contains("@MainActor @Observable\nfinal class AppModel {"))

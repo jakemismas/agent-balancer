@@ -3,16 +3,13 @@ import Core
 import ServiceManagement
 import SwiftUI
 
-/// Owns the controller and the few things only the app can do: copy, open the usage page, the
-/// login item and quit. It keeps no preferences and writes no file.
+/// Owns the controller and the few things only the app can do: copy, open Manage accounts and
+/// its Add sheet, and quit. It keeps no preferences and writes no file.
 @MainActor @Observable
 final class AppModel {
     let controller: MenuController
     let manage: ManageViewModel
     let manageOpener: ManageOpener
-    let loginItem = LoginItem(service: MainAppLoginItem())
-    var loginItemOn: Bool { loginItem.isOn }
-    var loginItemError: String? { loginItem.error }
 
     init(dock: @escaping @MainActor (Bool) -> Void, host: ManageWindowHost) {
         let context: ToolContext
@@ -30,16 +27,7 @@ final class AppModel {
         manage = ManageViewModel(context: context, runner: runner, dock: dock)
         manageOpener = ManageOpener(model: manage, copy: { AppModel.place($0) }, host: host)
         controller.afterFileRead = { [manage] in manage.statusMayHaveChanged() }
-        refreshLoginItem()
         controller.start()
-    }
-
-    func refreshLoginItem() {
-        loginItem.refresh()
-    }
-
-    func toggleLoginItem() {
-        loginItem.toggle()
     }
 
     func copy(_ text: String) {
@@ -55,13 +43,26 @@ final class AppModel {
     var actions: PanelActions {
         PanelActions(
             refresh: { [controller] in Task { await controller.refreshNow() } },
-            toggleLogin: { [weak self] in self?.toggleLoginItem() },
             quit: { NSApplication.shared.terminate(nil) },
             copy: { [weak self] in self?.copy($0) ?? () },
             manage: { [manage] label in
                 if let label { manage.select(label) } else { manage.reload() }
             },
-            openManage: { [manageOpener] in manageOpener.present() })
+            openManage: { [manageOpener] in manageOpener.present() },
+            addAccount: { [manage, manageOpener] in
+                AddAccount.show(model: manage, present: { manageOpener.present() })
+            })
+    }
+}
+
+/// The menu's Add account: Manage accounts first, so the sheet attaches to a window that is
+/// there, then its Add sheet, unless another sheet is up or a command runs.
+@MainActor
+enum AddAccount {
+    static func show(model: ManageViewModel, present: () -> Void) {
+        present()
+        guard model.add == nil, model.removeSheet == nil, !model.busy else { return }
+        model.openAdd()
     }
 }
 
@@ -149,7 +150,6 @@ struct MenuPanel: View {
     var body: some View {
         PanelView(
             screen: model.controller.screen, refreshState: model.controller.refreshState,
-            loginItemOn: model.loginItemOn, loginItemError: model.loginItemError,
             actions: model.actions, heightChanged: heightChanged
         )
     }

@@ -284,14 +284,13 @@ prints only the release and counts as interface 1. Interface 2 adds `signin-chec
 `signin-noted` and `config set menu.showFable`. The release alone cannot tell them apart: 1.3.0
 rc1 and later builds of 1.3.0 all print `1.3.0`.
 
-The menu app asks the tool it found at launch and before each command it runs. When the tool
-speaks an older interface than the app, the menu and the Manage accounts window show one notice,
-the same in both: "The command line tool is out of date. Update it to use every feature:", then
-`brew upgrade agent-balancer` with a Copy button, then both versions, such as "Tool 1.3.0
-(interface 1), app 1.3.0 (interface 2).". The app does not run the calls that need the newer
-interface: the Fable meter setting, the daily sign-in check and the record of a sign-in notice.
-Its other calls run as before. A tool at the app's interface or a later one is never told to
-update.
+The menu app asks the tool it found at launch and before each command it runs. When the tool speaks
+an older interface than the app, the menu and the App Settings window show one notice, the same in
+both: "The command line tool is out of date. Update it to use every feature:", then
+`brew upgrade agent-balancer` with a Copy button, then both versions, such as "Tool 1.3.0 (interface
+1), app 1.3.0 (interface 2).". The app does not run the calls that need the newer interface: the
+Fable meter setting, the daily sign-in check and the record of a sign-in notice. Its other calls run
+as before. A tool at the app's interface or a later one is never told to update.
 
 When a failed command answers with the tool's own usage text, a line that is its parser's
 `Usage: agent-balancer` line or that starts `Error: Usage:`, no screen shows that text. For a tool
@@ -300,9 +299,9 @@ tool is out of date. Update it to use every feature: brew upgrade agent-balancer
 text. A tool at the app's interface or a later one lacks no call, so for it the app shows "The
 command line tool did not accept this command.", then "Run agent-balancer doctor in Terminal for
 details." with a Copy button for `agent-balancer doctor`, then the same small line with both
-versions, and gives no upgrade advice. It shows them where that text would have shown: in the
-menu's refresh error, in the Manage accounts bar, and beside the Fable meter setting in place of
-the line under it. The rule reads these forms wherever a line came from: `claude`'s own
+versions, and gives no upgrade advice. It shows them where that text would have shown: in the menu's
+refresh error, in the Manage accounts bar, and under the Show Fable meter checkbox in App Settings
+in place of the line under it. The rule reads these forms wherever a line came from: `claude`'s own
 `Usage: claude` line never counts, nor does a run that succeeded. Every other error shows as the
 tool printed it.
 

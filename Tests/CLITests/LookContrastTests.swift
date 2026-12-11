@@ -301,8 +301,8 @@ import Testing
     static let belowTextFloor = ["Remove button text"]
 
     /// The lowest ratios measured for the Remove red on the Manage window on macOS 27.2: the
-    /// light red 233,21,45 on EDEEEE and the dark system red 255,66,69 on 2B2D2C. The
-    /// buttons sit on the grouped form's row fill, which `DangerButtonInkTests.seen27` pins.
+    /// light red 233,21,45 on EDEEEE and the dark system red 255,66,69 on 2B2D2C, the window
+    /// background the buttons sit on.
     static let removeMeasured: [String: Double] = ["light": 3.91, "dark": 4.04]
 
     @Test func onlyTheRemoveTextIsExemptFromTheTextFloorAndItHoldsItsMeasuredRatio() throws {
@@ -417,8 +417,8 @@ import Testing
             let crit = try ColorSchemeTests.token(tokens, "crit", mode)
             let accent = try ColorSchemeTests.token(tokens, "accent", mode)
             let good = try ColorSchemeTests.token(tokens, "good", mode)
-            // The value column: the row's last 124 points; the header: the first 22 points.
-            let column = 2 * (Int(MenuMetrics.width) - 28 + 14 - 124)
+            // The value column: the row's percentage column; the header: the first 22 points.
+            let column = 2 * (Int(MenuMetrics.width) - 28 + 14 - Int(MenuMetrics.valueColumn))
             let header = 2 * (14 + 22)
             for (name, used, color) in [("warning", 85.0, warn), ("critical", 97.0, crit)] {
                 let picture = try Self.staleRow(Self.staleAccount("lab", used: used), scheme)
@@ -452,27 +452,78 @@ import Testing
     }
 
     /// Every section header, the panel's Next launch and each group title in Manage accounts, is
-    /// bold and in the secondary label color, drawn by one style.
-    @Test func everySectionHeaderIsBoldInTheSecondaryLabelColor() throws {
+    /// bold and in the primary label color, drawn by one style.
+    @Test func everySectionHeaderIsBoldInThePrimaryLabelColor() throws {
         let panel = try AppSurfaceTests.source("PanelView.swift")
         let style = try #require(
             AppSurfaceTests.block(after: "func sectionHeaderStyle() -> some View", in: panel))
         #expect(style.contains("font(.ui(MenuMetrics.headerSize, .bold))"))
-        #expect(style.contains(".secondaryLabelColor"))
+        #expect(style.contains(".foregroundStyle(Color(nsColor: .labelColor))"))
+        #expect(!style.contains("secondary"))
         let header = try #require(
             AppSurfaceTests.block(after: "struct SectionHeader: View", in: panel))
         #expect(header.contains("Text(title).sectionHeaderStyle()"))
         #expect(header.contains(".accessibilityAddTraits(.isHeader)"))
         #expect(panel.components(separatedBy: "SectionHeader(title:").count - 1 == 1)
+        // Manage accounts titles its groups through the same style.
         let manage = try AppSurfaceTests.source("Manage/ManageContent.swift")
-        let group = try #require(
-            AppSurfaceTests.block(after: "private func group<Content: View>(", in: manage))
-        #expect(group.components(separatedBy: "Text(title).sectionHeaderStyle()").count - 1 == 2)
-        #expect(!group.contains("Section(title)"))
+        #expect(manage.contains("Text(title).sectionHeaderStyle()"))
+        #expect(!manage.contains("Section(title)"))
         // No other title in the panel or the window is drawn as a header by hand.
         for (path, text) in try AppSurfaceTests.appSources() where !path.hasPrefix("Readme") {
             #expect(!text.contains("Text(title).font(.ui(11, .semibold))"), "\(path)")
             #expect(!text.contains("Section(title)"), "\(path)")
+        }
+    }
+
+    /// The strongest alpha of the pixels drawn in `ink` within the rows and columns given.
+    static func strongest(
+        _ ink: RGBA, in picture: PNGPixels, rows: Range<Int>, columns: Range<Int>
+    ) -> Double {
+        var top = 0.0
+        for y in rows.clamped(to: 0..<picture.height) {
+            for x in columns.clamped(to: 0..<picture.width) {
+                let seen = picture.color(x, y)
+                guard seen.a > 0 else { continue }
+                let plain = RGBA(r: seen.r / seen.a, g: seen.g / seen.a, b: seen.b / seen.a)
+                if seen.a > top && plain.isNear(ink) { top = seen.a }
+            }
+        }
+        return top
+    }
+
+    /// The Next launch header and every row under it, the no-room line and the detail at the
+    /// trailing edge too, draw in the primary label color, never the secondary one, in both
+    /// appearances. The primary color draws its ink at about 85 percent, the secondary at 50.
+    @MainActor @Test func theNextLaunchHeaderAndEveryRowDrawInThePrimaryLabelColor() throws {
+        let models = [
+            NextModel.picks(all: "personal", fable: "lab"), .picks(all: nil, fable: nil),
+            .picks(all: "personal", fable: nil), .picks(all: nil, fable: "lab"),
+            .picks(all: "lab", fable: "lab"),
+        ]
+        for (mode, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
+            let ink = scheme == .dark ? RGBA(hex: 0xFFFFFF) : RGBA(hex: 0x000000)
+            for model in models {
+                let view = NextSection(model: model, palette: Palette.of(scheme))
+                    .frame(width: MenuMetrics.width - 28).environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                let picture = try PNGPixels(try #require(renderer.cgImage))
+                let row = 2 * Int(MenuMetrics.row)
+                try #require(picture.height == row * (model.rows.count + 1), "\(mode) \(model)")
+                let leading = 0..<(picture.width / 2)
+                let trailing = (picture.width / 2)..<picture.width
+                let header = Self.strongest(ink, in: picture, rows: 0..<row, columns: leading)
+                #expect(header >= 0.75, "\(mode) Next launch drawn at \(header)")
+                for (index, next) in model.rows.enumerated() {
+                    let band = (row * (index + 1))..<(row * (index + 2))
+                    let title = Self.strongest(ink, in: picture, rows: band, columns: leading)
+                    #expect(title >= 0.75, "\(mode) \(next.title) drawn at \(title)")
+                    guard !next.detail.isEmpty else { continue }
+                    let detail = Self.strongest(ink, in: picture, rows: band, columns: trailing)
+                    #expect(detail >= 0.75, "\(mode) \(next.detail) drawn at \(detail)")
+                }
+            }
         }
     }
 
@@ -495,7 +546,6 @@ import Testing
     @Test func theTextsThatRepeatWhatTheBarSpeaksAreHiddenFromVoiceOver() throws {
         let row = try AppSurfaceTests.source("RowView.swift")
         let meter = try AppSurfaceTests.source("Meter.swift")
-        let panel = try AppSurfaceTests.source("PanelView.swift")
         for marker in ["Text(model.valueText)", "Text(model.name)", "Text(reset)"] {
             let chain = try Self.chain(from: marker, in: row)
             #expect(chain.contains(".accessibilityHidden(true)"), "\(marker) is read twice")
@@ -506,10 +556,6 @@ import Testing
         #expect(bar.contains(".accessibilityValue(model.accessibilityValue)"))
         let barCall = try Self.chain(from: "MeterBar(model: model", in: row)
         #expect(barCall.contains(".accessibilityHint("))
-        // A checked footer row says it is on by its selected trait, not by a spoken check mark.
-        let shortcut = try Self.chain(from: "Text(shortcut)", in: panel)
-        #expect(shortcut.contains(".accessibilityHidden(checked == true)"))
-        #expect(panel.contains(".accessibilityAddTraits(checked == true ? .isSelected : [])"))
     }
 
     /// Rows whose All models bar is normal, warning and critical, as the menu builds them.
@@ -557,8 +603,8 @@ import Testing
                 let renderer = ImageRenderer(content: line)
                 renderer.scale = 2
                 let picture = try PNGPixels(try #require(renderer.cgImage))
-                // The value's column: the line's last 124 points.
-                let column = picture.width - 248
+                // The value's column: the line's percentage column.
+                let column = picture.width - 2 * Int(MenuMetrics.valueColumn)
                 let marks = [
                     (MeterTone.warn, picture.box(of: warn, from: column)),
                     (MeterTone.crit, picture.box(of: crit, from: column)),
@@ -638,8 +684,7 @@ import Testing
             "kind: kind, palette: palette",
         ],
         "PanelView.swift": [
-            // A failed refresh and a rejected one, beside their words; the login item's error.
-            "kind: .error, palette: palette, spoken: false",
+            // A failed refresh and a rejected one, beside their words.
             "kind: .error, palette: palette, spoken: false",
             "kind: .error, palette: palette, spoken: false",
             // The banner's, which only ever shows an error.

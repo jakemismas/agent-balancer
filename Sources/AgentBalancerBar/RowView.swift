@@ -92,6 +92,10 @@ struct RowView: View {
     let copy: (String) -> Void
     let manage: ((String) -> Void)?
     @State private var showSteps: Bool
+    /// Each new count sharpens the row from a brief blur.
+    @State private var revealCount = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.menuIsShown) private var menuIsShown
     private let stepsOpen: Bool
 
     init(
@@ -164,7 +168,25 @@ struct RowView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Inside the row's one element, so VoiceOver keeps its place while the row sharpens.
+        .changeReveal(trigger: revealCount)
+        .onChange(of: RowValues.of(model)) { old, new in
+            if Self.reveals(from: old, to: new, reduceMotion: reduceMotion, shown: menuIsShown()) {
+                revealCount += 1
+            }
+        }
         .accessibilityElement(children: .contain)
+    }
+
+    /// A refresh reveals the row when it changed one of the row's values while the menu is on
+    /// screen and Reduce Motion is off. A row that appears or goes has nothing to compare.
+    static func reveals(
+        from old: RowValues?, to new: RowValues?, reduceMotion: Bool, shown: Bool
+    ) -> Bool {
+        let change = RowChange.between(old, new)
+        let style = ChangeMotion.style(
+            changed: change.changed, reduceMotion: reduceMotion, shown: shown)
+        return style == .reveal
     }
 
     /// A status note's mark: the triangle for a warning, the octagon for a reached limit, whose
@@ -180,21 +202,20 @@ struct RowView: View {
     @ViewBuilder private var bodyView: some View {
         switch model.body {
         case .meters(let m):
-            if let five = m.fiveHour {
-                MeterLine(model: five, palette: palette, textOpacity: dim).padding(.top, 4)
+            VStack(alignment: .leading, spacing: MenuMetrics.meterGap) {
+                if let five = m.fiveHour {
+                    MeterLine(model: five, palette: palette, textOpacity: dim)
+                }
+                MeterLine(model: m.all, palette: palette, textOpacity: dim)
+                if let f = m.fable {
+                    MeterLine(
+                        model: f, palette: palette, help: MenuTips.fableMeter, textOpacity: dim)
+                }
             }
-            MeterLine(model: m.all, palette: palette, textOpacity: dim).padding(.top, 4)
-            if let f = m.fable {
-                MeterLine(
-                    model: f, palette: palette, help: MenuTips.fableMeter, textOpacity: dim
-                )
-                .padding(.top, 4)
-            }
+            .padding(.top, MenuMetrics.nameToMeters)
             if let reset = m.resetText {
-                Text(reset).font(.ui(10.5)).foregroundStyle(palette.text2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4).padding(.leading, 72).opacity(dim)
-                    .accessibilityHidden(true)
+                ResetLine(reset: reset, palette: palette, textOpacity: dim)
+                    .padding(.top, MenuMetrics.resetGap).padding(.leading, MenuMetrics.resetInset)
             }
         case .note(let text):
             Text(text).font(.ui(11)).foregroundStyle(palette.text2).padding(.top, 4).opacity(dim)
@@ -273,32 +294,24 @@ struct MeterLine: View {
     /// The opacity of the name and the value; the bar keeps full strength.
     var textOpacity = 1.0
 
+    /// The name, then the bar, which takes the room left, then the value right-aligned in the
+    /// fixed percentage column, so every bar ends one gap before that column.
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             HStack(spacing: 0) {
                 Text(model.name).font(.ui(11)).foregroundStyle(palette.text2)
                     .opacity(textOpacity).accessibilityHidden(true)
                 Spacer(minLength: 0)
             }
-            .frame(width: 64, alignment: .leading)
+            .frame(width: MenuMetrics.nameColumn, alignment: .leading)
+            .padding(.trailing, MenuMetrics.nameGap)
             // The bar speaks the name, the reset and the value, so the texts beside it stay silent.
             MeterBar(model: model, palette: palette).accessibilityHint(help ?? "")
-            HStack(spacing: 4) {
-                if let kind = toneMark {
-                    StatusMark(kind: kind, palette: palette)
-                }
-                Text(model.valueText).font(.ui(11)).monospacedDigit()
-                    .foregroundStyle(isEstimate ? palette.text2 : palette.text1)
-                    .lineLimit(1).help(help ?? "").opacity(textOpacity)
-                    .accessibilityHidden(true)
-            }
-            .frame(width: 124, alignment: .trailing)
+            MeterValue(model: model, palette: palette, help: help, textOpacity: textOpacity)
+                .frame(width: MenuMetrics.valueColumn, alignment: .trailing)
+                .padding(.leading, MenuMetrics.valueGap)
         }
     }
-
-    /// The warning triangle or the limit's octagon beside the value, so a bar's tone never rests
-    /// on hue.
-    private var toneMark: StatusMark.Kind? { Self.mark(for: model) }
 
     /// A critical bar is near its limit below 100 percent and has reached it at 100, by the
     /// percent the row shows, which is rounded to a tenth.
@@ -313,10 +326,108 @@ struct MeterLine: View {
             return .limitReached
         }
     }
+}
 
-    private var isEstimate: Bool {
+/// A meter's value at its own width, with the warning triangle or the limit's octagon before it,
+/// so a bar's tone never rests on hue. While the menu is on screen new words roll in, or with
+/// Reduce Motion the old words fade out where they stood as the new ones fade in.
+struct MeterValue: View {
+    let model: MeterModel
+    let palette: Palette
+    var help: String?
+    var textOpacity = 1.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.menuIsShown) private var menuIsShown
+    /// The meter each of two layers of words draws. A roll changes the front layer's words; a
+    /// cross-fade puts the new words in the other layer and swaps them, so no words move.
+    @State private var layers: [MeterModel]
+    @State private var front = 0
+
+    init(model: MeterModel, palette: Palette, help: String? = nil, textOpacity: Double = 1) {
+        self.model = model
+        self.palette = palette
+        self.help = help
+        self.textOpacity = textOpacity
+        _layers = State(initialValue: [model, model])
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let kind = MeterLine.mark(for: model) {
+                StatusMark(kind: kind, palette: palette)
+            }
+            // Both layers keep the column's trailing edge, so neither one's words shift.
+            ZStack(alignment: .trailing) {
+                if front == 0 {
+                    layer(layers[0])
+                } else {
+                    layer(layers[1])
+                }
+            }
+        }
+        .onChange(of: model) { old, new in show(new, after: old) }
+    }
+
+    private func layer(_ meter: MeterModel) -> some View {
+        MeterWords(model: meter, palette: palette, help: help, textOpacity: textOpacity)
+            .transition(.opacity.animation(ChangeMotion.crossFade))
+    }
+
+    /// Draws new words in the front layer, where they roll or change at once, or with Reduce
+    /// Motion in the other layer, which fades in over the front as it fades out. The swap
+    /// carries no animation of its own, so the mark before the words never slides.
+    private func show(_ new: MeterModel, after old: MeterModel) {
+        let changed =
+            new.valueText != old.valueText
+            || MeterWords.isEstimate(new) != MeterWords.isEstimate(old)
+        let style = ChangeMotion.style(
+            changed: changed, reduceMotion: reduceMotion, shown: menuIsShown())
+        guard style == .crossFade else {
+            layers[front] = new
+            return
+        }
+        let back = 1 - front
+        layers[back] = new
+        front = back
+    }
+}
+
+/// A meter's words, silent since the bar speaks them. They roll when they change on screen.
+struct MeterWords: View {
+    let model: MeterModel
+    let palette: Palette
+    var help: String?
+    var textOpacity = 1.0
+
+    var body: some View {
+        Text(model.valueText).font(.ui(11)).monospacedDigit()
+            .foregroundStyle(Self.isEstimate(model) ? palette.text2 : palette.text1)
+            .lineLimit(1)
+            .valueRoll(model.valueText, value: ChangeMotion.rollValue(model.kind))
+            .help(help ?? "").opacity(textOpacity)
+            .accessibilityHidden(true)
+    }
+
+    /// An estimate's words take the secondary color.
+    static func isEstimate(_ model: MeterModel) -> Bool {
         if case .estimate = model.kind { return true }
         return false
+    }
+}
+
+/// The reset line under a row's meters, silent since each bar speaks its reset. Its words roll
+/// when a refresh changes them.
+struct ResetLine: View {
+    let reset: String
+    let palette: Palette
+    var textOpacity = 1.0
+
+    var body: some View {
+        Text(reset).font(.ui(10.5)).foregroundStyle(palette.text2)
+            .fixedSize(horizontal: false, vertical: true)
+            .valueRoll(reset)
+            .opacity(textOpacity)
+            .accessibilityHidden(true)
     }
 }
 

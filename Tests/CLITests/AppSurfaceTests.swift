@@ -312,6 +312,24 @@ import Testing
         }
     }
 
+    /// The window's two checkboxes, both in App Settings, are named by their titles, and the gear
+    /// that opens them by its own label.
+    @Test func everyCheckboxSaysWhatItSetsAndTheGearWhatItOpens() throws {
+        var titles: [String] = []
+        for (path, text) in try Self.appSources() where path.hasPrefix("Manage/") {
+            for match in text.matches(of: /Toggle\("([^"]+)", isOn:/) {
+                titles.append(String(match.output.1))
+                #expect(path == "Manage/AppSettings.swift", "\(path)")
+            }
+        }
+        #expect(titles == ["Show Fable meter", "Open at login"])
+        let settings = try Self.source("Manage/AppSettings.swift")
+        #expect(settings.contains("static let label = \"App settings\""))
+        let gear = try #require(Self.block(after: "struct SettingsGearButton: View", in: settings))
+        #expect(
+            gear.contains(".accessibilityLabel(Self.label)") && gear.contains(".help(Self.label)"))
+    }
+
     @Test func theAddSheetKeepsCancelAndEscapeOffWhileACommandRuns() throws {
         let sheets = try Self.source("Manage/ManageSheets.swift")
         #expect(sheets.contains("title: added ? \"Close\" : \"Cancel\", enabled: !busy"))
@@ -418,7 +436,8 @@ extension AppSurfaceTests {
                 in: window))
         #expect(key.contains("model.statusMayHaveChanged()"))
         #expect(key.contains("(window.sheetParent ?? window).title == \"Manage accounts\""))
-        #expect(window.contains("WindowDock(title: \"Manage accounts\")"))
+        #expect(
+            window.contains("WindowDock(title: \"Manage accounts\", openSettings: openSettings)"))
         // Only an open window reads on those beats, so opening it must mark it open.
         let opener = try #require(Self.block(after: "func present()", in: window))
         #expect(opener.contains("if !model.isOpen { model.windowOpened() }"))

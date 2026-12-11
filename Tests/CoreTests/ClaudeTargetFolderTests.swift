@@ -319,10 +319,11 @@ import Testing
         #expect(manage.offReason == "Management is off: " + refusal)
         #expect(try base.chmodRun(["-N", tool.path]) == 0)
         menu.reload()
-        if case .card(let card) = menu.screen {
-            #expect(card.title == "Set up agent-balancer")
+        // With the tool fixed and no account yet, the setup takes the card's place.
+        if case .setup(let checklist, _) = menu.screen {
+            #expect(checklist == SetupChecklist.first)
         } else {
-            Issue.record("expected the setup card")
+            Issue.record("expected the setup")
         }
         #expect(manage.offReason == nil)
     }

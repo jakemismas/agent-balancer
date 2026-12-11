@@ -113,16 +113,14 @@ public struct RowModel: Equatable, Sendable, Identifiable {
 }
 
 /// One row of the Next launch section: the picked account's label with what it is next for at
-/// the trailing edge, or the no-room line, which draws in the secondary color.
+/// the trailing edge, or the no-room line.
 public struct NextRow: Equatable, Sendable {
     public var title: String
     public var detail: String
-    public var picked: Bool
 
-    public init(title: String, detail: String, picked: Bool) {
+    public init(title: String, detail: String) {
         self.title = title
         self.detail = detail
-        self.picked = picked
     }
 }
 
@@ -138,11 +136,10 @@ public struct NextModel: Equatable, Sendable {
     public static func picks(all: String?, fable: String?) -> NextModel {
         switch (all, fable) {
         case (nil, nil):
-            return NextModel(rows: [NextRow(title: noRoom, detail: "", picked: false)])
+            return NextModel(rows: [NextRow(title: noRoom, detail: "")])
         case (let a?, let f?) where a == f:
             return NextModel(rows: [
-                NextRow(
-                    title: MenuBuilder.shownLabel(a), detail: "All models and Fable", picked: true)
+                NextRow(title: MenuBuilder.shownLabel(a), detail: "All models and Fable")
             ])
         default:
             return NextModel(rows: [row(all, "All models"), row(fable, "Fable")])
@@ -150,8 +147,8 @@ public struct NextModel: Equatable, Sendable {
     }
 
     private static func row(_ label: String?, _ detail: String) -> NextRow {
-        guard let label else { return NextRow(title: noRoom, detail: detail, picked: false) }
-        return NextRow(title: MenuBuilder.shownLabel(label), detail: detail, picked: true)
+        guard let label else { return NextRow(title: noRoom, detail: detail) }
+        return NextRow(title: MenuBuilder.shownLabel(label), detail: detail)
     }
 }
 
@@ -169,6 +166,9 @@ public struct AccountsScreen: Equatable, Sendable {
     public var rows: [RowModel]
     /// The notice of an older command line tool, shown under the title.
     public var notice: BannerModel?
+    /// The setup above Next launch. The builder leaves it nil: rows mean an account is
+    /// registered, and then no setup shows.
+    public var setup: SetupChecklist?
 }
 
 public struct CardModel: Equatable, Sendable {
@@ -183,13 +183,16 @@ public struct CardModel: Equatable, Sendable {
 public enum MenuScreen: Equatable, Sendable {
     case accounts(AccountsScreen)
     case card(CardModel)
+    /// The setup alone, in place of the accounts while no account is registered.
+    case setup(SetupChecklist, notice: BannerModel? = nil)
 
-    /// The notice of an older command line tool, on either kind of screen.
+    /// The notice of an older command line tool, on any kind of screen.
     public var notice: BannerModel? {
         get {
             switch self {
             case .accounts(let a): a.notice
             case .card(let c): c.notice
+            case .setup(_, let notice): notice
             }
         }
         set {
@@ -200,7 +203,18 @@ public enum MenuScreen: Equatable, Sendable {
             case .card(var c):
                 c.notice = newValue
                 self = .card(c)
+            case .setup(let checklist, _):
+                self = .setup(checklist, notice: newValue)
             }
+        }
+    }
+
+    /// The setup the screen shows, or nil.
+    public var checklist: SetupChecklist? {
+        switch self {
+        case .accounts(let a): a.setup
+        case .card: nil
+        case .setup(let checklist, _): checklist
         }
     }
 }
@@ -322,6 +336,8 @@ public enum MenuFormat {
 
 public struct MenuInputs: Sendable {
     public var configExists: Bool
+    /// The number of accounts in `config.json` when it reads as a valid config, else nil.
+    public var configAccounts: Int?
     public var cliFound: Bool
     public var cliTried: [String]
     public var status: StatusLoad
@@ -333,10 +349,12 @@ public struct MenuInputs: Sendable {
     public var olderTool: ToolMismatch?
 
     public init(
-        configExists: Bool, cliFound: Bool, cliTried: [String], status: StatusLoad, now: Date,
-        backgroundMinutes: Int, cliRefusal: String? = nil, olderTool: ToolMismatch? = nil
+        configExists: Bool, configAccounts: Int? = nil, cliFound: Bool, cliTried: [String],
+        status: StatusLoad, now: Date, backgroundMinutes: Int, cliRefusal: String? = nil,
+        olderTool: ToolMismatch? = nil
     ) {
         self.configExists = configExists
+        self.configAccounts = configAccounts
         self.cliFound = cliFound
         self.cliTried = cliTried
         self.status = status
@@ -353,9 +371,9 @@ public enum MenuBuilder {
     /// The error codes the Manage accounts window fixes.
     static let manageableCodes: Set<String> = ["login_rejected", "token_missing", "not_linked"]
 
-    /// Chooses what the window shows. It is never empty: every path ends in rows or a card. A
-    /// tool older than this app adds one notice with the fix and its own Copy button; the rows
-    /// stay as the status file has them.
+    /// Chooses what the window shows. It is never empty: every path ends in rows, a card or the
+    /// setup. A tool older than this app adds one notice with the fix and its own Copy button; the
+    /// rows stay as the status file has them.
     public static func screen(_ inputs: MenuInputs) -> MenuScreen {
         var shown = content(inputs)
         // Only a tool that is found can be older; a missing or refused one has its own card.
@@ -370,7 +388,11 @@ public enum MenuBuilder {
     }
 
     static func content(_ inputs: MenuInputs) -> MenuScreen {
-        if case .newerSchema = inputs.status {
+        // A config.json that reads with no account outweighs a status file that lists some.
+        let noAccount = SetupChecklist.noAccountRegistered(
+            configExists: inputs.configExists, configAccounts: inputs.configAccounts,
+            status: inputs.status)
+        if !noAccount, case .newerSchema = inputs.status {
             return .card(
                 CardModel(
                     title: "Update agent-balancer",
@@ -378,7 +400,7 @@ public enum MenuBuilder {
                         "The status file is newer than this app reads. Update agent-balancer and this app.",
                     command: nil, lines: []))
         }
-        if case .loaded(let snapshot) = inputs.status, !snapshot.accounts.isEmpty {
+        if !noAccount, case .loaded(let snapshot) = inputs.status, !snapshot.accounts.isEmpty {
             return .accounts(accounts(snapshot, inputs))
         }
         if !inputs.cliFound, let refusal = inputs.cliRefusal {
@@ -394,12 +416,8 @@ public enum MenuBuilder {
                     text: "The app looks only in these places.", command: nil,
                     lines: inputs.cliTried))
         }
-        if !inputs.configExists {
-            return .card(
-                CardModel(
-                    title: "Set up agent-balancer",
-                    text: "No config yet. Run this in Terminal.", command: initCommand, lines: []))
-        }
+        // Only while no account is registered does the setup stand where the set-up card was.
+        if noAccount { return .setup(SetupChecklist.first) }
         if case .unreadable(let text) = inputs.status {
             return .card(
                 CardModel(title: "Status unavailable", text: text, command: nil, lines: []))

@@ -28,15 +28,19 @@ takes four steps (newer versions may word them differently):
 
 Do these four steps again after each upgrade until the app is notarized. Upgrade the tool with
 `brew upgrade agent-balancer`, which works once the formula is trusted, and replace the app from
-the new zip. When the tool is out of date for the app, the menu and Manage accounts say so, with
-that command to copy and both versions, and the Fable meter setting and the daily sign-in check
-stay off until you upgrade the tool.
+the new zip. When the tool is out of date for the app, the menu and App Settings say so, with
+that command to copy and both versions, and the Show Fable meter setting in App Settings and the
+daily sign-in check stay off until you upgrade the tool.
 
 ## First five minutes
 
 1. `agent-balancer init --label <label>` registers the account that Claude Code is signed in to.
 2. `agent-balancer refresh` reads its usage and `agent-balancer status` shows it. Open the app:
-   your first account shows at once.
+   your first account shows at once. Until an account is registered, the menu and Manage
+   accounts show one setup step instead: register the signed-in account, with `agent-balancer init`
+   and a Copy button. It goes once the first account is there and does not come back while any
+   account is left: Add account... adds the others, and step 6 below chooses the main one. Until
+   `agent-balancer init` has run, Manage accounts' plus button stays off.
 3. Add each further account and sign it in. A token account is the default kind:
 
    ```
@@ -70,8 +74,12 @@ stay off until you upgrade the tool.
    [preserved thinking](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking)).
    Never sign a different account into a folder that already has chats. Add a new folder for
    the new account instead.
-6. Optional: `agent-balancer config set-main <label>` protects the account you work on yourself.
-   No account is protected until you name one.
+6. Choose the main account: `agent-balancer config set-main <label>`, or Add main role on the
+   account's Role row in Manage accounts, protects the account you work on yourself. It adds the
+   main role and never moves it: other main accounts keep theirs. No account is protected until
+   you name one. Taking the role off again is `agent-balancer config clear-main <label>`, in
+   Terminal only; a main account's Role row in Manage accounts shows that command with a Copy
+   button.
 7. Link the skill file into your skills folder so your own Claude knows how to pick an account.
    Run this yourself; the tool never writes inside `~/.claude`:
 
@@ -140,7 +148,9 @@ again; it starts no usage probe.
 
 `agent-balancer config show` lists the settings. The Fable meter is hidden by default; run
 `agent-balancer config set menu.showFable true` to show it in the menu, and
-`agent-balancer config set menu.showFable false` to hide it again. The setting does not change which
+`agent-balancer config set menu.showFable false` to hide it again. The app has the same setting
+as Show Fable meter in App Settings, which the gear in the title bar of Manage accounts opens,
+next to Open at login. The setting does not change which
 account `agent-balancer pick` chooses for a Fable launch. A program reads it as `settings.showFable`
 in `agent-balancer status --json`, next to each account's usage windows and sign-in state
 ([ORCHESTRATORS.md](ORCHESTRATORS.md)).
@@ -186,7 +196,8 @@ in `agent-balancer status --json`, next to each account's usage windows and sign
   `agent-balancer unlink <label>` and `agent-balancer uninstall` remove only links it made and
   still lists.
 - It makes no network calls of its own. The `claude` it starts does, and Open usage page opens
-  the usage page in your browser.
+  the usage page in your browser, from the button in an account's heading in Manage accounts.
+  The page is the same for every account, so the browser shows the account signed in to it.
 - It does not guarantee a limit will not be hit: readings are estimates from a probe.
 
 ## Privacy

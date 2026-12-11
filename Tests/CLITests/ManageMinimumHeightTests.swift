@@ -5,18 +5,16 @@ import Testing
 
 @testable import AgentBalancerBar
 
-/// The Manage accounts content hosted at the window's own minimum size: the settings strip, with
-/// the error line a failed change adds, and the footer stay inside it.
+/// The Manage accounts content hosted at the window's own minimum size: the footer, with the
+/// failure of the last change, and the off line stay inside it. The settings strip that used to
+/// sit above the footer is gone to App Settings, whose own error lines AppSettingsTests checks.
 @MainActor
 @Suite struct ManageMinimumHeightTests {
     static let minimum = ManageWindowView.minimumSize
-    static let short = "Could not save that."
-    static let twoLines = String(
-        repeating: "The setting could not be written to the configuration file. ", count: 3)
 
-    static func hosted(
-        fableError: String?, bar: ManageBar? = nil, level: String? = nil
-    ) throws -> NSHostingView<AnyView> {
+    static func hosted(bar: ManageBar? = nil, level: String? = nil, offReason: String? = nil)
+        throws -> NSHostingView<AnyView>
+    {
         let text = FiveHourMeterLookTests.status([
             SignInRowLookTests.account(level: level, warning: level != nil)
         ])
@@ -27,73 +25,55 @@ import Testing
             snapshot.accounts[0], settings: ManageSettings(), now: RenderScenes.now, checked: nil)
         let content = ManageContent(
             rows: snapshot.accounts.map { ManageBuilder.listRow($0, now: RenderScenes.now) },
-            selection: "lab", panel: panel, notice: nil, bar: bar, offReason: nil, canAdd: true,
-            removeEnabled: false, endsDate: .constant("2026-11-16"), actions: ManageActions(),
-            showFable: false, fableError: fableError
+            selection: "lab", panel: panel, notice: nil, bar: bar, offReason: offReason,
+            canAdd: true, removeEnabled: false, endsDate: .constant("2026-11-16"),
+            actions: ManageActions()
         )
         .frame(width: minimum.width, alignment: .top)
         return NSHostingView(rootView: AnyView(content))
     }
 
     /// The height the content asks for at the window's minimum width.
-    static func height(fableError: String?, bar: ManageBar? = nil, level: String? = nil) throws
-        -> CGFloat
+    static func height(bar: ManageBar? = nil, level: String? = nil, offReason: String? = nil)
+        throws -> CGFloat
     {
-        let host = try hosted(fableError: fableError, bar: bar, level: level)
+        let host = try hosted(bar: bar, level: level, offReason: offReason)
         host.frame = NSRect(origin: .zero, size: minimum)
         host.layoutSubtreeIfNeeded()
         return host.fittingSize.height
     }
 
-    @Test func theErrorLineWrapsToTwoLinesAtTheMinimumWidth() throws {
-        let none = try Self.height(fableError: nil)
-        let one = try Self.height(fableError: Self.short)
-        let two = try Self.height(fableError: Self.twoLines)
-        #expect(one > none, "\(none) \(one) \(two)")
-        #expect(two - one >= 10, "the long error should take a second line: \(none) \(one) \(two)")
-    }
-
-    @Test(arguments: [0, 1, 2])
-    func theFooterStaysInsideTheMinimumWindow(lines: Int) throws {
-        let error = [nil, Self.short, Self.twoLines][lines]
-        let h = try Self.height(fableError: error)
-        #expect(h <= Self.minimum.height, "\(h)")
-    }
-
-    @Test func aLongestFailureInBothTheStripAndTheFooterStaysInside() throws {
-        let long = String(
-            repeating: "The setting could not be written to the configuration file. ", count: 4
-        )
-        let text = String(long.prefix(240))
-        let bar = ManageBar(
-            command: "agent-balancer config set menu.showFable true", ok: false, text: text,
+    static func failed(_ text: String) -> ManageBar {
+        ManageBar(
+            command: "agent-balancer config set lab ends none", ok: false, text: text,
             at: RenderScenes.now)
-        let h = try Self.height(fableError: text, bar: bar)
-        #expect(h <= Self.minimum.height, "\(h)")
     }
 
     /// Short words wrap the footer to three lines where long ones need two.
     static let shortWords = String(String(repeating: "abcdefghi ", count: 24).prefix(240))
 
-    @Test func shortWordsInBothTheStripAndTheFooterStayInside() throws {
-        let bar = ManageBar(
-            command: "agent-balancer config set menu.showFable true", ok: false,
-            text: Self.shortWords, at: RenderScenes.now)
-        let h = try Self.height(fableError: Self.shortWords, bar: bar)
-        #expect(h + 4 <= Self.minimum.height, "\(h)")
-        // The footer shows all three lines of the longest text, so none of it is cut off.
-        let twoLineText = ManageBar(
-            command: bar.command, ok: false, text: String(Self.shortWords.prefix(120)),
-            at: RenderScenes.now)
-        #expect(
-            try Self.height(fableError: nil, bar: bar)
-                - Self.height(fableError: nil, bar: twoLineText) >= 10)
+    @Test(arguments: [0, 1, 2, 3])
+    func theFooterStaysInsideTheMinimumWindow(lines: Int) throws {
+        let bars: [ManageBar?] = [
+            nil, Self.failed("Could not save that."),
+            Self.failed(String(Self.shortWords.prefix(120))),
+            Self.failed(Self.shortWords),
+        ]
+        let h = try Self.height(bar: bars[lines])
+        #expect(h <= Self.minimum.height, "\(h)")
     }
 
-    @Test func theStripsErrorStaysBoundedWhateverItsLength() throws {
-        let huge = String(repeating: "abcdefghi ", count: 200)
-        let h = try Self.height(fableError: huge)
-        #expect(h <= Self.minimum.height, "\(h)")
+    /// The longest failure the bar keeps, in short words, with the off line above the body, still
+    /// leaves the minimum some room, and the footer shows its three lines whole.
+    @Test func aThreeLineFailureAndTheOffLineStayInside() throws {
+        let three = try Self.height(bar: Self.failed(Self.shortWords))
+        let off = try Self.height(
+            bar: Self.failed(Self.shortWords),
+            offReason: "Management is off: this app was started from a chat.")
+        #expect(off > three, "\(three) \(off)")
+        #expect(off + 4 <= Self.minimum.height, "\(off)")
+        let two = try Self.height(bar: Self.failed(String(Self.shortWords.prefix(120))))
+        #expect(three - two >= 10, "\(two) \(three)")
     }
 
     /// A remove stop names commands the person must run, so the footer draws it whole.
@@ -109,8 +89,8 @@ import Testing
             ManageBar(
                 command: "agent-balancer remove lab", ok: false, text: text, at: RenderScenes.now)
         }
-        let three = try Self.height(fableError: nil, bar: bar(Self.shortWords))
-        let whole = try Self.height(fableError: nil, bar: bar(stop))
+        let three = try Self.height(bar: bar(Self.shortWords))
+        let whole = try Self.height(bar: bar(stop))
         // Nine lines or so at this width: well past the three a line limit would allow.
         #expect(whole - three >= 60, "\(three) \(whole)")
         // The last command is part of the text the view is given, without a cut.
@@ -123,19 +103,15 @@ import Testing
         #expect(!footer.contains("lineLimit(3)") && !footer.contains(".lineLimit(2)"))
     }
 
-    @Test func aFailedLastChangeWithTheStripAndAnErrorStaysInsideToo() throws {
-        let bar = ManageBar(
-            command: "agent-balancer config set menu.showFable true", ok: false,
-            text: "Could not save that.", at: RenderScenes.now)
-        let h = try Self.height(fableError: Self.twoLines, bar: bar)
-        #expect(h <= Self.minimum.height, "\(h)")
-    }
-
+    /// The window keeps the size it had with the settings strip: the body has that room now.
     @Test func theWindowTakesItsMinimumFromThatSize() throws {
         let window = ColorSchemeTests.folded(
             try AppSurfaceTests.source("Manage/ManageWindow.swift"))
         #expect(
             window.contains(
                 ".frame(minWidth: Self.minimumSize.width, minHeight: Self.minimumSize.height)"))
+        #expect(Self.minimum == CGSize(width: 648, height: 485))
+        let content = try AppSurfaceTests.source("Manage/ManageContent.swift")
+        #expect(!content.contains("settingsStrip") && !content.contains("Toggle("))
     }
 }

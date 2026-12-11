@@ -13,7 +13,12 @@ struct ManageActions {
     var stepEndDate: (String) -> Void = { _ in }
     /// The end of that edit, which runs one command for the last date.
     var finishEndDate: () -> Void = {}
-    var setShowFable: (Bool) -> Void = { _ in }
+    /// Opens claude.ai's usage page in the browser, given the account whose heading asked.
+    var openUsagePage: (String) -> Void = { _ in }
+    /// Adds the main role to the selected pool account; other main accounts keep theirs.
+    var addMainRole: () -> Void = {}
+    /// Tells the model the panel has brought the Sign-in group into view.
+    var revealedSignIn: () -> Void = {}
 }
 
 enum ChromeStyle { case normal, primary, danger }
@@ -73,7 +78,7 @@ struct ChromeButton: View {
     private var ink: Color { style == .danger ? Self.dangerInk(scheme) : palette.text1 }
 
     /// The increased-contrast light red in Apple's Human Interface Guidelines color table (macOS 26
-    /// and later), because the plain red reads under 3:1 on the form's row on macOS 14.
+    /// and later), because the plain red reads barely 3:1 on the window background.
     static let dangerRedLight = Color(.sRGB, red: 233.0 / 255, green: 21.0 / 255, blue: 45.0 / 255)
 
     /// A danger button's label ink: the light red above, and in dark the system red.

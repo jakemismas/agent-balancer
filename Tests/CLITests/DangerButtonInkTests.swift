@@ -125,14 +125,14 @@ import Testing
         #expect(lines.count == 1, "the plain red is named once, for dark: \(lines)")
     }
 
-    /// What each Remove sits on, measured on the macOS 14 VM's pictures: Manage's Remove on the
-    /// grouped form's row fill (light 234,234,233, dark 47,47,44) and the sheet's Remove on the
-    /// sheet background (white in light, 34,33,28 in dark). The dark sheet was measured on the
-    /// same VM's pictures, with its label drawn at 255,69,58. The light red is the app's constant
-    /// 233,21,45; the dark red is Apple's published 255,69,58 for that system. The surfaces are
-    /// pinned, not resolved, because the row fill is not known to be one system color.
-    /// macOS 27's row fill was measured on pictures of the window captured on macOS 27.2.1: light
-    /// 233,235,234 and dark 46,49,49, under the light red and that system's dark red 255,66,69.
+    /// What each Remove sits on. Manage's Remove sits on the window background now that the
+    /// grouped form is gone: the window samples LookContrastTests pins, EDEEEE light and 2B2D2C
+    /// dark, under the light red and each system's dark red (255,69,58 on macOS 14, 255,66,69 on
+    /// macOS 27.2), give 3.92 light and 4.07 or 4.04 dark. The macOS 14 window background is
+    /// still to be measured on its VM, so the samples stand for it until then. The sheet's Remove
+    /// sits on the sheet background, measured on the macOS 14 VM's pictures (white in light,
+    /// 34,33,28 in dark, its label drawn at 255,69,58). The light red is the app's constant
+    /// 233,21,45. The surfaces are pinned, not resolved, as samples of what the system draws.
     struct Seen {
         let red: RGBA
         let surface: RGBA
@@ -140,10 +140,10 @@ import Testing
     }
 
     static let seen14: [String: Seen] = [
-        "Manage light, row fill": Seen(
-            red: RGBA(hex: 0xE9152D), surface: RGBA(hex: 0xEAEAE9), floor: 3.78),
-        "Manage dark, row fill": Seen(
-            red: RGBA(hex: 0xFF453A), surface: RGBA(hex: 0x2F2F2C), floor: 3.94),
+        "Manage light, window": Seen(
+            red: RGBA(hex: 0xE9152D), surface: RGBA(hex: 0xEDEEEE), floor: 3.91),
+        "Manage dark, window": Seen(
+            red: RGBA(hex: 0xFF453A), surface: RGBA(hex: 0x2B2D2C), floor: 4.07),
         "sheet light, sheet background": Seen(
             red: RGBA(hex: 0xE9152D), surface: RGBA(hex: 0xFFFFFF), floor: 4.55),
         "sheet dark, sheet background": Seen(
@@ -151,10 +151,10 @@ import Testing
     ]
 
     static let seen27: [String: Seen] = [
-        "Manage light, row fill": Seen(
-            red: RGBA(hex: 0xE9152D), surface: RGBA(hex: 0xE9EBEA), floor: 3.80),
-        "Manage dark, row fill": Seen(
-            red: RGBA(hex: 0xFF4245), surface: RGBA(hex: 0x2E3131), floor: 3.82),
+        "Manage light, window": Seen(
+            red: RGBA(hex: 0xE9152D), surface: RGBA(hex: 0xEDEEEE), floor: 3.91),
+        "Manage dark, window": Seen(
+            red: RGBA(hex: 0xFF4245), surface: RGBA(hex: 0x2B2D2C), floor: 4.03),
     ]
 
     @Test func theExemptionCoversTheMeasuredRatiosOnTheSurfacesTheButtonsSitOn() throws {
@@ -169,8 +169,8 @@ import Testing
                     "\(name) on \(system) is not the measured surface: \(ratio)")
                 #expect(ratio >= 3, "\(name) on \(system) is under 3:1: \(ratio)")
             }
-            // The Manage button sits under 4.5 on the row fill, which is why it is exempt.
-            for name in ["Manage light, row fill", "Manage dark, row fill"] {
+            // The Manage button sits under 4.5 on the window, which is why it is exempt.
+            for name in ["Manage light, window", "Manage dark, window"] {
                 let m = try #require(seen[name], "\(system) has no \(name)")
                 #expect(RGBA.contrast(m.red, m.surface) < 4.5, "\(name) now holds 4.5: drop it")
             }
@@ -178,7 +178,7 @@ import Testing
         // On macOS 27, where it was measured, the pinned red is the one the app draws.
         if ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27 {
             for mode in Self.modes {
-                let m = try #require(Self.seen27["Manage \(mode), row fill"])
+                let m = try #require(Self.seen27["Manage \(mode), window"])
                 let drawn = try Self.removeRed(mode)
                 #expect(m.red.isNear(drawn), "\(mode) pins \(m.red), the app draws \(drawn)")
             }
@@ -188,11 +188,13 @@ import Testing
             let m = try #require(Self.seen14[name])
             #expect(RGBA.contrast(m.red, m.surface) >= 4.5, "\(name) is under 4.5:1")
         }
-        // The plain red on the row fill, which the light red replaces.
-        let plain = RGBA.contrast(RGBA(hex: 0xFF3B30), RGBA(hex: 0xEAEAE9))
-        #expect(plain < 3, "the plain red on the row fill reads \(plain)")
+        // The plain reds on the window read barely over 3:1, well under the light red that
+        // replaces them in light mode.
         let window = RGBA(hex: 0xEDEEEE)
-        #expect(RGBA.contrast(RGBA(hex: 0xFF383C), window) < RGBA.contrast(Self.lightRed, window))
+        for plain in [RGBA(hex: 0xFF3B30), RGBA(hex: 0xFF383C)] {
+            let ratio = RGBA.contrast(plain, window)
+            #expect(ratio < 3.1 && ratio < RGBA.contrast(Self.lightRed, window) - 0.8, "\(ratio)")
+        }
     }
 
     /// Light draws the constant, dark keeps the system red, and the Copy buttons keep their ink.
@@ -246,15 +248,15 @@ import Testing
 
     /// While pressed, the ink is measurably lighter than at rest on the same surface. The pressed
     /// ratios are transient press feedback, not a resting state, so they are recorded here and not
-    /// held as floors. Measured with the pressed opacity 0.6 on the macOS 14 row fill and sheet
-    /// and the macOS 27 row fill: light row fill 2.56, light sheet 2.79, dark row fill 2.21,
-    /// 27 light row fill 2.57, 27 dark row fill 2.15.
+    /// held as floors. Computed with the pressed opacity 0.6 on the window samples and the macOS
+    /// 14 sheet: light window 2.60, dark window 2.24 (macOS 14 red) and 2.23 (macOS 27 red), light
+    /// sheet 2.79.
     static let pressedSurfaces: [String: (red: RGBA, surface: RGBA)] = [
-        "14 light row fill": (RGBA(hex: 0xE9152D), RGBA(hex: 0xEAEAE9)),
-        "14 dark row fill": (RGBA(hex: 0xFF453A), RGBA(hex: 0x2F2F2C)),
+        "14 light window": (RGBA(hex: 0xE9152D), RGBA(hex: 0xEDEEEE)),
+        "14 dark window": (RGBA(hex: 0xFF453A), RGBA(hex: 0x2B2D2C)),
         "14 light sheet": (RGBA(hex: 0xE9152D), RGBA(hex: 0xFFFFFF)),
-        "27 light row fill": (RGBA(hex: 0xE9152D), RGBA(hex: 0xE9EBEA)),
-        "27 dark row fill": (RGBA(hex: 0xFF4245), RGBA(hex: 0x2E3131)),
+        "27 light window": (RGBA(hex: 0xE9152D), RGBA(hex: 0xEDEEEE)),
+        "27 dark window": (RGBA(hex: 0xFF4245), RGBA(hex: 0x2B2D2C)),
     ]
 
     @MainActor @Test func thePressedInkIsLighterThanTheRestingInkOnTheSameSurface() {

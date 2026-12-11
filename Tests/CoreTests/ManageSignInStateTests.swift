@@ -103,7 +103,8 @@ extension ManageViewModelTests {
         #expect(panel.signInText == "Signed in")
         #expect(panel.signedIn)
         #expect(panel.signIn == nil)
-        #expect(panel.emailLine == "acct@example.com \u{00B7} max_20x")
+        #expect(panel.account.email.value == "acct@example.com")
+        #expect(panel.account.plan.value == "max_20x")
         #expect(vm.rows.first { $0.label == "spare" }?.subtitle == "Signed in")
         #expect(try signInStep().state == .done)
         #expect(try !signInStep().actionEnabled)
@@ -135,7 +136,8 @@ extension ManageViewModelTests {
         let vm = Self.model(fake)
         vm.selection = "fol-ok"
         #expect(vm.panel?.signInText == "Not signed in")
-        #expect(vm.panel?.emailLine == "fol-ok@example.com")
+        #expect(vm.panel?.account.email.value == "fol-ok@example.com")
+        #expect(vm.panel?.account.plan.value == ManageBuilder.notKnown)
     }
 
     // MARK: The open window follows the status file
@@ -183,16 +185,18 @@ extension ManageViewModelTests {
         #expect(ManageTips.all().contains(ManageTips.endsOn))
     }
 
-    @Test @MainActor func aFolderPanelShowsThePlanTierOnTheEmailLineAndATokenPanelDoesNot()
+    @Test @MainActor func aFolderPanelShowsThePlanTierAndATokenPanelDoesNot()
         throws
     {
         let fake = try Fake()
         try fake.status(changing: "tok-ok", ["planTier": "max_20x"])
         let vm = Self.model(fake)
         vm.selection = "fol-ok"
-        #expect(vm.panel?.emailLine == "fol-ok@example.com \u{00B7} max_20x")
+        #expect(vm.panel?.account.email.value == "fol-ok@example.com")
+        #expect(vm.panel?.account.plan.value == "max_20x")
         vm.selection = "tok-ok"
-        #expect(vm.panel?.emailLine == "tok-ok@example.com")
+        #expect(vm.panel?.account.email.value == "tok-ok@example.com")
+        #expect(vm.panel?.account.plan.value == "Not reported for a token")
     }
 
     @Test @MainActor func theFolderPathComesFromTheLabelNeverFromTheStatusFile() throws {

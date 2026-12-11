@@ -45,15 +45,15 @@ enum ReadmeScenes {
         }
         """
 
-    /// The menu half a minute after its last status poll: a login account, two token accounts
-    /// and two folder accounts. One token account is limited and ends on a set day; one folder
+    /// The menu half a minute after its last status poll: a login account, a token account and
+    /// two folder accounts. The token account is limited and ends on a set day; one folder
     /// account ends soon and is signed out.
     static let menu = """
         {
           "schemaVersion": 1, "generatedAt": "2026-11-09T21:12:30Z", "banner": null,
           "settings": { "showFable": false },
           "next": {
-            "all": { "label": "personal", "reason": "Soonest weekly reset: resets Tue 9:00 AM." },
+            "all": { "label": "lab", "reason": "Soonest weekly reset: resets Wed 6:00 PM." },
             "fable": { "label": "lab", "reason": "Soonest weekly reset: resets Wed 6:00 PM. Fable at least 92% of cap left." }
           },
           "accounts": [
@@ -66,13 +66,6 @@ enum ReadmeScenes {
               "readingsAge": 210, "inUse": { "count": 1 },
               "loginExpiresAt": "2026-11-14T20:00:00Z", "loginExpiresSource": "auth",
               "reserve": { "linePercent": 65.7, "marginPercent": 5, "launchAllowed": true, "daysLeft": 3.8 } },
-            { "label": "personal", "email": "personal@example.com", "role": "pool", "kind": "token",
-              "fullLogin": false, "endingSoon": false, "state": "ok", "warnings": [],
-              "fiveHour": { "usedPercent": 9.0, "resetsAt": "2026-11-09T23:00:00Z", "readAt": "2026-11-09T21:03:00Z", "source": "probe" },
-              "weekly": { "usedPercent": 47.0, "resetsAt": "2026-11-10T17:00:00Z", "source": "probe" },
-              "fable": { "usedPercent": 93.0, "resetsAt": "2026-11-10T17:00:00Z", "source": "probe" },
-              "readingsAge": 570, "inUse": { "count": 0 },
-              "loginExpiresAt": "2027-10-27T10:00:00Z", "loginExpiresSource": "estimate" },
             { "label": "lab", "email": "lab@example.com", "role": "pool", "kind": "folder",
               "fullLogin": true, "configDir": "~/.agent-balancer/accounts/lab/.claude",
               "linked": true, "endingSoon": false, "planTier": "max_20x", "signInCheck": "signed_in",

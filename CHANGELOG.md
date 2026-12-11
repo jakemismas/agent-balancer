@@ -370,22 +370,23 @@
   Choosing Manage accounts in the menu, or pressing Command-comma while the menu is open, opens the
   Manage accounts window in front, or brings it to the front, restored, when it is already open or
   minimized. The app makes that window only when it is asked for, so no window appears at launch or
-  at login, and the app has no Settings item. The Manage accounts window draws on the standard
-  window background. Its Remove buttons, in the window and in the confirm sheet, draw their label in
-  red, in the neutral outline of the set-up Copy buttons, on every macOS version, with no bezel,
-  because red on the system's bordered button reads under 2:1 in dark mode and macOS 14 drew it
-  without red: the system red in dark mode, and in light mode the darker increased-contrast red of
-  Apple's color guidelines, because the plain red reads under 3:1 on the grouped rows of the window
-  on macOS 14. Outlined buttons dim while pressed and show the system focus ring when Keyboard
-  navigation is on. The menu and the window follow light and dark mode, with the system's label
-  colors and separator. Each section of the menu is set off by a thin separator, as in the system's
-  own menus, and Next launch has a bold header in the secondary label color; the account settings
-  sit in a grouped form under headers in the same style. No fill, border or shadow of the app's own
-  is drawn behind them, and apart from the icon no gradient is drawn in the menu or the window:
-  every bar, button and mark is one flat color. The copper bars and marks keep 3:1 contrast or more,
-  with 3 percent to spare, against the menu panel measured over a real backdrop and the window, in
-  light and dark mode, and the text on a copper fill keeps 4.5:1. The main, pool and ends-soon
-  badges are text alone.
+  at login, and the app has no Settings menu item; App Settings opens from a gear in Manage
+  accounts' title bar. The Manage accounts window draws on the standard window background, with its
+  groups on it and no box or fill of the app's own. Its Remove buttons, in the window and in the
+  confirm sheet, draw their label in red, in the neutral outline of the set-up Copy buttons, on
+  every macOS version, with no bezel, because red on the system's bordered button reads under 2:1 in
+  dark mode and macOS 14 drew it without red: the system red in dark mode, and in light mode the
+  darker increased-contrast red of Apple's color guidelines, because the plain red reads under 3:1
+  on the window on macOS 14. Outlined buttons dim while pressed and show the system focus ring when
+  Keyboard navigation is on. The menu and the window follow light and dark mode, with the system's
+  label colors and separator. Each section of the menu is set off by a thin separator, as in the
+  system's own menus, and Next launch has a bold header in the primary label color; the account
+  settings sit in groups under titles in the same style, with no grouped form behind them. No fill,
+  border or shadow of the app's own is drawn behind them, and apart from the icon no gradient is
+  drawn in the menu or the window: every bar, button and mark is one flat color. The copper bars and
+  marks keep 3:1 contrast or more, with 3 percent to spare, against the menu panel measured over a
+  real backdrop and the window, in light and dark mode, and the text on a copper fill keeps 4.5:1.
+  The main, pool and ends-soon badges are text alone.
 - While a refresh runs, the refresh arrow in the menu's header turns, for a refresh the timer starts
   too, and when the refresh ends the arrow stops and the time of the update fades in; with Reduce
   Motion on, the arrow pulses instead. While the menu is shown, VoiceOver says Refreshing, then
@@ -445,13 +446,24 @@
   its sentences on a click, or on Space when keyboard navigation reaches it, where a click did
   nothing. Hovering still shows them as a help tag, and in the Manage accounts window now also while
   another app is in front. VoiceOver reads it as a More info button, then the sentences.
-- Known issues in the Manage accounts window: picking today in the end date's calendar keeps the
-  saved date (to end an account today, type the date), and after Escape closes that calendar the
-  window can stop answering clicks until you switch to another app and back.
+- Known issue in the Manage accounts window: picking today in the end date's calendar keeps the
+  saved date (to end an account today, type the date).
+- Known issue: On macOS 14 and 15, Escape in the end date's calendar can leave the Manage
+  accounts window not answering clicks until you switch to another app and back; later versions
+  have not been checked. Close the calendar with Tab or a click.
+- Escape closes the popover of a ? while it shows, where the popover stayed open on macOS 14.
+- Manage accounts is drawn on one background. Its groups, each under its title, sit on the
+  window background with room between them, with no grouped form behind them, and the selected
+  account keeps its copper highlight. Each account's heading has an Open usage page button, which
+  opens claude.ai's usage page in your browser, where the browser shows the account signed in to
+  it. A gear at the right end of the title bar, named "App settings" for VoiceOver, opens App
+  Settings, a small window with Show Fable meter and Open at login that closes with Manage
+  accounts.
 - `scripts/capture-readme.sh` makes the README pictures from a capture build of the app with made-up
-  accounts, over a made-up backdrop, and `scripts/render-views.sh` no longer writes them. The
-  capture refuses any home it did not just make, and the README check and the safety scan read
-  `scripts/readme-fixture.sh`.
+  accounts, over a made-up backdrop, and `scripts/render-views.sh` no longer writes them; a full run
+  also refreshes the design reference's pictures in `design/screenshots/`, so both sets show the
+  running app. The capture refuses any home it did not just make, and the README check and the
+  safety scan read `scripts/readme-fixture.sh`.
 - Each account row shows a "5 hours" meter with its percentage used and its reset time whenever the
   account has a five-hour reading, with the same tones, marks, contrast and VoiceOver reading as the
   other meters; an account set with `config set <label> no-limit five_hour` shows none. The reset
@@ -462,16 +474,17 @@
   `agent-balancer config set <label> no-limit five_hour`, with a Copy button in the app. Nothing
   sets it for you. History is pruned to `history.retentionDays` at most once a day, so a short
   retention can keep the suggestion from showing.
-- The Fable meter is hidden by default. "Show Fable meter" in the Manage accounts window, or
+- The Fable meter is hidden by default. "Show Fable meter" in App Settings, or
   `agent-balancer config set menu.showFable true`, shows it again without a restart; `config show`
   lists the setting. The picker's Fable choice and the Next launch Fable row work either way.
 - `agent-balancer --version` prints a second line, `interface 2`, and the menu app reads that number
   at launch and before each command to know which commands the tool has. When the command line tool
-  is out of date for the app, the menu and the Manage accounts window show one notice, "The command
+  is out of date for the app, the menu and App Settings show one notice, "The command
   line tool is out of date. Update it to use every feature:", then `brew upgrade agent-balancer`
   with a Copy button and a line naming both versions and interfaces, and Show Fable meter stays off
   until the tool is updated. A newer tool, or a failed sign-in, is never shown as out of date. When
-  a current tool does not accept a command, the menu and the window say so, offer
+  a current tool does not accept a command, the menu, the Manage accounts bar and App Settings say
+  so, offer
   `agent-balancer doctor` with a Copy button and name both versions. Turning on Show Fable meter
   with an older tool used to show the tool's raw usage text.
 - Sign-in warnings start from the earliest end Claude Code documents: `claude auth status --text`
@@ -502,6 +515,68 @@
 - VoiceOver names the account on each row's Show steps button, for example "Show steps for pool-c"
   and then "Hide steps for pool-c", so the buttons of different rows can be told apart; the button
   still shows "Show steps".
+- The menu ends in one section of actions, as the system's menus do: Refresh now (Command-R),
+  Add account... (Command-N), Manage accounts... (Command-comma) and Quit agent-balancer
+  (Command-Q). Add account... opens Manage accounts with its Add sheet. Open at login is in App
+  Settings and Open usage page in each account's heading in Manage accounts, and neither is in
+  the menu. The menu is wider, so a reset line that names both the
+  five-hour and the weekly reset stays on one line and the usage bars are longer. Every bar ends
+  at the same point, a small gap before a right-aligned percentage column as wide as the longest
+  value. Every Next launch row, "No account has room" included, uses the primary label color,
+  as its header does. There is more room between accounts and between an account's lines, and
+  each separator has the room around it that the system's own menus give theirs. The menu used to
+  split its actions into two sections, with Open at login as a checkmark item, and to wrap a long
+  reset line onto a second line.
+- After a refresh, the menu shows what changed: a row whose values changed sharpens from a brief
+  blur, its changed percentages and reset times roll to their new values, and its bars slide to
+  their new lengths. Rows and values that did not change stay still, and nothing moves for a
+  change made while the menu was closed. With Reduce Motion on, changed values cross-fade in place
+  instead, with no movement or blur. Values used to change in place with no sign of what changed.
+- Before the first account is registered, the menu shows one setup step instead of a red error:
+  register the signed-in account, with `agent-balancer init` and a Copy button. Manage accounts
+  shows the same step, alone in its details. Once an account is registered, neither shows any
+  setup, and it does not come back while an account is left, whatever its kind, role or sign-in;
+  Add account... adds more accounts. When `config.json` can be read, the accounts it registers
+  decide, whatever the status file lists: the setup shows as soon as the last account is removed,
+  in place of any rows an older status file still lists, and never once `init` has registered an
+  account, while Manage accounts says it is reading accounts until the status file lists them.
+  Without a `config.json` that reads, the app counts the accounts the status file lists, and a
+  status file that is missing or cannot be read beside a `config.json` counts as holding them, so
+  a failed read never shows the setup. With the tool missing or refused, the menu keeps its tool
+  card while Manage accounts shows the setup. Refresh now before setup no longer shows a red error
+  line or announces a failed refresh. Before `init` the plus button in Manage accounts is off and
+  the Add sheet does not open, and Add account... in the menu opens Manage accounts on the setup.
+  The menu used to offer only `agent-balancer init` to copy, a refresh before setup showed the red
+  error "Setup has not run", and Manage accounts said only "No accounts yet. Use the plus button."
+- Manage accounts shows the selected account's details in five titled groups on the window
+  background: Account (label, kind, role, the main account's reserve line, email and plan), Usage
+  (the 5-hour, weekly and Fable windows, whatever the menu's Fable setting, and every other window
+  the status holds, each with its bar, percentage used and reset time, then whether a limit holds
+  the account and until when, the sessions in use, and when it was last checked), Sign-in (its
+  state, when the sign-in expires, the later end when Claude Code gives a range, its warning level
+  and the command that fixes it with a Copy button), Warnings (every warning the account carries,
+  each in its own words) and Details (the end date, shown in words for a login account, the 5-hour
+  no-limit setting and a folder's path). A value the status lacks reads as words, such as "Not
+  known", never as a blank, and VoiceOver reads each group's title and then each row as one
+  element, for example "Weekly all models, 42 percent used, resets Monday 9 AM". An ended account
+  whose sign-in has no warning reads "Account ended" as its warning level, never "None", and an
+  account whose sign-in was rejected before its end was read reads as an error with the command
+  that signs it in again. A long sign-in state, such as "Signed out since" a day and time, wraps
+  onto a second line rather than being cut at the window's smallest width. The details used to
+  show the sign-in state, the role badge, the email and plan, a token's expiry and a folder's
+  path and links, with no usage or kind.
+- Add main role, on a pool account's Role row in Manage accounts, gives the account the main
+  role: it runs `agent-balancer config set-main <label>`, which adds the role and its reserve and
+  never moves it, so other main accounts keep theirs, and it asks for no typed label. Its tip
+  says so: "Gives this account the main role and its reserve. Other main accounts keep theirs."
+  The window reads the status again first and runs nothing for an account that is gone or main
+  already. Taking the role off stays in Terminal: a main account's Role row shows "To remove the
+  main role, run this in Terminal." and `agent-balancer config clear-main <label>` with a Copy
+  button, and the window never runs it. Linking, unlinking and removing a main account stay in
+  Terminal too. Giving an account the main role used to need Terminal.
+- Open Manage accounts, the menu's fix for an account signed out, with no token or not linked,
+  opens the window with that account's Sign-in group scrolled toward the top, as far as the details
+  scroll, and VoiceOver on its title, so the fix is in view however much comes before it.
 
 ## 1.2.0
 

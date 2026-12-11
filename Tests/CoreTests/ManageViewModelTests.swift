@@ -35,14 +35,16 @@ import Testing
           ] }
         """
 
-    /// A temporary home with a fake tool that logs each call.
+    /// A temporary home with a fake tool that logs each call, set up as `init` leaves one unless
+    /// `config` is false, and with the status file unless `statusJson` is nil.
     final class Fake {
         let home: URL
         let tool: URL
         let log: URL
 
         init(
-            ambient: [String: String] = [:], statusJson: String = ManageViewModelTests.accountsJson
+            ambient: [String: String] = [:],
+            statusJson: String? = ManageViewModelTests.accountsJson, config: Bool = true
         )
             throws
         {
@@ -72,7 +74,19 @@ import Testing
             try FileManager.default.setAttributes(
                 [.posixPermissions: 0o755], ofItemAtPath: tool.path)
             let writer = NoFollowWriter(root: ToolContext(home: home, ambient: [:]).dataRoot)
-            try writer.put(Data(statusJson.utf8), folders: ["state"], name: "status.json")
+            if let statusJson {
+                try writer.put(Data(statusJson.utf8), folders: ["state"], name: "status.json")
+            }
+            if config { try writeConfig() }
+        }
+
+        /// Saves `config.json` as `init` does. The window reads only whether it is there.
+        func writeConfig() throws {
+            try ConfigStore(context: context).save(
+                Config(accounts: [
+                    Account(
+                        label: "main", kind: Kind.login, role: Role.pool, email: "main@example.com")
+                ]))
         }
 
         let ambient: [String: String]
@@ -131,8 +145,11 @@ import Testing
             context: fake.context, runner: fake.runner, settings: settings, clock: { Self.now })
     }
 
-    // MARK: The six command shapes
+    // MARK: The eight command shapes
 
+    /// Every argument array the window builds, and the boundary of its consent rule: it may run
+    /// `config set-main`, which only gives an account the main role and its reserve, and nothing
+    /// that shares hooks or moves protection, `config clear-main` included.
     @Test func everyArgumentArrayTheWindowCanBuild() {
         let day = "2026-11-16"
         let built: [[String]?] = [
@@ -153,6 +170,8 @@ import Testing
             ManageCommand.setEndingSoon(label: "spare", on: false).arguments(now: Self.now),
             ManageCommand.login(label: "spare").arguments(now: Self.now),
             ManageCommand.loginBrowser(label: "spare").arguments(now: Self.now),
+            ManageCommand.setMain(label: "spare").arguments(now: Self.now),
+            ManageCommand.setShowFable(true).arguments(now: Self.now),
         ]
         let expected: [[String]] = [
             ["add", "spare"],
@@ -166,16 +185,72 @@ import Testing
             ["config", "set", "spare", "ending-soon", "false"],
             ["login", "spare"],
             ["login", "spare", "--browser"],
+            ["config", "set-main", "spare"],
+            ["config", "set", "menu.showFable", "true"],
         ]
         #expect(built.compactMap { $0 } == expected)
         let forbidden: Set<String> = [
-            "link", "unlink", "set-main", "clear-main", "--paste", "email", "label", "init",
-            "uninstall", "run", "refresh",
+            "link", "unlink", "clear-main", "--paste", "email", "label", "init", "uninstall",
+            "run", "refresh", "--repair", "--accept-source-change", "no-limit",
         ]
         for args in built.compactMap({ $0 }) {
             #expect(forbidden.isDisjoint(with: Set(args)))
             #expect(["add", "remove", "config", "login"].contains(args[0]))
         }
+        // set-main is the one role change, as the window's whole call: nothing rides along.
+        let roles = built.compactMap { $0 }.filter { $0.contains("set-main") }
+        #expect(roles == [["config", "set-main", "spare"]])
+    }
+
+    /// Over every shape and labels that could act as options or name other commands: every
+    /// argument array the window can build runs `add`, `remove`, `login`, `config set` of an end
+    /// marker or the Fable setting, or `config set-main <one plain label>`, and never
+    /// `config clear-main`, a link change, a change of email, label or no-limit, or `--paste`.
+    /// A label that spells a command stays an argument.
+    @Test func theWindowsConsentBoundaryHoldsForEveryInput() {
+        let labels = [
+            "spare", "lab-2", "--paste", "-x", "Spare", "a b", "clear-main", "link", "unlink",
+            "email", "a;b", "", "main\nclear-main", "x/../y",
+        ]
+        let allowed: Set<[String]> = [
+            ["add"], ["remove"], ["login"], ["config", "set"], ["config", "set-main"],
+        ]
+        var verbs: Set<[String]> = []
+        var built = 0
+        for label in labels {
+            let commands: [ManageCommand] = [
+                .add(label: label, email: nil, kind: Kind.token, end: .never),
+                .add(label: label, email: nil, kind: Kind.folder, end: .soon),
+                .removeAccount(label: label), .setEnds(label: label, date: nil),
+                .setEndingSoon(label: label, on: true), .login(label: label),
+                .loginBrowser(label: label), .setMain(label: label), .setShowFable(false),
+            ]
+            for command in commands {
+                guard let args = command.arguments(now: Self.now) else { continue }
+                built += 1
+                let verb = args[0] == "config" ? Array(args.prefix(2)) : [args[0]]
+                verbs.insert(verb)
+                #expect(allowed.contains(verb), "\(args)")
+                #expect(!args.contains("--paste"), "\(args)")
+                if verb == ["config", "set"] {
+                    let key = args.count > 3 ? args[3] : ""
+                    #expect(
+                        args[2] == MenuSettings.showFableKey
+                            || ["ends", "ending-soon"].contains(key), "\(args)")
+                }
+                if verb == ["config", "set-main"] {
+                    #expect(args.count == 3 && ConfigValidator.isValidLabel(args[2]), "\(args)")
+                }
+                // The account a command acts on is the label it was given, never a command.
+                if verb != ["config", "set"] || args[2] != MenuSettings.showFableKey {
+                    let at = verb.count
+                    #expect(args[at] == label && ConfigValidator.isValidLabel(label), "\(args)")
+                }
+            }
+        }
+        #expect(built > 0 && verbs == allowed)
+        #expect(
+            ManageCommand.setMain(label: "lab").display() == "agent-balancer config set-main lab")
     }
 
     @Test func inputsThatCouldActAsOptionsOrOtherCommandsBuildNothing() {
@@ -185,6 +260,7 @@ import Testing
             #expect(ManageCommand.loginBrowser(label: label).arguments() == nil)
             #expect(ManageCommand.removeAccount(label: label).arguments() == nil)
             #expect(ManageCommand.setEnds(label: label, date: nil).arguments() == nil)
+            #expect(ManageCommand.setMain(label: label).arguments() == nil)
             #expect(
                 ManageCommand.add(label: label, email: nil, kind: Kind.token, end: .never)
                     .arguments() == nil)
@@ -211,6 +287,7 @@ import Testing
         let commands: [ManageCommand] = [
             .add(label: token, email: nil, kind: Kind.token, end: .never),
             .login(label: token), .loginBrowser(label: token), .removeAccount(label: token),
+            .setMain(label: token),
         ]
         for command in commands { #expect(command.arguments() == nil) }
     }
@@ -295,7 +372,7 @@ import Testing
         #expect(panel.folderPath == nil)
         #expect(panel.sharedText == nil)
         #expect(panel.linkCommand == nil)
-        #expect(panel.tokenExpires == "Expires Oct 27, 2027")
+        #expect(panel.expires.value == "Oct 27, 2027, estimated")
         #expect(panel.signIn != nil)
     }
 
@@ -308,7 +385,7 @@ import Testing
         #expect(panel.folderPath == "~/.agent-balancer/accounts/fol-ok/.claude")
         #expect(panel.sharedText == "Linked \u{00B7} checked 3 min ago")
         #expect(panel.sharedOK)
-        #expect(panel.tokenExpires == nil)
+        #expect(panel.expires.value == ManageBuilder.notKnown)
         #expect(panel.remove?.enabled == true)
     }
 

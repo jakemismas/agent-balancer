@@ -123,18 +123,23 @@ agent-balancer/
                    (`Transitions`), and the `events` and `history` answers (`Queries`)
       Scrub/       token-like string redaction used by Runner and the logger
       ViewModels/  what the menu app shows, with no UI code: `StatusSnapshot` (a lenient reader of
-                   `status.json` and `StatusReader`, which reads it and checks `config.json` through
-                   the no-follow reader), `MenuBuilder` (the row, header, banner and empty-state
-                   models, the tip texts, the time and percent formats) and `MenuController`
+                   `status.json` and `StatusReader`, which reads it and `config.json` through the
+                   no-follow reader), `MenuBuilder` (the row, header, banner and empty-state
+                   models, the tip texts, the time and percent formats), `SetupChecklist` (the
+                   one setup step, shown while no account is registered), `RowChange` (which of
+                   a row's values a refresh changed) and `MenuController`
                    (launch refresh, the refresh timer, the `status --cached` poll, Refresh now)
     agent-balancer/          CLI (swift-argument-parser)
       Commands/    one file per command: Init, Doctor, Config, Link, Refresh, Pick, Status, Events,
                    SignInCheck, History, Add, Login, Remove, Run, Uninstall, and the `Shared` helper that ends a writing command with the status
                    rebuild
     AgentBalancerBar/        SwiftUI menu bar app (LSUIElement): its menu bar item and borderless
-                             menu panel (`StatusMenu.swift`), the views, the
+                             menu panel (`StatusMenu.swift`), the views, the change animations'
+                             lengths and the one rule that picks their style
+                             (`ChangeMotion.swift`), the
                              palette (design/render.html's tokens: the copper accent and the status colors), the
-                             template icon, `UsagePage.swift`
+                             template icon, `Manage/AppSettings.swift` (the App Settings window
+                             and the gear that opens it), `UsagePage.swift`
                              (the one http literal), and the render flags of the same binary:
                              `--render <dir>` (each view at 2x, light and dark, on flat stand-ins
                              for the system's menu material and window background, and the tile
@@ -209,14 +214,16 @@ agent-balancer/
   scripts/render-views.sh    builds the app and the CLI, runs the render flag into
                              build/renders/ and runs the README check with that CLI; it never
                              writes docs/media/
-  scripts/capture-readme.sh  the README pictures in docs/media/ from the running app: a capture
-                             build (`-DREADME_CAPTURE`, its own build folder; the shipped binary
-                             holds none of it) runs once per picture in a fresh made-up home,
-                             started with env -i after the home is checked by its real path,
-                             opens the menu or Manage accounts by the app's own code over a
-                             made-up backdrop window and saves the window server's picture of
-                             the app's own windows, which needs no permission; `--set next`
-                             pictures the menu with each Next launch shape
+  scripts/capture-readme.sh  the README pictures in docs/media/, and seven of them in
+                             design/screenshots/ under the design reference's names, from the
+                             running app: a capture build (`-DREADME_CAPTURE`, its own build
+                             folder; the shipped binary holds none of it) runs once per picture
+                             in a fresh made-up home, started with env -i after the home is
+                             checked by its real path, opens the menu or Manage accounts by the
+                             app's own code over a made-up backdrop window and saves the window
+                             server's picture of the app's own windows, which needs no
+                             permission; a menu picture fails when its panel would scroll;
+                             `--set next` pictures the menu with each Next launch shape
   scripts/readme-fixture.sh  one made-up home for scripts/capture-readme.sh: example.com accounts,
                              fake token files, folder accounts and a fake claude in .local/bin that
                              prints canned usage; it refuses a folder that exists, and one whose
@@ -339,8 +346,8 @@ with the token the label has now ends a rejection of an earlier one, such as the
 `login` saves replaced once its first check works, also when that check's own rebuild saved no
 `state/current.json` (4A.5). `refresh` probes again an account whose sign-in
 a probe found rejected, as the status records it, even when its reading is fresh (6.2).
-The app reads `status.json`, checks whether `config.json` exists (to choose the "no config yet"
-state), writes no file itself, and calls the CLI for actions.
+The app reads `status.json`, checks whether `config.json` exists and how many accounts it
+registers (to choose the setup state), writes no file itself, and calls the CLI for actions.
 
 ## 4A. Account kinds and the launch recipe
 
@@ -1261,9 +1268,15 @@ Consent commands (`link`, `unlink`, `link --repair`, `link --accept-source-chang
 `config set-main`, `config clear-main`, `config set`, `remove`) refuse to run in a chat
 shell, so a chat cannot type the label through a pseudo terminal. `run` and `login` never start
 `claude` in a chat shell either. `run` there prints the command to type in your own terminal,
-`agent-balancer run <label> -- <arguments>`, and writes nothing. The Manage accounts window (section 11) runs `add`, `remove`
-(of a pool account), `config set <label> ends|ending-soon` and `login` for a person who clicks,
-and it turns itself off when the app's own environment carries the chat-shell variable.
+`agent-balancer run <label> -- <arguments>`, and writes nothing. The Manage accounts window
+(section 11) runs `add`, `remove` (of a pool account), `config set <label> ends|ending-soon`,
+`config set-main <label>` (Add main role) and `login` for a person who clicks, and App Settings
+runs `config set menu.showFable`. Of the consent commands it runs only `config set-main`, which
+adds the main role and its reserve to an account and never moves the role, so other main
+accounts keep theirs and no account loses protection; `config clear-main`, `link`, `unlink` and
+the removal of a main account stay typed in a terminal. The window turns itself off when the
+app's own environment carries the chat-shell variable, where each of those commands refuses
+anyway.
 
 Applying a change also needs a person at a terminal. `link <label>` and `link --repair <label>`
 (after the list), `link --accept-source-change [--all]` (after the printed hook entries) and
@@ -2898,11 +2911,12 @@ empty lists, and the events record keeps only each label's newest line.
   size.
 - **Next launch:** a section under the title, from the status document's `next`, laid out as
   system menus lay out theirs: the "Next launch" header, then one row per pick with the account's
-  label and, at the trailing edge in secondary text, what it is next for ("All models", "Fable").
+  label and, at the trailing edge, what it is next for ("All models", "Fable"). The header and
+  every row take the primary label color, so the picks read as strongly as the accounts below.
   One account next for both is one row, "All models and Fable". A pick with no account reads "No
-  account has room" in the secondary color, and when neither pick has one the section holds that
-  one row with nothing at the trailing edge. The picker's reason stays out of the menu, and `pick`
-  and `status` print it as before. The menu shows nothing about the main account's reserve line.
+  account has room", and when neither pick has one the section holds that one row with nothing at
+  the trailing edge. The picker's reason stays out of the menu, and `pick` and `status` print it
+  as before. The menu shows nothing about the main account's reserve line.
   The numbers stay in `status --json` as `reserve` (10.1) for a caller.
 - **Opening and closing:** the menu is the app's own item in the menu bar and a borderless panel
   under it. A press on the item opens the panel and a second press closes it, and the item shows
@@ -2911,15 +2925,48 @@ empty lists, and the events record keeps only each label's newest line.
   app takes the keyboard, and when Manage accounts opens from it. It opens at the item's leading
   edge, 2 points below the menu bar, inside the visible frame of the screen whose menu bar was
   pressed, and sits at the menu level over full-screen apps and on every Space, out of the window
-  cycle. The panel takes the keyboard without making the app active, so Command-R, Command-comma
-  and Command-Q work while it is open, and it never puts the app in the Dock or the app switcher.
-- **Empty and first-run states:** no config yet: one card "Run `agent-balancer init`" with a Copy
-  button; config but no readings: rows say "Reading accounts" until the first probe finishes; CLI
-  not found: an error card with the lookup paths tried; a CLI the lookup refuses: an error card with
-  the refusal and its fix, which the Manage accounts window shows as its reason too; a status file
-  with a newer `schemaVersion`: "Update agent-balancer"; a CLI at an older interface than the app:
-  one notice under the title, over whatever else shows, with the rows as the status file has them.
-  Never an empty window.
+  cycle. The panel takes the keyboard without making the app active, so Command-R, Command-N,
+  Command-comma and Command-Q work while it is open, and it never puts the app in the Dock or the
+  app switcher.
+- **Empty and first-run states:** no account registered: the setup alone (the next item);
+  config but no readings: rows say "Reading accounts" until the first probe finishes; CLI not found: an error card with the lookup paths tried; a CLI the lookup refuses: an
+  error card with the refusal and its fix, which the Manage accounts window shows as its reason
+  too; a status file with a newer `schemaVersion`: "Update agent-balancer"; a CLI at an older
+  interface than the app: one notice under the title, over whatever else shows, with the rows as
+  the status file has them. Never an empty window.
+- **Setup:** while no account is registered the menu shows, in place of the accounts, a section
+  headed "Set up agent-balancer" with one step, "Register the signed-in account", and
+  `agent-balancer init` with a Copy button. The app counts accounts from the files it reads. A
+  `config.json` that reads as a valid config decides by the accounts it registers, whatever the
+  status file lists, since the tool registers accounts there: none shows the setup, in place of
+  any rows an older status file still lists, and one or more hides it, with "Reading accounts"
+  until the status file lists them. Without a `config.json` that reads, the status file decides:
+  one that loads lists the accounts, since the tool writes it from `config.json`; when it is
+  missing or cannot be read, a `config.json` that is there counts as holding accounts, so a failed
+  read never shows the setup to someone set up; and a status file too new to read counts as
+  holding them, since only a set-up tool writes one. So the setup shows before `init`, and again
+  as soon as the last account is removed; from the first account on it never shows, whatever the
+  accounts' kinds, roles, readings or sign-ins, and with `config.json` deleted it stays away while
+  the status file still lists accounts. Adding more accounts is Add account...'s job and choosing
+  the main role Add main role's in Manage accounts (or `agent-balancer config set-main <label>`),
+  so neither is a setup step. A missing or refused tool keeps its card, and so does a status file
+  too new to read, unless a `config.json` that reads registers no account. An account not yet
+  registered is no error: the setup draws no
+  status mark and no warning or error color, and VoiceOver reads its header, its step, the
+  command and the Copy button each on its own. While the setup shows, a refresh that fails
+  because setup has not run (the tool's "Setup has not run" error) shows no error line under the
+  title, and VoiceOver does not announce that failure. The app runs none of it and stores
+  nothing. The Manage accounts window decides by the same rule over the same files, so it shows
+  the same setup, drawn by the same view, as the one titled group of its detail pane, with any
+  notice of a status that could not be read under it and no account listed beside it; it is
+  never above an account. Both show it in the same file states, but where the menu has a card
+  of its own first they differ: with the tool missing or refused and no account registered, the
+  menu shows its tool card while Manage accounts shows the setup under its off line. The "No
+  accounts yet" notice gives way to it, and while a `config.json` that reads registers an account
+  the status file does not list yet, Manage accounts says "Reading accounts. The first reading
+  takes a minute." Until `config.json` exists the
+  plus button is off and the Add sheet does not open, since `add` fails until `init` has made it,
+  so Add account... in the menu leaves Manage accounts on the setup.
 - **Finding the CLI:** the app looks only at `/opt/homebrew/bin/agent-balancer`, then
   `/usr/local/bin/agent-balancer`, after the test the runner applies to the `claude` binary (6.2):
   the owner and mode test and the access list test of its real target, and a lookup that stops is
@@ -2945,40 +2992,46 @@ empty lists, and the events record keeps only each label's newest line.
   modification time, is at the path; a new file it leaves unjudged, and its calls run. A
   call that needs a later interface than the tool speaks is not run and fails with one line, "The
   command line tool is out of date. Update it to use every feature: brew upgrade agent-balancer".
-  The menu and the Manage accounts window show one notice, drawn by one view: those words beside a
+  The menu and App Settings show one notice, drawn by one view: those words beside a
   warning triangle, then `brew upgrade agent-balancer` with a Copy button, then a small line with
   both versions, such as "Tool 1.3.0 (interface 1), app 1.3.0 (interface 2).", left out when the
-  tool named no release. The menu shows it under the title; the window shows it beside the Fable
-  meter setting, which it turns off. Nothing else turns off: the other calls of an out-of-date tool
-  run as before, and a tool at the app's interface or a later one is never shown the notice. A
-  failed command whose answer is the tool's own usage text (a line that is its parser's
-  `Usage: agent-balancer` line, or that starts `Error: Usage:`) fails with the same one line when
-  the tool is out of date or unjudged. When the last check found the tool at the app's interface
-  or later, which lacks no call, it fails as a rejection instead: one view draws "The command
-  line tool did not accept this command.", then "Run agent-balancer doctor in Terminal for
+  tool named no release. The menu shows it under the title; App Settings shows it under the Show
+  Fable meter checkbox, which it turns off. Nothing else turns off: the other calls of an
+  out-of-date tool run as before, and a tool at the app's interface or a later one is never shown
+  the notice. A failed command whose answer is the tool's own usage text (a line that is its
+  parser's `Usage: agent-balancer` line, or that starts `Error: Usage:`) fails with the same one
+  line when the tool is out of date or unjudged. When the last check found the tool at the app's
+  interface or later, which lacks no call, it fails as a rejection instead: one view draws "The
+  command line tool did not accept this command.", then "Run agent-balancer doctor in Terminal for
   details." with a Copy button for `agent-balancer doctor`, then the same small line with both
   versions, where that text would have shown: in the menu's refresh error, in the Manage accounts
-  bar, and beside the Fable meter setting in place of the line under it, as the notice sits there,
-  so the window keeps its minimum size with both. No screen shows the usage text, and none tells
-  a current tool to update. The
-  rule reads these forms wherever a line came from: `claude`'s own `Usage: claude` line never
-  counts, and neither does the exit status alone; any other error shows as the tool printed it.
-  The menu and the window share one runner, so the window shows what the menu's last check
-  found, and a sentence under the setting that a mismatch caused goes once a check finds the tool
-  current. A rejection's lines beside the setting stay until the next change of the setting or a
-  reading at the asked value.
-- **Size:** the panel is as tall as its content while that fits within 75% of the visible height
-  (no menu bar, no Dock) of the screen its window is on, and it neither scrolls nor shows a scroll
-  bar then. Taller content stops at 75% and scrolls inside. The height comes from the content's own
-  geometry, and the cap is read again when the window moves to another screen, when the displays
-  change, when the window is shown and just before the panel opens on a screen; before the window
-  exists, the screen under the pointer stands in. The panel takes each new height with its top
-  edge in place and stays clear until it has the height for the screen it opens on, so it never
-  shows at another size. Every command shown has a Copy button. Open at login is a checkmark item in the menu, off until
-  the user turns it on. The refresh interval is changed with
+  bar, and under the Show Fable meter checkbox in App Settings in place of the line under it, as the
+  notice sits there, so App Settings keeps its width with both. No screen shows the usage text, and
+  none tells a current tool to update. The rule reads these forms wherever a line came from:
+  `claude`'s own `Usage: claude` line never counts, and neither does the exit status alone; any
+  other error shows as the tool printed it. The menu and the window share one runner, so the window
+  shows what the menu's last check found, and a sentence under the setting that a mismatch caused
+  goes once a check finds the tool current. A rejection's lines beside the setting stay until the
+  next change of the setting or a reading at the asked value.
+- **Size:** the panel is 425 points wide, so the longest reset line the app formats, which names
+  the five-hour and the weekly reset (such as "5 hours resets Wed 10:44 AM" beside "All models
+  resets Wed 10:44 AM"), fits on one line with 4 points to spare. It is as tall as its content
+  while that fits within 75% of the visible height (no menu bar, no Dock) of the screen its window
+  is on, and it neither scrolls nor shows a scroll bar then. Taller content stops at 75% and
+  scrolls inside. The height comes from the content's own geometry, and the cap is read again when
+  the window moves to another screen, when the displays change, when the window is shown and just
+  before the panel opens on a screen; before the window exists, the screen under the pointer
+  stands in. The panel takes each new height with its top edge in place and stays clear until it
+  has the height for the screen it opens on, so it never shows at another size. Every command
+  shown has a Copy button. The refresh interval is changed with
   `agent-balancer config set refresh.backgroundMinutes <n>` in a terminal; the app writes no file.
 - **Rows:** one per account: label and email, role badge (main or pool), up to three thin meters
-  (5 hours, All models, Fable), reset times, an in-use marker with a count. The 5-hour meter shows
+  (5 hours, All models, Fable), reset times, an in-use marker with a count. A meter is one line:
+  its name in a 64-point column, an 8-point gap, the bar, which takes the room left, an 8-point
+  gap, then a 127-point percentage column that holds the value, and the mark before it,
+  right-aligned. The column is as wide as the widest value text, "up to 99.9% used (est.)", with
+  2 points to spare, so every bar in the panel ends at the same x, however short its value. The
+  reset line under the meters starts 72 points in, under the bars. The 5-hour meter shows
   only while the account's reading holds a five-hour window and its `noLimit` does not list
   `five_hour`. The Fable meter is hidden unless `menu.showFable` is true (`settings.showFable` in
   the status, 10.1), and the setting changes nothing else about the row. When the status carries a
@@ -2988,18 +3041,86 @@ empty lists, and the events record keeps only each label's newest line.
   Manage accounts window does.
 - **Text rule for every screen:** short labels. A ? icon beside a label shows one or two sentences,
   and only where the label does not explain itself: as the system's help tag on hover, and in a
-  small popover on a click, or on Space when keyboard navigation reaches it. VoiceOver reads it as a
-  "More info" button with the sentences as its hint.
-- **Fable meter:** shown only while `menu.showFable` is true (false by default): a solid meter from
+  small popover on a click, or on Space when keyboard navigation reaches it, and Escape closes the
+  popover while it shows, through a key monitor of the app's own that keeps that key from going on
+  (the popover takes no key status, so the key goes to the window under it). Every other key passes.
+  VoiceOver reads it as a "More info" button with the sentences as its hint.
+- **Fable meter:** shown only while `menu.showFable` is true (false by default; the Show Fable
+  meter checkbox in App Settings, or `config set menu.showFable`): a solid meter from
   the Fable reading. The picker's Fable choice and the menu's Next launch Fable row work whatever
   the setting is. Only before an account's first Fable
   reading: a hatched span for "possibly used" and the label "up to N% used (est.)" (7.4).
-- **Actions:** Refresh now (runs `agent-balancer refresh`, shows progress, then the rebuilt status
-  or the CLI's error text), Manage accounts, Open usage page (the one claude.ai usage URL, opened
-  in the browser), Open at login, Quit.
+- **Actions:** one section at the bottom of the menu, as system menus end theirs, each row with its
+  shortcut: Refresh now (Command-R; runs `agent-balancer refresh`, shows progress, then the
+  rebuilt status or the CLI's error text), Add account... (Command-N; opens Manage accounts, then
+  its Add sheet unless another sheet is up or a command is running), Manage accounts...
+  (Command-comma) and Quit agent-balancer (Command-Q). The menu has no Open at login or Open
+  usage page item: Open at login is in App Settings, and Open usage page in each account's
+  heading in Manage accounts.
+- **After a refresh:** while the menu is on screen, a row shows what a refresh changed. A row
+  counts as changed when it draws meters before and after the refresh and a meter drawn on both
+  sides has a new fill or new words, or its reset line has new words, comes or goes. Its label,
+  email, badges, notes, sign-in line, in-use count, dimming and the title's "Updated" time never
+  count, and a row that appears, goes, or switches between meters and an error or a note draws at
+  once. Each changed bar slides to its new length over 0.6 seconds, each changed percentage and
+  reset time rolls to its new words over 0.5 seconds (a percentage rolls up or down with its
+  number), and the changed row sharpens from a 6-point blur at 60% opacity over 0.55 seconds,
+  without changing its size, inside the row's one VoiceOver element. With Reduce Motion on, each
+  changed bar and value cross-fades in place over 0.25 seconds instead, with no movement or blur:
+  a bar and a percentage keep their old and new drawings in two layers whose opacity swaps, so
+  neither shifts and each bar stays one VoiceOver element throughout, and the mark before a
+  percentage moves to its new place at once. Refresh now and a timed refresh animate alike, and a
+  change that arrives while the menu is closed draws at once and does not move when the menu
+  opens. Rows and values that did not change stay still, and the change adds nothing to what
+  VoiceOver says.
 - **Manage accounts window:** one ordinary window. While it is open the app shows the tool's icon in
   the Dock. Left: the account list with sign-in state and plus and minus buttons. Right: the panel
-  for the selected account's kind. The panel's row and Command-comma open it, or bring it to the
+  for the selected account's kind, one column that scrolls, in titled groups on the window
+  background: the system's controls and the window's own background, with no grouped form, box or
+  fill of the app's own except the copper selection fill of the list. The account's heading ends
+  its name line with an Open usage page button (a tip says whose usage it shows, and VoiceOver
+  reads "Open usage page for <label>"). It opens the one usage address through the SwiftUI
+  `openURL` action, the same for every account, so the browser shows the account signed in to it.
+  Under the heading the panel shows what the status file and the window's own reads say of the
+  account, in five titled groups, each row its name in one column and its value beside it, never
+  blank (a value the status lacks reads as "Not known", "Not set", "No reading yet", "Not checked
+  yet" or "Not documented"): **Account** (label; kind, as login, token or folder with what that is;
+  role, main or pool, a pool account's row ending with Add main role, and a main account's followed
+  by "To remove the main role, run this in Terminal." and `agent-balancer config clear-main <label>`
+  with its Copy button; for a main account its reserve: whether the reserve line lets a launch go to
+  it now ("Launches allowed" or "Held for you"), the line and margin of weekly use, and the days to
+  the weekly reset; email; plan, the plan tier a check reported, which a token never reports);
+  **Usage** (one row per window: 5 hours, Weekly all models and Fable, whatever the menu's Fable
+  setting, then every other window the status's `windows` list holds, by its own words through the
+  display-safe pass, each with the menu's bar, tone and mark at one width, so every bar ends at the
+  same point, its percentage used and its reset; then "Limited", the window whose limit holds the
+  account and until when, or "No"; "In use", the live sessions, each by its name and the start of
+  its id; and "Last checked" with the time of the newest reading); **Sign-in** (the state with its ?
+  and Sign in button or Terminal command, the state wrapping whole rather than cut at the window's
+  smallest width; "Expires", the earliest end Claude Code documents, from the status's `signIn`, a
+  token's marked estimated; "Latest end", the later end when Claude Code documents a range; "Warning
+  level", none, notice, warning or error with the row's `login_expiring` words and the menu's mark,
+  a row signed out or with no token an error whatever its `signIn` says, and an ended account whose
+  sign-in has no level "Account ended" with the error mark, never none; "Fix", the status's command
+  with a Copy button while the sign-in has a level and no other line shows it; a folder's shared
+  settings; and the problem the row names); **Warnings** (every warning the row carries, such as
+  `possible_duplicate`, `stale`, `fable_limited`, `key_in_settings`, `login_expiring` and the two
+  launch file warnings, each named by its code and read in its own words, or "None"); and
+  **Details** (the end choices and date, which a login account's panel shows in words, since the
+  window changes no login account's end; "No 5-hour limit" with the five-hour suggestion when there
+  is one; and a folder's path with its Copy button). Every word from the status passes the token
+  pass and the display-safe pass. Remove ends the panel. VoiceOver reads each group's title as a
+  header and each row as one element, its name first, such as "Weekly all models, 42 percent used,
+  resets Monday 9 AM"; a row's ?, button and Copy follow it on their own, and the end choices and
+  the fix are groups named "Ends" and "Fix". A sign-in rejected or signed out before its end was
+  read keeps its `signIn`, an error with its command and no end, which reads as such, and a
+  signed-out row from a status written before `signIn` reads as an error with the command the status
+  gives such a row. When the menu's fix (Open Manage accounts, on a token or folder account signed
+  out, with no token or not linked) opens the window, the panel scrolls its Sign-in group to the top
+  of the column, as far as the column scrolls, and moves VoiceOver to the group's title, once; any
+  other way in opens the panel at its heading. The details scroll, and their length never sets the
+  window's size. The setup never sits above an account (Setup, above). The
+  panel's row and Command-comma open it, or bring it to the
   front, restoring it if it is minimized. It is an AppKit window the app makes the first time it is
   asked for (never at launch) and keeps, with the Manage content in a hosting controller, so SwiftUI
   has no scene that shows a window: the app's one scene is an empty Settings scene with its menu
@@ -3007,6 +3128,19 @@ empty lists, and the events record keeps only each label's newest line.
   key; the window shows help tags even when the system leaves the app inactive; the window's close
   marks it closed, and a close that arrives after a newer open is ignored. A refresh speaks its
   start and end through VoiceOver only while the menu is shown.
+  - **App Settings:** a gear at the trailing end of the window's title bar (`gearshape`, named and
+    tipped "App settings") opens one small window, "App Settings", over the center of Manage
+    accounts, or brings it forward when it is open. It is titled and closable only, neither
+    resizable nor minimized, keeps no saved frame, takes its size from its content (320 points
+    wide), and closes when Manage accounts closes. It holds two system checkboxes, each applied at
+    once: Show Fable meter (`config set menu.showFable`, as the status file holds it) and Open at
+    login (`SMAppService`, read again each time the window opens). Under each sits the line that
+    says why its last change failed, which VoiceOver reads as the checkbox's hint; under Show
+    Fable meter, the out-of-date tool notice or the rejection lines (Checking the CLI, below)
+    stand in that place. Show Fable meter is off while management is off, a command runs or the
+    tool is too old for it; Open at login does not run the tool, so it stays on when management
+    is off. Opening App Settings makes it key, so Manage stops being key and the end date edit it
+    was in is saved as for any window taking key status.
   - *Token panel:* sign-in state and "Sign in again" (runs `agent-balancer login <label>`, or
     shows that command on its own line with a Copy button), the estimated token expiry with a tip
     that says the token sits in a file under `~/.agent-balancer` and is used only while no other
@@ -3016,15 +3150,25 @@ empty lists, and the events record keeps only each label's newest line.
     email with `auth status`; a folder `auth status` finds signed in already is refused, and that
     answer is recorded as a sign-in check before the command exits, unless a probe's
     `login_rejected` stands, when it signs the folder in again), the folder path with Copy,
-    shared-settings state, Ends, Remove. The email line adds the plan tier when the status has
-    one.
-  - The `login` account shows its sign-in state and role and has nothing to change here.
-  - **Consent:** the window runs six command shapes only: `add`, `add --kind folder`, `remove`,
-    `config set <label> ends|ending-soon`, `login <label>` (a token account) and
-    `login <label> --browser` (a folder account). Remove asks for the label typed into its sheet.
-    `link`, `unlink`, `config set-main`, `config clear-main`, a change of email or label, and
-    removing a main account are not in the window: it shows the command with a Copy button, so
-    everything that shares hooks or moves protection keeps its typed consent in a terminal (5.1).
+    shared-settings state, Ends, Remove.
+  - The `login` account shows its sign-in state and role and its end in words; while it is a
+    pool account its Role row offers Add main role, and nothing else changes here.
+  - **Consent:** the window runs eight command shapes only: `add`, `add --kind folder`, `remove`,
+    `config set <label> ends|ending-soon`, `login <label>` (a token account),
+    `login <label> --browser` (a folder account), `config set menu.showFable` (App Settings) and
+    `config set-main <label>` (Add main role). Remove asks for the label typed into its sheet. The
+    window may run `config set-main`, with no sheet, because it only adds the main role and its
+    reserve to an account: it never moves the role, so other main accounts keep theirs, and it
+    takes protection from no account; a second Add main role on another account leaves two main
+    accounts, and the button's tip says so ("Gives this account the main role and its reserve.
+    Other main accounts keep theirs."). It reads the status again first and runs nothing for an
+    account that is gone or main already. Taking the role off stays in Terminal: a main account's
+    Role row shows "To remove the main role, run this in Terminal." and `agent-balancer config
+    clear-main <label>` with a Copy button, and the window never runs it. Anything that shares
+    hooks or moves protection keeps its typed consent in a terminal (5.1): `config clear-main`,
+    `link`, `unlink`, a change of email or label, removing a main account and the rest are not in
+    the window, which shows the command with a Copy button where it names one, such as
+    `clear-main` and `remove` of a main account, or `link`.
     `config set <label> no-limit`, which can lift the main account's 5-hour guard (7.2 rule 10), is
     not in the window either, and the window shows no command for it.
     The app has no scripting surface, and it turns management off, with a one-line reason, when
@@ -3066,7 +3210,12 @@ empty lists, and the events record keeps only each label's newest line.
     while its date is edited run nothing, and the panel shows the date being edited. When the edit
     ends, by any route (the close button, Command-W or any other close, focus leaving the field,
     another account selected, or the window no longer key: the ? beside the field, another app, a
-    sheet or the menu bar panel taking key status; the picker's own calendar does not end it),
+    sheet or the menu bar panel taking key status; the picker's own calendar does not end it, and
+    once that calendar has gone with no window holding key status, or the gone calendar still
+    holding it, the window takes it again, and leaves it where it went when it went to App Settings
+    or another app; on macOS 14 and 15 Escape in the calendar can still leave the window not
+    answering clicks until you switch to another app and back, a known issue, and later versions
+    have not been checked),
     focus leaves the picker first, so it hands on any digits still being typed, and one
     `config set <label> ends <date>` saves the date the field shows once the edit ends: a part cut
     short by Delete keeps the digits left, and a part emptied is filled back in from the picker's
@@ -3182,15 +3331,15 @@ empty lists, and the events record keeps only each label's newest line.
     close a sheet then; a sheet replaced while a command runs keeps the new form and starts no
     sign-in.
   - **Renders and the design frame:** the render scenes draw the system's menu material,
-    window background, grouped form, bordered buttons and text fields as flat stand-ins, since
+    window background, bordered buttons and text fields as flat stand-ins, since
     the render tool cannot draw them, and otherwise draw the window as design/render.html does,
     with these forms kept. The login account's list row reads "Your login" in every frame,
     as the token frame has it, where the folder frame reads "Signed in". Once an account is
     added, the Add sheet dims its Kind and Ends choices and draws its Label and Email fields off,
     as the live sheet disables all four, where the frame draws them on. Every scene row is one
-    the status writer can produce, so the folder frame's signed-out folder shows no plan tier on
-    its email line, where the frame adds "Ultra": the writer keeps no tier while a check or probe
-    says the sign-in is gone. The shared-settings tip reads as the frame's.
+    the status writer can produce, so the folder frame's signed-out folder reads "Not known" in
+    its Plan row, where the frame shows "Ultra" beside its email: the writer keeps no tier while a
+    check or probe says the sign-in is gone. The shared-settings tip reads as the frame's.
   - **Display-safe text:** every string from `status.json` that the menu or the window shows
     (labels, emails, end dates, error and warning codes and texts, the banner, the next-launch
     labels) passes the display-safe pass, so a control or bidi character shows as an
@@ -3208,10 +3357,19 @@ empty lists, and the events record keeps only each label's newest line.
   15. The window server draws the panel's shadow from that shape. The Manage accounts window draws
   on the standard window background. Both use the system's label colors for text and its separator
   color for the thin lines between sections, so the app draws no background, border, shadow or
-  gradient of its own. A menu section is set off by a separator, with its header in the secondary
+  gradient of its own. A menu section is set off by a separator, with its header in the primary
   label color, bold; the rows are 22 points tall and the text and separators sit 14 points from each
-  side, as in the system's Battery and Wi-Fi menus. The account settings in the window sit in the
-  system's grouped form, and its other buttons and fields are the system's own. The accent is the
+  side, as in the system's Battery and Wi-Fi menus. The spacing has names in `MenuMetrics`: a
+  section of rows has 6 points of room above and below, so a row's text sits about 17 points from
+  a separator, and a section of free text (the accounts, a notice, a banner, a card, the end of
+  the setup) has 9, so its first and last lines of text sit 16 to 18 points from one,
+  as the system menus' text does, and a last line that holds a Copy button about 19.5, within
+  the 21.5 of the system's rows that hold a control; within the accounts, 6 points part an
+  account's name line from its first meter and each meter from the next, 5 points the last meter
+  from the reset line, and 14 points one account from the next. The account settings in the
+  window sit in titled groups on the window background, and its checkboxes and fields are the
+  system's own, as are its buttons, apart from the outlined Remove, Copy, Open usage page and Add
+  main role buttons, the copper primary buttons and the radio choices. The accent is the
   icon's copper, flat: the usage bars, the main mark, the radio controls and the pointer's row take
   it, and the copper under white text (the selected row and the primary button) keeps that text at
   4.5:1; the bars and marks are a lighter copper in dark mode and a darker one in light mode. A bar
@@ -3232,7 +3390,7 @@ empty lists, and the events record keeps only each label's newest line.
   "warning", "near limit" (a critical bar below 100 percent), "limit reached" or "error", and skips
   it where the words beside it already say so. A stale row dims its text only; its bars, dots and
   marks keep full strength.
-- **Data:** reads `~/.agent-balancer/state/status.json` and checks whether `config.json` exists.
+- **Data:** reads `~/.agent-balancer/state/status.json` and counts the accounts in `config.json`.
   A percent in `status.json` that is not a finite number from 0 to 100 reads as missing: a
   missing weekly share draws no meter, a missing Fable share no solid Fable meter, and an estimate
   whose guaranteed share is missing shows its worst case, "up to 100% used (est.)".
@@ -3241,13 +3399,15 @@ empty lists, and the events record keeps only each label's newest line.
   command it runs, so a sheet follows a `link` run in Terminal. The timed reads stand in for a file
   watcher because the safety scan lets no source outside `Paths/` open a file. It writes
   no file and never runs `claude` itself. Open usage page goes through the SwiftUI `openURL`
-  action, and Open at login through `SMAppService`; the app keeps no preference store. The panel
+  action, and Open at login, in App Settings, through `SMAppService`; the app keeps no preference
+  store. The panel
   reads what it shows in its own view body: on macOS 14 the panel stayed stale while the app's
   scene body read that state, and it redraws with the read in a view body. A refresh that failed
   because setup had not run, where the tool exited with its "Setup has not run" error and
-  `config.json` was missing when the refresh began, stops showing that error at the first read
-  that finds a valid `config.json`, with or without a status file, and no refresh or probe runs
-  for it. Any other failed refresh, such as one whose tool is not found or is refused, one that
+  `config.json` was missing when the refresh began, shows nothing while the setup shows
+  (Setup, above), and that failure ends at the first read that finds a
+  valid `config.json`, with or without a status file, with no refresh or probe run for it. Any
+  other failed refresh, such as one whose tool is not found or is refused, one that
   timed out or one with another error, shows its error until the next refresh.
 
 ## 12. Install, update, uninstall
@@ -3270,7 +3430,8 @@ empty lists, and the events record keeps only each label's newest line.
      not interactive), records the email `auth status` shows as its expected email, and writes
      `config.json` with that account as a `login` account with role `pool`, deleting a reading
      another account left under that label (6.3). It also always writes the hook record (5.7).
-  2. `agent-balancer refresh`, then open the app: the first account shows at once.
+  2. `agent-balancer refresh`, then open the app: the first account shows at once, and no setup
+     shows. Opened before step 1, the app shows the setup alone (section 11).
   3. `agent-balancer add <label> [--email <address>] [--ends <date> | --ending-soon]` writes the
      registry entry of a `token` account, deletes a reading another account left under the
      label and creates no folder (4A.4).
@@ -3280,7 +3441,8 @@ empty lists, and the events record keeps only each label's newest line.
   5. `agent-balancer status` shows the new account with its first reading.
 
   A token account shares the default folder, so its hooks, skills and trust are the ones the user
-  already has. No account is protected until the user names one (`config set-main <label>`).
+  already has. No account is protected until the user names one (`config set-main <label>`, or
+  Add main role in Manage accounts).
 
   A `folder` account is the later, optional path, for sessions that need the full login:
   `agent-balancer add <label> --kind folder --email <address>` creates an account folder and
@@ -3905,10 +4067,10 @@ file deletion outside the no-follow writer.
 | T12 | An inherited key, token or ambient `CLAUDE_CONFIG_DIR` reaches a child | Allowlisted child environment (6.2); `pick` skips the default-folder candidate under an ambient variable, unless the caller is a launcher that sets the child's environment itself (5.2) |
 | T13 | A chat forges consent through a pseudo terminal | Consent commands, `run` and `login` refuse in a chat shell (5.1); the user's own policy can also refuse those commands in chats |
 | T15 | Public docs or history leak private labels, paths or tooling details | This document is public-safe; issue bodies, PR text and release notes pass a local banned-string list before they are posted |
-| T16 | A same-user process, a chat included, edits files under `~/.agent-balancer/` to skip consent, pass `verify`, move the main role, drop the reserve, forge a reading, or make the tool run a program of its choosing | No executable path is read from any file in the data folder; the `verify` cache lives in process memory only; config changes that move protection (`set-main`, `set`, `remove`) refuse in a chat shell. Against code that runs as the user this is advisory, and these bounds are left: the probe starts `claude` in its probe folder by path, so a process that swaps that folder for a link in between chooses where it starts; a render that a change of a home's tool folder stops leaves the output folder it made, empty when the change came before the first file; and `remove` takes a label only, so an account removed and added again with the same label, kind and email between the window's read and the run is the one removed. A token file moved away and back is not among them: the move sets the file's change time, part of the stamp a rejection and a stored reading carry, so a reading made before the move ends no later rejection (4A.5) |
+| T16 | A same-user process, a chat included, edits files under `~/.agent-balancer/` to skip consent, pass `verify`, move the main role, drop the reserve, forge a reading, or make the tool run a program of its choosing | No executable path is read from any file in the data folder; the `verify` cache lives in process memory only; config changes that give or move protection (`set-main`, `set`, `remove`) refuse in a chat shell. Against code that runs as the user this is advisory, and these bounds are left: the probe starts `claude` in its probe folder by path, so a process that swaps that folder for a link in between chooses where it starts; a render that a change of a home's tool folder stops leaves the output folder it made, empty when the change came before the first file; and `remove` takes a label only, so an account removed and added again with the same label, kind and email between the window's read and the run is the one removed. A token file moved away and back is not among them: the move sets the file's change time, part of the stamp a rejection and a stored reading carry, so a reading made before the move ends no later rejection (4A.5) |
 | T17 | A planted symlink redirects one of the tool's writes or deletes | No-follow, handle-relative writes and symlink-only removal (section 13) |
 | T18 | The history and events files expose usage patterns, or a same-user process forges or deletes lines to mislead a caller | 0600 files that hold labels, percentages, times and scrubbed texts only; a retention cap; the leak test reads both files. The files are information, never authority: `pick` and `verify` decide from live checks (for a token account, `pick` also from the probe rejection that `state/current.json` or `state/token-rejections.json` records) and never read the history |
-| T19 | A chat uses the Manage accounts window to add, remove, re-date or sign in an account: it starts the app itself, or drives the window by scripting the screen | The window runs six command shapes only and none that shares hooks or moves protection; it turns management off when its environment carries the chat-shell variable; the app has no scripting surface |
+| T19 | A chat uses the Manage accounts window to add, remove, re-date or sign in an account, or to add the main role to one: it starts the app itself, or drives the window by scripting the screen | The window runs eight command shapes only: its one role change is `config set-main`, which adds the main role and its reserve to an account, never moves the role and takes protection from no account, and none of them shares hooks or moves protection (`config clear-main`, `link`, `unlink` and the removal of a main account stay typed in a terminal, `clear-main` shown with Copy on a main account's Role row and never run); it turns management off when its environment carries the chat-shell variable, where `config set-main` refuses too; the app has no scripting surface |
 | T20 | A stored token is read by another process that runs as the user, by a backup or by a sync tool, and stays usable for up to a year | 0600 files in 0700 folders; `tokens/` and `launch/` are marked as excluded from backups; `doctor` warns when the data folder sits inside a synced folder. Against code that runs as the user this is advisory, and it is the same exposure as Claude Code's own fallback credential file |
 | T21 | A token reaches output: `pick`'s JSON, an error text, a log line, the history, the app, a crash report | Only the `Tokens` and `Launch` modules read a token, and they return paths, never values. `pick` prints the launch file's path only. The scrubber runs on every captured buffer; `TokenCapture` reads the `claude setup-token` child's raw output first |
 | T22 | A caller's settings JSON carries a key that switches hooks off, changes permissions or chooses another account, into a launch file not visible in the typed line | `pick` accepts only allowlisted top-level keys (`env` by default) and only `env` names listed in `launch.envNames` (empty by default), never the protected names such as `CLAUDE_CONFIG_DIR`, the login locations, any `CLAUDE_CODE_*` name, `PATH`, `NODE_OPTIONS`, loader, proxy and certificate variables, and refuses without writing anything (4A.2). The config lists may hold only those keys and names, checked when the config loads and at pick time |
@@ -4009,11 +4171,21 @@ Threat numbers are not reused or renumbered.
 - **Release smoke list (each release):** agents run it in a fresh macOS 14 virtual machine after the
   release commit lands, and the maintainer reviews the result before the release goes public. It
   installs from a local tap built from the release files (`docs/RELEASING.md`), with Claude Code
-  installed and one test account logged in; `init`; `add` an account and log in; `status` shows
-  it; log it out and see `login_rejected`; `pick` with and without `--model fable`; the menu
-  shows rows, meters and the error row in light and dark; the Open Anyway steps match
-  `docs/GUIDE.md`;
-  the uninstall dry run lists everything.
+  installed and one test account logged in; before `init`, the menu and Manage accounts show the
+  setup, which goes once `init` has run and stays gone after `add` and `config set-main`; `init`;
+  `add` an account and log in; Manage accounts shows the account's groups, Account, Usage, Sign-in,
+  Warnings and Details, with no blank value, and Add main role on the pool account adds the main
+  role while the first main account keeps its own; `status` shows it; log it out and see
+  `login_rejected`; `pick` with and without `--model fable`; the menu shows rows, meters and the
+  error row in light and dark; a refresh with the menu open animates only the changed rows, and with
+  Reduce Motion on they cross-fade in place; with the menu closed and Manage accounts closed or
+  minimized, the app rests at about 0% CPU; Tab and a click each close the end date's calendar and
+  Manage accounts keeps answering clicks (Escape there can leave it not answering clicks on macOS 14
+  and 15, a known issue, and later versions have not been checked); the title bar gear opens App
+  Settings, whose Show Fable meter and Open at login work, and which closes with Manage accounts;
+  Add account... (Command-N) opens Manage accounts with its Add sheet when that window is closed and
+  when it is minimized; the Open Anyway steps match `docs/GUIDE.md`; the uninstall dry run lists
+  everything. The menu's glass has been checked on macOS 27 only; macOS 26 is not checked yet.
 
 ## 16. The contract callers use
 

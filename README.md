@@ -5,7 +5,7 @@ For anyone with several Claude Code accounts or subscriptions who runs into five
 <div align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/hero-dark.png">
-  <img alt="The menu bar app open below its icon, with three made-up accounts and the next launch" src="docs/media/hero-light.png" width="436">
+  <img alt="The menu bar app open below its icon, with three made-up accounts and the next launch" src="docs/media/hero-light.png" width="457">
 </picture>
 
 *The menu with three made-up accounts.*
@@ -54,9 +54,9 @@ signed in and two or more Claude accounts.
 
    ```text
    $ agent-balancer status --cached
-   main [login, main] ok week 41.0% 5h 18.0% resets Sun 3:00 AM in use 0
-   personal [token, pool] ok week 47.0% 5h 9.0% resets Wed 11:00 PM in use 0
-   lab [token, pool] ok week 22.0% 5h 4.0% resets Fri 8:00 AM in use 0
+   main [login, main] ok week 41.0% 5h 18.0% resets Tue 2:00 PM in use 0
+   personal [token, pool] ok week 47.0% 5h 9.0% resets Sat 10:00 AM in use 0
+   lab [token, pool] ok week 22.0% 5h 4.0% resets Sun 7:00 PM in use 0
    next: personal
    next for fable: lab
    ```
@@ -74,7 +74,7 @@ Upgrade with `brew upgrade agent-balancer` and the new zip; see the [guide](docs
 <div align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/manage-tokens-dark.png">
-  <img alt="Manage accounts with made-up token accounts, one ending soon" src="docs/media/manage-tokens-light.png" width="680">
+  <img alt="Manage accounts with made-up token accounts, one ending soon" src="docs/media/manage-tokens-light.png" width="752">
 </picture>
 
 *Manage accounts shows the `agent-balancer` command behind each change.*
@@ -84,7 +84,7 @@ Upgrade with `brew upgrade agent-balancer` and the new zip; see the [guide](docs
 <div align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/manage-folders-dark.png">
-  <img alt="Manage accounts with made-up folder accounts, one ending soon" src="docs/media/manage-folders-light.png" width="680">
+  <img alt="Manage accounts with made-up folder accounts, one ending soon" src="docs/media/manage-folders-light.png" width="752">
 </picture>
 
 *A folder account: its own folder, linked to your shared settings.*
@@ -94,7 +94,7 @@ Upgrade with `brew upgrade agent-balancer` and the new zip; see the [guide](docs
 <div align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/menu-dark.png">
-  <img alt="The menu with five made-up accounts, one limited and one whose sign-in was rejected" src="docs/media/menu-light.png" width="420">
+  <img alt="The menu with four made-up accounts, one limited and one whose sign-in was rejected" src="docs/media/menu-light.png" width="441">
 </picture>
 
 *A weekly limit and a rejected sign-in: the pick skips both.*

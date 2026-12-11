@@ -17,28 +17,28 @@ enum RenderScenes {
             "fable": { "label": "lab", "reason": "personal: Fable 93% used; lab resets next." }
           },
           "accounts": [
-            { "label": "main", "email": "main@example.com", "role": "main", "state": "ok",
+            { "label": "main", "email": "main@example.com", "role": "main", "kind": "login", "state": "ok",
               "fiveHour": { "usedPercent": 18.0, "resetsAt": "2026-11-10T01:00:00Z", "source": "probe" },
               "weekly": { "usedPercent": 41.0, "resetsAt": "2026-11-13T17:00:00Z", "source": "probe" },
               "fable": { "usedPercent": 12.0, "resetsAt": "2026-11-13T17:00:00Z", "source": "probe" },
               "readingsAge": 120, "inUse": { "count": 1, "sessions": [] },
               "reserve": { "linePercent": 66.0, "marginPercent": 5, "launchAllowed": true, "daysLeft": 3.8 } },
-            { "label": "personal", "email": "personal@example.com", "role": "pool", "state": "ok",
+            { "label": "personal", "email": "personal@example.com", "role": "pool", "kind": "token", "state": "ok",
               "fiveHour": { "usedPercent": 87.0, "resetsAt": "2026-11-10T00:00:00Z", "source": "probe" },
               "weekly": { "usedPercent": 47.0, "resetsAt": "2026-11-10T17:00:00Z", "source": "probe" },
               "fable": { "usedPercent": 93.0, "resetsAt": "2026-11-10T17:00:00Z", "source": "probe" },
               "readingsAge": 480, "inUse": { "count": 0, "sessions": [] } },
-            { "label": "lab", "email": "lab@example.com", "role": "pool", "state": "ok",
+            { "label": "lab", "email": "lab@example.com", "role": "pool", "kind": "folder", "state": "ok",
               "fiveHour": { "usedPercent": 6.0, "resetsAt": "2026-11-10T02:00:00Z", "source": "probe" },
               "weekly": { "usedPercent": 22.0, "resetsAt": "2026-11-12T02:00:00Z", "source": "probe" },
               "fable": { "usedPercent": 8.0, "resetsAt": "2026-11-12T02:00:00Z", "source": "probe" },
               "readingsAge": 60, "inUse": { "count": 2, "sessions": [] } },
-            { "label": "spare-a", "email": "spare-a@example.com", "role": "pool", "state": "ok",
+            { "label": "spare-a", "email": "spare-a@example.com", "role": "pool", "kind": "token", "state": "ok",
               "endsAt": "2026-11-16", "noLimit": ["five_hour"],
               "weekly": { "usedPercent": 61.0, "resetsAt": "2026-11-12T22:00:00Z", "source": "probe" },
               "fable": { "usedPercent": null, "guaranteedLeftPercentOfCap": 0.0, "possibleLeftPercentOfCap": 78.0, "source": "estimate" },
               "readingsAge": 900, "inUse": { "count": 0, "sessions": [] } },
-            { "label": "spare-b", "email": "spare-b@example.com", "role": "pool", "state": "error",
+            { "label": "spare-b", "email": "spare-b@example.com", "role": "pool", "kind": "folder", "state": "error",
               "endingSoon": true,
               "error": { "code": "login_rejected", "text": "This account's folder is logged out. Run agent-balancer login spare-b in Terminal." },
               "weekly": { "usedPercent": null, "resetsAt": null, "source": "none" },
@@ -56,19 +56,36 @@ enum RenderScenes {
             "fable": { "label": null, "reason": "No account has room." }
           },
           "accounts": [
-            { "label": "main", "email": "main@example.com", "role": "main", "state": "error",
+            { "label": "main", "email": "main@example.com", "role": "main", "kind": "login", "state": "error",
               "error": { "code": "settings_changed", "text": "Settings changed." },
               "weekly": { "usedPercent": 96.0, "resetsAt": "2026-11-13T17:00:00Z", "source": "probe" },
               "fable": { "usedPercent": 40.0, "resetsAt": "2026-11-13T17:00:00Z", "source": "probe" },
               "readingsAge": 20000, "warnings": [ { "code": "login_expiring", "text": "Login expires Dec 7." } ] },
-            { "label": "spare-a", "email": "spare-a@example.com", "role": "pool", "state": "limited",
+            { "label": "spare-a", "email": "spare-a@example.com", "role": "pool", "kind": "token", "state": "limited",
               "limited": { "window": "weekly", "until": "2026-11-11T00:00:00Z" },
               "weekly": { "usedPercent": 82.0, "resetsAt": "2026-11-11T00:00:00Z", "source": "probe" },
               "fable": { "usedPercent": 10.0, "resetsAt": "2026-11-11T00:00:00Z", "source": "probe" },
               "readingsAge": 90, "warnings": [ { "code": "possible_duplicate", "text": "Same reset times as main. If this is the same account, remove one." } ] },
-            { "label": "spare-b", "email": "spare-b@example.com", "role": "pool", "state": "error",
+            { "label": "spare-b", "email": "spare-b@example.com", "role": "pool", "kind": "folder", "state": "error",
               "error": { "code": "not_linked", "text": "Settings not shared. Run agent-balancer link spare-b in Terminal." },
               "weekly": { "usedPercent": null, "source": "none" } }
+          ]
+        }
+        """
+
+    static let mainAlone = """
+        {
+          "schemaVersion": 1, "generatedAt": "2026-11-09T21:11:00Z", "banner": null,
+          "settings": { "showFable": false },
+          "next": {
+            "all": { "label": "main", "reason": "Soonest weekly reset with room: Tue 9:00 AM, 48% room." },
+            "fable": { "label": "main", "reason": "Soonest weekly reset with room: Tue 9:00 AM, 48% room." }
+          },
+          "accounts": [
+            { "label": "main", "email": "main@example.com", "role": "main", "kind": "login", "state": "ok",
+              "fiveHour": { "usedPercent": 18.0, "resetsAt": "2026-11-10T01:00:00Z", "source": "probe" },
+              "weekly": { "usedPercent": 41.0, "resetsAt": "2026-11-13T17:00:00Z", "source": "probe" },
+              "readingsAge": 120, "inUse": { "count": 1, "sessions": [] } }
           ]
         }
         """
@@ -95,13 +112,12 @@ enum RenderScenes {
 
     @MainActor
     static func panel(
-        _ screen: MenuScreen, refresh: RefreshState = .idle, login: Bool = true,
-        steps: Set<String> = []
+        _ screen: MenuScreen, refresh: RefreshState = .idle, steps: Set<String> = []
     ) -> AnyView {
         AnyView(
             PanelView(
-                screen: screen, refreshState: refresh, loginItemOn: login, loginItemError: nil,
-                actions: PanelActions(), stepsOpen: steps, visibleHeight: { _ in 2000 }))
+                screen: screen, refreshState: refresh, actions: PanelActions(), stepsOpen: steps,
+                visibleHeight: { _ in 2000 }))
     }
 
     @MainActor static func all() -> [(String, AnyView)] {
@@ -112,12 +128,13 @@ enum RenderScenes {
                 "menu-states",
                 panel(
                     screen(moreStates), refresh: .failed("Refresh failed: a probe timed out."),
-                    login: false, steps: ["spare-b"])
+                    steps: ["spare-b"])
             ),
-            ("empty-first-run", panel(inputs(status: .missing, config: false), login: false)),
-            ("empty-reading", panel(inputs(status: .missing), login: false)),
-            ("empty-cli-missing", panel(inputs(status: .missing, cli: false), login: false)),
-            ("empty-update", panel(inputs(status: .newerSchema(2)), login: false)),
+            ("empty-first-run", panel(inputs(status: .missing, config: false))),
+            ("setup-partial", panel(screen(mainAlone))),
+            ("empty-reading", panel(inputs(status: .missing))),
+            ("empty-cli-missing", panel(inputs(status: .missing, cli: false))),
+            ("empty-update", panel(inputs(status: .newerSchema(2)))),
         ] + ManageScenes.all() + ReadmeScenes.all()
     }
 }

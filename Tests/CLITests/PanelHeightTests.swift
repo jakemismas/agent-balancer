@@ -47,11 +47,11 @@ import Testing
 
     static func host(_ screen: MenuScreen, visibleHeight: @escaping VisibleHeight) -> Hosted {
         let panel = PanelView(
-            screen: screen, refreshState: .idle, loginItemOn: false, loginItemError: nil,
-            actions: PanelActions(), visibleHeight: visibleHeight)
+            screen: screen, refreshState: .idle, actions: PanelActions(),
+            visibleHeight: visibleHeight)
         let host = NSHostingView(rootView: panel)
         let window = NSWindow(
-            contentRect: NSRect(x: 100, y: 100, width: 404, height: windowHeight),
+            contentRect: NSRect(x: 100, y: 100, width: MenuMetrics.width, height: windowHeight),
             styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -75,9 +75,7 @@ import Testing
 
     /// The content's own height: the flat path draws it whole, with no scroll view.
     static func contentHeight(_ screen: MenuScreen) -> CGFloat {
-        let flat = PanelView(
-            screen: screen, refreshState: .idle, loginItemOn: false, loginItemError: nil,
-            actions: PanelActions())
+        let flat = PanelView(screen: screen, refreshState: .idle, actions: PanelActions())
         return NSHostingView(rootView: flat.environment(\.flatMaterials, true)).fittingSize.height
     }
 
@@ -101,8 +99,10 @@ import Testing
 
     static let sample = RenderScenes.screen(RenderScenes.sample)
 
+    /// The first-run screen, the setup alone, takes its content's height.
     @Test func theSetUpScreenTakesItsContentsHeight() async {
         let screen = RenderScenes.inputs(status: .missing, config: false)
+        #expect(screen.checklist == SetupChecklist.first)
         let content = Self.contentHeight(screen)
         let hosted = Self.host(screen, Screen(1000))
         defer { hosted.window.close() }
@@ -151,14 +151,40 @@ import Testing
     }
 
     /// A menu of `count` accounts with two meters each (five hours and All models), three with
-    /// the Fable setting on, or one with no five-hour reading.
-    @MainActor static func menu(count: Int, meters: Int) -> MenuScreen {
-        let accounts = (0..<count).map { _ in
-            FiveHourMeterLookTests.account(
+    /// the Fable setting on, or one with no five-hour reading. Set up, the first account is the
+    /// main one and each was added as a folder; otherwise none is main or names its kind. No
+    /// setup shows either way, since the rows are accounts.
+    @MainActor static func menu(count: Int, meters: Int, setUp: Bool = true) -> MenuScreen {
+        let accounts = (0..<count).map { index in
+            let account = FiveHourMeterLookTests.account(
                 five: meters >= 2 ? 30 : nil, weekly: 41, stale: false, fable: meters >= 3)
+            return setUp ? Self.added(account, main: index == 0) : account
         }
         return RenderScenes.screen(
             FiveHourMeterLookTests.status(accounts, showFable: meters >= 3))
+    }
+
+    /// The row of an account that `add` made as a folder, and made the main one when `main` is set.
+    static func added(_ account: String, main: Bool) -> String {
+        let role = main ? Role.main : Role.pool
+        return account.replacingOccurrences(
+            of: #""role": "pool""#, with: #""role": "\#(role)", "kind": "folder""#)
+    }
+
+    /// The menus the cap tests measure show no setup, so their heights are the rows' own, and
+    /// neither do the same rows with no main account and no kinds.
+    @Test func theCapMenusShowNoSetupWhateverTheRoles() {
+        for meters in 1...3 {
+            for count in [1, 2, 4, 5, 8, 12] {
+                #expect(Self.menu(count: count, meters: meters).checklist == nil)
+                let plain = Self.menu(count: count, meters: meters, setUp: false)
+                #expect(plain.checklist == nil, "\(count) \(meters)")
+            }
+        }
+        for count in [1, 4, 8] { #expect(Self.menuWithNotes(count: count).checklist == nil) }
+        for screen in [Self.sample, RenderScenes.screen(ReadmeScenes.menu)] {
+            #expect(screen.checklist == nil)
+        }
     }
 
     /// The 75 percent cap and the no-scroll rule hold with one, two and three meters per row:
@@ -195,10 +221,11 @@ import Testing
         }
     }
 
-    /// A menu of `count` accounts, each with a sign-in warning and the five-hour advice.
+    /// A menu of `count` set-up accounts, each with a sign-in warning and the five-hour advice.
     @MainActor static func menuWithNotes(count: Int) -> MenuScreen {
-        let accounts = (0..<count).map { _ in
-            SignInRowLookTests.account(level: "warning", suggestion: true)
+        let accounts = (0..<count).map { index in
+            Self.added(
+                SignInRowLookTests.account(level: "warning", suggestion: true), main: index == 0)
         }
         return RenderScenes.screen(FiveHourMeterLookTests.status(accounts))
     }
@@ -220,6 +247,23 @@ import Testing
                 hosted.window.close()
             }
         }
+    }
+
+    /// The visible height of the screen the README pictures are taken on, as measured there.
+    static let captureVisibleHeight = CaptureStepsTests.pictureScreenVisibleHeight
+
+    /// The README's menu fixture opens at its whole height on the capture screen, with a row to
+    /// spare under the cap, so its picture shows every account and no scroll bar.
+    @Test func theReadmeMenuFixtureFitsUnderTheCapOfTheCaptureScreen() async {
+        let screen = RenderScenes.screen(ReadmeScenes.menu)
+        let content = Self.contentHeight(screen)
+        let cap = 0.75 * Self.captureVisibleHeight
+        #expect(
+            content > 500 && content <= cap - MenuMetrics.row,
+            "README menu \(content) against \(cap)")
+        let hosted = Self.host(screen, Screen(Self.captureVisibleHeight))
+        defer { hosted.window.close() }
+        await Self.expectPanel(hosted, height: content, scrolls: false, "README menu")
     }
 
     /// What a test's screen answers, counting the reads that name a window.
@@ -329,7 +373,7 @@ import Testing
         ] {
             #expect(shown.contains(line), "\(line)")
         }
-        #expect(MenuMetrics.width == 404)
+        #expect(MenuMetrics.width == 425)
     }
 
     /// The panel window follows the reported height and nothing else: no constraints from the

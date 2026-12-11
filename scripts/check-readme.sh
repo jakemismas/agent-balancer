@@ -510,7 +510,7 @@ other out over own path pictures place plan plantier pm poll pool possible
 possibleleftpercentofcap probe produce ran read readingsage readme readme-hero
 readme-manage-folders readme-manage-tokens readme-menu reads real reason refresh rejected remove render reserve reset
 resets resetsat reuse right role room rounded row rows run s same scene scenes schemaversion selected
-sessions set settings shared sheet show shows sign sign-in signed signed-in signincheck since so
+sessions set settings setup-partial shared sheet show shows sign sign-in signed signed-in signincheck since so
 soon soonest source starts state statesince statesjson status stay stops terminal text the their
 them
 this three tier tile time timed times title to token tool traffic true tue two ultra under until

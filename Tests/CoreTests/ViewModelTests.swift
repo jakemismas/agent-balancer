@@ -274,8 +274,8 @@ import Testing
         #expect(
             a.next
                 == NextModel(rows: [
-                    NextRow(title: "a", detail: "All models", picked: true),
-                    NextRow(title: "No account has room", detail: "Fable", picked: false),
+                    NextRow(title: "a", detail: "All models"),
+                    NextRow(title: "No account has room", detail: "Fable"),
                 ]))
         #expect(a.updatedText == "Updated 2 min ago")
     }
@@ -302,34 +302,34 @@ import Testing
         #expect(
             two
                 == NextModel(rows: [
-                    NextRow(title: "a", detail: "All models", picked: true),
-                    NextRow(title: "b", detail: "Fable", picked: true),
+                    NextRow(title: "a", detail: "All models"),
+                    NextRow(title: "b", detail: "Fable"),
                 ]))
         let both = try screen(all: "\"a\"", fable: "\"a\"")
         #expect(
             both
                 == NextModel(rows: [
-                    NextRow(title: "a", detail: "All models and Fable", picked: true)
+                    NextRow(title: "a", detail: "All models and Fable")
                 ]))
         let fableNone = try screen(all: "\"a\"", fable: "null")
         #expect(
             fableNone
                 == NextModel(rows: [
-                    NextRow(title: "a", detail: "All models", picked: true),
-                    NextRow(title: "No account has room", detail: "Fable", picked: false),
+                    NextRow(title: "a", detail: "All models"),
+                    NextRow(title: "No account has room", detail: "Fable"),
                 ]))
         let allNone = try screen(all: "null", fable: "\"b\"")
         #expect(
             allNone
                 == NextModel(rows: [
-                    NextRow(title: "No account has room", detail: "All models", picked: false),
-                    NextRow(title: "b", detail: "Fable", picked: true),
+                    NextRow(title: "No account has room", detail: "All models"),
+                    NextRow(title: "b", detail: "Fable"),
                 ]))
         let none = try screen(all: "null", fable: "null")
         #expect(
             none
                 == NextModel(rows: [
-                    NextRow(title: "No account has room", detail: "", picked: false)
+                    NextRow(title: "No account has room", detail: "")
                 ]))
         for model in [two, both, fableNone, allNone, none] {
             for row in model.rows {
@@ -385,16 +385,121 @@ import Testing
         }
     }
 
-    @Test func noConfigShowsTheInitCard() {
-        let s = MenuBuilder.screen(
-            MenuInputs(
-                configExists: false, cliFound: true, cliTried: [], status: .missing, now: Self.now,
-                backgroundMinutes: 60))
-        guard case .card(let c) = s else {
-            Issue.record("expected a card")
-            return
+    /// A status file that lists no account.
+    static let noAccount: StatusLoad = StatusSnapshot.parse(
+        Data(#"{ "schemaVersion": 1, "accounts": [] }"#.utf8))
+
+    /// While no account is registered the menu shows the setup where the set-up card was, with
+    /// no error card: its one step and `agent-balancer init`, shown and copied as it is.
+    @Test func noAccountShowsTheSetupWithItsOneStep() throws {
+        let states: [(Bool, StatusLoad)] = [
+            (false, .missing), (false, .unreadable("x")), (false, Self.noAccount),
+            (true, Self.noAccount),
+        ]
+        for (config, status) in states {
+            let s = MenuBuilder.screen(
+                MenuInputs(
+                    configExists: config, cliFound: true, cliTried: [], status: status,
+                    now: Self.now, backgroundMinutes: 60))
+            guard case .setup(let list, let notice) = s else {
+                Issue.record("expected the setup for \(config) \(status), not \(s)")
+                continue
+            }
+            #expect(notice == nil)
+            #expect(list == SetupChecklist.first)
+            #expect(SetupChecklist.title == "Set up agent-balancer")
+            #expect(list.step == "Register the signed-in account")
+            #expect(list.command.shown == MenuBuilder.initCommand)
+            #expect(list.command.copied == MenuBuilder.initCommand)
+            #expect(s.checklist == list)
         }
-        #expect(c.command == "agent-balancer init")
+    }
+
+    /// A status file with these account rows, as the tool writes it.
+    static func writeStatus(_ fake: MenuControllerTests.Fake, _ accounts: [String]) throws {
+        let text = """
+            { "schemaVersion": 1, "generatedAt": "2026-11-09T21:11:00Z", "banner": null,
+              "next": { "all": { "label": null, "reason": "r" }, "fable": { "label": null, "reason": "r" } },
+              "accounts": [ \(accounts.joined(separator: ", ")) ] }
+            """
+        try NoFollowWriter(root: fake.context.dataRoot).put(
+            Data(text.utf8), folders: ["state"], name: "status.json")
+    }
+
+    /// An account row with a reading, as `init` or `add` leaves it once it has been read.
+    static func setupRow(_ label: String, role: String, kind: String) -> String {
+        """
+        { "label": "\(label)", "role": "\(role)", "kind": "\(kind)", "state": "ok", "readingsAge": 60,
+          "weekly": { "usedPercent": 10, "resetsAt": "2030-01-01T00:00:00Z", "source": "probe" } }
+        """
+    }
+
+    /// A config.json that registers these accounts, as the tool saves it.
+    static func writeConfig(_ fake: MenuControllerTests.Fake, _ labels: [String]) throws {
+        let accounts = labels.map {
+            Account(label: $0, kind: Kind.token, role: Role.pool, email: "\($0)@example.com")
+        }
+        try fake.writeConfig(JSONEncoder().encode(Config(accounts: accounts)))
+    }
+
+    /// The menu reads the files with no tool run: the setup with no config and no status, its
+    /// own card once config.json registers an account, and no setup from the first account on,
+    /// whatever the roles, until config.json registers none again, whatever the status lists.
+    /// With config.json deleted, the accounts the status still lists keep it away; with both
+    /// files gone it is back.
+    @Test @MainActor func theMenusSetupShowsOnlyWhileNoAccountIsRegistered() throws {
+        let fake = try MenuControllerTests.Fake()
+        let controller = MenuController(context: fake.context, runner: fake.runner)
+        func shown() -> Bool { controller.screen.checklist != nil }
+        func rows() -> [String] {
+            guard case .accounts(let a) = controller.screen else { return [] }
+            return a.rows.map(\.label)
+        }
+        let reading = MenuScreen.card(
+            CardModel(
+                title: "Reading accounts", text: "The first reading takes a minute.", command: nil,
+                lines: []))
+        #expect(controller.screen == .setup(SetupChecklist.first))
+        try fake.writeConfig()
+        controller.reload()
+        #expect(!shown())
+        #expect(controller.screen == reading)
+        let main = Self.setupRow("main", role: "main", kind: "login")
+        let pool = Self.setupRow("main", role: "pool", kind: "login")
+        let added = Self.setupRow("work", role: "pool", kind: "token")
+        let folder = Self.setupRow("dev", role: "main", kind: "folder")
+        // What config.json registers, what the status lists, and whether the setup shows.
+        let changes: [([String], [String], Bool)] = [
+            (["main"], [pool], false), (["main"], [main], false),
+            (["main", "work"], [main, added], false), (["main", "work"], [pool, added], false),
+            (["work"], [added], false), (["dev"], [folder], false),
+            // The last account removed, and the status rebuilt or not yet.
+            ([], [], true), ([], [main, added], true),
+            // An account registered before the status lists it.
+            (["main"], [], false), (["main"], [pool], false),
+        ]
+        for (registered, accounts, expected) in changes {
+            try Self.writeConfig(fake, registered)
+            try Self.writeStatus(fake, accounts)
+            controller.reload()
+            let place = "\(registered), \(accounts.count) listed"
+            #expect(shown() == expected, "\(place)")
+            #expect(rows().count == (expected ? 0 : accounts.count), "\(place)")
+            if expected { #expect(controller.screen == .setup(SetupChecklist.first), "\(place)") }
+            if !expected && accounts.isEmpty { #expect(controller.screen == reading, "\(place)") }
+        }
+        try Self.writeConfig(fake, ["main", "work"])
+        try Self.writeStatus(fake, [main, added])
+        let config = fake.context.dataRoot.appendingPathComponent("config.json")
+        try FileManager.default.removeItem(at: config)
+        controller.reload()
+        #expect(!shown())
+        #expect(rows() == ["main", "work"])
+        let status = fake.context.dataRoot.appendingPathComponent("state/status.json")
+        try FileManager.default.removeItem(at: status)
+        controller.reload()
+        #expect(controller.screen == .setup(SetupChecklist.first))
+        #expect(fake.calls().isEmpty)
     }
 
     @Test func missingCLIListsThePathsTried() {

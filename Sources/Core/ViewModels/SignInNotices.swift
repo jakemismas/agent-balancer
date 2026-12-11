@@ -24,8 +24,9 @@ public struct PostedNotice: Hashable, Sendable {
 extension SnapshotSignIn {
     /// What identifies one sign-in for notices: the later end when Claude Code documents a range,
     /// else the only end. Both of its sources agree on it, so a failed `--text` read, which moves
-    /// `endsAt` to the later date, leaves it alone, and a new sign-in changes it.
-    public var noticeKey: Date { latestEndsAt ?? endsAt }
+    /// `endsAt` to the later date, leaves it alone, and a new sign-in changes it. A sign-in with
+    /// no end has no key, and no notice.
+    public var noticeKey: Date? { latestEndsAt ?? endsAt }
 }
 
 public enum SignInNotices {
@@ -37,25 +38,30 @@ public enum SignInNotices {
     {
         var out: [SignInNotice] = []
         for a in snapshot.accounts {
-            guard ConfigValidator.isValidLabel(a.label), let sign = a.signIn else { continue }
+            guard ConfigValidator.isValidLabel(a.label), let sign = a.signIn,
+                let key = sign.noticeKey
+            else { continue }
             guard sign.level == "warning" || sign.level == "error" else { continue }
-            if sign.notifiedEndsAt == sign.noticeKey { continue }
-            if posted.contains(PostedNotice(account: a.label, endsAt: sign.noticeKey)) { continue }
-            out.append(notice(label: a.label, sign: sign, shown: SignInShown(level: sign.level)))
+            if sign.notifiedEndsAt == key { continue }
+            if posted.contains(PostedNotice(account: a.label, endsAt: key)) { continue }
+            out.append(
+                notice(label: a.label, sign: sign, key: key, shown: SignInShown(level: sign.level)))
         }
         return out
     }
 
-    static func notice(label: String, sign: SnapshotSignIn, shown: SignInShown) -> SignInNotice {
+    static func notice(label: String, sign: SnapshotSignIn, key: Date, shown: SignInShown)
+        -> SignInNotice
+    {
         let name = Display.safe(label, limit: 64)
         let ended = shown == .error
-        let day = LoginKind.shortDate(ended ? (sign.latestEndsAt ?? sign.endsAt) : sign.endsAt)
+        let day = LoginKind.shortDate(ended ? key : (sign.endsAt ?? key))
         var body = ended ? "Ended \(day)." : "Ends \(day)."
         if let command = MenuBuilder.allowedSignInCommand(sign.command, label: label) {
             body += " Run: \(command)"
         }
         return SignInNotice(
-            account: label, endsAt: sign.noticeKey,
+            account: label, endsAt: key,
             title: ended ? "\(name) sign-in has ended" : "\(name) sign-in ends soon", body: body)
     }
 }

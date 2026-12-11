@@ -228,13 +228,27 @@ enum ManageScenes {
             ("manage-remove", removeSheet()),
             ("manage-states", statesWindow()),
             ("manage-email-note", window(folder: true, json: emailNoteJson)),
+            ("settings", settings()),
         ]
+    }
+
+    /// The settings window.
+    @MainActor static func settings() -> AnyView {
+        AnyView(
+            WindowFrame(
+                title: LiveAppSettingsWindow.title, width: AppSettingsView.width, icon: false
+            ) {
+                AppSettingsView(showFable: true, actions: AppSettingsActions())
+            })
     }
 }
 
 /// The window frame of design/render.html: traffic lights, the tile icon and the title. The real
 /// window has its own title bar.
 struct WindowFrame<Content: View>: View {
+    var title = "Manage accounts"
+    var width: CGFloat = 648
+    var icon = true
     @ViewBuilder var content: Content
     @Environment(\.colorScheme) private var scheme
 
@@ -250,8 +264,8 @@ struct WindowFrame<Content: View>: View {
                 }
                 .padding(.leading, 13)
                 HStack(spacing: 7) {
-                    TileIcon().frame(width: 18, height: 18)
-                    Text("Manage accounts").font(.ui(13, .semibold))
+                    if icon { TileIcon().frame(width: 18, height: 18) }
+                    Text(title).font(.ui(13, .semibold))
                 }
             }
             .frame(height: 38).frame(maxWidth: .infinity)
@@ -259,7 +273,7 @@ struct WindowFrame<Content: View>: View {
             content
         }
         .foregroundStyle(palette.text1)
-        .frame(width: 648)
+        .frame(width: width)
         .background(RenderSurface.window)
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }

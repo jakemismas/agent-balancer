@@ -108,10 +108,14 @@ import Testing
                 .split(separator: "\n").map(String.init).filter { $0 != "--version" }
         }
 
-        /// A valid config.json, or `data` in its place.
+        /// A valid config.json that registers the one account the status lists, as `init` and
+        /// `config set-main` leave it, or `data` in its place.
         func writeConfig(_ data: Data? = nil, name: String = "config.json") throws {
             let writer = NoFollowWriter(root: context.dataRoot)
-            try writer.put(data ?? JSONEncoder().encode(Config()), folders: [], name: name)
+            let registered = Config(accounts: [
+                Account(label: "main", kind: Kind.login, role: Role.main, email: "main@example.com")
+            ])
+            try writer.put(data ?? JSONEncoder().encode(registered), folders: [], name: name)
         }
 
         /// The two files `init` leaves.

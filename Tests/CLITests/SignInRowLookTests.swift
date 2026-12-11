@@ -6,9 +6,9 @@ import Testing
 
 @testable import AgentBalancerBar
 
-/// The sign-in warning, the five-hour hint and the Fable setting as drawn: the mark follows the
-/// level, each line is spoken once, the marks and text hold their floors, and the rows grow by
-/// the lines they gain.
+/// The sign-in warning and the five-hour hint as drawn: the mark follows the level, each line is
+/// spoken once, the marks and text hold their floors, and the rows grow by the lines they gain.
+/// The Fable setting's own checks are in AppSettingsTests, with the window that now holds it.
 @Suite struct SignInRowLookTests {
     static func account(
         level: String?, stale: Bool = false, suggestion: Bool = false, warning: Bool = true,
@@ -176,10 +176,9 @@ import Testing
             s.accounts[0], settings: ManageSettings(), now: RenderScenes.now, checked: nil)
     }
 
-    @MainActor static func manage(
-        _ account: String, showFable: Bool = false, fableError: String? = nil,
-        scheme: ColorScheme = .light
-    ) throws -> PNGPixels {
+    @MainActor static func manage(_ account: String, scheme: ColorScheme = .light) throws
+        -> PNGPixels
+    {
         let snapshot = try #require(
             { () -> StatusSnapshot? in
                 let text = FiveHourMeterLookTests.status([account])
@@ -193,8 +192,7 @@ import Testing
         let view = ManageContent(
             rows: snapshot.accounts.map { ManageBuilder.listRow($0, now: RenderScenes.now) },
             selection: "lab", panel: panel, notice: nil, bar: nil, offReason: nil, canAdd: true,
-            removeEnabled: false, endsDate: .constant("2026-11-16"), actions: ManageActions(),
-            showFable: showFable, fableError: fableError
+            removeEnabled: false, endsDate: .constant("2026-11-16"), actions: ManageActions()
         )
         .frame(width: 648).environment(\.flatMaterials, true).environment(\.colorScheme, scheme)
         let renderer = ImageRenderer(content: view)
@@ -214,27 +212,9 @@ import Testing
         let level = try #require(
             try Self.panel(Self.account(level: "error")).expiring?.level)
         #expect(level == .error)
-        // The setting's line is in the window whatever the account.
+        // The Fable setting left the window for App Settings, whatever the account.
         #expect(
-            ColorSchemeTests.folded(try AppSurfaceTests.source("Manage/ManageContent.swift"))
-                .contains("Toggle(\"Show Fable meter\", isOn: on)"))
-    }
-
-    @Test func theToggleReadsItsLabelAndStateAndTakesTheFailureAsItsHint() throws {
-        let content = ColorSchemeTests.folded(
-            try AppSurfaceTests.source("Manage/ManageContent.swift"))
-        #expect(content.contains("Toggle(\"Show Fable meter\", isOn: on)"))
-        #expect(content.contains(".accessibilityHint(hint)"))
-        // The error line under it is the same words as the hint, so it stays silent.
-        let strip = try #require(
-            AppSurfaceTests.block(
-                after: "private var settingsStrip: some View",
-                in: try AppSurfaceTests.source(
-                    "Manage/ManageContent.swift")))
-        #expect(ColorSchemeTests.folded(strip).contains(".accessibilityHidden(true)"))
-        let actions = ColorSchemeTests.folded(
-            try AppSurfaceTests.source("Manage/ManageWindow.swift"))
-        #expect(
-            actions.contains("setShowFable: { on in Task { await model.setShowFable(on) } }"))
+            !ColorSchemeTests.folded(try AppSurfaceTests.source("Manage/ManageContent.swift"))
+                .contains("Show Fable meter"))
     }
 }

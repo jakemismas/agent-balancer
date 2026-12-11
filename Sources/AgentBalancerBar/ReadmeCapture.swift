@@ -107,8 +107,10 @@
             guard let panel = await show(menu) else { return fail("the menu did not open") }
             switch settings.target {
             case .menu:
+                guard hiddenHeight(panel.contentView) < 1 else { return fail(menuCut) }
                 return await shoot([panel], around: panel.frame, settings)
             case .hero:
+                guard hiddenHeight(panel.contentView) < 1 else { return fail(menuCut) }
                 guard let item = statusItemWindow() else { return fail("no menu bar item window") }
                 return await shoot([panel], around: panel.frame, settings, item: item.frame)
             case .manage:
@@ -118,12 +120,58 @@
                 model.actions.openManage()
                 guard await wait(15, { manageWindow() != nil }), let window = manageWindow()
                 else { return fail("Manage accounts did not open") }
-                // The smallest size, which the README's width is made for. The content's
-                // constraints hold it; the window's own minimum reads zero.
-                window.setContentSize(ManageWindowView.minimumSize)
-                guard await steady(window) else { return fail("Manage accounts kept moving") }
+                guard await fit(window, settings) else {
+                    return fail("Manage accounts does not fit the screen with every section whole")
+                }
+                // No control keeps the keyboard, so no field shows a part selected for editing.
+                window.makeFirstResponder(nil)
+                guard await steady(window), window.firstResponder === window else {
+                    return fail("a control in Manage accounts kept the keyboard")
+                }
+                let content = window.contentLayoutRect.size
+                print(
+                    "readme capture: Manage accounts at \(Int(content.width)) by \(Int(content.height)) points"
+                )
                 return await shoot([window], around: window.frame, settings)
             }
+        }
+
+        /// A menu taller than its cap scrolls, and its picture would lose the rows at its bottom.
+        static let menuCut = "the menu is taller than its cap on this screen, so it would be cut"
+
+        /// Gives Manage accounts its opening size, centered on its screen, then makes it taller
+        /// by what its panels still scroll, so every section shows whole. False when that, with
+        /// the picture's margins, is taller than the screen's visible frame.
+        static func fit(_ window: NSWindow, _ settings: Settings) async -> Bool {
+            guard let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return false }
+            var content = ManageWindowView.openingSize
+            for _ in 1...3 {
+                let size = window.frameRect(forContentRect: NSRect(origin: .zero, size: content))
+                    .size
+                let side = max(((settings.width - size.width) / 2).rounded(.down), 0)
+                guard size.height + side + max(side, 20) <= visible.height else { return false }
+                window.setFrame(
+                    NSRect(
+                        x: (visible.midX - size.width / 2).rounded(),
+                        y: (visible.midY - size.height / 2).rounded(), width: size.width,
+                        height: size.height), display: true)
+                guard await steady(window) else { return false }
+                let hidden = hiddenHeight(window.contentView)
+                if hidden < 1 { return true }
+                content.height += hidden.rounded(.up)
+            }
+            return false
+        }
+
+        /// The most that any scroll view in `view` hides of its content.
+        static func hiddenHeight(_ view: NSView?) -> CGFloat {
+            guard let view else { return 0 }
+            var most: CGFloat = 0
+            if let scroll = view as? NSScrollView, let document = scroll.documentView {
+                most = document.frame.height - scroll.contentView.bounds.height
+            }
+            for sub in view.subviews { most = max(most, hiddenHeight(sub)) }
+            return most
         }
 
         static func hasAccounts(_ screen: MenuScreen) -> Bool {

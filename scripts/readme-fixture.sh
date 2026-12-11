@@ -8,7 +8,7 @@
 # Reset times count from base, in seconds since 1970 (the current hour by default), so every
 # fixture of one capture run shows the same times.
 # Fixtures: hero (one account next for All models and another next for Fable), next-both (one
-# account next for both), next-one (Fable has no account), menu (five accounts, one limited and
+# account next for both), next-one (Fable has no account), menu (four accounts, one limited and
 # one whose sign-in was rejected), tokens and folders (five token or folder accounts, one ending
 # soon).
 set -euo pipefail
@@ -53,7 +53,6 @@ lab token pool 0.04 0.22 0.95 53 ok -"
     ;;
   menu)
     ROWS="$MAIN
-personal token pool 0.09 0.47 0.93 20 ok -
 lab folder pool 0.04 0.22 0.08 53 ok -
 spare-a token pool 0.80 1.00 - 50 ok 8
 spare-b folder pool 0 0 - 24 rejected soon"

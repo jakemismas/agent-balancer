@@ -28,10 +28,12 @@ public enum EndChoice: Equatable, Sendable {
     case on(String)
 }
 
-/// The seven command shapes the window runs, and no others. `arguments` is nil when an input fails
-/// the same rules the tool applies, so nothing odd reaches the tool as an argument. No case holds
-/// a token, and none can build `link`, `unlink`, `config set-main`, `config clear-main`, a change
-/// of email or label, or `--paste`.
+/// The eight command shapes the window runs, and no others. `arguments` is nil when an input
+/// fails the same rules the tool applies, so nothing odd reaches the tool as an argument. No case
+/// holds a token, and none can build `link`, `unlink`, `config clear-main`, a change of email or
+/// label, or `--paste`. `config set-main` is here because it only gives an account the main role
+/// and its reserve and takes protection from no account; whatever shares hooks or moves
+/// protection keeps its typed consent in a terminal.
 public enum ManageCommand: Equatable, Sendable {
     case add(label: String, email: String?, kind: String, end: EndChoice)
     case removeAccount(label: String)
@@ -40,6 +42,7 @@ public enum ManageCommand: Equatable, Sendable {
     case login(label: String)
     case loginBrowser(label: String)
     case setShowFable(Bool)
+    case setMain(label: String)
 
     public static let toolName = "agent-balancer"
 
@@ -79,6 +82,8 @@ public enum ManageCommand: Equatable, Sendable {
             return ConfigValidator.isValidLabel(label) ? ["login", label, "--browser"] : nil
         case .setShowFable(let on):
             return ["config", "set", MenuSettings.showFableKey, on ? "true" : "false"]
+        case .setMain(let label):
+            return ConfigValidator.isValidLabel(label) ? ["config", "set-main", label] : nil
         }
     }
 
@@ -103,6 +108,9 @@ public enum ManageTips {
         "Opens your browser. The token goes straight to its file and is never shown, then one short check reads its use."
     public static let addTokenCommand =
         "Adds the account, then shows the command that signs it in. The token goes straight to its file and is never shown."
+    /// Add main role's tip: `config set-main` adds the role and moves it from no other account.
+    public static let addMainRole =
+        "Gives this account the main role and its reserve. Other main accounts keep theirs."
 
     public static func tokenSignIn(mode: SignInMode, email: String?) -> String {
         let who = email.map { " Sign in as \($0)." } ?? ""
@@ -126,6 +134,7 @@ public enum ManageTips {
     {
         [
             tokenEmail, tokenFile, endingSoon, endsOn, addFolder, addTokenRun, addTokenCommand,
+            addMainRole,
             tokenSignIn(mode: .run, email: email), tokenSignIn(mode: .showCommand, email: email),
             folderSignIn(email: email), sharedSettings(label: label),
         ]
@@ -157,6 +166,53 @@ public struct RemoveControl: Equatable, Sendable {
     public var terminalCommand: String?
 }
 
+/// Add main role, on a pool account's Role row: it runs `config set-main <label>`, which adds the
+/// main role and takes it from no other account.
+public struct AddMainRoleControl: Equatable, Sendable {
+    public var enabled: Bool
+}
+
+/// One line of a group in an account's details: its name and its value in words, never blank.
+/// VoiceOver reads it as one element, name first.
+public struct DetailRow: Equatable, Sendable {
+    public var name: String
+    public var value: String
+
+    public init(name: String, value: String) {
+        self.name = name
+        self.value = value
+    }
+
+    public var spoken: String { "\(name), \(value)" }
+}
+
+/// The Account group of an account's details.
+public struct AccountRows: Equatable, Sendable {
+    public var label: DetailRow
+    public var kind: DetailRow
+    public var role: DetailRow
+    public var email: DetailRow
+    public var plan: DetailRow
+
+    public var all: [DetailRow] { [label, kind, role, email, plan] }
+}
+
+/// One usage window in an account's details: its bar as the menu draws it, its percentage used
+/// and its reset, or words for a window the status holds no reading for.
+public struct UsageRow: Equatable, Sendable, Identifiable {
+    /// The window's name as the reading stores it.
+    public var id: String
+    public var name: String
+    /// Nil when the status holds no reading for the window.
+    public var meter: MeterModel?
+    /// The percentage used, or why there is none.
+    public var value: String
+    /// "Resets Mon 9:00 AM", or nil when the reading holds no reset.
+    public var reset: String?
+    /// The row as one element: "Weekly all models, 42 percent used, resets Monday 9 AM".
+    public var spoken: String
+}
+
 public struct ManagePanel: Equatable, Sendable {
     public enum Kind: Equatable, Sendable { case token, folder, login }
 
@@ -164,7 +220,6 @@ public struct ManagePanel: Equatable, Sendable {
     public var kind: Kind
     public var roleBadge: String
     public var isMain: Bool
-    public var emailLine: String?
     public var emailTip: String?
     public var signInText: String
     public var signedIn: Bool
@@ -172,7 +227,6 @@ public struct ManagePanel: Equatable, Sendable {
     public var signIn: SignInControl?
     /// A problem to show under Sign-in, such as `wrong_account`, with its steps.
     public var problem: ErrorModel?
-    public var tokenExpires: String?
     public var tokenTip: String?
     public var folderPath: String?
     public var sharedText: String?
@@ -192,6 +246,42 @@ public struct ManagePanel: Equatable, Sendable {
     public var expiring: SignInNoteModel? = nil
     /// The advice to set no-limit for five hours, with its command.
     public var fiveHour: FiveHourHintModel? = nil
+    /// Label, kind, role, email and plan.
+    public var account = AccountRows(
+        label: DetailRow(name: "Label", value: ""), kind: DetailRow(name: "Kind", value: ""),
+        role: DetailRow(name: "Role", value: ""), email: DetailRow(name: "Email", value: ""),
+        plan: DetailRow(name: "Plan", value: ""))
+    /// Five hours, weekly all models and Fable, then every other window the status holds.
+    public var usage: [UsageRow] = []
+    /// When the usage was last read.
+    public var lastChecked = DetailRow(name: "Last checked", value: ManageBuilder.notYet)
+    /// The earliest end Claude Code documents for the sign-in.
+    public var expires = DetailRow(name: "Expires", value: ManageBuilder.notKnown)
+    /// How near that end is, with the warning's words when the row has one.
+    public var warning = DetailRow(name: "Warning level", value: ManageBuilder.noWarning)
+    /// The level the warning's mark shows, nil for none.
+    public var warningLevel: SignInShown? = nil
+    /// The command that signs the account in again, when one applies and no other line shows it.
+    public var fixCommand: String? = nil
+    /// The five-hour no-limit setting.
+    public var noLimit = DetailRow(name: "No 5-hour limit", value: "Off")
+    /// Add main role, on a pool account only.
+    public var addMainRole: AddMainRoleControl? = nil
+    /// On a main account, the Terminal command that takes its main role off, which the window
+    /// shows with a Copy button and never runs.
+    public var clearMainCommand: String? = nil
+    /// The main account's reserve line, nil on any other account.
+    public var reserve: DetailRow? = nil
+    /// The live sessions on the account.
+    public var inUse = DetailRow(name: "In use", value: ManageBuilder.notKnown)
+    /// Whether a window's limit holds the account, and until when.
+    public var limited = DetailRow(name: "Limited", value: ManageBuilder.notLimited)
+    /// The later end Claude Code documents for the sign-in, when it gives a range.
+    public var latestEnd = DetailRow(name: "Latest end", value: ManageBuilder.notKnown)
+    /// The end marker in words, which a login account's panel shows in place of the choices.
+    public var endsText = DetailRow(name: "Ends", value: "Never")
+    /// Every warning the row carries, by its kind with its own words, or one row for none.
+    public var warnings = [DetailRow(name: "Warnings", value: ManageBuilder.noWarning)]
 }
 
 public struct ManageBar: Equatable, Sendable {
@@ -298,9 +388,9 @@ public struct RemoveDraft: Equatable, Sendable {
     }
 }
 
-/// The state behind the Manage accounts window. It reads `status.json`, runs one agent-balancer
-/// command per change, and writes no file itself. It is off, with a one-line reason, when the
-/// app's own environment carries the chat-shell variable.
+/// The state behind the Manage accounts window. It reads `status.json` and whether `config.json`
+/// is there, runs one agent-balancer command per change, and writes no file itself. It is off,
+/// with a one-line reason, when the app's own environment carries the chat-shell variable.
 @MainActor @Observable
 public final class ManageViewModel {
     public private(set) var accounts: [AccountSnapshot] = []
@@ -325,6 +415,13 @@ public final class ManageViewModel {
     /// What the last check found when the tool is older than this app: the window shows it once,
     /// with its fix, and turns off only the settings that need the newer tool.
     public private(set) var olderTool: ToolMismatch?
+    /// The setup while no account is registered, or nil once one is.
+    public private(set) var setup: SetupChecklist?
+    /// The account whose Sign-in group the panel brings into view, with VoiceOver's focus, when
+    /// the menu's fix opens the window on it; nil once the panel has done so.
+    public private(set) var revealSignIn: String?
+    /// Whether `config.json` was there at the last read: `add` fails until `init` has made it.
+    private var hasConfig = false
     public var selection: String?
     public var add: AddDraft?
     public var removeSheet: RemoveDraft?
@@ -382,6 +479,12 @@ public final class ManageViewModel {
     public var isOn: Bool { offReason == nil }
     public var canAct: Bool { isOn && !busy }
 
+    /// False until `init` has made `config.json`, since `add` fails before it.
+    var registered: Bool { hasConfig }
+
+    /// The plus button: on while a command could run and `add` would not fail for want of setup.
+    public var canAdd: Bool { canAct && registered }
+
     /// True while the last check found a tool too old for `config set menu.showFable`.
     public var fableNeedsNewerTool: Bool {
         guard let tool = olderTool?.tool,
@@ -399,17 +502,24 @@ public final class ManageViewModel {
         if fableFailedOnMismatch, let found, runner.version(at: found)?.isCurrent == true {
             clearFableError()
         }
-        switch reader.load() {
+        let configExists = reader.configExists()
+        let configAccounts = reader.validConfig()?.accounts.count
+        let load = reader.load()
+        hasConfig = configExists
+        // The files the menu reads, by the menu's own rule, so both show the setup together.
+        setup = SetupChecklist.make(
+            configExists: configExists, configAccounts: configAccounts, status: load)
+        switch load {
         case .loaded(let snapshot):
             accounts = snapshot.accounts.filter { ConfigValidator.isValidLabel($0.label) }
             generatedAt = snapshot.generatedAt
             showFable = snapshot.showFable
             if fableError != nil, fableFailedTarget == showFable { clearFableError() }
-            notice = accounts.isEmpty ? "No accounts yet. Use the plus button." : nil
+            notice = accounts.isEmpty ? Self.noAccounts : nil
         case .missing:
             accounts = []
             showFable = false
-            notice = "No accounts yet. Use the plus button."
+            notice = Self.noAccounts
         case .unreadable(let text):
             accounts = []
             showFable = false
@@ -419,6 +529,18 @@ public final class ManageViewModel {
             showFable = false
             notice = "Update agent-balancer."
         }
+        // A config.json that registers no account leaves the rows of an older status behind,
+        // and one that registers some is still being read while the status lists none.
+        if configAccounts == 0 { accounts = [] }
+        var listsNone = false
+        switch load {
+        case .missing: listsNone = true
+        case .loaded(let snapshot): listsNone = snapshot.accounts.isEmpty
+        case .unreadable, .newerSchema: break
+        }
+        if let count = configAccounts, count > 0, listsNone { notice = Self.reading }
+        // The setup says how to register the first account, and before `init` the plus is off.
+        if setup != nil, notice == Self.noAccounts { notice = nil }
         if let current = selection, !accounts.contains(where: { $0.label == current }) {
             selection = nil
         }
@@ -427,10 +549,21 @@ public final class ManageViewModel {
         if !isOn, add?.error != nil { add?.error = nil }
     }
 
-    /// Opens the window on one account, as the menu's fix action does.
+    static let noAccounts = "No accounts yet. Use the plus button."
+    static let reading = "Reading accounts. The first reading takes a minute."
+
+    /// Opens the window on one account, as the menu's fix action does. A row the window fixes
+    /// by signing in or linking, as that action offers, opens on its Sign-in group.
     public func select(_ label: String) {
         reload()
-        if accounts.contains(where: { $0.label == label }) { selection = label }
+        guard let account = accounts.first(where: { $0.label == label }) else { return }
+        selection = label
+        revealSignIn = ManageBuilder.fixedInSignIn(account) ? label : nil
+    }
+
+    /// The panel has brought the Sign-in group into view.
+    public func signInRevealed() {
+        revealSignIn = nil
     }
 
     /// True while the window is on screen.
@@ -444,6 +577,7 @@ public final class ManageViewModel {
 
     public func windowClosed() {
         isOpen = false
+        revealSignIn = nil
         dock(false)
     }
 
@@ -641,6 +775,17 @@ public final class ManageViewModel {
         }
     }
 
+    /// Adds the main role to a pool account with `config set-main <label>`, once a fresh read
+    /// still lists it in the pool. Other main accounts keep theirs. An account that is gone, or
+    /// main already, runs nothing.
+    public func addMainRole(_ label: String) async {
+        reload()
+        guard let account = accounts.first(where: { $0.label == label }),
+            account.role == Role.pool
+        else { return }
+        await run(.setMain(label: label))
+    }
+
     // MARK: End choice
 
     /// The one command a change of the end choice runs. The tool keeps one end marker per
@@ -699,8 +844,9 @@ public final class ManageViewModel {
 
     // MARK: Add sheet
 
+    /// Opens the Add sheet. Before `init` it does nothing, so the window shows the setup.
     public func openAdd() {
-        guard isOn else { return }
+        guard isOn, registered else { return }
         addSheetCount += 1
         add = AddDraft(endDate: ManageFormat.isoDay(clock()))
     }
@@ -912,6 +1058,15 @@ public enum ManageBuilder {
     static func isSignedOut(_ a: AccountSnapshot) -> Bool {
         guard a.state == "error", let code = a.error?.code else { return false }
         return signedOutCodes.contains(code)
+    }
+
+    /// True for a row the menu offers to fix in this window, as its rule does: a token or folder
+    /// account in error, signed out, with no token, or not linked.
+    static func fixedInSignIn(_ a: AccountSnapshot) -> Bool {
+        guard a.state == "error", let code = a.error?.code, a.kind != Kind.login else {
+            return false
+        }
+        return MenuBuilder.manageableCodes.contains(code)
     }
 
     /// How the window reads an account's sign-in.
@@ -1247,16 +1402,29 @@ public enum ManageBuilder {
         }
 
         let email = a.email.map { Display.safe($0) }
-        let tier = kind == .token ? nil : a.planTier.map { Display.safe($0, limit: 64) }
-        let emailLine = [email, tier].compactMap { $0 }.joined(separator: " \u{00B7} ")
         var panel = ManagePanel(
             label: Display.safe(label), kind: kind, roleBadge: isMain ? "main" : "pool",
-            isMain: isMain, emailLine: emailLine.isEmpty ? nil : emailLine, emailTip: nil,
-            signInText: "", signedIn: state == .signedIn,
-            signInTip: nil, signIn: nil, problem: nil, tokenExpires: nil, tokenTip: nil,
+            isMain: isMain, emailTip: nil, signInText: "", signedIn: state == .signedIn,
+            signInTip: nil, signIn: nil, problem: nil, tokenTip: nil,
             folderPath: nil, sharedText: nil, sharedOK: false, sharedTip: nil, linkCommand: nil,
             ends: ends, canChangeEnds: kind != .login && canAct,
             endingSoonTip: ManageTips.endingSoon, endsOnTip: ManageTips.endsOn, remove: nil)
+        panel.account = accountRows(a, kind: kind)
+        panel.addMainRole = a.role == Role.pool ? AddMainRoleControl(enabled: canAct) : nil
+        panel.clearMainCommand = isMain ? terminalCommand("config clear-main", label) : nil
+        panel.reserve = isMain ? reserveRow(a) : nil
+        panel.usage = usage(a, now: now)
+        panel.limited = limitedRow(a, now: now)
+        panel.inUse = inUseRow(a)
+        panel.lastChecked = lastChecked(a, checked: checked, now: now)
+        panel.expires = expires(a)
+        panel.latestEnd = latestEnd(a)
+        (panel.warning, panel.warningLevel) = warning(a)
+        panel.warnings = warningRows(a)
+        panel.endsText = endsText(ends)
+        panel.noLimit = DetailRow(
+            name: "No 5-hour limit",
+            value: a.noLimit?.contains(MenuBuilder.fiveHourName) == true ? "On" : "Off")
 
         let signedOut = signedOutText(kind, since: a.stateSince, now: now)
         switch state {
@@ -1283,11 +1451,6 @@ public enum ManageBuilder {
             panel.signIn = SignInControl(
                 title: "Sign in again...", mode: settings.tokenSignIn,
                 command: command.display() ?? "", enabled: canAct)
-            if let at = a.loginExpiresAt {
-                panel.tokenExpires = "Expires " + ManageFormat.longDay(ManageFormat.localDay(at))
-            } else {
-                panel.tokenExpires = "Expiry unknown"
-            }
             panel.tokenTip = ManageTips.tokenFile
         case .folder:
             panel.folderPath = folderPath
@@ -1324,7 +1487,368 @@ public enum ManageBuilder {
                 enabled: removable && canAct,
                 terminalCommand: removable ? nil : terminalCommand("remove", label))
         }
+        panel.fixCommand = fixCommand(a, shown: panel)
         return panel
+    }
+
+    // MARK: Details
+
+    /// The words for a value the status lacks, so no row is ever blank.
+    public static let notKnown = "Not known"
+    static let notSet = "Not set"
+    static let notYet = "Not checked yet"
+    static let noReading = "No reading yet"
+    static let noWarning = "None"
+    static let notLimited = "No"
+
+    /// Label, kind, role, email and plan, as the status has them. A token reports no plan, so a
+    /// token row's plan is never shown, as the menu never shows it.
+    static func accountRows(_ a: AccountSnapshot, kind: ManagePanel.Kind) -> AccountRows {
+        let kindWords: String
+        switch kind {
+        case .login: kindWords = "Login, the default folder's own sign-in"
+        case .token: kindWords = "Token, a sign-in token that lasts a year"
+        case .folder: kindWords = "Folder, a full sign-in in its own folder"
+        }
+        let plan: String
+        if kind == .token {
+            plan = "Not reported for a token"
+        } else {
+            plan = a.planTier.map { Display.safe($0, limit: 64) } ?? notKnown
+        }
+        return AccountRows(
+            label: DetailRow(name: "Label", value: Display.safe(a.label)),
+            kind: DetailRow(name: "Kind", value: kindWords),
+            role: DetailRow(name: "Role", value: a.role == Role.main ? "Main" : "Pool"),
+            email: DetailRow(name: "Email", value: a.email.map { Display.safe($0) } ?? notSet),
+            plan: DetailRow(name: "Plan", value: plan))
+    }
+
+    /// The words a window's name reads as: the menu's three by their names there, and any other
+    /// by its own words, a weekly one starting "Weekly".
+    static func windowName(_ name: String) -> String {
+        switch name {
+        case WindowName.fiveHour: return "5 hours"
+        case WindowName.sevenDay: return "Weekly all models"
+        case WindowName.fable: return "Fable"
+        default: break
+        }
+        var words = name.split(separator: "_").map(String.init)
+        if words.count > 2, words[0] == "seven", words[1] == "day" {
+            words = ["Weekly"] + words.dropFirst(2)
+        } else if words.count > 2, words[0] == "five", words[1] == "hour" {
+            words = ["5 hours"] + words.dropFirst(2)
+        }
+        return capitalized(Display.safe(words.joined(separator: " "), limit: 48))
+    }
+
+    /// Five hours, weekly all models and Fable, whatever the menu shows, then every other window
+    /// the status holds in its order. A window with no reading says so in words.
+    static func usage(_ a: AccountSnapshot, now: Date) -> [UsageRow] {
+        let noLimit = a.noLimit?.contains(MenuBuilder.fiveHourName) == true
+        var rows = [
+            usageRow(
+                WindowName.fiveHour,
+                a.fiveHour?.usedPercent.map {
+                    meter(name: windowName(WindowName.fiveHour), used: $0)
+                },
+                reset: a.fiveHour?.resetsAt, today: true, now: now,
+                missing: noLimit ? "No limit, by your setting" : noReading),
+            usageRow(
+                WindowName.sevenDay,
+                a.weekly?.usedPercent.map {
+                    meter(name: windowName(WindowName.sevenDay), used: $0)
+                },
+                reset: a.weekly?.resetsAt, now: now),
+            usageRow(
+                WindowName.fable, fableMeter(a), reset: a.fable?.resetsAt ?? a.weekly?.resetsAt,
+                now: now),
+        ]
+        let shown: Set = [WindowName.fiveHour, WindowName.sevenDay, WindowName.fable]
+        for window in a.windows ?? [] where !shown.contains(window.name) {
+            let name = windowName(window.name)
+            rows.append(
+                usageRow(
+                    window.name, window.usedPercent.map { meter(name: name, used: $0) },
+                    reset: window.resetsAt, now: now))
+        }
+        return rows
+    }
+
+    /// A solid meter as the menu draws one, with the menu's tones.
+    static func meter(name: String, used: Double) -> MeterModel {
+        let text = MenuFormat.percent(used) + " used"
+        return MeterModel(
+            name: name, kind: .solid(MenuBuilder.clamp(used) / 100), tone: MenuBuilder.tone(used),
+            valueText: text, accessibilityLabel: name, accessibilityValue: text)
+    }
+
+    /// The Fable meter as the menu draws it with the setting on: its reading, or before one, the
+    /// estimate of the most that may be used.
+    static func fableMeter(_ a: AccountSnapshot) -> MeterModel? {
+        guard let f = a.fable else { return nil }
+        let name = windowName(WindowName.fable)
+        if let used = f.usedPercent {
+            var meter = meter(name: name, used: used)
+            meter.tone = .normal
+            return meter
+        }
+        guard f.source == "estimate" || f.guaranteedLeftPercentOfCap != nil else { return nil }
+        let free = MenuBuilder.clamp(f.guaranteedLeftPercentOfCap ?? 0)
+        let text = "up to " + MenuFormat.percent(100 - free) + " used (est.)"
+        return MeterModel(
+            name: name, kind: .estimate(free: free / 100, possible: (100 - free) / 100),
+            tone: .normal, valueText: text, accessibilityLabel: name, accessibilityValue: text)
+    }
+
+    static func usageRow(
+        _ id: String, _ meter: MeterModel?, reset: Date?, today: Bool = false, now: Date,
+        missing: String = noReading
+    ) -> UsageRow {
+        let name = windowName(id)
+        guard let meter else {
+            return UsageRow(
+                id: id, name: name, meter: nil, value: missing, reset: nil,
+                spoken: "\(name), \(missing.lowercased())")
+        }
+        let shownReset = reset.map {
+            "Resets " + (today ? MenuFormat.resetWhen($0, now: now) : MenuFormat.when($0))
+        }
+        var spoken = [name, spokenValue(meter.valueText)]
+        if let mark = markWords(meter) { spoken.append(mark) }
+        if let reset { spoken.append("resets " + spokenTime(reset, today: today, now: now)) }
+        return UsageRow(
+            id: id, name: name, meter: meter, value: meter.valueText, reset: shownReset,
+            spoken: spoken.joined(separator: ", "))
+    }
+
+    /// "42% used" read as "42 percent used", and an estimate's "(est.)" as "estimated".
+    static func spokenValue(_ text: String) -> String {
+        text.replacingOccurrences(of: "%", with: " percent")
+            .replacingOccurrences(of: " (est.)", with: ", estimated")
+    }
+
+    /// What the mark beside a bar's percentage means, by the menu's rule: a warning, or a limit
+    /// near or, at 100 percent as shown, reached.
+    static func markWords(_ meter: MeterModel) -> String? {
+        switch meter.tone {
+        case .normal: return nil
+        case .warn: return "warning"
+        case .crit:
+            guard case .solid(let used) = meter.kind, (used * 1000).rounded() >= 1000 else {
+                return "near limit"
+            }
+            return "limit reached"
+        }
+    }
+
+    /// A reset as VoiceOver reads it: "Monday 9 AM", or for a five-hour reset that day "3 PM".
+    static func spokenTime(_ date: Date, today: Bool, now: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = LocalTime.zone
+        let sameDay = today && calendar.isDate(date, inSameDayAs: now)
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = LocalTime.zone
+        f.dateFormat = sameDay ? "h:mm a" : "EEEE h:mm a"
+        return f.string(from: date).replacingOccurrences(of: ":00 ", with: " ")
+    }
+
+    /// The time of the account's latest reading: the newest window's, or the status's age of
+    /// the reading. "9:11 PM" that day, "Nov 3, 9:11 PM" before.
+    static func lastChecked(_ a: AccountSnapshot, checked: Date?, now: Date) -> DetailRow {
+        var read = (a.windows ?? []).compactMap(\.readAt).max()
+        if read == nil, let checked, let age = a.readingsAge {
+            read = checked.addingTimeInterval(-Double(age))
+        }
+        guard let read else { return DetailRow(name: "Last checked", value: notYet) }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = LocalTime.zone
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = LocalTime.zone
+        f.dateFormat = calendar.isDate(read, inSameDayAs: now) ? "h:mm a" : "MMM d, h:mm a"
+        return DetailRow(name: "Last checked", value: f.string(from: read))
+    }
+
+    /// The earliest end Claude Code documents for the sign-in, by the status's `signIn`, or the
+    /// one end a status written before it holds. A token's end is estimated from its creation.
+    static func expires(_ a: AccountSnapshot) -> DetailRow {
+        let end: Date?
+        let estimated: Bool
+        if let signIn = a.signIn, let ends = signIn.endsAt {
+            end = ends
+            estimated = signIn.endsSource == SignInEndsSource.tokenEstimate.rawValue
+        } else {
+            end = a.loginExpiresAt
+            estimated = a.loginExpiresSource == "estimate"
+        }
+        guard let end else { return DetailRow(name: "Expires", value: notKnown) }
+        let day = ManageFormat.longDay(ManageFormat.localDay(end))
+        return DetailRow(name: "Expires", value: day + (estimated ? ", estimated" : ""))
+    }
+
+    /// The level of the sign-in's end, by the status's `signIn`: notice, warning or error. A row
+    /// signed out or with no token is an error whatever its `signIn` says, which a status from
+    /// before that object leaves out. Ok, none and a level this app does not know give nil.
+    static func signInLevel(_ a: AccountSnapshot) -> SignInShown? {
+        switch a.signIn?.level {
+        case "notice": return .notice
+        case "warning": return .warning
+        case "error": return .error
+        default: return isSignedOut(a) ? .error : nil
+        }
+    }
+
+    /// The sign-in's warning level in words, with the row's own `login_expiring` words when it
+    /// has them, and the level its mark shows. An ended account whose sign-in has no level reads
+    /// as ended with the error mark, never as none; only a row with neither reads as none.
+    static func warning(_ a: AccountSnapshot) -> (DetailRow, SignInShown?) {
+        guard let level = signInLevel(a) else {
+            if a.state == "ended" {
+                return (DetailRow(name: "Warning level", value: "Account ended"), .error)
+            }
+            return (DetailRow(name: "Warning level", value: noWarning), nil)
+        }
+        let words: String
+        switch level {
+        case .notice: words = "Notice"
+        case .warning: words = "Warning"
+        case .error: words = "Error"
+        }
+        let text = a.warnings.first { $0.code == "login_expiring" }.map {
+            MenuBuilder.plain($0.text)
+        }
+        return (
+            DetailRow(name: "Warning level", value: words + (text.map { ": " + $0 } ?? "")), level
+        )
+    }
+
+    /// The status's command that signs the account in again, while the sign-in has a level and
+    /// the command is one this app accepts, unless the panel already shows that command. An end
+    /// alone is no sign-in matter, so an ended row with no sign-in level has none. For a signed-out
+    /// row whose `signIn` names no command, the command the status gives such a row.
+    static func fixCommand(_ a: AccountSnapshot, shown panel: ManagePanel) -> String? {
+        let given =
+            a.signIn?.command
+            ?? (isSignedOut(a)
+                ? Core.SignIn.command(
+                    kind: panelKind(a) == .login ? Kind.login : Kind.token, label: a.label) : nil)
+        guard signInLevel(a) != nil,
+            let command = MenuBuilder.allowedSignInCommand(given, label: a.label)
+        else { return nil }
+        let elsewhere = [
+            panel.signIn?.mode == .showCommand ? panel.signIn?.command : nil,
+            panel.problem?.steps.command, panel.signInNoteCommand,
+        ]
+        return elsewhere.contains(command) ? nil : command
+    }
+
+    /// The later end Claude Code documents for the sign-in, as a day: "Not documented" when it
+    /// gives one end and no range, and "Not known" with no end at all.
+    static func latestEnd(_ a: AccountSnapshot) -> DetailRow {
+        guard let signIn = a.signIn, signIn.endsAt != nil else {
+            return DetailRow(name: "Latest end", value: notKnown)
+        }
+        guard let end = signIn.latestEndsAt else {
+            return DetailRow(name: "Latest end", value: "Not documented")
+        }
+        return DetailRow(
+            name: "Latest end", value: ManageFormat.longDay(ManageFormat.localDay(end)))
+    }
+
+    /// Every warning the row carries, in the status's order, each named by its kind with its own
+    /// words through the display-safe pass, or one row that says there is none.
+    static func warningRows(_ a: AccountSnapshot) -> [DetailRow] {
+        let rows = a.warnings.map { w -> DetailRow in
+            let title = MenuBuilder.title(for: w.code)
+            let text = MenuBuilder.plain(Scrubber.tokenPass(w.text))
+            return DetailRow(
+                name: title.isEmpty ? "Warning" : title, value: text.isEmpty ? notKnown : text)
+        }
+        return rows.isEmpty ? [DetailRow(name: "Warnings", value: noWarning)] : rows
+    }
+
+    /// Whether a window's limit holds the account, which window and until when its reset frees
+    /// it; "No" for an account no limit holds.
+    static func limitedRow(_ a: AccountSnapshot, now: Date) -> DetailRow {
+        guard a.state == "limited" || a.limited != nil else {
+            return DetailRow(name: "Limited", value: notLimited)
+        }
+        let window: String?
+        var until = a.limited?.until.map { "until " + MenuFormat.when($0) }
+        switch a.limited?.window {
+        case "weekly"?: window = "Weekly"
+        case "fiveHour"?:
+            window = "5 hours"
+            until = a.limited?.until.map { "until " + MenuFormat.resetWhen($0, now: now) }
+        case let other?: window = capitalized(Display.safe(other, limit: 32))
+        case nil: window = nil
+        }
+        let shown = (window?.isEmpty == false ? window : nil) ?? "Yes"
+        return DetailRow(name: "Limited", value: shown + ", " + (until ?? "until not known"))
+    }
+
+    /// The live sessions on the account: how many, each by its name and the start of its id,
+    /// both through the token and display-safe passes; "Not known" when the tool could not count.
+    static func inUseRow(_ a: AccountSnapshot) -> DetailRow {
+        guard let use = a.inUse, !use.unknown, let count = use.count else {
+            return DetailRow(name: "In use", value: notKnown)
+        }
+        guard count > 0 else { return DetailRow(name: "In use", value: "None") }
+        let sessions = (use.sessions ?? []).map { session -> String in
+            let id = Display.safe(Scrubber.tokenPass(session.id), limit: 8)
+            let name = session.name.map { Display.safe(Scrubber.tokenPass($0), limit: 80) } ?? ""
+            return name.isEmpty ? id : "\(name) (\(id))"
+        }
+        let lead = count == 1 ? "1 session" : "\(count) sessions"
+        let value = sessions.isEmpty ? lead : lead + ": " + sessions.joined(separator: ", ")
+        return DetailRow(name: "In use", value: value)
+    }
+
+    /// The main account's reserve in words: whether its line lets a launch go to it now, the line
+    /// and margin of weekly use, and the days to the weekly reset that set the line.
+    static func reserveRow(_ a: AccountSnapshot) -> DetailRow {
+        guard let r = a.reserve else { return DetailRow(name: "Reserve", value: notKnown) }
+        var parts: [String] = []
+        if let line = r.linePercent { parts.append("line " + MenuFormat.percent(line)) }
+        if let margin = r.marginPercent {
+            parts.append("margin " + amount(margin, one: "point", many: "points"))
+        }
+        if let days = r.daysLeft {
+            parts.append(amount(max(0, days), one: "day", many: "days") + " to the weekly reset")
+        }
+        let lead: String?
+        switch r.launchAllowed {
+        case true?: lead = "Launches allowed"
+        case false?: lead = "Held for you"
+        case nil: lead = nil
+        }
+        let rest = parts.joined(separator: ", ")
+        let value: String
+        switch (lead, rest.isEmpty) {
+        case (let lead?, true): value = lead
+        case (let lead?, false): value = lead + ": " + rest
+        case (nil, false): value = capitalized(rest)
+        case (nil, true): value = notKnown
+        }
+        return DetailRow(name: "Reserve", value: value)
+    }
+
+    /// "1 day", "4 days", "2.5 days": one decimal at most.
+    static func amount(_ value: Double, one: String, many: String) -> String {
+        let number = String(MenuFormat.percent(value).dropLast())
+        return number == "1" ? "1 \(one)" : "\(number) \(many)"
+    }
+
+    /// The end marker in words, as the end choices name it.
+    static func endsText(_ ends: EndChoice) -> DetailRow {
+        switch ends {
+        case .never: return DetailRow(name: "Ends", value: "Never")
+        case .soon: return DetailRow(name: "Ends", value: "Soon, date unknown")
+        case .on(let date):
+            return DetailRow(name: "Ends", value: "On " + ManageFormat.longDay(date))
+        }
     }
 
     static func addCommand(_ draft: AddDraft) -> ManageCommand {

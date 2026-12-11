@@ -27,7 +27,8 @@ extension FolderAccountsCLITests {
         #expect(panel.signIn == nil)
         #expect(panel.problem?.title == "Wrong account")
         #expect(panel.problem?.steps.steps == [Messages.signExpectedBackIn])
-        #expect(panel.emailLine == Self.email)
+        #expect(panel.account.email.value == Self.email)
+        #expect(panel.account.plan.value == ManageBuilder.notKnown)
         let list = try #require(vm.rows.first { $0.label == "spare" })
         #expect(list.subtitle == "Signed in as another account" + end && !list.signedIn)
         #expect(

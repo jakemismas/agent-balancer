@@ -23,8 +23,7 @@ import Testing
         let shown: Bool
         var body: some View {
             PanelView(
-                screen: PanelHeightTests.sample, refreshState: box.state, loginItemOn: false,
-                loginItemError: nil, actions: PanelActions(),
+                screen: PanelHeightTests.sample, refreshState: box.state, actions: PanelActions(),
                 announce: { [heard] in heard.lines.append($0) }
             )
             .environment(\.menuIsShown) { [shown] in shown }
@@ -34,7 +33,7 @@ import Testing
     static func hosted(_ box: Box, _ heard: Heard, shown: Bool) -> NSWindow {
         let host = NSHostingView(rootView: Wrapper(box: box, heard: heard, shown: shown))
         let window = NSWindow(
-            contentRect: NSRect(x: 100, y: 100, width: 404, height: 1400),
+            contentRect: NSRect(x: 100, y: 100, width: MenuMetrics.width, height: 1400),
             styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host

@@ -3,31 +3,51 @@ import SwiftUI
 
 struct PanelActions {
     var refresh: () -> Void = {}
-    var toggleLogin: () -> Void = {}
     var quit: () -> Void = {}
     var copy: (String) -> Void = { _ in }
     /// Called before the Manage accounts window opens, with the account to show or nil.
     var manage: (String?) -> Void = { _ in }
     /// Opens the Manage accounts window, or brings it to the front when it is open.
     var openManage: () -> Void = {}
+    /// Opens the Manage accounts window, then its Add sheet.
+    var addAccount: () -> Void = {}
 }
 
 /// The visible height of the screen a panel opens on, given its window once there is one.
 typealias VisibleHeight = @MainActor (NSWindow?) -> CGFloat
 
 /// The measures of the system's own menus (the Battery and Wi-Fi menus), read off their pictures:
-/// 14 points at each side for text and separators, 22-point rows, 6 points above and below each
-/// section, 12-point bold section headers, 13-point rows.
+/// 14 points at each side for text and separators, 22-point rows, 6 points above and below a
+/// section of rows, so a row's text sits 17 points from a separator as theirs does (16 to 17),
+/// 12-point bold section headers, 13-point rows. The spacing inside an account row is the app's.
 enum MenuMetrics {
-    static let width: CGFloat = 404
+    /// The longest reset line the app formats fits on one line, with 4 points to spare.
+    static let width: CGFloat = 425
     static let margin: CGFloat = 14
     static let row: CGFloat = 22
     static let sectionPad: CGFloat = 6
+    /// The room above and below a section of free text, such as the accounts or a notice, whose
+    /// lines are shorter than a row, so its first and last lines sit as far from a separator as a
+    /// row's text does.
+    static let textSectionPad: CGFloat = 9
     static let headerSize: CGFloat = 12
     static let rowSize: CGFloat = 13
     /// The highlight of a row under the pointer reaches this far beyond the text on each side.
     static let highlightReach: CGFloat = 8
     static let highlightRadius: CGFloat = 8
+    /// A meter's name column and the gap after it; the bars and the reset line start past both.
+    static let nameColumn: CGFloat = 64
+    static let nameGap: CGFloat = 8
+    static let resetInset: CGFloat = nameColumn + nameGap
+    /// The percentage column: the widest value text, "up to 99.9% used (est.)", with 2 points
+    /// to spare for a font that measures a little wider, so every bar in the panel ends at one x.
+    static let valueColumn: CGFloat = 127
+    /// The room between a bar's end and the percentage column.
+    static let valueGap: CGFloat = 8
+    static let accountGap: CGFloat = 14
+    static let nameToMeters: CGFloat = 6
+    static let meterGap: CGFloat = 6
+    static let resetGap: CGFloat = 5
 }
 
 /// A thin line in the system's separator color, between two sections.
@@ -38,14 +58,15 @@ struct MenuSeparator: View {
 }
 
 extension View {
-    /// The one look of every section header, in the panel and in the Manage accounts window.
+    /// The one look of every section header, in the panel and in the Manage accounts window:
+    /// bold, in the primary label color, so a header reads as strongly as the rows under it.
     func sectionHeaderStyle() -> some View {
         font(.ui(MenuMetrics.headerSize, .bold))
-            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+            .foregroundStyle(Color(nsColor: .labelColor))
     }
 }
 
-/// A section header as system menus draw one: the secondary label color, bold, 12 points.
+/// A section header: bold, 12 points, in the primary label color.
 struct SectionHeader: View {
     let title: String
 
@@ -58,23 +79,22 @@ struct SectionHeader: View {
 }
 
 extension View {
-    /// The rows of one section: 6 points of room above and below.
-    func menuSection() -> some View {
-        frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, MenuMetrics.sectionPad)
+    /// One section: 6 points of room above and below its rows, or `pad` for free text.
+    func menuSection(pad: CGFloat = MenuMetrics.sectionPad) -> some View {
+        frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, pad)
     }
 }
 
-/// The menu panel's content: the title, next launch, the accounts and the actions, in sections that
-/// system menus separate with a line, on the system's own menu material. The panel is as tall as
-/// its content while that fits within 75% of the visible height of the screen it opens on, and it
-/// neither scrolls nor shows a scroll bar then. Taller content stops at 75% and scrolls inside.
-/// The cap is read again when the panel's window moves to another screen, when the screens
-/// change and when the window is shown.
+/// The menu panel's content: the title, the first-run checklist while a step is open, next
+/// launch, the accounts and one section of actions, in sections that system menus separate with
+/// a line, on the system's own menu material. The panel is as tall as its content while that
+/// fits within 75% of the visible height of the screen it opens on, and it neither scrolls nor
+/// shows a scroll bar then. Taller content stops at 75% and scrolls inside. The cap is read again
+/// when the panel's window moves to another screen, when the screens change and when the window
+/// is shown.
 struct PanelView: View {
     let screen: MenuScreen
     let refreshState: RefreshState
-    let loginItemOn: Bool
-    let loginItemError: String?
     let actions: PanelActions
     var stepsOpen: Set<String> = []
     /// The visible height (no menu bar, no Dock) of the screen the panel opens on, given its window
@@ -89,7 +109,6 @@ struct PanelView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.flatMaterials) private var flat
-    @Environment(\.openURL) private var openURL
     @Environment(\.closeMenu) private var closeMenu
     @Environment(\.menuIsShown) private var menuIsShown
     @State private var contentHeight: CGFloat = 0
@@ -140,13 +159,18 @@ struct PanelView: View {
             if let notice = screen.notice {
                 MenuSeparator()
                 ManageContent.ToolNotice(model: notice, palette: palette, copy: actions.copy)
-                    .menuSection()
+                    .menuSection(pad: MenuMetrics.textSectionPad)
             }
             switch screen {
             case .accounts(let a):
                 if let banner = a.banner {
                     MenuSeparator()
-                    BannerView(model: banner, palette: palette, copy: actions.copy).menuSection()
+                    BannerView(model: banner, palette: palette, copy: actions.copy)
+                        .menuSection(pad: MenuMetrics.textSectionPad)
+                }
+                if let setup = a.setup {
+                    MenuSeparator()
+                    setupSection(setup)
                 }
                 if let next = a.next {
                     MenuSeparator()
@@ -154,7 +178,7 @@ struct PanelView: View {
                 }
                 if !a.rows.isEmpty {
                     MenuSeparator()
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: MenuMetrics.accountGap) {
                         ForEach(a.rows) { row in
                             RowView(
                                 model: row, palette: palette, copy: actions.copy,
@@ -162,18 +186,28 @@ struct PanelView: View {
                                 manage: { openManage($0) })
                         }
                     }
-                    .menuSection()
+                    .menuSection(pad: MenuMetrics.textSectionPad)
                 }
             case .card(let card):
                 MenuSeparator()
-                CardView(model: card, palette: palette, copy: actions.copy).menuSection()
+                CardView(model: card, palette: palette, copy: actions.copy)
+                    .menuSection(pad: MenuMetrics.textSectionPad)
+            case .setup(let setup, _):
+                MenuSeparator()
+                setupSection(setup)
             }
             MenuSeparator()
             commands.menuSection()
-            MenuSeparator()
-            appCommands.menuSection()
         }
         .padding(.horizontal, MenuMetrics.margin).padding(.top, MenuMetrics.sectionPad)
+    }
+
+    /// The first-run checklist as a section. Its header is a row, as Next launch's is, and its
+    /// last line is free text or a command, so each edge takes the room of its kind.
+    private func setupSection(_ model: SetupChecklist) -> some View {
+        SetupChecklistView(model: model, palette: palette, copy: actions.copy)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, MenuMetrics.sectionPad).padding(.bottom, MenuMetrics.textSectionPad)
     }
 
     /// Opens Manage accounts, on one account or none, and closes the menu as it goes.
@@ -183,9 +217,22 @@ struct PanelView: View {
         actions.openManage()
     }
 
+    /// Opens Manage accounts with its Add sheet, and closes the menu as it goes.
+    private func addAccount() {
+        actions.manage(nil)
+        closeMenu()
+        actions.addAccount()
+    }
+
     private var updatedText: String? {
         if case .accounts(let a) = screen { return a.updatedText }
         return nil
+    }
+
+    /// The refresh state the title line shows: the tool's not-set-up failure is what the
+    /// checklist's first step says, so it shows nothing while that step is open.
+    private var shownRefresh: RefreshState {
+        SetupChecklist.shownRefresh(refreshState, checklist: screen.checklist)
     }
 
     /// The title line, with the refresh state under it while a refresh runs or after one fails.
@@ -209,7 +256,7 @@ struct PanelView: View {
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
                 headerFrameChanged($0)
             }
-            switch refreshState {
+            switch shownRefresh {
             case .failed(let text):
                 HStack(alignment: .top, spacing: 6) {
                     StatusMark(kind: .error, palette: palette, spoken: false).padding(.top, 2)
@@ -226,39 +273,27 @@ struct PanelView: View {
             }
         }
         .onChange(of: refreshState) { old, new in
-            // A menu that is not on screen stays silent.
-            if menuIsShown(), let text = RefreshMotion.announcement(from: old, to: new) {
+            // A menu that is not on screen stays silent, and so does a failure the checklist hides.
+            if menuIsShown(), let text = RefreshMotion.announcement(from: old, to: new),
+                SetupChecklist.shownRefresh(new, checklist: screen.checklist) == new
+            {
                 announce(text)
             }
         }
     }
 
+    /// The one section of actions, as system menus end theirs, each with its shortcut.
     private var commands: some View {
         VStack(spacing: 0) {
             ActionRow(
                 title: "Refresh now", shortcut: "\u{2318}R", palette: palette, key: "r",
                 action: actions.refresh)
             ActionRow(
+                title: "Add account\u{2026}", shortcut: "\u{2318}N", palette: palette, key: "n",
+                action: { addAccount() })
+            ActionRow(
                 title: "Manage accounts\u{2026}", shortcut: "\u{2318},", palette: palette,
                 key: ",", action: { openManage(nil) })
-            ActionRow(
-                title: "Open usage page", shortcut: "\u{2197}", palette: palette,
-                action: { openURL(UsagePage.url) })
-        }
-    }
-
-    private var appCommands: some View {
-        VStack(spacing: 0) {
-            ActionRow(
-                title: "Open at login", shortcut: loginItemOn ? "\u{2713}" : "", palette: palette,
-                checked: loginItemOn, action: actions.toggleLogin)
-            if let loginItemError {
-                HStack(alignment: .top, spacing: 6) {
-                    StatusMark(kind: .error, palette: palette, spoken: false).padding(.top, 2)
-                    Text(loginItemError).font(.ui(11)).foregroundStyle(palette.text2)
-                }
-                .padding(.vertical, 2)
-            }
             ActionRow(
                 title: "Quit agent-balancer", shortcut: "\u{2318}Q", palette: palette, key: "q",
                 action: actions.quit)
@@ -267,33 +302,22 @@ struct PanelView: View {
 }
 
 /// A row like the system's footer rows, such as "Battery Settings...": 13 points in the label
-/// color, 22 points tall, with the accent highlight under the pointer.
+/// color, 22 points tall, with the accent highlight under the pointer and its shortcut.
 struct ActionRow: View {
     let title: String
     let shortcut: String
     let palette: Palette
-    var checked: Bool?
-    var key: KeyEquivalent?
+    let key: KeyEquivalent
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        if let key {
-            row.keyboardShortcut(key, modifiers: .command)
-        } else {
-            row
-        }
-    }
-
-    private var row: some View {
         Button(action: action) {
             HStack {
                 Text(title).font(.ui(MenuMetrics.rowSize))
                 Spacer(minLength: 0)
-                // The selected trait says a checked row is on, so its check mark stays silent.
                 Text(shortcut).font(.ui(MenuMetrics.rowSize))
                     .foregroundStyle(hovering ? palette.onAccentSoft : palette.text2)
-                    .accessibilityHidden(checked == true)
             }
             .foregroundStyle(hovering ? palette.onAccent : palette.text1)
             .padding(.horizontal, MenuMetrics.highlightReach).frame(height: MenuMetrics.row)
@@ -305,13 +329,14 @@ struct ActionRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .keyboardShortcut(key, modifiers: .command)
         .onHover { hovering = $0 }
-        .accessibilityAddTraits(checked == true ? .isSelected : [])
     }
 }
 
 /// The Next launch section as system menus lay out theirs: the header, then one row per pick with
 /// the account's label and what it is next for at the trailing edge, on the background itself.
+/// Every row, the no-room line too, takes the primary label color, as the header does.
 struct NextSection: View {
     let model: NextModel
     let palette: Palette
@@ -321,11 +346,10 @@ struct NextSection: View {
             SectionHeader(title: "Next launch")
             ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
                 HStack(spacing: 8) {
-                    Text(row.title).font(.ui(MenuMetrics.rowSize))
-                        .foregroundStyle(row.picked ? palette.text1 : palette.text2)
+                    Text(row.title).font(.ui(MenuMetrics.rowSize)).foregroundStyle(palette.text1)
                         .lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 0)
-                    Text(row.detail).font(.ui(MenuMetrics.rowSize)).foregroundStyle(palette.text2)
+                    Text(row.detail).font(.ui(MenuMetrics.rowSize)).foregroundStyle(palette.text1)
                         .lineLimit(1)
                 }
                 .frame(height: MenuMetrics.row)

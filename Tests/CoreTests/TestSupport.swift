@@ -206,9 +206,11 @@ final class HookCalls: @unchecked Sendable {
     }
 }
 
-/// `LocalTime.zone` is one value for the whole process, and suites run at once. A suite whose
-/// expectations name local times takes this trait: each of its tests sets the zone and runs while
-/// no other such test runs, so one suite's zone never leaks into another's.
+/// `LocalTime.zone` is the machine's zone unless a task binds its own, and suites run at once. A
+/// suite whose expectations depend on local times takes this trait: each of its tests runs with
+/// the zone bound to its task, so one suite's zone never reaches another's. Tests never assign
+/// `LocalTime.zone`; a block that needs another zone binds it with `LocalTime.$taskZone.withValue`.
+/// These tests still run one at a time, so a run's load stays as it was.
 struct LocalZone: SuiteTrait, TestTrait, TestScoping {
     let zone: TimeZone
     var isRecursive: Bool { true }
@@ -223,9 +225,8 @@ struct LocalZone: SuiteTrait, TestTrait, TestScoping {
         performing function: @Sendable () async throws -> Void
     ) async throws {
         await ZoneGate.shared.enter()
-        LocalTime.zone = zone
         do {
-            try await function()
+            try await LocalTime.$taskZone.withValue(zone) { try await function() }
         } catch {
             await ZoneGate.shared.leave()
             throw error
@@ -269,5 +270,39 @@ actor ZoneGate {
     @Test func eachTestRunsHoldingTheGateWithItsZone() async {
         #expect(await ZoneGate.shared.isHeld)
         #expect(LocalTime.zone.identifier == "Asia/Tokyo")
+        async let child = LocalTime.zone.identifier
+        #expect(await child == "Asia/Tokyo")
+    }
+
+    /// Two zones bound at once, taking turns line by line: each task reads only its own.
+    @Test func twoZonesBoundAtOnceNeverMix() async throws {
+        let monday = try #require(ISO8601DateFormatter().date(from: "2026-11-16T17:00:00Z"))
+        let expected = ["UTC": "Mon 5:00 PM", "America/Los_Angeles": "Mon 9:00 AM"]
+        let wrong = await withTaskGroup(of: Int.self) { group in
+            for (identifier, text) in expected {
+                let zone = TimeZone(identifier: identifier)
+                group.addTask {
+                    await LocalTime.$taskZone.withValue(zone) {
+                        var misses = 0
+                        for _ in 0..<500 {
+                            if MenuFormat.when(monday) != text { misses += 1 }
+                            await Task.yield()
+                        }
+                        return misses
+                    }
+                }
+            }
+            return await group.reduce(0, +)
+        }
+        #expect(wrong == 0)
+    }
+}
+
+/// The zone with nothing bound, as the shipped app reads it.
+@Suite struct LocalTimeUnboundTests {
+    @Test func withNoZoneBoundItIsTheSystemZone() {
+        #expect(LocalTime.$taskZone.get() == nil)
+        #expect(LocalTime.zone == TimeZone.current)
+        #expect(LocalTime.zone.identifier == TimeZone.current.identifier)
     }
 }

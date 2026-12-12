@@ -7,9 +7,10 @@ import Testing
 @testable import Core
 
 /// The panel's width and its percentage column, measured: every reset line the app formats fits
-/// on one line, and every bar ends one gap before a column as wide as the widest value text.
+/// on one line, and every bar ends one gap before a column as wide as the widest value text. The
+/// reset lines are written in one zone, bound to each test's task.
 @MainActor
-@Suite(.serialized) struct MenuWidthTests {
+@Suite(.serialized, .localZone("America/Los_Angeles")) struct MenuWidthTests {
     /// The room a reset line keeps spare, for a system font that measures a little wider.
     static let slack: CGFloat = 4
 

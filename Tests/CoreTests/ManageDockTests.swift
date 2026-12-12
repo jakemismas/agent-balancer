@@ -15,7 +15,6 @@ extension ManageViewModelTests {
     @Test @MainActor func theDockIconShowsWhileTheWindowIsOpenAndGoesWhenItCloses() throws {
         let fake = try Fake()
         let dock = DockRecord()
-        LocalTime.zone = TimeZone(identifier: "America/Los_Angeles")!
         let vm = ManageViewModel(
             context: fake.context, runner: fake.runner, clock: { Self.now },
             dock: { dock.calls.append($0) })

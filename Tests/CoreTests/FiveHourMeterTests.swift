@@ -109,7 +109,6 @@ import Testing
     }
 
     static func rows(_ text: String) -> [RowModel] {
-        LocalTime.zone = TimeZone(identifier: "America/Los_Angeles")!
         let screen = MenuBuilder.screen(
             MenuInputs(
                 configExists: true, cliFound: true, cliTried: [],
@@ -222,7 +221,6 @@ import Testing
             .replacingOccurrences(
                 of: #""fable": { "label": null, "reason": "No account has room." }"#,
                 with: #""fable": { "label": "lab", "reason": "lab has room." }"#)
-            LocalTime.zone = TimeZone(identifier: "America/Los_Angeles")!
             let screen = MenuBuilder.screen(
                 MenuInputs(
                     configExists: true, cliFound: true, cliTried: [],

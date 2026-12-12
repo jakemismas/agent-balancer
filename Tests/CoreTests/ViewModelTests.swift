@@ -26,7 +26,6 @@ import Testing
     static func screen(
         _ text: String, cli: Bool = true, config: Bool = true, minutes: Int = 60
     ) -> MenuScreen {
-        LocalTime.zone = TimeZone(identifier: "America/Los_Angeles")!
         return MenuBuilder.screen(
             MenuInputs(
                 configExists: config, cliFound: cli, cliTried: ["/x/agent-balancer"],

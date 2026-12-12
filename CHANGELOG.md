@@ -42,6 +42,8 @@
   account or the other one prints its label and reason. An end date of today set before midnight
   counts as ended after it, so a slow run that crossed midnight saw both accounts end and no
   account chosen.
+- Tests set their time zone for their own task, so one suite no longer changes another's
+  reading.
 - The README check refuses a scene source the README pictures are drawn from that holds a
   character other than printable ASCII or a tab, and names the file and each such line, so a name
   written in another script, with or without a leading hyphen, no longer slips past its word and

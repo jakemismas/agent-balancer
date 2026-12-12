@@ -27,8 +27,17 @@ public enum Display {
     }
 }
 
-/// The time zone the short times in texts are written in. It is the person's own zone; tests set
+/// The time zone the short times in texts are written in. It is the person's own zone; tests bind
 /// one fixed zone so golden files do not depend on the machine.
 public enum LocalTime {
-    nonisolated(unsafe) public static var zone: TimeZone = .current
+    nonisolated(unsafe) private static var own: TimeZone = .current
+
+    /// A zone for one task and the tasks it starts, so tests in different zones run side by side.
+    /// Only tests bind it.
+    @TaskLocal package static var taskZone: TimeZone?
+
+    public static var zone: TimeZone {
+        get { taskZone ?? own }
+        set { own = newValue }
+    }
 }

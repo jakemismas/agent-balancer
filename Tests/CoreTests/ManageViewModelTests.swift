@@ -140,7 +140,6 @@ import Testing
     @MainActor static func model(
         _ fake: Fake, settings: ManageSettings = ManageSettings()
     ) -> ManageViewModel {
-        LocalTime.zone = TimeZone(identifier: "America/Los_Angeles")!
         return ManageViewModel(
             context: fake.context, runner: fake.runner, settings: settings, clock: { Self.now })
     }
@@ -548,11 +547,21 @@ import Testing
     /// A day before today, or text that is not a day, gives the reason the sheet shows under the
     /// form, which also keeps its Add button off; Add then runs nothing.
     @Test @MainActor func aRefusedEndDateShowsItsReasonAndLeavesAddOff() async throws {
+        // The rule takes today in the process's zone, as this formatter does, not the bound zone.
+        let local = DateFormatter()
+        local.locale = Locale(identifier: "en_US_POSIX")
+        local.dateFormat = "yyyy-MM-dd"
+        let today = local.string(from: Self.now)
+        let utc = DateFormatter()
+        utc.locale = Locale(identifier: "en_US_POSIX")
+        utc.timeZone = TimeZone(identifier: "UTC")
+        utc.dateFormat = "yyyy-MM-dd"
+        let dayBefore = utc.string(from: try #require(utc.date(from: today)) - 86_400)
         let fake = try Fake()
         let vm = Self.model(fake)
         vm.openAdd()
         vm.add?.label = "spare"
-        for day in ["2026-11-08", "2020-01-01", "2026-13-45", "soon", ""] {
+        for day in [dayBefore, "2020-01-01", "2026-13-45", "soon", ""] {
             vm.add?.end = .on(day)
             vm.add?.endDate = day
             #expect(vm.addProblem(try #require(vm.add)) == "Pick today or a later day.", "\(day)")
@@ -566,11 +575,11 @@ import Testing
             #expect(vm.addProblem(try #require(vm.add)) == nil, "\(end)")
         }
         // Today is accepted, and Add runs.
-        vm.add?.end = .on("2026-11-09")
-        vm.add?.endDate = "2026-11-09"
+        vm.add?.end = .on(today)
+        vm.add?.endDate = today
         #expect(vm.addProblem(try #require(vm.add)) == nil)
         await vm.submitAdd()
-        #expect(fake.calls() == ["add spare --ends 2026-11-09"])
+        #expect(fake.calls() == ["add spare --ends \(today)"])
     }
 
     @Test @MainActor func submitAddWithALabelAlreadyInUseRunsNoCommand() async throws {

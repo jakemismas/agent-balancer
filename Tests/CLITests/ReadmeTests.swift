@@ -133,8 +133,7 @@ import Testing
         let headings = lines.filter { $0.hasPrefix("## ") }.map { String($0.dropFirst(3)) }
         #expect(
             headings == [
-                "How it works", "Quick start", "The app", "For scripts and orchestrators", "FAQ",
-                "Details", "Contributing", "License",
+                "How it works", "Quick start", "The app", "FAQ", "Contributing", "License",
             ])
 
         // Every picture names its light and dark file and has a one-line caption under it.
@@ -194,8 +193,9 @@ import Testing
             "agent-balancer init --label main\n", "agent-balancer add personal\n",
             "agent-balancer login personal\n", "agent-balancer config set-main main\n",
             "agent-balancer refresh\n", "```text\n   $ agent-balancer status --cached\n",
-            "next for fable: lab\n", "`agent-balancer run <label>`", "$(brew --prefix)",
-            "`brew upgrade agent-balancer`", "[guide](docs/GUIDE.md)",
+            "next for fable: lab\n", "`agent-balancer run personal`", "$(brew --prefix)",
+            "`brew upgrade agent-balancer`", "`brew uninstall agent-balancer`",
+            "[guide](docs/GUIDE.md)",
         ]
         let miss = Self.outOfOrder(order, in: quick)
         #expect(miss == nil, "\(miss ?? "")")
@@ -244,8 +244,10 @@ import Testing
         }
         let words = Self.flat(pitch + " " + faq)
         for phrase in [
+            "macOS menu bar app and command line tool",
             "several Claude Code accounts or subscriptions", "several Claude Code subscriptions",
-            "five-hour or weekly usage limits", "five-hour or weekly usage limit?",
+            "five-hour or weekly usage limits", "picks which account to use next",
+            "five-hour or weekly usage limit?",
             "switch accounts", "CLAUDE_CONFIG_DIR",
         ] {
             #expect(words.contains(phrase), "\(phrase)")
@@ -253,20 +255,39 @@ import Testing
         #expect(!readme.contains("<!--"))
     }
 
-    /// The rules on where `claude` must be and the modes of the tool's files sit in Details, near
-    /// the end, with the uninstall line.
-    @Test func detailsSaysWhereClaudeMustBeAndTheFileModes() throws {
-        let details = Self.flat(try Self.section("Details", of: Self.read("README.md")))
+    /// The one orchestrator line is a question of the FAQ and links the orchestrator page; the
+    /// README has no section of its own for it.
+    @Test func theFaqLinksTheOrchestratorPageInOneLine() throws {
+        let readme = try Self.read("README.md")
+        let faq = try Self.section("FAQ", of: readme)
+        let entry = try #require(
+            faq.components(separatedBy: "\n\n").first { $0.contains("orchestrator") })
+        let text = Self.flat(entry)
+        #expect(text.contains("`agent-balancer pick --json`"))
+        #expect(text.contains("[docs/ORCHESTRATORS.md](docs/ORCHESTRATORS.md)"))
+        #expect(readme.components(separatedBy: "ORCHESTRATORS.md").count == 3, "one link")
+        #expect(!readme.contains("## For scripts"))
+    }
+
+    /// The rules on where `claude` must be and the modes of the tool's files sit in the guide,
+    /// before the uninstall section.
+    @Test func theGuideSaysWhereClaudeMustBeAndTheFileModes() throws {
+        let details = Self.flat(try Self.section("Where claude must be", of: Self.read(Self.guide)))
         let order = [
             "The tool looks for `claude` only at `~/.local/bin/claude`, `/opt/homebrew/bin/claude` and `/usr/local/bin/claude`, never at a path from its own files.",
             "If yours is elsewhere, link it into `~/.local/bin`.",
             "That file, its real target's folder outside Homebrew's bin folders, and `~/.local/bin` if used, must be owned by you or root and not writable by group or others, access lists included.",
             "Its files are mode 0600 and its folders are mode 0700.",
-            "`agent-balancer uninstall`", "drag the app to the Trash",
-            "`brew uninstall agent-balancer`",
         ]
         let miss = Self.outOfOrder(order, in: details)
         #expect(miss == nil, "\(miss ?? "")")
+        let guide = try Self.read(Self.guide)
+        let here = try #require(guide.range(of: "\n## Where claude must be\n"))
+        let uninstall = try #require(guide.range(of: "\n## Uninstall\n"))
+        #expect(here.lowerBound < uninstall.lowerBound)
+        // The README points at the guide for these and for uninstalling.
+        let quick = Self.flat(try Self.section("Quick start", of: Self.read("README.md")))
+        #expect(quick.contains("where `claude` must be, privacy and limits"))
     }
 
     /// Under two minutes at 238 words a minute, the published mean silent reading rate for English
@@ -284,7 +305,7 @@ import Testing
         }
         let words = prose.joined(separator: " ").replacing(/<[^>]*>/, with: " ")
             .split(whereSeparator: \.isWhitespace)
-        #expect(words.count <= 450, "\(words.count) words")
+        #expect(words.count <= 439, "\(words.count) words")
     }
 
     @Test func theFirstFiveMinutesFollowTheFirstRunOrder() throws {
@@ -375,11 +396,10 @@ import Testing
                     ]
                 ),
                 (
-                    "For scripts and orchestrators",
+                    "FAQ",
                     [
                         "`agent-balancer pick --json` before each launch",
                         "[docs/ORCHESTRATORS.md](docs/ORCHESTRATORS.md)",
-                        "[docs/CONTRACT.md](docs/CONTRACT.md)",
                     ]
                 ),
                 (
@@ -799,8 +819,8 @@ import Testing
                 "a renamed `unlink`", command, guide, "`agent-balancer unlink <label>` and",
                 "`agent-balancer unlinks <label>` and"),
             edit(
-                "a command --help does not list", command, readme, "`agent-balancer run <label>`",
-                "`agent-balancer launch <label>`"),
+                "a command --help does not list", command, readme, "`agent-balancer run personal`",
+                "`agent-balancer launch personal`"),
             edit(
                 "a config command --help does not list", "is not in agent-balancer config --help",
                 guide, "agent-balancer config set-main <label>",
@@ -935,7 +955,7 @@ import Testing
                 "`agent-balancer pick --json && agent-balancer\u{00A0}eventz`"),
             edit(
                 "a linked file that does not exist", "' does not exist", readme,
-                "(docs/CONTRACT.md)", "(docs/CONTRACTS.md)"),
+                "(docs/ORCHESTRATORS.md)", "(docs/ORCHESTRATORIES.md)"),
             edit(
                 "a linked file of the guide that does not exist", "' does not exist", guide,
                 "(CONTRACT.md)", "(CONTRACTS.md)"),

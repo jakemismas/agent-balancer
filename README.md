@@ -1,6 +1,6 @@
 # agent-balancer
 
-For anyone with several Claude Code accounts or subscriptions who runs into five-hour or weekly usage limits: agent-balancer reads each account's usage and picks the account for your next launch.
+agent-balancer is a macOS menu bar app and command line tool for people with several Claude Code accounts or subscriptions who run into five-hour or weekly usage limits: it picks which account to use next.
 
 <div align="center">
 <picture>
@@ -61,13 +61,15 @@ signed in and two or more Claude accounts.
    next for fable: lab
    ```
 
-5. Launch with `agent-balancer run <label>`, or link the skill:
+5. Launch the account on the next line of the status, for example `agent-balancer run personal`, or link the skill:
 
    ```
    mkdir -p ~/.claude/skills && ln -s "$(brew --prefix)/share/agent-balancer/skill/agent-balancer" ~/.claude/skills/agent-balancer
    ```
 
-Upgrade with `brew upgrade agent-balancer` and the new zip; see the [guide](docs/GUIDE.md).
+Upgrade with `brew upgrade agent-balancer` and the new zip. To uninstall, run
+`agent-balancer uninstall`, drag the app to the Trash, then `brew uninstall agent-balancer`. The
+[guide](docs/GUIDE.md) covers the rest: where `claude` must be, privacy and limits.
 
 ## The app
 
@@ -101,15 +103,10 @@ Upgrade with `brew upgrade agent-balancer` and the new zip; see the [guide](docs
 
 </div>
 
-## For scripts and orchestrators
-
-Call `agent-balancer pick --json` before each launch: see
-[docs/ORCHESTRATORS.md](docs/ORCHESTRATORS.md) and [docs/CONTRACT.md](docs/CONTRACT.md).
-
 ## FAQ
 
 **How do I use several Claude Code subscriptions on one Mac?** Add each account once, then launch
-through `agent-balancer run <label>`.
+the account on the next line of `agent-balancer status`, for example `agent-balancer run personal`.
 
 **What happens at a five-hour or weekly usage limit?** The pick skips the account until its window
 resets.
@@ -119,16 +116,8 @@ folder account, its own CLAUDE_CONFIG_DIR.
 
 **Does it read my Claude login?** No, nor the Keychain or the credential files.
 
-## Details
-
-- The tool looks for `claude` only at `~/.local/bin/claude`, `/opt/homebrew/bin/claude` and
-  `/usr/local/bin/claude`, never at a path from its own files. If yours is elsewhere, link it into
-  `~/.local/bin`. That file, its real target's folder outside Homebrew's bin folders, and
-  `~/.local/bin` if used, must be owned by you or root and not writable by group or others, access
-  lists included.
-- Its files are mode 0600 and its folders are mode 0700.
-- To uninstall, run `agent-balancer uninstall`, drag the app to the Trash, then
-  `brew uninstall agent-balancer`.
+**Can a script or an orchestrator pick the account?** Yes: run `agent-balancer pick --json` before
+each launch, and see [docs/ORCHESTRATORS.md](docs/ORCHESTRATORS.md).
 
 ## Contributing
 

@@ -577,6 +577,12 @@
 - Open Manage accounts, the menu's fix for an account signed out, with no token or not linked,
   opens the window with that account's Sign-in group scrolled toward the top, as far as the details
   scroll, and VoiceOver on its title, so the fix is in view however much comes before it.
+- The README is shorter and opens with one sentence on what the tool does and who it is for; the
+  rules on where `claude` must be and the file modes moved to the guide, and the FAQ links the
+  orchestrator page. A new `llms.txt` gives AI search tools the project's summary, its main
+  commands and its docs. docs/ORCHESTRATORS.md now opens with the whole path, start to finish:
+  read `agent-balancer status --json --cached`, pick with `agent-balancer pick --json`, and launch
+  with the recipe the pick returns; `agent-balancer run` stays a command for a person.
 
 ## 1.2.0
 

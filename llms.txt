@@ -1,0 +1,31 @@
+# agent-balancer
+
+> agent-balancer is for people with more than one Claude Code account or subscription who run into five-hour and weekly usage limits. It reads each account's usage and picks the account for the next launch. It ships as a macOS menu bar app, a command line tool named `agent-balancer` and a skill, and a script or orchestrator can ask it which account to use.
+
+It needs macOS 14 or later on Apple silicon and Claude Code signed in, with two or more Claude accounts. It is an independent project: it has no affiliation with Anthropic, and Anthropic does not endorse it.
+
+The main commands, each a subcommand of `agent-balancer`:
+
+- `agent-balancer init`: register the default folder's login as an account.
+- `agent-balancer add` and `agent-balancer login`: add another account and sign it in.
+- `agent-balancer refresh`: read each account's usage with a one-turn probe.
+- `agent-balancer status --json --cached`: read every account's saved usage and sign-in state as JSON. It starts no child process.
+- `agent-balancer pick --json`: choose the account for the next launch and return the recipe to apply. The exit code is 0 for a recipe, 2 when nothing fits and 1 for an error. One pick is for one launch.
+- `agent-balancer events --json`: read what changed since the last look: limits, errors and recoveries.
+- `agent-balancer run`: start Claude Code on one account that a person names, in their own terminal. It does not pick.
+- `agent-balancer doctor`: check the setup and each account's sign-in state.
+
+## Docs
+
+- [README](README.md): what the tool does, how to install it and the first run.
+- [Guide](docs/GUIDE.md): the first open of the app, how the pick works, privacy and uninstall.
+- [Contract](docs/CONTRACT.md): the JSON fields, exit codes and rules a caller can rely on.
+- [Scripts and orchestrators](docs/ORCHESTRATORS.md): read state, pick and launch, start to finish, with copyable examples.
+
+## Optional
+
+- [Architecture](docs/ARCHITECTURE.md): how the code is built, and the repository file map.
+- [Changelog](CHANGELOG.md): what changed in each version.
+- [Security policy](SECURITY.md): how to report a vulnerability.
+- [Contributing](CONTRIBUTING.md): how to build, test and propose a change.
+- [Releasing](docs/RELEASING.md): how a release is cut.

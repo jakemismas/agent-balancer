@@ -208,9 +208,12 @@ agent-balancer/
   docs/GUIDE.md              the user guide the README links: the first open of the app, the
                              first run, how the pick works, what the tool does not do,
                              privacy, where tokens live, its limits and uninstall
-  docs/ORCHESTRATORS.md      how a script or orchestrator picks an account with `pick --json`,
-                             launches on it and installs the skill; docs/CONTRACT.md is the
-                             full contract
+  docs/ORCHESTRATORS.md      how a script or orchestrator reads `status --json --cached`, picks
+                             an account with `pick --json`, launches on it and installs the
+                             skill, start to finish; docs/CONTRACT.md is the full contract
+  llms.txt                   the project's overview for AI search tools in the llms.txt format:
+                             what the tool is, its main commands and links to the docs, as
+                             relative paths; a test keeps each link, command and flag real
   scripts/render-views.sh    builds the app and the CLI, runs the render flag into
                              build/renders/ and runs the README check with that CLI; it never
                              writes docs/media/

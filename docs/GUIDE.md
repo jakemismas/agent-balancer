@@ -1,8 +1,8 @@
 # Using agent-balancer
 
 This guide holds what the [README](../README.md) leaves out: the first open of the app, the first
-run, how the pick works, what the tool does not do, privacy, where tokens live, its limits and
-uninstalling.
+run, how the pick works, what the tool does not do, privacy, where tokens live, its limits,
+where `claude` must be and uninstalling.
 
 ## Install
 
@@ -334,6 +334,15 @@ why and names each copy that is still there.
 - A reading is one probe. A launch that starts seconds after another can land on the same
   account. A short lease on each pick counts that launch's expected use, so an account near its
   limit is not handed out again seconds later.
+
+## Where claude must be
+
+- The tool looks for `claude` only at `~/.local/bin/claude`, `/opt/homebrew/bin/claude` and
+  `/usr/local/bin/claude`, never at a path from its own files. If yours is elsewhere, link it into
+  `~/.local/bin`. That file, its real target's folder outside Homebrew's bin folders, and
+  `~/.local/bin` if used, must be owned by you or root and not writable by group or others, access
+  lists included.
+- Its files are mode 0600 and its folders are mode 0700.
 
 ## Uninstall
 

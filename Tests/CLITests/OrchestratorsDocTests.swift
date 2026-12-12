@@ -174,7 +174,7 @@ import Testing
         ).union(["accounts", "label", "planTier", "readAt", "resetsAt", "usedPercent"])
         let levels = Set(SignInLevel.allCases.map(\.rawValue))
         let words = Set(["claude", "typed", "fable", "lab", Kind.token]).union(statusNames)
-            .union(levels)
+            .union(levels).union(try StatusContractDocTests.tablePaths())
         var names: [String] = []
         for line in Self.prose(try ReadmeTests.read(Self.page)) {
             // With `_` and `-`, so a snake-case or dashed slip of a field is read too.
@@ -405,5 +405,124 @@ import Testing
         }
         #expect(
             doc.unicodeScalars.allSatisfy { $0.value == 0x0A || (0x20...0x7E).contains($0.value) })
+    }
+
+    /// The rows of the tables in `text`: the first column as written, with its type and notes.
+    static func fieldRows(_ text: String) -> [String: (type: String, notes: String)] {
+        var found: [String: (type: String, notes: String)] = [:]
+        for line in text.split(separator: "\n") {
+            if let row = line.wholeMatch(of: /\| `([A-Za-z.\[\]]+)` \| ([^|]+) \| (.*) \|/) {
+                found[String(row.output.1)] = (
+                    String(row.output.2), String(row.output.3)
+                )
+            }
+        }
+        return found
+    }
+
+    /// The start-to-finish section reads state, picks and launches in that order, as steps and
+    /// again in its sketch, and says what an orchestrator does and does not decide.
+    @Test func theStartToFinishPathHasTheThreeStepsInOrder() throws {
+        let doc = try ReadmeTests.read(Self.page)
+        let section = try ReadmeTests.section("Start to finish", of: doc)
+        let flat = ReadmeTests.flat(section)
+        #expect(
+            ReadmeTests.outOfOrder(
+                [
+                    "1. Read state with `agent-balancer status --json --cached`.",
+                    "2. Pick with `agent-balancer pick --json --caller launcher --model <model>`.",
+                    "3. Launch `claude` with the recipe in the answer.",
+                    "### Step 1: read state", "### Step 2: pick", "### Step 3: launch",
+                    "### The whole path in Python",
+                ], in: section) == nil)
+        for phrase in [
+            "It never ranks accounts itself: the tool decides, and one pick is for one launch.",
+            "one pick is for one launch",
+            "Do not decide a launch from this read: only `pick` applies the checks that gate one.",
+            "Read the exit code before anything else: 0 is a recipe, 2 means nothing fits and you do not launch, and 1 is an error with no pick.",
+            "`agent-balancer run <label>` is the other way to start Claude Code, and it is for a person in their own terminal.",
+            "It takes the label you give it and does not pick",
+            "it prints the line to type in your own terminal and exits 1",
+            "`agent-balancer run --print-command <label>` prints that line and starts nothing.",
+        ] {
+            #expect(flat.contains(phrase), "\(phrase)")
+        }
+
+        let code = try #require(section.firstMatch(of: /```python\n([\s\S]*?)\n```/)).output.1
+        let sketch = String(code)
+        #expect(
+            ReadmeTests.outOfOrder(
+                [
+                    "[\"agent-balancer\", \"status\", \"--json\", \"--cached\"]",
+                    "[\"agent-balancer\", \"pick\", \"--json\", \"--caller\", \"launcher\"",
+                    "if done.returncode not in (0, 2):", "answer = json.loads(done.stdout)",
+                    "if done.returncode == 2:", "env.update(answer[\"env\"])",
+                    "subprocess.run([\"claude\"",
+                ], in: sketch) == nil)
+        // The status run's exit code is read before its output is parsed.
+        #expect(
+            ReadmeTests.outOfOrder(
+                ["\"status\", \"--json\"", "if read.returncode != 0:", "json.loads(read.stdout)"],
+                in: sketch) == nil)
+        #expect(
+            flat.contains(
+                "Exit 0 prints the document; any other exit is an error on standard error with nothing to parse"
+            ))
+        // Only the keys of a pick answer are read from it, and only before a launch that exited 0.
+        let keys = sketch.matches(of: /answer\["([A-Za-z]+)"\]/).map { String($0.output.1) }
+        #expect(Set(keys) == ["reason", "unsetEnv", "env", "args"])
+        let written = try Self.answerKeys()
+        for key in keys { #expect(written.contains(key), "\(key)") }
+    }
+
+    /// Each field the section lists is one of the contract's, with its type and meaning.
+    @Test func theStartToFinishFieldsAreTheContracts() throws {
+        let section = try ReadmeTests.section("Start to finish", of: ReadmeTests.read(Self.page))
+        let contract = Self.fieldRows(try ReadmeTests.read("docs/CONTRACT.md"))
+        let rows = Self.fieldRows(section)
+        let status = [
+            "accounts[].windows", "accounts[].windows[].name", "accounts[].windows[].usedPercent",
+            "accounts[].windows[].resetsAt", "accounts[].signIn", "accounts[].signIn.level",
+            "accounts[].signIn.command", "settings.showFable",
+        ]
+        let pick = ["label", "reason", "env", "args", "unsetEnv"]
+        #expect(Set(rows.keys) == Set(status + pick))
+        #expect(Set(status).isSubset(of: try StatusContractDocTests.tablePaths()))
+        for (field, row) in rows {
+            let theirs = try #require(contract[field], "\(field)")
+            #expect(row.type == theirs.type, "\(field)")
+            // Each sentence of the page's note is the contract's own words for that row.
+            for sentence in row.notes.split(separator: ". ") {
+                let said = sentence.hasSuffix(".") ? String(sentence.dropLast()) : String(sentence)
+                #expect(theirs.notes.contains(said), "\(field): \(said)")
+            }
+        }
+    }
+
+    /// Each command line the section shows is a command the help lists, with listed flags.
+    @Test func theStartToFinishExamplesAreCommandsTheToolHas() throws {
+        let section = try ReadmeTests.section("Start to finish", of: ReadmeTests.read(Self.page))
+        var lines: [[String]] = []
+        for block in section.matches(of: /```\n([\s\S]*?)\n```/) {
+            for line in block.output.1.split(separator: "\n") {
+                lines.append(line.split(separator: " ").map(String.init))
+            }
+        }
+        #expect(
+            lines.map { $0.prefix(3).joined(separator: " ") } == [
+                "agent-balancer status --json", "agent-balancer pick --json",
+            ])
+        let subcommands = try Self.subcommands()
+        for words in lines {
+            #expect(words[0] == "agent-balancer" && subcommands.contains(words[1]))
+            let help = try Self.help([words[1]])
+            for flag in words.filter({ $0.hasPrefix("--") }) {
+                #expect(Self.lists(help, flag), "\(words[1]) \(flag)")
+            }
+        }
+        // run takes one label and no pick, as its help says.
+        let run = try Self.help(["run"])
+        #expect(run.contains("agent-balancer run [--print-command] <label> -- [<arguments> ...]"))
+        #expect(Self.lists(run, "--print-command"))
     }
 }

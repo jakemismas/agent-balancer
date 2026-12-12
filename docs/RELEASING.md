@@ -155,11 +155,15 @@ for this problem, in plain sentences.
 Description:
 
 ```
-For anyone with several Claude Code accounts or subscriptions: agent-balancer reads each account's five-hour and weekly usage and picks the account for your next launch. A command line tool, a macOS menu bar app and a skill.
+For anyone with several Claude Code accounts or subscriptions: agent-balancer reads each account's five-hour and weekly usage and picks the account for your next launch. A command line tool, a macOS menu bar app and a skill. Scripts and orchestrators can ask it to pick the account.
 ```
 
 Topics: `claude-code`, `claude`, `usage-limits`, `rate-limits`, `multiple-accounts`,
 `account-switcher`, `load-balancer`, `orchestration`, `macos`, `menu-bar`, `cli`, `swift`.
+
+Also add these two, so a search for an agent tool that picks an account finds it: `ai-agents` and
+`agent-orchestration`. A topic that names Anthropic is left out, since the README says there is
+no affiliation.
 
 ## After the flip
 

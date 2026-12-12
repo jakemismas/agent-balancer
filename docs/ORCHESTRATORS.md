@@ -5,7 +5,8 @@ an orchestrator that runs many workers, gets an account from agent-balancer befo
 [CONTRACT.md](CONTRACT.md) is the full contract.
 
 The loop is short: ask `agent-balancer pick --json` for an account, read the exit code, and start
-`claude` with the recipe in the answer. One pick is for one launch.
+`claude` with the recipe in the answer. One pick is for one launch. [Start to finish](#start-to-finish)
+shows the whole path with copyable examples.
 
 ## Before you start
 
@@ -14,6 +15,112 @@ The loop is short: ask `agent-balancer pick --json` for an account, read the exi
   See the [guide](GUIDE.md#first-five-minutes).
 - Your program never runs `run`, `uninstall`, `remove`, `login` or `link`. They are for a person,
   and inside a Claude Code chat shell they refuse.
+
+## Start to finish
+
+An orchestrator that picks the account for each launch does three things, in this order. It never
+ranks accounts itself: the tool decides, and one pick is for one launch.
+
+1. Read state with `agent-balancer status --json --cached`. This is information for dashboards and
+   schedulers, not the decision.
+2. Pick with `agent-balancer pick --json --caller launcher --model <model>`. Read the exit code
+   first, then the answer.
+3. Launch `claude` with the recipe in the answer.
+
+### Step 1: read state
+
+```
+agent-balancer status --json --cached
+```
+
+It reads saved readings only, starts no child process and spends no model call. Exit 0 prints the
+document; any other exit is an error on standard error with nothing to parse, and the sketch below
+skips the report and goes on to the pick. An orchestrator relies on these fields, with the
+contract's meaning:
+
+| Field | Type | Notes |
+|---|---|---|
+| `accounts[].windows` | list | Every usage window of the account's stored reading. A caller never assumes a name is present |
+| `accounts[].windows[].name` | string | The window's name as the reading stores it |
+| `accounts[].windows[].usedPercent` | number | Percent used, 0 to 100 with one decimal |
+| `accounts[].windows[].resetsAt` | string or null | ISO 8601 time the window resets, null when the reading holds none |
+| `accounts[].signIn` | object or null | Null when no end is known for the account's sign-in and the sign-in is not rejected or signed out |
+| `accounts[].signIn.level` | string | `ok`, `notice`, `warning` or `error` |
+| `accounts[].signIn.command` | string or null | The command to run, set whenever `level` is not `ok` |
+| `settings.showFable` | boolean | The `menu.showFable` setting, false by default |
+
+Do not decide a launch from this read: only `pick` applies the checks that gate one.
+
+### Step 2: pick
+
+```
+agent-balancer pick --json --caller launcher --model opus
+```
+
+Give the command a timeout of at least 90 seconds. Read the exit code before anything else: 0 is a
+recipe, 2 means nothing fits and you do not launch, and 1 is an error with no pick. The tables
+below, [Read the exit code](#read-the-exit-code) and [Read the answer](#read-the-answer), have the
+detail. At exit 0 and 2 the answer is JSON on standard output. An orchestrator relies on these
+fields:
+
+| Field | Type | Notes |
+|---|---|---|
+| `label` | string or null | The chosen account, null when nothing fits |
+| `reason` | string | In every answer. The text is informational |
+| `env` | object of strings or null | Exit 0: an object, possibly empty. Exit 2: null |
+| `args` | list of strings or null | Exit 0: always `--settings` and a path. Exit 2: null |
+| `unsetEnv` | list of strings or null | A list under `--caller launcher`, null otherwise |
+
+### Step 3: launch
+
+A program starts `claude` itself with the recipe: its own environment, minus every name in
+`unsetEnv`, plus every entry of `env`, and `args` after its own flags, as an argument array. Use
+the same `--model` for `claude` as for `pick`.
+
+`agent-balancer run <label>` is the other way to start Claude Code, and it is for a person in their
+own terminal. It takes the label you give it and does not pick, so it never decides which account
+to use. Inside a Claude Code chat shell it starts nothing: it prints the line to type in your own
+terminal and exits 1. `agent-balancer run --print-command <label>` prints that line and starts
+nothing.
+
+### The whole path in Python
+
+Copy this and change the model and the prompt. It reads state, picks, and launches only when the
+pick exits 0.
+
+```python
+import json
+import os
+import subprocess
+
+MODEL = "opus"
+
+# Step 1: read state. It informs a dashboard; it does not decide.
+read = subprocess.run(
+    ["agent-balancer", "status", "--json", "--cached"],
+    capture_output=True, text=True, timeout=60)
+if read.returncode != 0:
+    print("No state report:", read.stderr.strip())
+else:
+    for account in json.loads(read.stdout)["accounts"]:
+        for window in account["windows"]:
+            print(account["label"], window["name"], window["usedPercent"], window["resetsAt"])
+
+# Step 2: pick, and read the exit code first.
+done = subprocess.run(
+    ["agent-balancer", "pick", "--json", "--caller", "launcher", "--model", MODEL],
+    capture_output=True, text=True, timeout=120)
+if done.returncode not in (0, 2):
+    raise SystemExit(done.stderr.strip())
+answer = json.loads(done.stdout)
+if done.returncode == 2:
+    raise SystemExit("No account has room: " + answer["reason"])
+
+# Step 3: launch with the recipe in the answer.
+env = {name: value for name, value in os.environ.items() if name not in answer["unsetEnv"]}
+env.update(answer["env"])
+subprocess.run(["claude", "-p", "--model", MODEL, *answer["args"], "Summarize the open issues"], env=env)
+```
 
 ## Pick an account
 
@@ -118,36 +225,7 @@ Start `claude` with your own environment, minus every name in `unsetEnv`, plus e
 shell string, and never branch on the account kind: the recipe is the same for every account. Your
 own flags carry the same `--model` you gave `pick`.
 
-A sketch in Python:
-
-```python
-import json
-import os
-import subprocess
-
-
-def pick(model):
-    done = subprocess.run(
-        ["agent-balancer", "pick", "--json", "--caller", "launcher", "--model", model],
-        capture_output=True, text=True, timeout=120)
-    if done.returncode not in (0, 2):
-        raise RuntimeError(done.stderr.strip())
-    return json.loads(done.stdout)
-
-
-def launch(answer, own_flags, prompt):
-    env = {name: value for name, value in os.environ.items() if name not in answer["unsetEnv"]}
-    env.update(answer["env"])
-    return subprocess.Popen(["claude", *own_flags, *answer["args"], prompt], env=env)
-
-
-model = "opus"
-answer = pick(model)
-if answer["label"] is None:
-    print("No account has room:", answer["reason"])
-else:
-    launch(answer, ["-p", "--model", model], "Summarize the open issues")
-```
+The sketch in [Start to finish](#start-to-finish) launches this way.
 
 Launch within the lease window, `picker.leaseMinutes` (10 minutes by default). A pick you did not
 launch needs nothing: its lease lapses by itself. Never reuse a recipe; pick again for the next

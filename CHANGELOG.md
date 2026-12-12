@@ -585,6 +585,7 @@
   commands and its docs. docs/ORCHESTRATORS.md now opens with the whole path, start to finish:
   read `agent-balancer status --json --cached`, pick with `agent-balancer pick --json`, and launch
   with the recipe the pick returns; `agent-balancer run` stays a command for a person.
+- The Manage window's "On" end date now starts at today, however long the app has been running.
 
 ## 1.2.0
 

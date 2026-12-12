@@ -555,6 +555,7 @@ public final class ManageViewModel {
     /// Opens the window on one account, as the menu's fix action does. A row the window fixes
     /// by signing in or linking, as that action offers, opens on its Sign-in group.
     public func select(_ label: String) {
+        refreshEndsDate()
         reload()
         guard let account = accounts.first(where: { $0.label == label }) else { return }
         selection = label
@@ -572,6 +573,7 @@ public final class ManageViewModel {
     public func windowOpened() {
         isOpen = true
         dock(true)
+        refreshEndsDate()
         reload()
     }
 
@@ -805,11 +807,25 @@ public final class ManageViewModel {
     /// the edit.
     public func changeEnds(label: String, to choice: EndChoice) async {
         if endDateEdit?.label == label { endDateEdit = nil }
+        let offered = endsDate
+        refreshEndsDate()
         reload()
         guard let account = accounts.first(where: { $0.label == label }),
             ManageBuilder.panelKind(account) != .login
         else { return }
+        var choice = choice
+        // The default the panel offered went stale overnight; send today's instead.
+        if case .on(offered) = choice, offered != endsDate, account.endsAt == nil {
+            choice = .on(endsDate)
+        }
         await run(Self.endCommand(label: label, to: choice))
+    }
+
+    /// The default the "On" choice offers never falls before today; a later date the person
+    /// picked stays.
+    private func refreshEndsDate() {
+        let today = ManageFormat.isoDay(clock())
+        if endsDate < today { endsDate = today }
     }
 
     /// One step the panel's date picker reports while its date is edited: the day the field

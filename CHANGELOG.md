@@ -609,6 +609,14 @@
   syncs the folder after each file replace, sets each folder it creates to 0700 whatever the umask,
   and refuses a file name with a NUL byte. It used to write through a linked file, fail on an
   interrupted write, and let the umask narrow a new folder's mode.
+- The gate scripts report what they skip and reject bad input. `scripts/check-safety.sh` and
+  `scripts/check-readme.sh` print `banned-strings: list absent, skipped` when the local list is
+  missing, and `scripts/check.sh` prints the number of skipped tests. `scripts/release-notes.sh`
+  fails when an entry holds more than 120,000 characters, counted as characters in every locale.
+  `scripts/build-app.sh` fails when it cannot read the version, and `scripts/package-release.sh`
+  requires the first line of the packaged tool's `--version` to equal the release version. They used
+  to skip the list without a word, build as version 0.0.0 and accept any output that held the
+  version.
 
 ## 1.2.0
 

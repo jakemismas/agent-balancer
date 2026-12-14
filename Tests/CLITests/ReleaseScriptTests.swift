@@ -84,7 +84,7 @@ import Testing
         }
         defer { if let dir { try? FileManager.default.removeItem(at: dir) } }
         return try Support.run(
-            script("release-notes.sh"), args, env: ["PATH": "/usr/bin:/bin"])
+            script("release-notes.sh"), args, env: ["PATH": "/usr/bin:/bin", "LC_ALL": "C"])
     }
 
     static let sample =
@@ -105,6 +105,35 @@ import Testing
     @Test func aMissingOrEmptyEntryFails() throws {
         #expect(try Self.notes("3.0.0", changelog: Self.sample).status != 0)
         #expect(try Self.notes("2.0.0", changelog: "## 2.0.0\n\n\n## 1.0.0\n- x\n").status != 0)
+    }
+
+    @Test(arguments: [(119_999, true), (120_000, true), (120_001, false)])
+    func anEntryPastTheReleaseBodyLimitFails(characters: Int, passes: Bool) throws {
+        let body = String(repeating: "a", count: characters)
+        let out = try Self.notes("2.0.0", changelog: "## 2.0.0\n\n\(body)\n\n## 1.0.0\n\n- x\n")
+        #expect((out.status == 0) == passes, "\(characters)")
+        #expect(out.stdout.isEmpty == !passes)
+        if !passes {
+            let err = String(decoding: out.stderr, as: UTF8.self)
+            #expect(err.contains("over the limit"))
+            #expect(err.contains("Shorten the CHANGELOG entry for this release."))
+        }
+    }
+
+    @Test(arguments: [(119_999, true), (120_000, true), (120_001, false)])
+    func theLimitCountsCharactersNotBytesWhenTheTextHasMultibyteOnes(
+        characters: Int, passes: Bool
+    ) throws {
+        // 30,000 characters of two, three and four bytes, then ASCII to the count.
+        let wide = String(repeating: "\u{E9}\u{2014}\u{1F600}Z", count: 7_500)
+        let body = wide + String(repeating: "a", count: characters - 30_000)
+        #expect(body.count == characters)
+        #expect(body.utf8.count > 120_001)
+        let out = try Self.notes("2.0.0", changelog: "## 2.0.0\n\n\(body)\n\n## 1.0.0\n\n- x\n")
+        #expect((out.status == 0) == passes, "\(characters)")
+        if !passes {
+            #expect(String(decoding: out.stderr, as: UTF8.self).contains("120001 characters"))
+        }
     }
 
     @Test func theRealChangelogHasAnEntryForTheCurrentVersion() throws {
@@ -517,6 +546,10 @@ import Testing
         ]
         let miss = ReadmeTests.outOfOrder(order, in: steps)
         #expect(miss == nil, "\(miss ?? "")")
+        #expect(
+            steps.contains(
+                "Run `scripts/check-safety.sh` and `scripts/check-readme.sh` on your Mac"))
+        #expect(steps.contains("`banned-strings: list absent, skipped`"))
     }
 
     // MARK: README and release page against the packaging
@@ -747,6 +780,71 @@ import Testing
         return try Support.run(
             URL(fileURLWithPath: "/bin/bash"), ["-c", harness, "check", dir.path],
             env: ["PATH": "/usr/bin:/bin"])
+    }
+
+    /// The packaged tool's version check compares the first line of `--version` for equality.
+    @Test(arguments: [
+        ("1.3.0\ninterface 2", true), ("1.3.0", true), ("1.3.0-rc2\ninterface 2", false),
+        ("v1.3.0\ninterface 2", false), ("1.3.01", false), ("interface 2\n1.3.0", false),
+        ("", false),
+    ])
+    func thePackagedToolMustReportTheVersionOnItsFirstLine(printed: String, passes: Bool) throws {
+        let fm = FileManager.default
+        let dir = try Support.makeTempDir()
+        defer { try? fm.removeItem(at: dir) }
+        let tool = dir.appendingPathComponent("check/cli/agent-balancer-1.0.0-arm64/bin")
+        try fm.createDirectory(at: tool, withIntermediateDirectories: true)
+        let exe = tool.appendingPathComponent("agent-balancer")
+        try "#!/bin/sh\nprintf '%s\\n' \"$PRINTED\"\n".write(
+            to: exe, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe.path)
+        let check = try Self.packagingLines(
+            from: "got=",
+            to:
+                #"[ "$first" = "$CURRENT" ] || die "the packaged tool reports '$first', not $CURRENT""#
+        )
+        let lines = try Self.packagingText()
+        let set = try #require(lines.first { $0.hasPrefix("set -") })
+        let die = try #require(lines.first { $0.hasPrefix("die() ") })
+        let harness = [
+            set, die, #"CHECK="$1/check" CLI_NAME=agent-balancer-1.0.0-arm64"#, "CURRENT=1.3.0",
+            check, "echo checked",
+        ].joined(separator: "\n")
+        let out = try Support.run(
+            URL(fileURLWithPath: "/bin/bash"), ["-c", harness, "check", dir.path],
+            env: ["PATH": "/usr/bin:/bin", "PRINTED": printed])
+        #expect((out.status == 0) == passes, "\(printed)")
+    }
+
+    // MARK: The app build script's version
+
+    @Test func theAppBuildStopsWhenItCannotReadTheVersion() throws {
+        let fm = FileManager.default
+        let root = try Support.makeTempDir()
+        defer { try? fm.removeItem(at: root) }
+        let scripts = root.appendingPathComponent("scripts")
+        let core = root.appendingPathComponent("Sources/Core")
+        let bin = root.appendingPathComponent("bin")
+        for dir in [scripts, core, bin] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        try fm.copyItem(
+            at: Self.script("build-app.sh"), to: scripts.appendingPathComponent("build-app.sh"))
+        try "public enum Version { public static let current = 1 }\n".write(
+            to: core.appendingPathComponent("Version.swift"), atomically: true, encoding: .utf8)
+        // A swift that only records that it ran, so a missing stop shows as a marker.
+        let swift = bin.appendingPathComponent("swift")
+        try "#!/bin/sh\ntouch \"\(root.path)/swift-ran\"\n".write(
+            to: swift, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: swift.path)
+        let out = try Support.run(
+            scripts.appendingPathComponent("build-app.sh"), [],
+            env: ["PATH": "\(bin.path):/usr/bin:/bin"])
+        #expect(out.status != 0)
+        #expect(
+            String(decoding: out.stderr, as: UTF8.self).contains(
+                "build-app: cannot read the version"))
+        #expect(!fm.fileExists(atPath: root.appendingPathComponent("swift-ran").path))
     }
 
     /// The formula template with `line` added to its install step, once or as more than a

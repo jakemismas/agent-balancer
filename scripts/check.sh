@@ -27,7 +27,9 @@ TEST_HOME="$(mktemp -d "${TMPDIR:-/tmp}/ab-check-home.XXXXXX")"
 trap 'rm -rf "$TEST_HOME"' EXIT
 # --skip-build: the build above already carried the flag, and a rebuild here would drop it.
 export HOME="$TEST_HOME"
-swift test --skip-build
+swift test --skip-build 2>&1 | tee "$TEST_HOME/test.log"
+skipped="$(grep -cE 'Test .* skipped[.:]' "$TEST_HOME/test.log" || true)"
+echo "skipped tests: $skipped"
 
 step "safety"
 scripts/check-safety.sh

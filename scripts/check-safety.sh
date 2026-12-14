@@ -327,6 +327,8 @@ if [ -f "$BANNED" ]; then
     report banned "$hits"
   fi
   rm -f "$pat"
+else
+  echo "banned-strings: list absent, skipped"
 fi
 
 if [ "$fail" -ne 0 ]; then

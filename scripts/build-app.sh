@@ -10,7 +10,10 @@ cd "$ROOT"
 
 APP="build/AgentBalancerBar.app"
 VERSION="$(sed -n 's/.*static let current = "\(.*\)".*/\1/p' Sources/Core/Version.swift | sed -n 1p)"
-VERSION="${VERSION:-0.0.0}"
+if [ -z "$VERSION" ]; then
+  echo "build-app: cannot read the version from Sources/Core/Version.swift" >&2
+  exit 1
+fi
 
 swift build -c release --product AgentBalancerBar
 BIN="$(swift build -c release --product AgentBalancerBar --show-bin-path)/AgentBalancerBar"

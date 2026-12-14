@@ -126,7 +126,8 @@ tar -xzf "$OUT/$CLI_ARCHIVE" -C "$CHECK/cli"
 # The tool runs from the archive and reports the release's base version (a -rc build reports the
 # Version.swift value).
 got="$("$CHECK/cli/$CLI_NAME/bin/agent-balancer" --version)"
-case "$got" in *"$CURRENT"*) ;; *) die "the packaged tool reports '$got', not $CURRENT" ;; esac
+first="${got%%$'\n'*}"
+[ "$first" = "$CURRENT" ] || die "the packaged tool reports '$first', not $CURRENT"
 
 ditto -x -k "$OUT/$APP_ZIP" "$CHECK/app"
 [ -d "$CHECK/app/AgentBalancerBar.app" ] || die "$APP_ZIP does not hold AgentBalancerBar.app"

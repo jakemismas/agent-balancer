@@ -78,7 +78,11 @@ PATTERNS="$(mktemp "${TMPDIR:-/tmp}/ab-readme-banned.XXXXXX")"
 META="$(mktemp "${TMPDIR:-/tmp}/ab-readme-meta.XXXXXX")"
 JSON="$(mktemp "${TMPDIR:-/tmp}/ab-readme-json.XXXXXX")"
 trap 'rm -f "$PATTERNS" "$META" "$JSON"' EXIT
-if [ -f "$BANNED" ]; then grep -v '^[[:space:]]*$' "$BANNED" > "$PATTERNS" || true; fi
+if [ -f "$BANNED" ]; then
+  grep -v '^[[:space:]]*$' "$BANNED" > "$PATTERNS" || true
+else
+  echo "banned-strings: list absent, skipped"
+fi
 banned_in() { [ -s "$PATTERNS" ] && grep -aiwqF -f "$PATTERNS" -- "$1"; }
 
 # Each chunk of the PNG $1 after its signature, as "type data-offset length".

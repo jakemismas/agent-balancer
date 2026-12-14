@@ -536,6 +536,24 @@ import Testing
         #expect(String(decoding: result.stdout, as: UTF8.self).contains("FAIL banned"))
     }
 
+    @Test func anAbsentBannedListIsReportedAsSkipped() throws {
+        let root = try Support.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Self.write(
+            Plant(rule: "none", path: "notes.txt", body: "plain text\n"), into: root)
+        let absent = try Self.runScript(root: root)
+        #expect(absent.status == 0)
+        #expect(
+            String(decoding: absent.stdout, as: UTF8.self)
+                .contains("banned-strings: list absent, skipped"))
+        try Self.write(
+            Plant(rule: "none", path: ".claude/sprint/banned-strings.txt", body: "word\n"),
+            into: root)
+        let present = try Self.runScript(root: root)
+        #expect(present.status == 0)
+        #expect(!String(decoding: present.stdout, as: UTF8.self).contains("list absent"))
+    }
+
     @Test func symlinkFailsLayout() throws {
         let root = try Support.makeTempDir()
         defer { try? FileManager.default.removeItem(at: root) }

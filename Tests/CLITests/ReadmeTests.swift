@@ -687,6 +687,80 @@ import Testing
         #expect(try fm.contentsOfDirectory(atPath: temp.path).isEmpty)
     }
 
+    @Test func anAbsentBannedListIsReportedAsSkipped() throws {
+        let fm = FileManager.default
+        let bin = try #require(Support.builtBinary())
+        func stdout(withList: Bool) throws -> String {
+            let root = try Support.makeTempDir()
+            let temp = try Support.makeTempDir()
+            defer {
+                try? fm.removeItem(at: root)
+                try? fm.removeItem(at: temp)
+            }
+            try Self.copyReadmeFiles(to: root)
+            if withList { try Self.banList(under: root) }
+            let out = try Support.run(
+                root.appendingPathComponent("scripts/check-readme.sh"), [bin.path],
+                env: ["PATH": "/usr/bin:/bin:/opt/homebrew/bin", "TMPDIR": temp.path])
+            #expect(out.status == 0, "\(Self.masked(out.stderr))")
+            return String(decoding: out.stdout, as: UTF8.self)
+        }
+        let skipped = "banned-strings: list absent, skipped"
+        #expect(try stdout(withList: false).contains(skipped))
+        #expect(!(try stdout(withList: true).contains(skipped)))
+    }
+
+    /// The gate prints the number of skipped tests, and CONTRIBUTING.md says how many of them a
+    /// host `claude` skips, counted from the guards in the test sources.
+    @Test func theGateCountsSkippedTestsAndContributingNamesTheHostClaudeSkip() throws {
+        let lines = try Self.read("scripts/check.sh").components(separatedBy: "\n")
+        let first = try #require(lines.firstIndex { $0.hasPrefix("skipped=") })
+        let count = lines[first...(first + 1)].joined(separator: "\n")
+        func skips(in log: String) throws -> String {
+            let home = try Support.makeTempDir()
+            defer { try? FileManager.default.removeItem(at: home) }
+            try log.write(
+                to: home.appendingPathComponent("test.log"), atomically: true, encoding: .utf8)
+            let out = try Support.run(
+                URL(fileURLWithPath: "/bin/bash"),
+                ["-c", "set -euo pipefail\nTEST_HOME=\"$1\"\n" + count, "check", home.path],
+                env: ["PATH": "/usr/bin:/bin"])
+            #expect(out.status == 0)
+            return String(decoding: out.stdout, as: UTF8.self)
+        }
+        let skipLine = "\u{279C} Test one() skipped.\n"
+        let passLine = "\u{2714} Test two() passed after 0.1 seconds.\n"
+        #expect(try skips(in: passLine) == "skipped tests: 0\n")
+        #expect(try skips(in: skipLine + passLine + skipLine) == "skipped tests: 2\n")
+        let contributing = Self.flat(try Self.read("CONTRIBUTING.md"))
+        #expect(contributing.contains("prints the number of skipped tests"))
+        let guards = try Self.hostClaudeGuardCount()
+        let spelled = NumberFormatter()
+        spelled.numberStyle = .spellOut
+        spelled.locale = Locale(identifier: "en_US")
+        let word = try #require(spelled.string(from: NSNumber(value: guards)))
+        #expect(contributing.contains("skips \(word) of them"), "guards: \(guards)")
+    }
+
+    /// Counts the `@Test` attributes under Tests/ that skip when a host `claude` exists. The
+    /// pattern is built from pieces and escapes its dots, so this file never matches itself.
+    static func hostClaudeGuardCount() throws -> Int {
+        let names = ["Support" + "\\.noHost" + "Claude", "Host" + "Claude\\.ab" + "sent"]
+        let pattern =
+            "@Te" + "st\\s*\\([^)]*?\\.enabled\\s*\\(\\s*if:\\s*(?:" + names.joined(separator: "|")
+            + ")\\s*\\)"
+        let regex = try NSRegularExpression(pattern: pattern)
+        let tests = Support.root.appendingPathComponent("Tests")
+        let walker = try #require(FileManager.default.enumerator(atPath: tests.path))
+        var total = 0
+        for case let path as String in walker where path.hasSuffix(".swift") {
+            let text = try String(contentsOf: tests.appendingPathComponent(path), encoding: .utf8)
+            total += regex.numberOfMatches(
+                in: text, range: NSRange(text.startIndex..., in: text))
+        }
+        return total
+    }
+
     /// Copies what the README check reads, and `extra`, into `root`.
     static func copyReadmeFiles(to root: URL, extra: [String] = []) throws {
         let fm = FileManager.default

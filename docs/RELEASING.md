@@ -102,7 +102,10 @@ needs the maintainer's yes.
 1. Run `gitleaks git` over the full history, and scan the history with an email pattern. Allow
    only `example.com`, the commit identity and `users.noreply.github.com`.
 2. Run `git log --all -p`, every issue and pull request title, body and comment, and the release
-   notes through the local banned-string list. Any hit blocks the flip.
+   notes through the local banned-string list. Any hit blocks the flip. Run
+   `scripts/check-safety.sh` and `scripts/check-readme.sh` on your Mac with the list in place
+   before this step: CI and a clean clone have no list, and the two scripts print
+   `banned-strings: list absent, skipped` there.
 3. Confirm that no `CLAUDE.md` or `.claude/` file ever entered history, and that
    `git log --merges origin/main` prints nothing: each change lands as one commit by a
    fast-forward push, so `main` holds no merge commit. The step checks that shape, not a count

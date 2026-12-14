@@ -687,6 +687,11 @@
   accounts with no pooling and no rollover, and name each engine's documented source. They say Grok
   and Antigravity are not supported yet, and why. The guide adds an optional handoff template that
   you fill in by hand.
+- With a Codex account added, the menu groups accounts by engine, each section with its meters and
+  how long ago it was read. "Expiring soon" names up to two accounts whose weekly limit resets
+  within a day with at least 20% left, each in its own terms, such as "Codex work: 60% of this week
+  resets in 5 h". A Codex account that cannot be read shows why and the command that fixes it, and
+  one malformed engine entry no longer hides the other engines. A Claude-only setup looks as before.
 
 ## 1.2.0
 

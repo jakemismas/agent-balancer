@@ -90,6 +90,62 @@ enum RenderScenes {
         }
         """
 
+    /// The menu by engine: three Claude accounts and one Codex account, two of them expiring soon.
+    static let engines = """
+        {
+          "schemaVersion": 1, "generatedAt": "2026-11-09T21:11:00Z", "banner": null,
+          "settings": { "showFable": false },
+          "next": {
+            "all": { "label": "personal", "reason": "Soonest weekly reset with room: Tue 9:00 AM, 48% room." },
+            "fable": { "label": "lab", "reason": "personal: Fable 93% used; lab resets next." }
+          },
+          "accounts": [
+            { "label": "main", "email": "main@example.com", "role": "main", "kind": "login", "state": "ok",
+              "fiveHour": { "usedPercent": 18.0, "resetsAt": "2026-11-10T01:00:00Z", "source": "probe" },
+              "weekly": { "usedPercent": 41.0, "resetsAt": "2026-11-13T17:00:00Z", "source": "probe" },
+              "readingsAge": 120, "inUse": { "count": 1, "sessions": [] } },
+            { "label": "personal", "email": "personal@example.com", "role": "pool", "kind": "token", "state": "ok",
+              "fiveHour": { "usedPercent": 9.0, "resetsAt": "2026-11-10T00:00:00Z", "source": "probe" },
+              "weekly": { "usedPercent": 47.0, "resetsAt": "2026-11-10T17:00:00Z", "source": "probe" },
+              "readingsAge": 480, "inUse": { "count": 0, "sessions": [] } },
+            { "label": "lab", "email": "lab@example.com", "role": "pool", "kind": "folder", "state": "ok",
+              "fiveHour": { "usedPercent": 6.0, "resetsAt": "2026-11-10T02:00:00Z", "source": "probe" },
+              "weekly": { "usedPercent": 22.0, "resetsAt": "2026-11-12T02:00:00Z", "source": "probe" },
+              "readingsAge": 60, "inUse": { "count": 2, "sessions": [] } }
+          ],
+          "engines": { "codex": { "accounts": [
+            { "label": "spare-a", "kind": "login", "signIn": "ok",
+              "windows": [
+                { "name": "five_hour", "usedPercent": 12.0, "resetsAt": "2026-11-10T01:00:00Z", "readAt": "2026-11-09T20:31:00Z", "source": "app_server" },
+                { "name": "seven_day", "usedPercent": 40.0, "resetsAt": "2026-11-10T02:00:00Z", "readAt": "2026-11-09T20:31:00Z", "source": "app_server" } ],
+              "allowed": true, "plan": null, "vendorVersion": "0.177.4", "unavailable": null } ] } },
+          "tasks": {}
+        }
+        """
+
+    /// The menu by engine, with one Codex account unavailable.
+    static let enginesUnread = """
+        {
+          "schemaVersion": 1, "generatedAt": "2026-11-09T21:11:00Z", "banner": null,
+          "settings": { "showFable": false },
+          "next": {
+            "all": { "label": "main", "reason": "Soonest weekly reset with room: Tue 9:00 AM, 48% room." },
+            "fable": { "label": "main", "reason": "Soonest weekly reset with room: Tue 9:00 AM, 48% room." }
+          },
+          "accounts": [
+            { "label": "main", "email": "main@example.com", "role": "main", "kind": "login", "state": "ok",
+              "fiveHour": { "usedPercent": 18.0, "resetsAt": "2026-11-10T01:00:00Z", "source": "probe" },
+              "weekly": { "usedPercent": 41.0, "resetsAt": "2026-11-13T17:00:00Z", "source": "probe" },
+              "readingsAge": 120, "inUse": { "count": 1, "sessions": [] } }
+          ],
+          "engines": { "codex": { "accounts": [
+            { "label": "spare-b", "kind": "login", "signIn": "unknown", "windows": [],
+              "allowed": null, "plan": null, "vendorVersion": null,
+              "unavailable": { "code": "no_reading", "command": "agent-balancer refresh" } } ] } },
+          "tasks": {}
+        }
+        """
+
     @MainActor static func screen(_ json: String, cli: Bool = true, config: Bool = true)
         -> MenuScreen
     {
@@ -130,6 +186,8 @@ enum RenderScenes {
                     screen(moreStates), refresh: .failed("Refresh failed: a probe timed out."),
                     steps: ["spare-b"])
             ),
+            ("menu-engines", panel(screen(engines))),
+            ("menu-engines-states", panel(screen(enginesUnread), steps: ["spare-b"])),
             ("empty-first-run", panel(inputs(status: .missing, config: false))),
             ("setup-partial", panel(screen(mainAlone))),
             ("empty-reading", panel(inputs(status: .missing))),

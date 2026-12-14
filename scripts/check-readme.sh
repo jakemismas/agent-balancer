@@ -572,7 +572,9 @@ soon soonest source starts state statesince statesjson status stay stops termina
 them
 this three tier tile time timed times title to token tool traffic true tue two ultra under until
 updated used usedpercent users usr warnings was wed weekly when which whose will window with
-workers writer writes written wrong five fivehour hour nolimit readat showfable"
+workers writer writes written wrong five fivehour hour nolimit readat showfable
+allowed app codex command engine engines menu-engines menu-engines-states name reading server
+seven signin tasks unavailable unknown vendorversion windows"
 # The text of each string literal and comment of the Swift file $1, as "line<TAB>text".
 free_text() {
   awk '

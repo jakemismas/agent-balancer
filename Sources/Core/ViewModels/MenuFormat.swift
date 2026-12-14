@@ -73,6 +73,15 @@ public enum MenuFormat {
         return "\(Int((Double(s) / 86400).rounded())) d ago"
     }
 
+    /// How long until a moment: "45 min" under an hour, else whole hours, "5 h". Counted in
+    /// seconds, so a daylight saving change or a zone change never moves it.
+    public static func span(seconds: Double) -> String {
+        let s = min(max(0, seconds), 1e12)
+        let minutes = Int((s / 60).rounded())
+        if minutes < 60 { return "\(max(1, minutes)) min" }
+        return "\(Int((s / 3600).rounded())) h"
+    }
+
     /// The time of a reset that comes within a day: "3:00 PM" on the day of `now`, else `when`.
     public static func resetWhen(_ date: Date, now: Date?) -> String {
         guard let now else { return when(date) }

@@ -284,6 +284,64 @@ public struct AccountSnapshot: Decodable, Equatable, Sendable {
     }
 }
 
+/// Why an account of another engine shows no usage, and the command the status names to mend it.
+public struct SnapshotUnavailable: Decodable, Equatable, Sendable {
+    public var code: String
+    public var command: String?
+
+    private enum CodingKeys: String, CodingKey { case code, command }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        code = try c.decode(String.self, forKey: .code)
+        command = (try? c.decodeIfPresent(String.self, forKey: .command)) ?? nil
+    }
+}
+
+/// One account of an engine other than Claude (`engines.<engine>.accounts[]`). Only the fields the
+/// menu shows are read; a malformed one reads as missing, so the rest of the row loads.
+public struct EngineAccountSnapshot: Decodable, Equatable, Sendable {
+    public var label: String
+    public var windows: [SnapshotStoredWindow]
+    public var allowed: Bool?
+    public var unavailable: SnapshotUnavailable?
+
+    private enum CodingKeys: String, CodingKey { case label, windows, allowed, unavailable }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        label = try c.decode(String.self, forKey: .label)
+        windows =
+            ((try? c.decodeIfPresent([SnapshotStoredWindow].self, forKey: .windows)) ?? nil)
+            ?? []
+        allowed = (try? c.decodeIfPresent(Bool.self, forKey: .allowed)) ?? nil
+        unavailable =
+            (try? c.decodeIfPresent(SnapshotUnavailable.self, forKey: .unavailable)) ?? nil
+    }
+
+    /// The stored window of this name, or nil.
+    public func window(_ name: String) -> SnapshotStoredWindow? {
+        windows.first { $0.name == name }
+    }
+}
+
+/// One engine of the top-level `engines` object. A row without a label is left out.
+public struct EngineEntrySnapshot: Decodable, Equatable, Sendable {
+    public var accounts: [EngineAccountSnapshot]
+
+    private enum CodingKeys: String, CodingKey { case accounts }
+
+    private struct Lenient: Decodable {
+        let row: EngineAccountSnapshot?
+        init(from decoder: Decoder) throws { row = try? EngineAccountSnapshot(from: decoder) }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        accounts = try c.decode([Lenient].self, forKey: .accounts).compactMap(\.row)
+    }
+}
+
 public struct NextChoiceSnapshot: Decodable, Equatable, Sendable {
     public var label: String?
     /// The menu does not show it, so a status without it still reads.
@@ -306,12 +364,21 @@ public struct StatusSnapshot: Decodable, Equatable, Sendable {
     public var next: NextSnapshot?
     /// Nil in a status written without it.
     public var settings: SnapshotSettings?
+    /// The accounts of engines other than Claude, by engine. Nil in a status of Claude alone, or
+    /// when the object is malformed, so the menu then looks as it does for Claude alone. A
+    /// malformed engine's entry is left out and the other engines stay.
+    public var engines: [String: EngineEntrySnapshot]?
 
     /// Whether the menu shows the Fable meter: false unless the status says true.
     public var showFable: Bool { settings?.showFable ?? false }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, generatedAt, banner, accounts, next, settings
+        case schemaVersion, generatedAt, banner, accounts, next, settings, engines
+    }
+
+    private struct LenientEngine: Decodable {
+        let entry: EngineEntrySnapshot?
+        init(from decoder: Decoder) throws { entry = try? EngineEntrySnapshot(from: decoder) }
     }
 
     public init(from decoder: Decoder) throws {
@@ -322,6 +389,9 @@ public struct StatusSnapshot: Decodable, Equatable, Sendable {
         accounts = try c.decode([AccountSnapshot].self, forKey: .accounts)
         next = try c.decodeIfPresent(NextSnapshot.self, forKey: .next)
         settings = (try? c.decodeIfPresent(SnapshotSettings.self, forKey: .settings)) ?? nil
+        // Each engine reads on its own, so one malformed entry cannot hide the others.
+        engines = ((try? c.decodeIfPresent([String: LenientEngine].self, forKey: .engines)) ?? nil)?
+            .compactMapValues(\.entry)
     }
 
     /// Reads a status document. A schema newer than this app reads is reported as such, before

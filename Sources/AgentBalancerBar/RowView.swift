@@ -120,9 +120,12 @@ struct RowView: View {
             HStack(spacing: 6) {
                 Text(model.label).font(.ui(13, .semibold))
                     .foregroundStyle(palette.text1).opacity(dim)
-                Badge(
-                    text: model.roleBadge, role: model.isMain ? .main : .pool, palette: palette,
-                    textOpacity: model.isMain ? 1 : dim)
+                // Another engine's row has no role, so it shows no badge.
+                if !model.roleBadge.isEmpty {
+                    Badge(
+                        text: model.roleBadge, role: model.isMain ? .main : .pool,
+                        palette: palette, textOpacity: model.isMain ? 1 : dim)
+                }
                 if let end = model.endBadge {
                     Badge(
                         text: end, role: .ends, palette: palette, textOpacity: dim,

@@ -173,6 +173,11 @@ public struct AccountsScreen: Equatable, Sendable {
     /// The setup above Next launch. The builder leaves it nil: rows mean an account is
     /// registered, and then no setup shows.
     public var setup: SetupChecklist?
+    /// One section per engine with an account, Claude's first, whose rows are `rows`. Empty while
+    /// only Claude has accounts, so that menu looks as it always did.
+    public var sections: [EngineSectionModel] = []
+    /// The Expiring soon lines, at most two, shown only beside `sections`.
+    public var expiring: [String] = []
 }
 
 public struct CardModel: Equatable, Sendable {
@@ -305,7 +310,9 @@ public enum MenuBuilder {
                         "The status file is newer than this app reads. Update agent-balancer and this app.",
                     command: nil, lines: []))
         }
-        if !noAccount, case .loaded(let snapshot) = inputs.status, !snapshot.accounts.isEmpty {
+        if !noAccount, case .loaded(let snapshot) = inputs.status,
+            !snapshot.accounts.isEmpty || !engineEntries(snapshot).isEmpty
+        {
             return .accounts(accounts(snapshot, inputs))
         }
         if !inputs.cliFound, let refusal = inputs.cliRefusal {
@@ -355,7 +362,8 @@ public enum MenuBuilder {
             banner = BannerModel(text: plain(e.text), command: command(in: e.text))
         }
         var next: NextModel?
-        if let n = snapshot.next {
+        // Next launch names Claude's picks, so a menu with no Claude account leaves it out.
+        if let n = snapshot.next, !snapshot.accounts.isEmpty {
             next = NextModel.picks(all: n.all.label, fable: n.fable.label)
         }
         var updated: String?
@@ -363,7 +371,13 @@ public enum MenuBuilder {
             let age = Int(inputs.now.timeIntervalSince(at))
             updated = "Updated " + MenuFormat.ago(seconds: age)
         }
-        return AccountsScreen(updatedText: updated, next: next, banner: banner, rows: rows)
+        var screen = AccountsScreen(updatedText: updated, next: next, banner: banner, rows: rows)
+        let others = engineEntries(snapshot)
+        if !others.isEmpty {
+            screen.sections = sections(snapshot, claudeRows: rows, others: others, inputs)
+            screen.expiring = expiringLines(snapshot, others: others, inputs)
+        }
+        return screen
     }
 
     /// Texts carry commands in backticks; the screen shows them without the marks, through the
@@ -528,15 +542,7 @@ public enum MenuBuilder {
         var notes: [RowNote] = []
         var signInNote: SignInNoteModel?
         var hint: FiveHourHintModel?
-        // The file's own age counts too, so a stalled writer cannot keep a reading young.
-        var readingAge = a.readingsAge
-        if let stored = readingAge, let now, let generatedAt {
-            let sinceWritten = now.timeIntervalSince(generatedAt)
-            if sinceWritten > 0 {
-                let sum = stored.addingReportingOverflow(Int(min(sinceWritten, 1e12)))
-                readingAge = sum.overflow ? Int.max : sum.partialValue
-            }
-        }
+        let readingAge = trueAge(stored: a.readingsAge, now: now, generatedAt: generatedAt)
         let ageStale = Double(readingAge ?? 0) > staleAfter
         var dimmed = false
         let body: RowBody
@@ -585,6 +591,17 @@ public enum MenuBuilder {
             roleBadge: isMain ? "main" : "pool", isMain: isMain, endBadge: endBadge,
             endWarns: endWarns, inUseText: inUse, body: body, notes: notes, dimmed: dimmed,
             signIn: signInNote, fiveHourHint: hint)
+    }
+
+    /// A reading's age as the status stored it plus the file's own age, so a stalled writer cannot
+    /// keep a reading young. A file dated after `now` adds nothing, so a clock set back never
+    /// makes a reading younger than the file says.
+    static func trueAge(stored: Int?, now: Date?, generatedAt: Date?) -> Int? {
+        guard let stored, let now, let generatedAt else { return stored }
+        let sinceWritten = now.timeIntervalSince(generatedAt)
+        guard sinceWritten > 0 else { return stored }
+        let sum = stored.addingReportingOverflow(Int(min(sinceWritten, 1e12)))
+        return sum.overflow ? Int.max : sum.partialValue
     }
 
     /// The sign-in warning of a row: the status's own words, its level, and the steps with the
@@ -671,7 +688,9 @@ public enum MenuBuilder {
 
     /// One "Resets <time>" for the weekly window alone. With the five-hour meter, each reset is
     /// named with its meter, so two times never read as one.
-    static func resetText(five: Date?, weekly: Date?, now: Date?) -> String? {
+    static func resetText(
+        five: Date?, weekly: Date?, now: Date?, weeklyTitle: String = WindowName.allModelsTitle
+    ) -> String? {
         switch (five, weekly) {
         case (nil, nil): return nil
         case (nil, let w?): return "Resets " + MenuFormat.when(w)
@@ -679,7 +698,7 @@ public enum MenuBuilder {
             return WindowName.fiveHourTitle + " resets " + MenuFormat.resetWhen(f, now: now)
         case (let f?, let w?):
             return WindowName.fiveHourTitle + " resets " + MenuFormat.resetWhen(f, now: now)
-                + " \u{00B7} " + WindowName.allModelsTitle + " resets "
+                + " \u{00B7} " + weeklyTitle + " resets "
                 + MenuFormat.when(w)
         }
     }

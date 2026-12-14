@@ -451,8 +451,8 @@ import Testing
         #expect(manage.contains("if !problem.text.isEmpty {"))
     }
 
-    /// Every section header, the panel's Next launch and each group title in Manage accounts, is
-    /// bold and in the primary label color, drawn by one style.
+    /// Every section header, the panel's Next launch, Expiring soon and engine headers and each
+    /// group title in Manage accounts, is bold and in the primary label color, drawn by one style.
     @Test func everySectionHeaderIsBoldInThePrimaryLabelColor() throws {
         let panel = try AppSurfaceTests.source("PanelView.swift")
         let style = try #require(
@@ -464,7 +464,11 @@ import Testing
             AppSurfaceTests.block(after: "struct SectionHeader: View", in: panel))
         #expect(header.contains("Text(title).sectionHeaderStyle()"))
         #expect(header.contains(".accessibilityAddTraits(.isHeader)"))
-        #expect(panel.components(separatedBy: "SectionHeader(title:").count - 1 == 1)
+        #expect(panel.components(separatedBy: "SectionHeader(title:").count - 1 == 2)
+        let engine = try #require(
+            AppSurfaceTests.block(after: "struct EngineHeader: View", in: panel))
+        #expect(engine.contains("Text(title).sectionHeaderStyle()"))
+        #expect(engine.contains(".accessibilityAddTraits(.isHeader)"))
         // Manage accounts titles its groups through the same style.
         let manage = try AppSurfaceTests.source("Manage/ManageContent.swift")
         #expect(manage.contains("Text(title).sectionHeaderStyle()"))

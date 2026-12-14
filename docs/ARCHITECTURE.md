@@ -437,7 +437,8 @@ agent-balancer/
       ViewModels/  what the menu app shows, with no UI code: `StatusSnapshot` (a lenient reader of
                    `status.json` and `StatusReader`, which reads it and `config.json` through the
                    no-follow reader), `MenuBuilder` (the row, header, banner and empty-state
-                   models, the tip texts, the time and percent formats), `SetupChecklist` (the
+                   models, the sections by engine and the Expiring soon lines in
+                   `MenuEngines.swift`, the tip texts, the time and percent formats), `SetupChecklist` (the
                    one setup step, shown while no account is registered), `RowChange` (which of
                    a row's values a refresh changed) and `MenuController`
                    (launch refresh, the refresh timer, the `status --cached` poll, Refresh now)
@@ -3269,6 +3270,24 @@ empty lists, and the events record keeps only each label's newest line.
   the trailing edge. The picker's reason stays out of the menu, and `pick` and `status` print it
   as before. The menu shows nothing about the main account's reserve line.
   The numbers stay in `status --json` as `reserve` (10.1) for a caller.
+- **Engines:** while the status lists an account of an engine other than Claude (`engines`,
+  10.1), the accounts stand in one section per engine, Claude's first, then Codex and
+  Antigravity. Each section's header holds the engine's name and, at the trailing edge, "Read"
+  with the age of the oldest reading behind its meters: the age when the status was written plus
+  the file's own age, so a clock set back can make it younger, but never younger than the age the
+  file gives. Another engine's row shows its label, its 5 hours and Weekly meters with their
+  reset line, and no email or role badge; "Limited: the vendor says ordinary use is closed." when
+  `allowed` is false; and the dimming and "Last read" note of a Claude row once its reading is
+  older than two refresh intervals. An account that cannot be read (`unavailable`) shows its
+  reason as an error row, with the command that mends it under Show steps when that command is
+  `agent-balancer refresh`, `agent-balancer doctor` or `codex login`. Above Next launch,
+  "Expiring soon" names at most two accounts whose weekly window resets after now and within 24
+  hours with at least 20% of it left, soonest reset first and ties in menu order, each in its own
+  terms, such as "Codex work: 60% of this week resets in 5 h". Only an account with no error,
+  limit, stale reading or unreadable reason counts, and only when the age of its reading is
+  known. No percent is summed, averaged or compared, across engines or within one. Next launch
+  names Claude's picks, so a menu with no Claude account leaves it out. With Claude alone the
+  menu is unchanged: no section header and no Expiring soon.
 - **Opening and closing:** the menu is the app's own item in the menu bar and a borderless panel
   under it. A press on the item opens the panel and a second press closes it, and the item shows
   its pressed state while the panel is open. The panel also closes on a click anywhere outside

@@ -172,21 +172,32 @@ struct PanelView: View {
                     MenuSeparator()
                     setupSection(setup)
                 }
+                if !a.expiring.isEmpty {
+                    MenuSeparator()
+                    ExpiringSection(lines: a.expiring, palette: palette).menuSection()
+                }
                 if let next = a.next {
                     MenuSeparator()
                     NextSection(model: next, palette: palette).menuSection()
                 }
-                if !a.rows.isEmpty {
-                    MenuSeparator()
-                    VStack(alignment: .leading, spacing: MenuMetrics.accountGap) {
-                        ForEach(a.rows) { row in
-                            RowView(
-                                model: row, palette: palette, copy: actions.copy,
-                                stepsOpen: stepsOpen.contains(row.label),
-                                manage: { openManage($0) })
+                if a.sections.isEmpty {
+                    if !a.rows.isEmpty {
+                        MenuSeparator()
+                        VStack(alignment: .leading, spacing: MenuMetrics.accountGap) {
+                            ForEach(a.rows) { row in
+                                RowView(
+                                    model: row, palette: palette, copy: actions.copy,
+                                    stepsOpen: stepsOpen.contains(row.label),
+                                    manage: { openManage($0) })
+                            }
                         }
+                        .menuSection(pad: MenuMetrics.textSectionPad)
                     }
-                    .menuSection(pad: MenuMetrics.textSectionPad)
+                } else {
+                    ForEach(a.sections) { section in
+                        MenuSeparator()
+                        engineSection(section)
+                    }
                 }
             case .card(let card):
                 MenuSeparator()
@@ -208,6 +219,24 @@ struct PanelView: View {
         SetupChecklistView(model: model, palette: palette, copy: actions.copy)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, MenuMetrics.sectionPad).padding(.bottom, MenuMetrics.textSectionPad)
+    }
+
+    /// One engine's section: its header, with how old its readings are, then its rows. The header
+    /// is a row and the last line is an account's text, so each edge takes the room of its kind.
+    private func engineSection(_ section: EngineSectionModel) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            EngineHeader(title: section.title, age: section.ageText, palette: palette)
+            VStack(alignment: .leading, spacing: MenuMetrics.accountGap) {
+                ForEach(section.rows) { row in
+                    RowView(
+                        model: row, palette: palette, copy: actions.copy,
+                        stepsOpen: stepsOpen.contains(row.label),
+                        manage: { openManage($0) })
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, MenuMetrics.sectionPad).padding(.bottom, MenuMetrics.textSectionPad)
     }
 
     /// Opens Manage accounts, on one account or none, and closes the menu as it goes.
@@ -354,6 +383,44 @@ struct NextSection: View {
                 }
                 .frame(height: MenuMetrics.row)
                 .accessibilityElement(children: .combine)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// An engine's section header: its name in the header look, and how old its readings are at the
+/// trailing edge, in the title line's small secondary text.
+struct EngineHeader: View {
+    let title: String
+    let age: String?
+    let palette: Palette
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title).sectionHeaderStyle().accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if let age {
+                Text(age).font(.ui(11)).foregroundStyle(palette.text2)
+            }
+        }
+        .frame(height: MenuMetrics.row)
+    }
+}
+
+/// The Expiring soon section: the header, then one line per account in its own terms. A line
+/// wraps rather than cut the time off a long label.
+struct ExpiringSection: View {
+    let lines: [String]
+    let palette: Palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(title: MenuBuilder.expiringTitle)
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(line).font(.ui(MenuMetrics.rowSize)).foregroundStyle(palette.text1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: MenuMetrics.row, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

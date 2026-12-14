@@ -307,7 +307,9 @@ enum LeakShapes {
             + #"((?:~[A-Za-z0-9._-]*/|\$HOME/|/[A-Za-z0-9._-]+/)[A-Za-z0-9._-][^\s"'`),\\]*)"#
         let paths = matches(path, in: text)
         if paths.contains(where: { !fixturePaths.contains($0) }) { shapes.append("path") }
-        let named = #"\\?"sessions\\?"\s*:\s*\[\s*[^\]\s]|\\?"name\\?"\s*:"#
+        // A stored window's name is one of the status's fixed window names, never a session's.
+        let named =
+            #"\\?"sessions\\?"\s*:\s*\[\s*[^\]\s]|\\?"name\\?"\s*:(?!\s*\\?"(?:five_hour|seven_day)\\?")"#
         if !matches(named, in: text).isEmpty { shapes.append("session name") }
         return shapes
     }
@@ -429,6 +431,8 @@ extension LeakTests {
                 "a named session", "\"sessions\": [ { \"id\": \"abcd1234\", \"name\": \"x\" } ]",
                 "session name"
             ),
+            ("a name outside a session list", "\"name\": \"x\"", "session name"),
+            ("a name that starts like a window's", "\"name\": \"seven_day_x\"", "session name"),
             ("an org field", "\"org" + "Name\": \"x\"", "org field"),
         ]
         for (what, text, shape) in planted {
@@ -438,6 +442,7 @@ extension LeakTests {
         for clean in [
             "lab@example.com", "-lab@example.com", "~/.agent-balancer/accounts/lab/.claude",
             "\"sessions\": []", String(repeating: "ab", count: 20), "https://example.com",
+            "{ \"name\": \"five_hour\", \"usedPercent\": 12.0 }", "\"name\": \"seven_day\"",
         ] {
             #expect(LeakShapes.found(in: clean).isEmpty, "\(clean)")
         }

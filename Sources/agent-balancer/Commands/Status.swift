@@ -20,7 +20,7 @@ struct StatusCommand: ParsableCommand {
         if !cached {
             // Only a login or folder account is checked, with `auth status`. A status never probes
             // and never runs a command for a token account.
-            let runner = ClaudeRunner(context: context)
+            let runner = ProviderSeam.make(context: context).runner
             let now = Date()
             for account in config.accounts where Kind.signInChecked.contains(account.kind) {
                 guard let handler = AccountKinds.handler(for: account.kind) else { continue }

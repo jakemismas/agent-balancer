@@ -140,6 +140,7 @@ public struct Refresher: Sendable {
     /// probe ends (`StatusBuilder.keepRejection`), before any status rebuild records it.
     public var keepsRejections = false
     private let runner: ClaudeRunner
+    private let provider: ClaudeProvider
     private let writer: NoFollowWriter
 
     static let fableInterval: TimeInterval = 86_400
@@ -156,7 +157,9 @@ public struct Refresher: Sendable {
         self.context = context
         self.config = config
         self.store = store ?? ReadingStore(context: context)
-        self.runner = ClaudeRunner(context: context)
+        let seam = ProviderSeam.make(context: context, config: config)
+        self.runner = seam.runner
+        self.provider = seam.provider
         self.writer = NoFollowWriter(root: context.dataRoot)
         self.lockWaitSeconds = Double(config.probe.timeoutSeconds) + 5
         self.recorded = Upkeep.newestRecorded(
@@ -321,7 +324,7 @@ public struct Refresher: Sendable {
         }
         let probe: ProbeContext
         do {
-            probe = try AccountKinds.probeContext(for: account, context: context)
+            probe = try provider.probeContext(for: account)
         } catch let error as ToolError {
             return failed(Issue(error.code ?? .checkFailed, .error, error.message))
         } catch {
@@ -583,7 +586,7 @@ public struct Refresher: Sendable {
         let cwd = context.dataRoot.appendingPathComponent("probe", isDirectory: true)
             .appendingPathComponent(folder, isDirectory: true)
 
-        let arguments = ProbeForm.arguments(
+        let arguments = provider.probeArguments(
             fable: fable, config: config, extra: probe.extraArguments)
         let output: RunOutput
         do {
@@ -596,19 +599,7 @@ public struct Refresher: Sendable {
         } catch {
             return .failed(Issue(.checkFailed, .error, "Check failed: claude could not run."))
         }
-        if let issue = ProbeForm.failure(for: output) { return .failed(issue) }
-        let finished = clock()
-        let parsed = ProbeReader.parse(
-            output.stdout,
-            readAt: Date(timeIntervalSince1970: floor(finished.timeIntervalSince1970)))
-        if case .failed(var issue) = parsed, output.status != 0, issue.code == .checkFailed {
-            let shown = Display.safe(String(output.stderr.prefix(200)))
-            if !shown.isEmpty {
-                issue = Issue(.checkFailed, .error, issue.text + " " + shown)
-                return .failed(issue)
-            }
-        }
-        return parsed
+        return provider.probeResult(output, readAt: clock())
     }
 }
 

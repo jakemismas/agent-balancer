@@ -85,7 +85,7 @@ struct RefreshCommand: ParsableCommand {
         // Every refresh checks the sign-in, which costs no usage, so a sign-in that is back clears
         // a check's `login_rejected` without waiting for the reading to age.
         var tiers: [String: (tier: String, emailDigest: String?)] = [:]
-        let runner = ClaudeRunner(context: context)
+        let runner = ProviderSeam.make(context: context).runner
         // The checks share one end, earlier than the menu's, so the rebuild below still runs.
         let end = CommandDeadline.end(
             context: context, started: started, seconds: CommandDeadline.refreshSignInSeconds)

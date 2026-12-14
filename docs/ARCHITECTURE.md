@@ -150,8 +150,10 @@ Core, in `Sources/Core/`:
   `pick` and `run` commands, `Status`, `History`, `Tokens`, `ViewModels`, `Runner`.
 - **Providers**, `Sources/Core/Providers/`: the engine table (`EngineTable`, constants only: the
   programs, their argument lists, home variables, kinds and read policies) and the provider types
-  (`Provider`, `ReadOutcome`, `ChildCommand`, `LaunchRecipe`). Nothing calls them yet. Depends on:
-  `Models`, `Runner`, `Launch`. Used by: nothing.
+  (`Provider`, `ReadOutcome`, `ChildCommand`, `LaunchRecipe`), the Claude Code adapter
+  (`ClaudeProvider`) and the one place that builds the runner (`ProviderSeam`). Depends on:
+  `Models`, `Runner`, `Launch`, `Readers`, `Accounts`, `Picker`. Used by: `Readings`, `Picker`,
+  `Status` and the commands. See "Providers" below.
 - **Doctor**, `Sources/Core/Doctor/`: the `doctor` checks that need no `claude`. Depends on:
   `Launch`, `Uninstall`, `Tokens`, `Links`, `Readers`, `History`, `Accounts`, `Config`. Used by:
   the `doctor` command.
@@ -191,6 +193,31 @@ as text, comments and strings included.
 The two meanings of "protected": `ProtectedEnv` is the group of environment names the tool never
 passes to a child. The protected folders of `RenderOutput` and `NoFollowWriter` are the home
 folders a render may not write into.
+
+## Providers
+
+An engine is one coding agent the tool can read and launch. Claude Code is the only one wired in.
+The engine table (`EngineTable`) holds every fixed fact about an engine as a constant: its program,
+the argument lists the tool starts it with, its home variable, its account kinds, its read policy,
+its tested version window and the vendor page its reader relies on. No argument and no folder
+comes from config, a vendor file or vendor output.
+
+`ClaudeProvider` is a thin adapter. It wraps `ProbeForm` and `ProbeReader`, which are unchanged, so
+a probe's arguments, its reading and its refusals are the same bytes as before the layer existed.
+It also names the account's own folder and builds the launch recipe: exactly one `--settings
+<launch file>` argument, the account's folder as the only home variable, and the names a launcher
+removes. The picker rules (`Picker.decide`), reserves, leases, launch files, tokens, the no-follow
+writer and the sessions reader are not part of the adapter and are unchanged.
+
+`ProviderSeam.make` is the one function that builds the runner and the account-kind seam. The
+refresher and the pick get their runner and provider from it, the status rebuild gets its provider
+from it, and every command gets its runner from it, so a second engine changes one function.
+`ProgramCheck` takes a `Program` and finds it only in the folders the table lists for it;
+`ChildEnvironment` takes the engine's spec, so a child gets the allowlist plus at most its own
+engine's home variable, and never that variable's default folder.
+
+Only `Runner` starts a child process. `scripts/check-safety.sh` fails when the child process type
+appears in a provider file, and `ProviderScanTests` plants one to show it.
 
 ## Build settings
 

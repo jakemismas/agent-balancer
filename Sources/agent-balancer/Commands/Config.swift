@@ -136,7 +136,8 @@ struct ConfigCommand: ParsableCommand {
                 let handler = AccountKinds.handler(for: account.kind)
             {
                 let check = handler.check(
-                    account: account, runner: ClaudeRunner(context: context), now: Date())
+                    account: account, runner: ProviderSeam.make(context: context).runner,
+                    now: Date())
                 let observation = AuthObservation(check)
                 observations.auth[account.label] = observation
                 // The first check that places the new sign-in fixes the plan it is expected to keep.

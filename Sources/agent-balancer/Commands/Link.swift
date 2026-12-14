@@ -107,7 +107,7 @@ struct LinkCommand: ParsableCommand {
             account.kind == Kind.folder, let handler = AccountKinds.handler(for: account.kind)
         {
             let check = handler.check(
-                account: account, runner: ClaudeRunner(context: context), now: Date())
+                account: account, runner: ProviderSeam.make(context: context).runner, now: Date())
             observations.auth[label] = AuthObservation(check)
         }
         Shared.rebuildStatus(context, observations: observations)

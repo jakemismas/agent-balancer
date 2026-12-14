@@ -27,7 +27,7 @@ struct VerifyCommand: ParsableCommand {
         let state = hooks.currentState()
         let now = Date()
         let outcome = Verifier.failures(
-            context: context, account: account, runner: ClaudeRunner(context: context),
+            context: context, account: account, runner: ProviderSeam.make(context: context).runner,
             settingsIssue: state.issue, now: now, stopAtFirst: false)
 
         var failed = !outcome.failures.isEmpty

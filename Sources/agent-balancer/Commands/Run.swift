@@ -34,7 +34,7 @@ struct RunCommand: ParsableCommand {
         }
         let status: Int32
         do {
-            status = try ClaudeRunner(context: context).launchAttached(
+            status = try ProviderSeam.make(context: context).runner.launchAttached(
                 arguments: launch.arguments, configDir: launch.configDir)
         } catch {
             throw service.abandoned(launch, after: error)

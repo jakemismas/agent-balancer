@@ -10,16 +10,53 @@ public enum ChildEnvironment {
 
     /// True when `folder` is the default Claude Code folder, which never gets `CLAUDE_CONFIG_DIR`.
     static func isDefaultFolder(_ folder: URL, context: ToolContext) -> Bool {
+        isDefaultFolder(folder, default: context.defaultClaudeFolder)
+    }
+
+    private static func isDefaultFolder(_ folder: URL, default other: URL) -> Bool {
         func plain(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
-        return folder.standardizedFileURL.path
-            == context.defaultClaudeFolder.standardizedFileURL.path
-            || plain(folder) == plain(context.defaultClaudeFolder)
+        return folder.standardizedFileURL.path == other.standardizedFileURL.path
+            || plain(folder) == plain(other)
+    }
+
+    /// The engine's own default folder, which never gets its home variable.
+    static func defaultFolder(of spec: EngineSpec, context: ToolContext) -> URL? {
+        switch spec.engine {
+        case Engine.claude: return context.defaultClaudeFolder
+        case Engine.codex: return context.home.appendingPathComponent(".codex", isDirectory: true)
+        default: return nil
+        }
+    }
+
+    /// The one pair a child of `spec` may get for an account folder: its home variable set to
+    /// `folder`, or nothing when the engine has none or `folder` is its default.
+    static func home(of spec: EngineSpec, folder: URL?, context: ToolContext) -> (
+        name: String, path: String
+    )? {
+        guard let name = spec.homeVariable, let folder else { return nil }
+        if let standard = defaultFolder(of: spec, context: context),
+            isDefaultFolder(folder, default: standard)
+        {
+            return nil
+        }
+        return (name, folder.path)
     }
 
     /// Allowlist for probe and `auth status` children. Everything else is dropped, including the
     /// protected group and an ambient `CLAUDE_CONFIG_DIR`.
     public static func probe(
         context: ToolContext, programFolder: URL, configDir: URL?, passProxyEnv: Bool
+    ) -> [String: String] {
+        probe(
+            spec: EngineTable.claude, context: context, programFolder: programFolder,
+            configDir: configDir, passProxyEnv: passProxyEnv)
+    }
+
+    /// The same for the engine `spec`: the engine's home variable is the only name that is set
+    /// beyond the allowlist.
+    public static func probe(
+        spec: EngineSpec, context: ToolContext, programFolder: URL, configDir: URL?,
+        passProxyEnv: Bool
     ) -> [String: String] {
         var env: [String: String] = [
             "PATH": programFolder.path + ":" + fixedPathTail,
@@ -32,8 +69,8 @@ public enum ChildEnvironment {
         if passProxyEnv {
             for name in proxyNames { if let v = context.ambient[name] { env[name] = v } }
         }
-        if let dir = configDir, !isDefaultFolder(dir, context: context) {
-            env[ProtectedEnv.configDirVariable] = dir.path
+        if let home = home(of: spec, folder: configDir, context: context) {
+            env[home.name] = home.path
         }
         return env
     }
@@ -53,11 +90,18 @@ public enum ChildEnvironment {
     /// For a person's own interactive launch: the user's environment minus the protected group,
     /// with the terminal attached. `TERM` and `SSH_AUTH_SOCK` pass through.
     public static func person(context: ToolContext, configDir: URL?) -> [String: String] {
+        person(spec: EngineTable.claude, context: context, configDir: configDir)
+    }
+
+    /// The same for the engine `spec`.
+    public static func person(spec: EngineSpec, context: ToolContext, configDir: URL?)
+        -> [String: String]
+    {
         var env = context.ambient.filter {
             !ProtectedEnv.isProtected($0.key) && !dropsForLaunch($0.key)
         }
-        if let dir = configDir, !isDefaultFolder(dir, context: context) {
-            env[ProtectedEnv.configDirVariable] = dir.path
+        if let home = home(of: spec, folder: configDir, context: context) {
+            env[home.name] = home.path
         }
         return env
     }

@@ -58,7 +58,7 @@ struct LoginCommand: ParsableCommand {
             outcome = try TokenLogin.paste(context: context, label: label, saved: saved)
         } else {
             outcome = try TokenLogin.signIn(
-                context: context, label: label, runner: ClaudeRunner(context: context),
+                context: context, label: label, runner: ProviderSeam.make(context: context).runner,
                 announce: {
                     print("Opening the browser. Approve the sign-in there. The token is not shown.")
                     fflush(stdout)
@@ -121,7 +121,7 @@ struct LoginCommand: ParsableCommand {
             throw ToolError(text, code: .checkFailed)
         case .ok: break
         }
-        let runner = ClaudeRunner(context: context)
+        let runner = ProviderSeam.make(context: context).runner
         let wasSignedIn: Bool
         switch AuthStatusReader.read(runner: runner, configDir: folder) {
         case .failed(let issue):
@@ -151,7 +151,7 @@ struct LoginCommand: ParsableCommand {
         print(Messages.oneAccountPerFolder)
         var arguments: [String] = []
         if browser {
-            arguments = ["auth", "login"]
+            arguments = EngineTable.ClaudeCommands.authLogin
             if let email = account.email {
                 guard ConfigValidator.isPlainEmail(email) else {
                     throw ToolError(Messages.emailNotPlain(label), code: .checkFailed)

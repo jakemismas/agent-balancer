@@ -22,11 +22,12 @@ struct DoctorCommand: ParsableCommand {
         }
         var failed = !shared.isEmpty
 
-        let runner = ClaudeRunner(context: context)
+        let runner = ProviderSeam.make(context: context).runner
         do {
             let exe = try runner.locate()
             print("claude: \(Display.safe(context.display(exe)))")
-            if let version = try? runner.run(arguments: ["--version"], timeout: 30),
+            if let version = try? runner.run(
+                arguments: EngineTable.ClaudeCommands.version, timeout: 30),
                 !version.timedOut,
                 version.status == 0
             {

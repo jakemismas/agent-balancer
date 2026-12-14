@@ -3,6 +3,16 @@ import Foundation
 /// The test of an executable before a runner starts it, and the sentences that fix its refusals.
 struct ProgramCheck: Sendable {
     let context: ToolContext
+    /// The engine-table program the check is for; nil for the tool itself, which has its own list.
+    let program: Program?
+
+    init(context: ToolContext, program: Program? = nil) {
+        self.context = context
+        self.program = program
+    }
+
+    /// The fixed places the program is looked for, from the engine table and nowhere else.
+    var searchPaths: [URL] { program?.searchPaths(home: context.home) ?? [] }
 
     /// What a look at the program at `candidate`, shown as `shown`, finds: nil when nothing that
     /// can run is there, else the facts of its real target once it passes the test of a binary:

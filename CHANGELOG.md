@@ -664,6 +664,8 @@
 - Date and time text in the menu, the Manage window and the CLI comes from one shared formatter, and
   every place that reads an end date uses one shared `yyyy-MM-dd` day reader. What you see does not
   change.
+- Claude Code runs through the provider layer, and one function builds the runner that every command
+  uses. Output does not change.
 
 ## 1.2.0
 

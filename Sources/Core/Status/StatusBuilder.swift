@@ -481,9 +481,9 @@ public enum StatusBuilder {
         }
         let sessions = SessionsReader.read(context: context)
         var folders: [String: FolderInfo] = [:]
+        let provider = ProviderSeam.make(context: context, config: config).provider
         for account in config.accounts where account.kind == Kind.folder {
-            guard let dir = try? FolderPaths.configDir(context: context, label: account.label)
-            else { continue }
+            guard let dir = provider.homeFolder(of: account) else { continue }
             folders[account.label] = FolderInfo(
                 facts: Verifier.linkFacts(context: context, label: account.label),
                 display: context.display(dir))

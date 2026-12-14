@@ -92,7 +92,8 @@ public enum AuthStatusReader {
         let cut = ChildDeadline.allowed(timeout) < timeout
         do {
             output = try runner.run(
-                arguments: ["auth", "status", "--json"], configDir: configDir, timeout: timeout)
+                arguments: EngineTable.ClaudeCommands.authStatusJSON, configDir: configDir,
+                timeout: timeout)
         } catch let error as ToolError {
             return .failed(Issue(.checkFailed, .error, "Check failed: \(error.message)"))
         } catch {
@@ -128,7 +129,8 @@ public enum AuthStatusReader {
     ) -> Date? {
         guard
             let output = try? runner.run(
-                arguments: ["auth", "status", "--text"], configDir: configDir, timeout: timeout),
+                arguments: EngineTable.ClaudeCommands.authStatusText, configDir: configDir,
+                timeout: timeout),
             !output.timedOut, output.status == 0
         else { return nil }
         return parseSignInEnds(output.stdout, loginExpiresAt: loginExpiresAt)

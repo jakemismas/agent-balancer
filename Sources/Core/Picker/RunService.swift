@@ -144,7 +144,7 @@ extension PickService {
         -> RunLaunch
     {
         let (config, account) = try checkedAccount(label: label, arguments: arguments)
-        let runner = ClaudeRunner(context: context)
+        let runner = ProviderSeam.make(context: context).runner
         let ambient = AmbientState(context.ambient)
         if printOnly {
             try Self.checkHooksOff(ambient)

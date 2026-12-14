@@ -18,12 +18,7 @@ public struct ClaudeRunner: Sendable {
     /// always uses the fixed list.
     init(context: ToolContext, candidates: [URL]?) {
         self.context = context
-        self.candidates =
-            candidates ?? [
-                context.home.appendingPathComponent(".local/bin/claude"),
-                URL(fileURLWithPath: "/opt/homebrew/bin/claude"),
-                URL(fileURLWithPath: "/usr/local/bin/claude"),
-            ]
+        self.candidates = candidates ?? ProgramCheck(context: context, program: .claude).searchPaths
     }
 
     /// The first candidate that exists. It is used by the path found there, not by its real
@@ -147,7 +142,7 @@ public struct ClaudeRunner: Sendable {
     }
 
     /// The test of a binary and its fix sentences, which the runner's own names below forward to.
-    var programCheck: ProgramCheck { ProgramCheck(context: context) }
+    var programCheck: ProgramCheck { ProgramCheck(context: context, program: .claude) }
 
     func clearFix(_ facts: FileFacts) -> String { programCheck.clearFix(facts) }
 
@@ -200,7 +195,8 @@ public struct ClaudeRunner: Sendable {
         -> RunOutput
     {
         try execute(
-            arguments: ["setup-token"], configDir: nil, timeout: timeout, outputCap: 1_048_576,
+            arguments: EngineTable.ClaudeCommands.setupToken, configDir: nil, timeout: timeout,
+            outputCap: 1_048_576,
             passProxyEnv: false, workingDirectory: nil, environment: .person, inheritInput: true,
             rawOutput: rawOutput)
     }
@@ -214,7 +210,8 @@ public struct ClaudeRunner: Sendable {
         let proc = Process()
         proc.executableURL = exe
         proc.arguments = arguments
-        proc.environment = ChildEnvironment.person(context: context, configDir: configDir)
+        proc.environment = ChildEnvironment.person(
+            spec: EngineTable.claude, context: context, configDir: configDir)
         // Left unset, the three standard streams are the caller's own.
         do {
             try proc.run()
@@ -236,10 +233,12 @@ public struct ClaudeRunner: Sendable {
         switch environment {
         case .probe:
             env = ChildEnvironment.probe(
-                context: context, programFolder: exe.deletingLastPathComponent(),
-                configDir: configDir, passProxyEnv: passProxyEnv)
+                spec: EngineTable.claude, context: context,
+                programFolder: exe.deletingLastPathComponent(), configDir: configDir,
+                passProxyEnv: passProxyEnv)
         case .person:
-            env = ChildEnvironment.person(context: context, configDir: configDir)
+            env = ChildEnvironment.person(
+                spec: EngineTable.claude, context: context, configDir: configDir)
         }
         return try ChildProcess.run(
             executable: exe, program: "claude", arguments: arguments, environment: env,

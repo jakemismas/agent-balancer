@@ -20,7 +20,7 @@ struct InitCommand: ParsableCommand {
             throw ToolError("Already set up. Run `agent-balancer doctor` to check it.")
         }
 
-        let runner = ClaudeRunner(context: context)
+        let runner = ProviderSeam.make(context: context).runner
         let status: AuthStatus
         switch AuthStatusReader.read(runner: runner) {
         case .failed(let issue): throw ToolError(issue.text, code: issue.code)

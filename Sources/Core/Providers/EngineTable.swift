@@ -16,6 +16,21 @@ public enum Engine {
 /// The programs the tool may start, one case each.
 public enum Program: String, CaseIterable, Sendable {
     case claude, codex, agy
+
+    /// The only places the program is looked for, in order. A program with no entry here is not
+    /// found anywhere until the change that adds its reader names its folders.
+    public func searchPaths(home: URL) -> [URL] {
+        switch self {
+        case .claude:
+            return [
+                home.appendingPathComponent(".local/bin/\(rawValue)"),
+                URL(fileURLWithPath: "/opt/homebrew/bin/\(rawValue)"),
+                URL(fileURLWithPath: "/usr/local/bin/\(rawValue)"),
+            ]
+        case .codex, .agy:
+            return []
+        }
+    }
 }
 
 /// How often an engine's usage may be read.
@@ -139,11 +154,14 @@ public enum EngineTable {
         return low...high
     }()
 
+    /// The table entry of `claude`.
+    public static let claude = EngineSpec(
+        engine: Engine.claude, program: .claude, homeVariable: "CLAUDE_CONFIG_DIR",
+        kinds: Kind.all, readPolicy: .background(minAgeMinutes: 60),
+        testedVersions: claudeTested, sourceDoc: "code.claude.com/docs/en/cli-reference")
+
     public static let specs: [EngineSpec] = [
-        EngineSpec(
-            engine: Engine.claude, program: .claude, homeVariable: "CLAUDE_CONFIG_DIR",
-            kinds: Kind.all, readPolicy: .background(minAgeMinutes: 60),
-            testedVersions: claudeTested, sourceDoc: "code.claude.com/docs/en/cli-reference"),
+        claude,
         EngineSpec(
             engine: Engine.codex, program: .codex, homeVariable: "CODEX_HOME",
             kinds: [Kind.login, Kind.folder], readPolicy: .background(minAgeMinutes: 60),

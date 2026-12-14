@@ -19,7 +19,7 @@ struct SignInCheckCommand: ParsableCommand {
         var observations = StatusObservations()
         var failures: [String: String] = [:]
         var signedOut: Set<String> = []
-        let runner = ClaudeRunner(context: context)
+        let runner = ProviderSeam.make(context: context).runner
         let now = Date()
         // The checks share one end, earlier than the menu's, so the rebuild below still runs.
         let end = CommandDeadline.end(

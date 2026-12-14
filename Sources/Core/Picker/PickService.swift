@@ -81,7 +81,8 @@ public struct PickService: Sendable {
             try Self.checkStoredLogin(inherited)
         }
         // A refused binary stops every pick, a dry run too, before its sign-in checks.
-        let runner = ClaudeRunner(context: context)
+        let seam = ProviderSeam.make(context: context, config: config)
+        let runner = seam.runner
         try runner.checkFound()
 
         // Settings of the default folder: hook record, and key names (never values).
@@ -258,23 +259,19 @@ public struct PickService: Sendable {
             reason: decision.reason, candidates: decision.candidates, dryRun: request.dryRun)
         if request.dryRun, label != nil {
             result.backgroundOnly = request.caller == .typed && ambientKey
-        } else if label != nil, let path {
-            let settingsPath = path.path
-            var env: [String: String] = [:]
-            if let label, chosen?.kind == Kind.folder,
-                let dir = try? FolderPaths.configDir(context: context, label: label)
-            {
-                env[ProtectedEnv.configDirVariable] = dir.path
-            }
+        } else if let chosen, let path {
+            let recipe = try seam.provider.with(launchFile: path).recipe(
+                for: chosen, caller: caller)
+            let env = recipe.environment
             result.env = env
-            result.args = ["--settings", settingsPath]
+            result.args = recipe.arguments
             switch request.caller {
             case .typed:
                 result.launchPrefix = typedPrefix
                 result.launchArgs = typedArgs
                 result.backgroundOnly = ambientKey
             case .launcher:
-                result.unsetEnv = Recipe.unsetNames(env: env, ambient: context.ambient)
+                result.unsetEnv = recipe.unsetNames
             }
         }
         if !request.dryRun {

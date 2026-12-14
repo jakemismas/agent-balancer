@@ -11,11 +11,12 @@ enum SourceRegistry {
     /// The recorded fixture of each engine's source, under `Tests/Fixtures`. The captured version is
     /// the one in the fixture's file name, as in `signin_json_2_1_341.json`.
     static let fixtures: [String: String] = [
-        Engine.claude: "auth/signin_json_2_1_341.json"
+        Engine.claude: "auth/signin_json_2_1_341.json",
+        Engine.codex: "codex/rate_limits_reply_0_177_4.json",
     ]
 
     /// Engines whose source arrives with its own change.
-    static let pending: Set<String> = [Engine.codex, Engine.antigravity]
+    static let pending: Set<String> = [Engine.antigravity]
 
     /// The version in `fixture`'s file name: three numbers joined by underscores before the
     /// extension.
@@ -204,20 +205,36 @@ enum ProviderScan {
         #expect(ProviderScan.conformers(in: ProviderScan.sourceTexts()).contains("ClaudeProvider"))
     }
 
-    @Test func thePendingSetIsTheTwoEnginesWithNoReaderYet() {
+    @Test func thePendingSetIsTheOneEngineWithNoReaderYet() {
         // Fixed by the table: a reader slice removes its engine here, which the check above and
         // `everySourceTheTableListsIsRegistered` then hold to a window and a recorded fixture.
-        #expect(SourceRegistry.pending == [Engine.codex, Engine.antigravity])
+        #expect(SourceRegistry.pending == [Engine.antigravity])
+    }
+
+    @Test func theCodexWindowHoldsTheCapturedVersionOfItsRecordedFixture() throws {
+        let window = try #require(EngineTable.spec(for: Engine.codex)?.testedVersions)
+        let fixture = try #require(SourceRegistry.fixtures[Engine.codex])
+        #expect(Self.exists(fixture))
+        let captured = try #require(SourceRegistry.capturedVersion(of: fixture))
+        #expect(captured == VendorVersion("0.177.4"))
+        #expect(window.contains(captured))
+        // The window is the minor line of the recorded release and no wider.
+        #expect(!window.contains(try #require(VendorVersion("0.176.999"))))
+        #expect(!window.contains(try #require(VendorVersion("0.178.0"))))
+        let sources = EngineTable.spec(for: Engine.codex)?.sourceDoc ?? ""
+        #expect(sources == "github.com/openai/codex/blob/main/codex-rs/app-server/README.md")
     }
 
     @Test func aProviderPlantedForAPendingEngineFailsTheCheck() {
-        let planted = "public struct CodexProvider: Provider {\n}\n"
+        let planted = "public struct AntigravityProvider: Provider {\n}\n"
         let names = ProviderScan.conformers(in: [planted, "struct ClaudeProvider: Provider {}"])
-        #expect(names == ["CodexProvider", "ClaudeProvider"])
-        let found = ProviderScan.problems(pending: SourceRegistry.pending, conformers: names)
-        #expect(found == ["codex: has a provider but is still listed as pending"])
+        #expect(names == ["AntigravityProvider", "ClaudeProvider"])
+        let found = ProviderScan.problems(
+            pending: SourceRegistry.pending.union([Engine.codex]), conformers: names)
+        #expect(found == ["antigravity: has a provider but is still listed as pending"])
         let stray = ProviderScan.problems(
-            pending: SourceRegistry.pending, conformers: ["ClaudeProvider", "GrokProvider"])
+            pending: SourceRegistry.pending.union([Engine.codex]),
+            conformers: ["ClaudeProvider", "GrokProvider"])
         #expect(stray == ["GrokProvider: a provider for no engine of the table"])
         let lost = ProviderScan.problems(pending: [Engine.codex], conformers: ["ClaudeProvider"])
         #expect(lost == ["antigravity: no provider and not pending"])

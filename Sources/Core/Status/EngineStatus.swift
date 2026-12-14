@@ -62,9 +62,9 @@ public enum EngineStatus {
     static func row(
         _ account: Account, reading: Reading?, spec: EngineSpec, provider: (any Provider)?
     ) -> EngineAccountStatus {
+        // An account never read says nothing of its sign-in.
         let health =
-            provider?.health(from: reading.map { .reading($0) } ?? .unavailable(.signedOut))
-            ?? .unknown
+            reading.flatMap { provider?.health(from: .reading($0)) } ?? .unknown
         let signIn: String
         switch health {
         case .ok: signIn = "ok"
@@ -82,7 +82,10 @@ public enum EngineStatus {
         if reading == nil {
             unavailable = EngineUnavailable(code: "no_reading", command: "agent-balancer refresh")
         } else if health == .signedOut {
-            unavailable = EngineUnavailable(code: "signed_out", command: "agent-balancer login")
+            // Codex signs in with its own program; the others through this tool's `login`.
+            unavailable = EngineUnavailable(
+                code: "signed_out",
+                command: spec.engine == Engine.codex ? "codex login" : "agent-balancer login")
         } else if health == .unknown {
             unavailable = EngineUnavailable(code: "unknown", command: "agent-balancer doctor")
         } else if let window = spec.testedVersions, let version,

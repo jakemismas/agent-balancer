@@ -248,7 +248,10 @@ public struct Config: Codable, Equatable, Sendable {
         accounts.first { $0.label == label }
     }
 
-    public var loginAccount: Account? { accounts.first { $0.kind == Kind.login } }
+    /// The login account of Claude Code; another engine's login account is not it.
+    public var loginAccount: Account? {
+        accounts.first { $0.kind == Kind.login && $0.resolvedEngine == Engine.claude }
+    }
 
     /// The engines with at least one account. `claude` counts only when it has one.
     public var enabledEngines: Set<String> { Set(accounts.map(\.resolvedEngine)) }

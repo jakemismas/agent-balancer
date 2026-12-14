@@ -51,9 +51,37 @@ struct StatusCommand: ParsableCommand {
         return Display.percent1(used)
     }
 
+    /// One row for each account of an engine other than `claude`, after the rows of `claude`.
+    static func printEngines(_ document: StatusDocument) {
+        for (engine, entry) in (document.engines ?? [:]).sorted(by: { $0.key < $1.key }) {
+            for a in entry.accounts {
+                func use(_ name: String) -> String {
+                    guard let used = a.windows.first(where: { $0.name == name })?.usedPercent
+                    else { return "n/a" }
+                    return Display.percent1(used)
+                }
+                let reset = a.windows.first { $0.name == WindowName.sevenDay }?.resetsAt
+                print(
+                    "\(Display.safe(a.label)) [\(Display.safe(engine)), \(Display.safe(a.kind))] "
+                        + "sign-in \(Display.safe(a.signIn)) week \(use(WindowName.sevenDay)) "
+                        + "5h \(use(WindowName.fiveHour)) resets \(time(reset))")
+                if a.allowed == false {
+                    print("  limited: the vendor says ordinary use is closed")
+                }
+                if let unavailable = a.unavailable {
+                    print(
+                        "  unavailable \(Display.safe(unavailable.code)): run \(Display.safe(unavailable.command, limit: 100))"
+                    )
+                }
+            }
+        }
+    }
+
     static func printTable(_ document: StatusDocument) {
         if let banner = document.banner { print(Display.safe(banner.text, limit: 200)) }
-        if document.accounts.isEmpty { print("No accounts are set up.") }
+        if document.accounts.isEmpty && (document.engines ?? [:]).isEmpty {
+            print("No accounts are set up.")
+        }
         for a in document.accounts {
             let uses = a.inUse.count.map(String.init) ?? "unknown"
             print(
@@ -81,6 +109,7 @@ struct StatusCommand: ParsableCommand {
                 )
             }
         }
+        printEngines(document)
         if let label = document.next.all.label {
             print("next: \(Display.safe(label))")
         } else {

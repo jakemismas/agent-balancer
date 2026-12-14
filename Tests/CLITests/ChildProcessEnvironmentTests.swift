@@ -53,7 +53,7 @@ import Testing
             builders += Self.builders(text).count
             #expect(Self.lacking(text).isEmpty, "\(file.lastPathComponent) leaves one unset")
         }
-        #expect(builders == 2)
+        #expect(builders == 3)
     }
 
     @Test func theCheckFindsAProcessWithNoEnvironment() {

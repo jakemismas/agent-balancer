@@ -675,6 +675,10 @@
   number rises from 2 to 3.
 - The Manage window's view model file is split into four files in the same folder. Behavior does not
   change.
+- `agent-balancer add <label> --engine codex` adds your Codex account; `refresh` reads its 5-hour
+  and weekly usage through `codex app-server`, and `status` shows a row for it. A Codex read that
+  fails or does not match the expected shape leaves no reading, so the account is not picked. `run`
+  does not start Codex yet.
 
 ## 1.2.0
 

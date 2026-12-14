@@ -52,6 +52,12 @@ struct DoctorCommand: ParsableCommand {
             print(
                 "account \(Display.safe(account.label)) (\(Display.safe(account.kind)), \(Display.safe(account.role)))"
             )
+            if account.resolvedEngine != Engine.claude {
+                // Another engine's sign-in is the vendor's own: `refresh` reads what it says.
+                print("  engine: \(Display.safe(account.resolvedEngine))")
+                print("  sign-in: not checked here; `agent-balancer refresh` reads it")
+                continue
+            }
             guard let handler = AccountKinds.handler(for: account.kind) else {
                 print("  sign-in: not checked in this version")
                 continue

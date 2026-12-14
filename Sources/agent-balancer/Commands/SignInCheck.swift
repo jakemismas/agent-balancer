@@ -25,7 +25,8 @@ struct SignInCheckCommand: ParsableCommand {
         let end = CommandDeadline.end(
             context: context, started: started, seconds: CommandDeadline.signInCheckSeconds)
         ChildDeadline.within(until: end) {
-            for account in config.accounts where Kind.signInChecked.contains(account.kind) {
+            for account in config.claudeOnly.accounts
+            where Kind.signInChecked.contains(account.kind) {
                 guard let handler = AccountKinds.handler(for: account.kind) else { continue }
                 guard Date() < end else {
                     failures[account.label] = "the deadline passed before this check started."

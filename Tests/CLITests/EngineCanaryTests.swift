@@ -24,18 +24,43 @@ import Testing
         Step(name: "remove", args: ["remove", "lab"]),
     ]
 
+    /// The same five steps for the Codex account `add --engine codex` makes. `run` refuses a
+    /// Codex account, and the scan still holds it to no canary byte and no change.
+    static let codexSteps: [Step] = [
+        Step(name: "add", args: ["add", "cx", "--engine", "codex"]),
+        Step(name: "refresh", args: ["refresh"]),
+        Step(name: "pick", args: ["pick", "--json", "--engine", "codex"]),
+        Step(name: "run-print", args: ["run", "--print-command", "cx"]),
+        Step(name: "run", args: ["run", "cx"]),
+        Step(name: "status", args: ["status", "--json"]),
+        Step(name: "remove", args: ["remove", "cx"]),
+    ]
+
     /// The five steps a person runs on an account, by engine. Only an engine the CLI can add has
-    /// an entry: `add` makes Claude Code accounts only. A change that gives `add` another engine
-    /// must give that engine its scenario here, or `everyEngineTheCLICanAddHasAFiveStepScenario`
-    /// fails.
-    static let scenarios: [String: [Step]] = [Engine.claude: steps]
+    /// an entry. A change that gives `add` another engine must give that engine its scenario here,
+    /// or `everyEngineTheCLICanAddHasAFiveStepScenario` fails.
+    static let scenarios: [String: [Step]] = [Engine.claude: steps, Engine.codex: codexSteps]
 
     static let fiveSteps = ["add", "refresh", "pick", "run", "remove"]
 
-    /// The engines `add` can make accounts for, read from its own help page: an `--engine` option
-    /// means every engine of the table, since the page does not list them.
+    /// The engines `add` can make accounts for, read from its own help page: the engines of the
+    /// table that the text of the `--engine` option names, and every engine of the table when the
+    /// option names none, since the page then does not say which are left out.
     static func addableEngines(addHelp: String) -> [String] {
-        addHelp.contains("--engine") ? Engine.all : [Engine.claude]
+        let lines = addHelp.split(separator: "\n", omittingEmptySubsequences: false).map(
+            String.init)
+        guard let start = lines.firstIndex(where: { $0.contains("--engine") }) else {
+            return [Engine.claude]
+        }
+        var block = lines[start]
+        for line in lines[(start + 1)...] {
+            let trimmed = line.drop { $0 == " " }
+            // The next option, or the end of the options, ends the text of this one.
+            if trimmed.isEmpty || (line.hasPrefix("  -") && !line.hasPrefix("   ")) { break }
+            block += " " + line
+        }
+        let named = Engine.all.filter { block.contains($0) }
+        return named.isEmpty ? Engine.all : named
     }
 
     /// What is wrong with `scenarios` for the engines `addable`, one line each.
@@ -54,6 +79,7 @@ import Testing
         try cli.fakeFixture("logged_in")
         try cli.fakeProbe("ok.jsonl")
         try cli.fake("default.exit", "0")
+        try cli.stageCodex()
         let context = ToolContext(home: cli.home, ambient: [:])
         var config = Config(accounts: [
             Account(
@@ -140,7 +166,7 @@ import Testing
             addHelp: "OPTIONS:\n  --engine <engine>\n  --kind <kind>")
         #expect(withOption == Engine.all)
         let gaps = Self.scenarioGaps(addable: withOption, scenarios: Self.scenarios)
-        #expect(gaps.count == 2 && gaps.allSatisfy { !$0.hasPrefix("claude") })
+        #expect(gaps.count == 1 && gaps[0].hasPrefix("antigravity"))
         let thin = Self.scenarioGaps(
             addable: [Engine.claude], scenarios: [Engine.claude: Array(Self.steps.prefix(2))])
         #expect(thin == ["claude: no scenario with the steps pick, run, remove"])
@@ -175,6 +201,71 @@ import Testing
         #expect(launched, "run never started the fake claude")
         let config = cli.read("config.json")
         #expect(!config.contains("\"lab\""), "remove left the account")
+    }
+
+    /// The Codex steps do their work too: the account is added, read and removed, and `run`
+    /// refuses it without starting anything.
+    @Test func theCodexStepsRunAndDoTheirWork() throws {
+        let cli = try Self.setUp()
+        defer { cli.cleanup() }
+        var statuses: [String: Int32] = [:]
+        for step in Self.codexSteps {
+            statuses[step.name] = try cli.run(step.args).status
+            if step.name == "refresh" {
+                #expect(cli.read("state/readings/cx.json").contains("\"app_server\""))
+            }
+        }
+        for name in ["add", "refresh", "pick", "status", "remove"] {
+            #expect(statuses[name] == 0, "\(name) exited \(String(describing: statuses[name]))")
+        }
+        #expect(statuses["run-print"] != 0 && statuses["run"] != 0)
+        #expect(cli.fakeRecord("codex-args.log").contains("app-server"), "refresh never read")
+        #expect(!cli.fakeRecord("args.log").contains("--settings"), "run started Claude Code")
+        #expect(!cli.read("config.json").contains("\"cx\""), "remove left the account")
+        #expect(cli.read("state/readings/cx.json").isEmpty, "remove left the reading")
+    }
+
+    @Test(arguments: Engine.all)
+    func noCanaryByteLeaksInTheCodexScenarioWhenOnlyOneEnginesSignInIsPlanted(engine: String)
+        throws
+    {
+        let cli = try Self.setUp()
+        defer { cli.cleanup() }
+        let planted = EngineHomes.signIns().filter { $0.engine == engine }
+        try EngineHomes.plant(planted, under: cli.home)
+        let found = try Self.problems(cli, planted: planted, steps: Self.codexSteps)
+        #expect(found.isEmpty, "\(found)")
+    }
+
+    @Test func noCanaryByteLeaksInTheCodexScenarioWithEveryEnginesSignInPlantedAtOnce() throws {
+        let cli = try Self.setUp()
+        defer { cli.cleanup() }
+        let planted = EngineHomes.signIns()
+        try EngineHomes.plant(planted, under: cli.home)
+        let found = try Self.problems(cli, planted: planted, steps: Self.codexSteps)
+        #expect(found.isEmpty, "\(found)")
+    }
+
+    @Test func theCodexScenarioIsFoundWhenItsStepsAreCutShort() {
+        let thin = Self.scenarioGaps(
+            addable: [Engine.codex],
+            scenarios: [Engine.codex: Array(Self.codexSteps.prefix(3))])
+        #expect(thin == ["codex: no scenario with the steps run, remove"])
+        // An option that names codex alone demands codex's scenario and no other engine's.
+        let named = Self.addableEngines(
+            addHelp:
+                "OPTIONS:\n  --engine <engine>       The engine of the account: claude (the default) or\n"
+                + "                          codex. (default: claude)\n  --kind <kind>           A kind."
+        )
+        #expect(named == [Engine.claude, Engine.codex])
+        let gaps = Self.scenarioGaps(addable: named, scenarios: [Engine.claude: Self.steps])
+        #expect(gaps.count == 1 && gaps[0].hasPrefix("codex:"))
+        // The option's own text decides, not another option's.
+        let other = Self.addableEngines(
+            addHelp:
+                "OPTIONS:\n  --engine <engine>       The engine.\n  --kind <kind>           codex too."
+        )
+        #expect(other == Engine.all)
     }
 
     @Test func everyDenylistNameIsPlantedInSomeEngineHome() {
@@ -317,6 +408,41 @@ import Testing
         {
             found.append("decoy: " + change)
         }
+        let masked = found.map { LeakMask.masked($0, canaries) }
+        #expect(masked.isEmpty, "\(masked)")
+    }
+
+    @Test func aLinkPlantedInEveryEngineHomeIsNeverFollowedInTheCodexScenario() throws {
+        let cli = try Self.setUp()
+        defer { cli.cleanup() }
+        let canaries = try Self.makeDecoys(cli)
+        try Self.link(cli, homes: Self.engineHomes)
+        let decoys = TreeSnapshot.take(cli.home.appendingPathComponent("decoys"))
+        let before = TreeSnapshot.take(cli.home, skipping: EngineHomes.outsideTheDataFolder)
+        var found: [String] = []
+        for step in Self.codexSteps {
+            let result = try cli.run(step.args)
+            var places = ["stdout": result.stdout, "stderr": result.stderr]
+            for (path, data) in Gathered.regularFiles(under: cli.dataRoot) {
+                places["data/" + path] = data
+            }
+            for (place, data) in places {
+                for name in Gathered.found(canaries, in: data) {
+                    found.append("\(step.name): decoy \(name) in \(place)")
+                }
+            }
+        }
+        let after = TreeSnapshot.take(cli.home, skipping: EngineHomes.outsideTheDataFolder)
+        for change in TreeSnapshot.differences(before, after) {
+            found.append("outside the data folder: " + change)
+        }
+        for change in TreeSnapshot.differences(
+            decoys, TreeSnapshot.take(cli.home.appendingPathComponent("decoys")))
+        {
+            found.append("decoy: " + change)
+        }
+        // The program the tool started never ran a step that read the planted links.
+        #expect(cli.fakeRecord("codex-args.log").contains("app-server"))
         let masked = found.map { LeakMask.masked($0, canaries) }
         #expect(masked.isEmpty, "\(masked)")
     }

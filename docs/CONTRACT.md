@@ -137,6 +137,31 @@ alone keeps the bytes it has. `accounts[]` stays the accounts of `claude`.
 | `engines.<engine>.accounts[].unavailable` | object or null | Null, or a `code` and the `command` that mends it |
 | `tasks` | object | The engines each task lists, in order |
 
+### Codex accounts
+
+```
+agent-balancer add <label> --engine codex
+```
+
+adds your Codex account as a login account in Codex's own folder, which this tool never writes. Sign
+in with Codex in your own terminal first. One Codex account exists at a time. `refresh` reads its
+two usage windows through `codex app-server` and nothing else: no session or log file is opened,
+and Codex is never asked to refresh your sign-in. `status` shows one row for it after the rows of
+`claude`:
+
+```
+cx [codex, login] sign-in ok week 34.0% 5h 12.0% resets Mon 9:00 AM
+  limited: the vendor says ordinary use is closed
+  unavailable no_reading: run agent-balancer refresh
+```
+
+The second line shows only when Codex says ordinary use is closed, which counts as limited. The
+third shows when the account cannot be picked: `no_reading` (never read, or the last read failed;
+`refresh` prints why), `signed_out` (run `codex login`), `version_untested` (the program is
+outside the tested versions) or `unknown`. A failed read is `unavailable`: its stored reading is
+removed and `pick` offers no recipe for it. The same fields are in `engines.codex.accounts[]` of
+`status --json`. No account id, email or plan name of Codex is stored anywhere.
+
 ## Apply the recipe
 
 The caller applies the recipe the same way for every account and never branches on the account kind.

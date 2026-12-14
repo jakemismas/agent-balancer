@@ -123,6 +123,12 @@ extension PickService {
         guard ConfigValidator.isValidLabel(label),
             let account = config.account(label)
         else { throw ToolError("No account is labelled '\(Display.safe(label, limit: 32))'.") }
+        // `run` starts Claude Code; an account of another engine is started by that engine.
+        guard account.resolvedEngine == Engine.claude else {
+            throw ToolError(
+                "'\(Display.safe(label, limit: 32))' is not a Claude Code account, and `run` starts Claude Code only."
+            )
+        }
         try Self.checkRunArguments(arguments)
         return (config, account)
     }

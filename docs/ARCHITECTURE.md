@@ -196,7 +196,7 @@ folders a render may not write into.
 
 ## Providers
 
-An engine is one coding agent the tool can read and launch. Claude Code is the only one wired in.
+An engine is one coding agent the tool can read and launch. Claude Code and Codex are wired in; Codex is read only.
 The engine table (`EngineTable`) holds every fixed fact about an engine as a constant: its program,
 the argument lists the tool starts it with, its home variable, its account kinds, its read policy,
 its tested version window and the vendor page its reader relies on. No argument and no folder
@@ -233,6 +233,42 @@ variable.
 
 Only `Runner` starts a child process. `scripts/check-safety.sh` fails when the child process type
 appears in a provider file, and `ProviderScanTests` plants one to show it.
+
+### Codex
+
+`CodexProvider` reads the login account of Codex in the vendor's default folder. That folder is the
+vendor's: the tool never writes it, opens no sign-in file in it, reads no session, rollout or log
+file there and never asks the program to refresh a sign-in. `add <label> --engine codex` makes the
+one account, kind `login`, role `pool`; a second one is refused, since the default folder holds one
+sign-in. The program is found only in `~/.local/bin` (the install script), `/opt/homebrew/bin` and
+`/usr/local/bin` (the Homebrew cask), after the tests of a binary `claude` gets; a copy from npm or
+a loose download lies elsewhere and is refused with an install hint.
+
+`refresh` reads each Codex account with `CodexReader`, one at a time, under the account's probe
+lock. It asks `codex --version`, then runs one `codex app-server` exchange (`ChildExchange`, a
+Runner file). `ChildExchange` sends four constant requests in order and waits for the answer to each
+one with an `id` before it sends the next: `initialize` with both capability booleans false, the
+`initialized` notification, `account/read` with `refreshToken: false` and `account/rateLimits/read`
+with `excludeResetCreditDetails: true`. It never sends `supportsLunaReserve`. It stops at the last
+answer, closes the program's input, waits 5 seconds, then terminates it, so no program outlives the
+command. It keeps only the answers to those ids: 1 MiB of output in all and 256 KiB for one line are
+the most it reads, and the whole exchange ends at `probe.timeoutSeconds`.
+
+`CodexContract` is the only door from the program's bytes to a reading. Unknown keys are ignored.
+The fields it reads must be present with the right type and range or the read is `unavailable`:
+`rateLimits` (an object), `usedPercent` of a window (a number from 0 to 100), `windowDurationMins`
+(a whole number of 1 or more, or null), `resetsAt` (Unix seconds, within one window length of the
+read, or null), `ordinaryUsageAllowed` (a boolean or null) and `account` (null or an object) with
+`requiresOpenaiAuth` (a boolean). Windows match by length: 300 minutes is `five_hour`, 10080 is
+`seven_day`, never by place, and a window of another length is dropped. The weekly window is
+required. A false `ordinaryUsageAllowed` is kept as `allowed` false, counts as limited, and a later
+null does not clear it. The account id, user id, email, plan name and the program's folder in the
+answers are dropped before anything is stored. Any failure (not installed, signed out, a timeout, a
+reply out of contract, a lock that stays held) is `unavailable`: the stored reading is removed, so
+the account has none and cannot be picked, and `refresh` prints which field of the contract failed.
+A reading keeps the program version from `codex --version`; one outside the tested window
+(`0.177.0` to `0.177.999`, the minor line of the release whose schema the fixtures record) is kept
+and never picked.
 
 ## Build settings
 
@@ -345,7 +381,8 @@ agent-balancer/
                    (`ProgramCheck`, which `ClaudeRunner` runs too), its access list test
                    included, without its folder tests, the probe environment, never `claude`.
                    `ChildProcess` is the one capture-and-timeout loop both runners share, with
-                   `RunOutput`, the result it returns
+                   `RunOutput`, the result it returns. `ChildExchange` is the one-shot exchange
+                   with a child over its standard input and output, which `CodexRunner` uses
       Readers/     auth status reader, probe reader (stream-json parser), sessions reader
                    (`SessionsReader`: the default folder's `sessions/` and `jobs/` records, section 8)
       Readings/    reading cache (state/readings/<label>.json), the merge rule of 6.3, and the

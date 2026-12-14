@@ -188,3 +188,67 @@ extension CLIHome {
         }
     }
 }
+
+/// The answers of the fake `codex app-server` in a temporary home, shaped by the recorded schema,
+/// with every personal fact a vendor reply holds planted as a canary.
+enum CodexStage {
+    static func window(_ percent: Int, minutes: Int, reset: Int) -> String {
+        "{\"usedPercent\":\(percent),\"windowDurationMins\":\(minutes),\"resetsAt\":\(reset)}"
+    }
+
+    /// The `result` of the rate limits read, the windows in the order given.
+    static func limits(
+        _ windows: [String], allowed: String = "true", canaries: [Canary] = []
+    ) -> String {
+        func value(_ name: String) -> String {
+            canaries.first { $0.name == name }?.value ?? "none"
+        }
+        let primary = windows.first ?? "null"
+        let secondary = windows.count > 1 ? windows[1] : "null"
+        return
+            "{\"ordinaryUsageAllowed\":\(allowed),\"rateLimits\":{\"limitId\":\"codex\","
+            + "\"primary\":\(primary),\"secondary\":\(secondary),\"credits\":null,"
+            + "\"planType\":\"\(value("plan-name"))\",\"extra\":\"\(value("prompt"))\"},"
+            + "\"accountId\":\"\(value("account-id"))\",\"rateLimitUpsell\":{\"text\":\"\(value("org-name"))\"}}"
+    }
+
+    static func account(signedIn: Bool = true, canaries: [Canary] = []) -> String {
+        func value(_ name: String) -> String {
+            canaries.first { $0.name == name }?.value ?? "none"
+        }
+        let who =
+            signedIn
+            ? "{\"type\":\"chatgpt\",\"email\":\"\(value("email"))\",\"planType\":\"\(value("plan-name"))\"}"
+            : "null"
+        return
+            "{\"account\":\(who),\"userId\":\"\(value("account-id"))\",\"requiresOpenaiAuth\":true}"
+    }
+
+    static func initialize(canaries: [Canary] = []) -> String {
+        let folder = canaries.first { $0.name == "home-path" }?.value ?? "/none"
+        return
+            "{\"userAgent\":\"codex/0.177.4\",\"codexHome\":\"\(folder)\",\"platformFamily\":\"unix\",\"platformOs\":\"macos\"}"
+    }
+}
+
+extension CLIHome {
+    /// Stages good replies of the fake `codex`: a five-hour and a weekly window that reset soon
+    /// enough to be believed, the version and, when `canaries` are given, their facts planted.
+    func stageCodex(
+        five: Int = 12, week: Int = 34, allowed: String = "true",
+        version: String = "codex-cli 0.177.4", canaries: [Canary] = [], signedIn: Bool = true
+    ) throws {
+        let now = Int(Date().timeIntervalSince1970)
+        let windows = [
+            CodexStage.window(five, minutes: 300, reset: now + 10_000),
+            CodexStage.window(week, minutes: 10080, reset: now + 400_000),
+        ]
+        try fake(
+            "codex-reply-limits.json",
+            CodexStage.limits(windows, allowed: allowed, canaries: canaries))
+        try fake(
+            "codex-reply-account.json", CodexStage.account(signedIn: signedIn, canaries: canaries))
+        try fake("codex-reply-initialize.json", CodexStage.initialize(canaries: canaries))
+        try fake("codex-version.txt", version + "\n")
+    }
+}

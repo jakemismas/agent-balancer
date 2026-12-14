@@ -21,13 +21,15 @@ public enum Program: String, CaseIterable, Sendable {
     /// found anywhere until the change that adds its reader names its folders.
     public func searchPaths(home: URL) -> [URL] {
         switch self {
-        case .claude:
+        case .claude, .codex:
+            // `codex`: the install script's folder and the Homebrew cask's. A copy from npm or a
+            // loose release binary lies elsewhere and is not found.
             return [
                 home.appendingPathComponent(".local/bin/\(rawValue)"),
                 URL(fileURLWithPath: "/opt/homebrew/bin/\(rawValue)"),
                 URL(fileURLWithPath: "/usr/local/bin/\(rawValue)"),
             ]
-        case .codex, .agy:
+        case .agy:
             return []
         }
     }
@@ -161,19 +163,31 @@ public enum EngineTable {
         return low...high
     }()
 
+    /// The tested version window of `codex`: the minor line of the release whose app-server schema
+    /// the fixtures under `Tests/Fixtures/codex` record (0.177.4).
+    static let codexTested: ClosedRange<VendorVersion>? = {
+        guard let low = VendorVersion("0.177.0"), let high = VendorVersion("0.177.999") else {
+            return nil
+        }
+        return low...high
+    }()
+
     /// The table entry of `claude`.
     public static let claude = EngineSpec(
         engine: Engine.claude, program: .claude, homeVariable: "CLAUDE_CONFIG_DIR",
         kinds: Kind.all, readPolicy: .background(minAgeMinutes: 60),
         testedVersions: claudeTested, sourceDoc: "code.claude.com/docs/en/cli-reference")
 
+    /// The table entry of `codex`: read through its app server.
+    public static let codex = EngineSpec(
+        engine: Engine.codex, program: .codex, homeVariable: "CODEX_HOME",
+        kinds: [Kind.login, Kind.folder], readPolicy: .background(minAgeMinutes: 60),
+        testedVersions: codexTested,
+        sourceDoc: "github.com/openai/codex/blob/main/codex-rs/app-server/README.md")
+
     public static let specs: [EngineSpec] = [
         claude,
-        EngineSpec(
-            engine: Engine.codex, program: .codex, homeVariable: "CODEX_HOME",
-            kinds: [Kind.login, Kind.folder], readPolicy: .background(minAgeMinutes: 60),
-            testedVersions: nil,
-            sourceDoc: "github.com/openai/codex/blob/main/codex-rs/app-server/README.md"),
+        codex,
         EngineSpec(
             engine: Engine.antigravity, program: .agy, homeVariable: nil, kinds: [Kind.login],
             readPolicy: .personOnly, testedVersions: nil,

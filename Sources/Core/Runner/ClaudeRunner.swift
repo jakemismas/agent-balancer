@@ -9,17 +9,36 @@ public enum LaunchEnvironment: Sendable {
 public struct ClaudeRunner: Sendable {
     public let context: ToolContext
     private let candidates: [URL]
+    /// The program whose fixed folders the lookup walks; `claude` unless a reader of another
+    /// engine asks for its own.
+    private let program: Program
 
     public init(context: ToolContext) {
         self.init(context: context, candidates: nil)
     }
 
+    /// The same lookup and the same tests of a binary, for the program of another engine.
+    init(context: ToolContext, program: Program) {
+        self.init(context: context, candidates: nil, program: program)
+    }
+
+    /// The lookup of `program`, for a reader of another engine.
+    static func locating(
+        _ program: Program, context: ToolContext, candidates: [URL]? = nil
+    ) -> ClaudeRunner {
+        Self(context: context, candidates: candidates, program: program)
+    }
+
     /// `candidates` exists for tests that need a tree with no `claude` in it. Production code
     /// always uses the fixed list.
-    init(context: ToolContext, candidates: [URL]?) {
+    init(context: ToolContext, candidates: [URL]?, program: Program = .claude) {
         self.context = context
-        self.candidates = candidates ?? ProgramCheck(context: context, program: .claude).searchPaths
+        self.program = program
+        self.candidates = candidates ?? ProgramCheck(context: context, program: program).searchPaths
     }
+
+    /// The program paths this lookup walks, in order.
+    var searched: [URL] { candidates }
 
     /// The first candidate that exists. It is used by the path found there, not by its real
     /// target. A candidate whose real target is not owned by the user or root, is writable by
@@ -30,7 +49,7 @@ public struct ClaudeRunner: Sendable {
     public func locate() throws -> URL {
         guard let found = try firstTrusted() else {
             throw ToolError(
-                "The claude program was not found in ~/.local/bin, /opt/homebrew/bin or /usr/local/bin.",
+                "The \(program.rawValue) program was not found in ~/.local/bin, /opt/homebrew/bin or /usr/local/bin.",
                 code: .checkFailed)
         }
         return found
@@ -142,7 +161,7 @@ public struct ClaudeRunner: Sendable {
     }
 
     /// The test of a binary and its fix sentences, which the runner's own names below forward to.
-    var programCheck: ProgramCheck { ProgramCheck(context: context, program: .claude) }
+    var programCheck: ProgramCheck { ProgramCheck(context: context, program: program) }
 
     func clearFix(_ facts: FileFacts) -> String { programCheck.clearFix(facts) }
 

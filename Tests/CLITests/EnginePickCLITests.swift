@@ -16,6 +16,8 @@ import Testing
         _ accounts: [Account]? = nil, tasks: [String: [String]] = [:]
     ) throws -> CLIHome {
         let cli = try CLIHome()
+        // The fake `codex` and `agy` stand where a real one would, so a start of either is logged.
+        try cli.installVendorFakes()
         try cli.fakeFixture("logged_in")
         try cli.fakeProbe("ok.jsonl")
         let context = ToolContext(home: cli.home, ambient: [:])
@@ -32,8 +34,12 @@ import Testing
 
     func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
 
+    /// Every start of a fake program: the fake `claude`, `codex` and `agy` each keep a log, so a
+    /// pick or a cached status that starts any of them is counted.
     func argsLog(_ cli: CLIHome) -> [String] {
-        cli.fakeRecord("args.log").split(separator: "\n").map(String.init)
+        ["args.log", "codex-args.log", "agy-args.log"].flatMap {
+            cli.fakeRecord($0).split(separator: "\n").map(String.init)
+        }
     }
 
     var codexAccount: Account {

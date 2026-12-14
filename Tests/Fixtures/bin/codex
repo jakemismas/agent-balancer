@@ -13,6 +13,48 @@ case "$1" in
     if [ -f "$dir/codex-version.txt" ]; then cat "$dir/codex-version.txt"; else echo "codex-cli 0.0.0-fake"; fi
     exit 0
     ;;
+  app-server)
+    # The app server: one JSON object per line on standard input and output, no "jsonrpc" field.
+    # Each request line is recorded as it came. A request with an id is answered with the result a
+    # test staged for its method (codex-reply-<key>.json), a verbatim line (codex-raw-<key>.txt) or
+    # an error (codex-error-<key>.json); codex-hang-<key> leaves it unanswered. The keys are
+    # initialize, account and limits. codex-noise.txt is printed before each answer, and
+    # codex-ignore-eof keeps the program alive after its input closes.
+    printf '%s\n' "$$" >> "$dir/codex-pids.log"
+    printf 'start %s\n' "$(date +%s)" >> "$dir/codex-life.log"
+    trap 'printf "term %s\n" "$(date +%s)" >> "$dir/codex-life.log"; exit 143' TERM
+    if [ -f "$dir/codex-stdout.txt" ]; then cat "$dir/codex-stdout.txt"; fi
+    while IFS= read -r line; do
+      printf '%s\n' "$line" >> "$dir/codex-requests.log"
+      id="$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')"
+      [ -n "$id" ] || continue
+      method="$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')"
+      case "$method" in
+        initialize) key=initialize; default='{"userAgent":"fake","codexHome":"/fake/home","platformFamily":"unix","platformOs":"macos"}' ;;
+        account/read) key=account; default='{"account":{"type":"chatgpt","email":"cx@example.com","planType":"plus"},"userId":"user-fake","requiresOpenaiAuth":true}' ;;
+        account/rateLimits/read) key=limits; default='{"rateLimits":{"primary":null,"secondary":null},"ordinaryUsageAllowed":null}' ;;
+        *) printf '{"id":%s,"error":{"code":-32601,"message":"unknown method"}}\n' "$id"; continue ;;
+      esac
+      if [ -f "$dir/codex-noise.txt" ]; then cat "$dir/codex-noise.txt"; fi
+      if [ -f "$dir/codex-hang-$key" ]; then
+        while :; do sleep 1; done
+      fi
+      if [ -f "$dir/codex-raw-$key.txt" ]; then
+        cat "$dir/codex-raw-$key.txt"
+      elif [ -f "$dir/codex-error-$key.json" ]; then
+        printf '{"id":%s,"error":%s}\n' "$id" "$(cat "$dir/codex-error-$key.json")"
+      elif [ -f "$dir/codex-reply-$key.json" ]; then
+        printf '{"id":%s,"result":%s}\n' "$id" "$(cat "$dir/codex-reply-$key.json")"
+      else
+        printf '{"id":%s,"result":%s}\n' "$id" "$default"
+      fi
+    done
+    printf 'eof %s\n' "$(date +%s)" >> "$dir/codex-life.log"
+    if [ -f "$dir/codex-ignore-eof" ]; then
+      while :; do sleep 1; done
+    fi
+    exit 0
+    ;;
 esac
 # Any other start answers with the reply the test staged: a read, a login or a launch.
 if [ -f "$dir/codex-stdout.txt" ]; then cat "$dir/codex-stdout.txt"; fi

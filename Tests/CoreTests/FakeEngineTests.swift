@@ -49,7 +49,7 @@ import Testing
     /// The programs the table gives no search folders yet, so no runner resolves them. A change
     /// that gives one search folders must take it out of this set, and from then on the resolution
     /// test below resolves its planted fake first.
-    static let withoutSearchFolders: Set<Program> = [.codex, .agy]
+    static let withoutSearchFolders: Set<Program> = [.agy]
 
     /// What the runner's lookup finds for `program`: the first of its fixed folders that holds a
     /// program passing the check, as `ClaudeRunner` and every later runner walk them.

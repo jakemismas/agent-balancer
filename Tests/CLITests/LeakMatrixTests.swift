@@ -129,14 +129,17 @@ struct MatrixRun: Sendable {
                 MatrixRun(args: ["link", "--dry-run", "spare"]),
             ],
             "unlink": [MatrixRun(args: ["unlink", "spare"])],
-            "verify": [MatrixRun(args: ["verify", "spare"])],
+            "verify": [MatrixRun(args: ["verify", "spare"]), MatrixRun(args: ["verify", "cx"])],
             "refresh": [
                 MatrixRun(args: ["refresh"]), MatrixRun(args: ["refresh", "--force"]),
+                MatrixRun(args: ["refresh", "--force", "--label", "cx"]),
             ],
             "pick": [
                 MatrixRun(args: ["pick", "--json"]), MatrixRun(args: ["pick"]),
                 MatrixRun(args: ["pick", "--json", "--dry-run"]),
                 MatrixRun(args: ["pick", "--json", "--settings", callerSettings]),
+                MatrixRun(args: ["pick", "--json", "--engine", "codex"]),
+                MatrixRun(args: ["pick", "--engine", "codex"]),
             ],
             "status": [
                 MatrixRun(args: ["status"]), MatrixRun(args: ["status", "--json"]),
@@ -147,16 +150,20 @@ struct MatrixRun: Sendable {
             "add": [
                 MatrixRun(args: ["add", "pool2"]),
                 MatrixRun(args: ["add", "pool3", "--kind", "folder"]),
+                MatrixRun(args: ["add", "cx2", "--engine", "codex"]),
             ],
             "login": [
                 MatrixRun(args: ["login", "tok", "--paste"], typesCanary: "oauth-token"),
                 MatrixRun(args: ["login", "tok"]),
                 MatrixRun(args: ["login", "spare"]),
+                MatrixRun(args: ["login", "cx"]),
             ],
-            "remove": [MatrixRun(args: ["remove", "spare"])],
+            "remove": [
+                MatrixRun(args: ["remove", "spare"]), MatrixRun(args: ["remove", "cx"]),
+            ],
             "run": [
                 MatrixRun(args: ["run", "--print-command", "main"]),
-                MatrixRun(args: ["run", "main"]),
+                MatrixRun(args: ["run", "main"]), MatrixRun(args: ["run", "cx"]),
             ],
             "uninstall": [MatrixRun(args: ["uninstall"])],
             "signin-check": [MatrixRun(args: ["signin-check"])],
@@ -221,6 +228,30 @@ struct MatrixRun: Sendable {
             + "\"org\":\"\(value("org-id"))\"}\n"
         try cli.fake("codex-stdout.txt", vendor)
         try cli.fake("agy-stdout.txt", vendor)
+        try plantCodexReplies(cli, canaries, reply)
+    }
+
+    /// What the fake `codex app-server` answers: the account id, the user id, the email, the plan
+    /// name, a prompt, an organization name and the program's folder in every reply. The changed
+    /// reply is an error whose text holds them too, and the noisy one adds a notification that
+    /// holds them before each answer.
+    static func plantCodexReplies(_ cli: CLIHome, _ canaries: [Canary], _ reply: Reply) throws {
+        func value(_ name: String) -> String { LeakMatrix.named(canaries, name).value }
+        try cli.stageCodex(canaries: canaries)
+        let facts =
+            "\(value("account-id")) \(value("email")) \(value("plan-name")) \(value("prompt")) "
+            + "\(value("org-name")) \(value("home-path")) \(value("oauth-token"))"
+        switch reply {
+        case .changed:
+            try cli.fake(
+                "codex-error-limits.json", "{\"code\":-1,\"message\":\"failed for \(facts)\"}")
+        case .noisy:
+            try cli.fake(
+                "codex-noise.txt",
+                "{\"method\":\"account/updated\",\"params\":{\"text\":\"\(facts)\"}}\n")
+        case .matching, .planOnly:
+            break
+        }
     }
 
     /// The environment every run gets: each canary under its own name, and the names a vendor
@@ -257,6 +288,7 @@ struct MatrixRun: Sendable {
         _ = try cli.run(["add", "tok"], env: env)
         _ = try cli.run(["login", "tok", "--paste"], env: env, stdin: token + "\n")
         _ = try cli.run(["add", "spare", "--kind", "folder"], env: env)
+        _ = try cli.run(["add", "cx", "--engine", "codex"], env: env)
         return cli
     }
 
@@ -432,6 +464,55 @@ struct MatrixRun: Sendable {
                     #expect(present, "\(reply.rawValue) \(name) lacks \(fact)")
                 }
             }
+        }
+    }
+
+    @Test func everyFakeCodexReplyCarriesEveryPersonalFactAndTheMatrixRunsTheCodexPaths() throws {
+        let canaries = LeakMatrix.canaries()
+        let cli = try Self.seed(canaries)
+        defer { cli.cleanup() }
+        for reply in Reply.allCases {
+            try Self.plantReplies(cli, canaries, reply)
+            let planted =
+                cli.fakeRecord("codex-reply-limits.json")
+                + cli.fakeRecord("codex-reply-account.json")
+                + cli.fakeRecord("codex-reply-initialize.json")
+                + cli.fakeRecord("codex-error-limits.json") + cli.fakeRecord("codex-noise.txt")
+            for fact in ["account-id", "email", "plan-name", "prompt", "org-name", "home-path"] {
+                let present = planted.contains(LeakMatrix.named(canaries, fact).value)
+                #expect(present, "\(reply.rawValue) codex reply lacks \(fact)")
+            }
+        }
+        let runs = Self.entries().values.flatMap { $0 }.map(\.args)
+        for needed in [
+            ["refresh", "--force", "--label", "cx"], ["pick", "--json", "--engine", "codex"],
+            ["add", "cx2", "--engine", "codex"], ["remove", "cx"], ["run", "cx"],
+        ] {
+            #expect(runs.contains(needed), "\(needed)")
+        }
+        #expect(cli.read("config.json").contains("\"codex\""), "the seed holds no Codex account")
+    }
+
+    /// The Codex read reaches its answer in the matrix: a plain reply gives a reading, a changed one
+    /// gives none, and neither leaves a fact of the vendor anywhere.
+    @Test func theMatrixReadsTheCodexAccountAndLeaksNothingFromItsReplies() throws {
+        let canaries = LeakMatrix.canaries()
+        let env = Self.environment(canaries)
+        for reply in Reply.allCases {
+            let cli = try Self.seed(canaries)
+            defer { cli.cleanup() }
+            try Self.plantReplies(cli, canaries, reply)
+            let out = try cli.run(["refresh", "--force", "--label", "cx"], env: env)
+            let read = cli.read("state/readings/cx.json")
+            if reply == .changed {
+                #expect(out.status == 1 && read.isEmpty, "\(reply.rawValue)")
+            } else {
+                #expect(out.status == 0 && read.contains("app_server"), "\(reply.rawValue)")
+            }
+            let found = LeakMatrix.findings(
+                Self.places(cli, out), canaries: canaries, command: "refresh",
+                label: "refresh \(reply.rawValue)")
+            #expect(found.map { LeakMask.masked($0, canaries) }.isEmpty, "\(found)")
         }
     }
 

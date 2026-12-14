@@ -283,6 +283,11 @@ Exit codes mean what they mean above. Exit 2 with a `reason` that says an engine
 account of it was added. Without `--engine` or `--task`, `pick` answers as it did before and never
 offers an account of another engine.
 
+A Codex account is added by the person with `agent-balancer add <label> --engine codex` and read by
+`agent-balancer refresh`. `pick --engine codex` offers it once a reading exists, and gives the program
+codex, with empty `args` and `env`. A failed read leaves no reading, so `pick` gives exit 2 for it
+until a refresh succeeds. `status --json` shows it under `engines.codex.accounts[]`.
+
 ## Read state between launches
 
 `agent-balancer status --json --cached` reads saved readings only. It starts no child process and

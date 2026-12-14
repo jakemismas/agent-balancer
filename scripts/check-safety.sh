@@ -59,8 +59,8 @@ scan credfile "$CRED_RE" 'Sources/Core/Paths/CredentialDenylist\.swift:' $SCAN
 # and NoFollowReader.swift already use it.
 SRC_RE="rollo""ut-|unifi""ed\.jsonl|transcr""ipt|cloudcode""-pa|cli-chat""-proxy|wh""am/|oauth""_creds"
 scan vendorsource "$SRC_RE" '' $SCAN
-# Only the two files that build the child process may name Process.
-scan process '\bProcess\b|NSTask|posix_spawn|\bsystem\(|\bpopen\(|\bexecv[a-z]*\(|\bexecl[a-z]*\(|\b(v?fork|forkpty)\(|NSAppleScript|\bdlopen\(' 'Sources/Core/Runner/(ChildProcess|ClaudeRunner)\.swift:' $SCAN
+# Only the files of the Runner that build the child process may name Process.
+scan process '\bProcess\b|NSTask|posix_spawn|\bsystem\(|\bpopen\(|\bexecv[a-z]*\(|\bexecl[a-z]*\(|\b(v?fork|forkpty)\(|NSAppleScript|\bdlopen\(' 'Sources/Core/Runner/(ChildProcess|ClaudeRunner|ChildExchange)\.swift:' $SCAN
 # In the two files that may build a child, every Process (also Foundation.Process and Process.init) is
 # bound to a name and gets that name's environment set within 8 lines. A chained or unbound one fails.
 PROCENV_AWK='
@@ -85,7 +85,7 @@ PROCENV_AWK='
       if (!ok) printf "%s:%d\n", FILENAME, i
     }
   }'
-for f in Sources/Core/Runner/ChildProcess.swift Sources/Core/Runner/ClaudeRunner.swift; do
+for f in Sources/Core/Runner/ChildProcess.swift Sources/Core/Runner/ClaudeRunner.swift Sources/Core/Runner/ChildExchange.swift; do
   [ -f "$f" ] || continue
   hits=$(LC_ALL=C awk "$PROCENV_AWK" "$f")
   report processenv "$hits"
@@ -95,7 +95,10 @@ scan runnershell '/bin/(ba|z|da|k|c|tc)?sh\b|"-[a-z]*c"' '' Sources/Core/Runner
 # Flags that change what a session or probe reads. The refused-options list names both.
 scan flagbare '--bare' 'Sources/Core/Picker/RunService\.swift:' Sources
 scan flagsafemode '--safe-mode' 'Sources/(Core/Runner/ClaudeRunner|Core/Picker/RunService)\.swift:' Sources
-scan fileread '[cC]ontentsOf|FileHandle|\bfopen\(|\bopen\(|contents\(atPath|InputStream|\b(openat|freopen|fdopen|opendir|fdopendir|readlink|readlinkat|mmap)\(|NSData\(|Data\(referencing|UserDefaults|NSUbiquitousKeyValueStore|CFPreferences|AppStorage|enumerator\(at|subpathsOfDirectory' 'Sources/Core/Paths/' $SCAN
+# The one line that sends a request to a child's standard input, a pipe and no file, is the only
+# write or file-read spelling outside the writer and the Paths folder.
+STDIN_WRITE='Sources/Core/Runner/ChildExchange\.swift:[0-9]+:[[:space:]]*try inPipe\.fileHandleForWriting\.write\(contentsOf: line\)[[:space:]]*$'
+scan fileread '[cC]ontentsOf|FileHandle|\bfopen\(|\bopen\(|contents\(atPath|InputStream|\b(openat|freopen|fdopen|opendir|fdopendir|readlink|readlinkat|mmap)\(|NSData\(|Data\(referencing|UserDefaults|NSUbiquitousKeyValueStore|CFPreferences|AppStorage|enumerator\(at|subpathsOfDirectory' "Sources/Core/Paths/|$STDIN_WRITE" $SCAN
 scan envread 'ProcessInfo|\bgetenv\(|\bsetenv\(|\benviron\b' 'Sources/Core/Env/' $SCAN
 # Only the readers named in the architecture open the default folder's settings file: `HookRecord`,
 # the pick service and the `init`, `doctor` and `link` commands. `run` uses the saved verdict.
@@ -107,9 +110,9 @@ scan tokenstring '"launch"|launch/' 'Sources/Core/Launch/' $SCAN Tests
 # Only the named no-follow writer file may write or delete.
 WRITER='Sources/Core/Paths/NoFollowWriter\.swift:'
 scan delete 'removeItem|trashItem|unlinkat|\bunlink\(|\brmdir\(|remove\(atPath|replaceItem|(^|[^A-Za-z0-9_.])remove\(|removeObject|removePersistentDomain|removeObjectForKey|UserDefaults|NSUbiquitousKeyValueStore|CFPreferences|AppStorage|recycle\(' "$WRITER" $SCAN
-scan write 'write\(to|write\(contentsOf|\.write\(|\bfwrite\(|createFile|createDirectory|moveItem|copyItem|linkItem|createSymbolicLink|setAttributes|forWritingTo|forUpdating|\bfopen\(|\bcreat\(|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|\brename[a-z]*\(|\bsymlink[a-z]*\(|\blink[a-z]*\(|\bmkdir[a-z]*\(|\bmkstemp\(|\b[fl]?chmod(at)?\(|\b[fl]?chown(at)?\(|\bf?truncate\(|setxattr|removexattr|\bacl_(set|delete)[a-z_]*\(|\b(f?chmodx_np|mkdirx_np|mkfifox_np|f?setattrlist(at)?|openx_np|umaskx_np|[fl]?chflags(at)?)\(|OutputStream|atomically' "$WRITER" $SCAN
+scan write 'write\(to|write\(contentsOf|\.write\(|\bfwrite\(|createFile|createDirectory|moveItem|copyItem|linkItem|createSymbolicLink|setAttributes|forWritingTo|forUpdating|\bfopen\(|\bcreat\(|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|\brename[a-z]*\(|\bsymlink[a-z]*\(|\blink[a-z]*\(|\bmkdir[a-z]*\(|\bmkstemp\(|\b[fl]?chmod(at)?\(|\b[fl]?chown(at)?\(|\bf?truncate\(|setxattr|removexattr|\bacl_(set|delete)[a-z_]*\(|\b(f?chmodx_np|mkdirx_np|mkfifox_np|f?setattrlist(at)?|openx_np|umaskx_np|[fl]?chflags(at)?)\(|OutputStream|atomically' "$WRITER|$STDIN_WRITE" $SCAN
 # POSIX and stdio write primitives, bare write(fd, ...), copy/clone calls and timestamp changes.
-scan write '(^|[^A-Za-z0-9_.])write\(|\bp?writev?\(|\b(fputs|fputc|fputws|putc|putc_unlocked|fprintf|vfprintf|dprintf|vdprintf)\(|\b(f?copyfile|fcopyfile|clonefile(at)?|fclonefileat|copy_file_range|sendfile)\(|\bexchangedata\(|\b(utimes|futimes|lutimes|utime|utimensat|futimens)\(|\b(mknod(at)?|mkfifo(at)?|fsetxattr|fremovexattr)\(' "$WRITER" $SCAN
+scan write '(^|[^A-Za-z0-9_.])write\(|\bp?writev?\(|\b(fputs|fputc|fputws|putc|putc_unlocked|fprintf|vfprintf|dprintf|vdprintf)\(|\b(f?copyfile|fcopyfile|clonefile(at)?|fclonefileat|copy_file_range|sendfile)\(|\bexchangedata\(|\b(utimes|futimes|lutimes|utime|utimensat|futimens)\(|\b(mknod(at)?|mkfifo(at)?|fsetxattr|fremovexattr)\(' "$WRITER|$STDIN_WRITE" $SCAN
 # Preference stores, descriptor re-opens and resource-value writes also write outside the no-follow writer.
 scan write 'UserDefaults|NSUbiquitousKeyValueStore|CFPreferences|AppStorage|\b(freopen|openat)\(|setResourceValues?|writeTo(File|URL)|NSKeyedArchiver|NSFileCoordinator' "$WRITER" $SCAN
 scan xctest 'import[[:space:]]+((typealias|struct|class|enum|protocol|let|var|func)[[:space:]]+)?XCTest\b|XCTestCase|XCTAssert' '' $SCAN Tests

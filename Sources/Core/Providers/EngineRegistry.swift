@@ -12,8 +12,10 @@ public struct EngineRegistry: Sendable {
         self.providers = providers
     }
 
-    /// The table's engines and no provider besides `claude`'s own flow.
-    public static let standard = EngineRegistry(specs: EngineTable.specs)
+    /// The table's engines and the provider of each engine with a reader: `claude` runs through its
+    /// own flow, so it has none here.
+    public static let standard = EngineRegistry(
+        specs: EngineTable.specs, providers: [Engine.codex: CodexProvider()])
 
     public func spec(for engine: String) -> EngineSpec? {
         specs.first { $0.engine == engine }

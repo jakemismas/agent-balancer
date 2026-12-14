@@ -27,6 +27,11 @@ struct LoginCommand: ParsableCommand {
         guard let account = before.account(label) else {
             throw ToolError("No account is labelled '\(Display.safe(label))'.")
         }
+        guard account.resolvedEngine == Engine.claude else {
+            throw ToolError(
+                "'\(Display.safe(label))' is a Codex account. Sign in with `codex login` in Terminal, then run `agent-balancer refresh`."
+            )
+        }
         if account.kind == Kind.folder {
             guard !paste else {
                 throw ToolError("--paste is for token accounts. A folder account signs in itself.")

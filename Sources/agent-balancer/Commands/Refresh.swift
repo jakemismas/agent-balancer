@@ -37,6 +37,9 @@ struct RefreshCommand: ParsableCommand {
             print("No accounts to refresh.")
             return
         }
+        // Another engine's accounts are read by that engine's own reader, further down.
+        let codexAccounts = accounts.filter { $0.resolvedEngine == Engine.codex }
+        accounts = accounts.filter { $0.resolvedEngine == Engine.claude }
 
         // A sign-in check that sees the old sign-in leaves a probe's rejection standing, so such
         // an account is probed again even while its reading is fresh. The rest keep the
@@ -77,6 +80,17 @@ struct RefreshCommand: ParsableCommand {
             }
             if result.failed { failed = true }
         }
+        // The checks share one end, earlier than the menu's, so the rebuild below still runs.
+        let end = CommandDeadline.end(
+            context: context, started: started, seconds: CommandDeadline.refreshSignInSeconds)
+        let codexResults = ChildDeadline.within(until: end) {
+            CodexReader(context: context, config: config).refresh(
+                accounts: codexAccounts, force: force)
+        }
+        for result in codexResults {
+            print("\(Display.safe(result.label)): " + result.line)
+            if result.failed { failed = true }
+        }
         Self.upkeep(context, config, recorded)
         var observations = StatusObservations()
         observations.add(recorder.unrecorded(results))
@@ -86,9 +100,6 @@ struct RefreshCommand: ParsableCommand {
         // a check's `login_rejected` without waiting for the reading to age.
         var tiers: [String: (tier: String, emailDigest: String?)] = [:]
         let runner = ProviderSeam.make(context: context).runner
-        // The checks share one end, earlier than the menu's, so the rebuild below still runs.
-        let end = CommandDeadline.end(
-            context: context, started: started, seconds: CommandDeadline.refreshSignInSeconds)
         var cutOff: [String] = []
         ChildDeadline.within(until: end) {
             for account in accounts where Kind.signInChecked.contains(account.kind) {

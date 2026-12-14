@@ -437,7 +437,9 @@ public enum MenuBuilder {
     static func accounts(_ snapshot: StatusSnapshot, _ inputs: MenuInputs) -> AccountsScreen {
         let staleAfter = staleAfterSeconds(backgroundMinutes: inputs.backgroundMinutes)
         let rows = snapshot.accounts.map {
-            row($0, staleAfter: staleAfter, showFable: snapshot.showFable, now: inputs.now)
+            row(
+                $0, staleAfter: staleAfter, showFable: snapshot.showFable, now: inputs.now,
+                generatedAt: snapshot.generatedAt)
         }
         var banner: BannerModel?
         if let b = snapshot.banner {
@@ -601,7 +603,8 @@ public enum MenuBuilder {
     }
 
     static func row(
-        _ a: AccountSnapshot, staleAfter: Double, showFable: Bool = false, now: Date? = nil
+        _ a: AccountSnapshot, staleAfter: Double, showFable: Bool = false, now: Date? = nil,
+        generatedAt: Date? = nil
     ) -> RowModel {
         let isMain = a.role == "main"
         var endBadge: String?
@@ -620,7 +623,16 @@ public enum MenuBuilder {
         var notes: [RowNote] = []
         var signInNote: SignInNoteModel?
         var hint: FiveHourHintModel?
-        let ageStale = Double(a.readingsAge ?? 0) > staleAfter
+        // The file's own age counts too, so a stalled writer cannot keep a reading young.
+        var readingAge = a.readingsAge
+        if let stored = readingAge, let now, let generatedAt {
+            let sinceWritten = now.timeIntervalSince(generatedAt)
+            if sinceWritten > 0 {
+                let sum = stored.addingReportingOverflow(Int(min(sinceWritten, 1e12)))
+                readingAge = sum.overflow ? Int.max : sum.partialValue
+            }
+        }
+        let ageStale = Double(readingAge ?? 0) > staleAfter
         var dimmed = false
         let body: RowBody
         if a.state == "error", let e = a.error, e.code != "settings_changed" {
@@ -652,7 +664,7 @@ public enum MenuBuilder {
             hint = fiveHourHint(a)
             if ageStale {
                 dimmed = true
-                if !hasStaleWarning, let age = a.readingsAge {
+                if !hasStaleWarning, let age = readingAge {
                     notes.append(
                         RowNote(text: "Last read \(MenuFormat.ago(seconds: age)).", style: .warning)
                     )

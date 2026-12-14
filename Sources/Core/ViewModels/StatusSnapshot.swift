@@ -286,7 +286,8 @@ public struct AccountSnapshot: Decodable, Equatable, Sendable {
 
 public struct NextChoiceSnapshot: Decodable, Equatable, Sendable {
     public var label: String?
-    public var reason: String
+    /// The menu does not show it, so a status without it still reads.
+    public var reason: String?
 }
 
 public struct NextSnapshot: Decodable, Equatable, Sendable {

@@ -599,6 +599,11 @@
   `readingsAge` is 0 for a reading stamped in the future. The orchestrator examples handle a timeout
   and a null `usedPercent`. The uninstall steps in the README and the guide say to turn off Open at
   login first. Tests check these rows against the code.
+- The menu ages an account row by the status file's own age as well as the row's stored reading age,
+  so a stale row dims and shows how long ago it was read even when the tool has stopped rewriting
+  the status file. The menu also reads a status file whose `next` entries have no `reason`. It used
+  to count the stored reading age alone, so a stalled writer kept a row looking fresh, and it failed
+  to read such a file.
 
 ## 1.2.0
 

@@ -14,9 +14,10 @@ extension ViewModelTests {
         """
     }
 
-    /// A reading is stale after two refresh intervals: two weeks at the largest interval.
+    /// A reading is stale after two refresh intervals: two weeks at the largest interval. The
+    /// status is 120 seconds old at the menu's clock, so the stored age is that much younger.
     @Test func theStaleBoundHoldsAtTheLargestAcceptedInterval() throws {
-        for (age, dimmed) in [(1_209_600, false), (1_209_601, true)] {
+        for (age, dimmed) in [(1_209_480, false), (1_209_481, true)] {
             let screen = Self.screen(Self.json(Self.agedRow(age)), minutes: 10_080)
             guard case .accounts(let a) = screen else {
                 Issue.record("no rows at \(age)")

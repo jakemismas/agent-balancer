@@ -80,8 +80,12 @@ public final class SignInNoticeCenter {
     public init(notifier: SignInNotifier) { self.notifier = notifier }
 
     /// Posts what is due and returns the labels newly waiting to be recorded. Pending entries
-    /// whose end has moved on (signed in again) or that the tool already recorded are dropped.
+    /// for removed accounts, whose end has moved on (signed in again) or that the tool already
+    /// recorded are dropped.
     public func process(_ snapshot: StatusSnapshot) -> [String] {
+        // An account the list no longer holds has nothing left to record.
+        let listed = Set(snapshot.accounts.map(\.label))
+        pending = pending.filter { listed.contains($0.key) }
         for a in snapshot.accounts {
             guard let end = pending[a.label] else { continue }
             if a.signIn?.noticeKey != end || a.signIn?.notifiedEndsAt == end {

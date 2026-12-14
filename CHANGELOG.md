@@ -617,6 +617,10 @@
   requires the first line of the packaged tool's `--version` to equal the release version. They used
   to skip the list without a word, build as version 0.0.0 and accept any output that held the
   version.
+- Open at login shows "Approve Open at login in System Settings." under its checkbox when the system
+  still waits for your approval, and a refresh clears an old Open at login error and reads the
+  system's state again. The app stops retrying a sign-in notice for an account you removed. It used
+  to keep an old error until the next change and keep the notice of a removed account.
 
 ## 1.2.0
 

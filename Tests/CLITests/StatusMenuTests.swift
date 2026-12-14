@@ -672,6 +672,7 @@ private struct TestContent: View {
 @Suite struct LoginItemTests {
     final class Service: LoginItemService {
         var isEnabled = false
+        var needsApproval = false
         var fails = false
         var calls: [String] = []
 
@@ -702,6 +703,28 @@ private struct TestContent: View {
         #expect(!item.isOn && item.error == "Could not change Open at login.")
     }
 
+    @Test func registrationThatNeedsApprovalSaysSo() {
+        let service = Service()
+        service.needsApproval = true
+        let item = LoginItem(service: service)
+        item.refresh()
+        #expect(!item.isOn && item.error == "Approve Open at login in System Settings.")
+        service.needsApproval = false
+        item.refresh()
+        #expect(item.error == nil)
+    }
+
+    @Test func aRefreshClearsAnOldFailureOnceTheStatusNoLongerFails() {
+        let service = Service()
+        let item = LoginItem(service: service)
+        service.fails = true
+        item.toggle()
+        #expect(item.error == "Could not change Open at login.")
+        service.fails = false
+        item.refresh()
+        #expect(item.error == nil)
+    }
+
     /// The menu no longer offers Open at login or the usage page: neither row, nor the state or
     /// the call behind it, is left in the panel or the app model. The login item's types stay
     /// for the settings that take it over, and only they reach the system's service.
@@ -727,7 +750,7 @@ private struct TestContent: View {
         // Only the seam's own type calls the system's service.
         for (path, text) in try AppSurfaceTests.appSources() {
             let calls = text.components(separatedBy: "SMAppService.mainApp").count - 1
-            #expect(calls == (path == "AppModel.swift" ? 3 : 0), "\(path)")
+            #expect(calls == (path == "AppModel.swift" ? 4 : 0), "\(path)")
         }
     }
 }

@@ -127,6 +127,19 @@ import Testing
         #expect(notifier.delivered.map(\.account) == ["a", "b", "b"])
     }
 
+    @Test func aRemovedAccountsPendingNoticeIsDropped() {
+        let (center, _) = Self.center()
+        _ = center.process(
+            F.status([
+                F.account(label: "a", level: "warning"), F.account(label: "b", level: "warning"),
+            ]))
+        #expect(center.pending.keys.sorted() == ["a", "b"])
+        _ = center.process(F.status([F.account(label: "a", level: "warning")]))
+        #expect(center.pending.keys.sorted() == ["a"])
+        _ = center.process(F.status([]))
+        #expect(center.pending.isEmpty)
+    }
+
     @Test func aPostedNoticeWaitsAsPendingUntilTheToolRecordsIt() {
         let (center, _) = Self.center()
         let snapshot = F.status([F.account(level: "warning")])
@@ -159,11 +172,11 @@ import Testing
         _ = center.process(first)
         _ = center.process(F.status([F.account(level: "warning", endsAt: Self.later)]))
         #expect(center.pending == ["main": laterDate])
-        // No row for the account: the entry stays until it comes back.
+        // No row for the account: it was removed, so the entry goes.
         (center, _) = Self.center()
         _ = center.process(first)
         _ = center.process(F.status([]))
-        #expect(center.pending.count == 1)
+        #expect(center.pending.isEmpty)
     }
 
     @Test func aLabelTheToolWouldNotAcceptPostsNothing() {

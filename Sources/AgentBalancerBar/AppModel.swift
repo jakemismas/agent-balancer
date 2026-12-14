@@ -70,28 +70,45 @@ enum AddAccount {
 @MainActor
 protocol LoginItemService {
     var isEnabled: Bool { get }
+    /// Registered, but the person still has to allow it in System Settings.
+    var needsApproval: Bool { get }
     func register() throws
     func unregister() throws
 }
 
 struct MainAppLoginItem: LoginItemService {
     var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
+    var needsApproval: Bool { SMAppService.mainApp.status == .requiresApproval }
     func register() throws { try SMAppService.mainApp.register() }
     func unregister() throws { try SMAppService.mainApp.unregister() }
 }
 
 @MainActor @Observable
 final class LoginItem {
+    static let approvalText = "Approve Open at login in System Settings."
+    static let failureText = "Could not change Open at login."
+
     private let service: LoginItemService
     private(set) var isOn = false
-    private(set) var error: String?
+    private var needsApproval = false
+    private var failure: String?
+
+    /// The line under the checkbox: the last change's failure, else the approval it waits for.
+    var error: String? { failure ?? (needsApproval ? Self.approvalText : nil) }
 
     init(service: LoginItemService) {
         self.service = service
     }
 
+    /// Reads the system's state again; an old failure goes, since the state is what counts now.
     func refresh() {
+        failure = nil
+        read()
+    }
+
+    private func read() {
         isOn = service.isEnabled
+        needsApproval = service.needsApproval
     }
 
     func toggle() {
@@ -101,11 +118,11 @@ final class LoginItem {
             } else {
                 try service.register()
             }
-            error = nil
+            failure = nil
         } catch {
-            self.error = "Could not change Open at login."
+            failure = Self.failureText
         }
-        refresh()
+        read()
     }
 }
 

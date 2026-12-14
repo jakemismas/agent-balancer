@@ -645,6 +645,9 @@
   both read from `WindowName`. Four members only tests used moved to test support, the meter order
   lives on `MetersModel.ordered`, three test files are renamed to match their suites, and the
   private refresh recorder is named for what it stores. The change keeps behavior.
+- The docs check now reads `skill/agent-balancer/SKILL.md`, `docs/CONTRACT.md` and `llms.txt` as
+  well as the README and the guide, flags on a wrapped command line included. It fails, and names
+  the file, when a command or flag they show is not in `--help`.
 
 ## 1.2.0
 

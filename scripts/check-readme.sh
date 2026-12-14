@@ -19,6 +19,12 @@
 #   it that starts the part, begins a command whose subcommand and flags must be in its --help.
 #   No flag may sit in plain text, and in plain text agent-balancer followed by spaces or tabs and
 #   a word fails unless that word is on the list below.
+# - Other docs: skill/agent-balancer/SKILL.md, docs/CONTRACT.md and llms.txt are read for their code
+#   only. Each agent-balancer command in an inline code span or fenced line must name a subcommand
+#   and flags that are in --help; the message names the file. A line in a fence that starts with
+#   whitespace and then [ or -- wraps the line above, so its flags are read against that command.
+#   A bare span whose first word is not a listed subcommand is out of scope. Their other lines are
+#   not read.
 # - Status transcripts: a fenced block whose info string is text shows what agent-balancer status
 #   prints. Its first line is a "$ " prompt and agent-balancer status, alone or with --cached, read
 #   as code, and every later line has the shape of a line the status table prints for one of the
@@ -107,6 +113,10 @@ config_listed="$("$BIN" config --help | subcommands)"
 
 # The files the rules on characters, commands and links read.
 DOCS="README.md docs/GUIDE.md"
+# The files whose commands and flags alone are read: SKILL.md, the contract and llms.txt.
+COMMAND_DOCS="skill/agent-balancer/SKILL.md docs/CONTRACT.md llms.txt"
+# The doc being read, named in the messages of the command checks.
+CURRENT=""
 # The made-up labels: the only accounts a status transcript or a scene source may name.
 LABELS='main|personal|lab|spare-a|spare-b'
 
@@ -238,7 +248,7 @@ read_code() {
     # A line of backticks with a backtick after them is a code span, not a fence.
     if (mark ~ /^~/ || index(info, "`") == 0) {
       flush()
-      fence = mark; opened = NR; findent = indent($0)
+      fence = mark; opened = NR; findent = indent($0); cmdhead = ""
       sub(/^[ \t]+/, "", info); sub(/[ \t]+$/, "", info)
       data = (info == "json")
       shown = (info == "text"); first = 1
@@ -268,8 +278,19 @@ read_code() {
       } else print "T " NR " " line
       next
     }
-    line = $0; sub(/^[ \t]+/, "", line); sub(/^[$%] +/, "", line)
-    if (line ~ /[^ \t]/) parts(line, 1)
+    line = $0; cont = (indent($0) > findent && line ~ /^[ \t]+(\[|--)/ && cmdhead != "")
+    sub(/^[ \t]+/, "", line); sub(/^[$%] +/, "", line)
+    # A wrapped line of flags belongs to the command above it, so it is read against that command.
+    if (cont) { gsub(/[|]/, " ", line); parts(cmdhead " " line, 0); next }
+    if (line ~ /[^ \t]/) {
+      parts(line, 1)
+      cmdhead = ""
+      n = split(line, wd, /[ \t]+/)
+      if (wd[1] == "agent-balancer" || wd[1] ~ /\/agent-balancer$/) {
+        for (i = 1; i <= n && wd[i] !~ /^[-\[<$"]/ && index(wd[i], q) != 1; i++)
+          cmdhead = cmdhead (i > 1 ? " " : "") wd[i]
+      }
+    }
     next
   }
   /^[[:space:]]*$/ { flush(); next }
@@ -306,14 +327,22 @@ check_command() {
   [ "$#" -gt 0 ] || return 0
   sub="$1"
   shift
+  # A flag right after the tool's name is an option of the tool itself.
+  case "$sub" in
+    --[a-z]*)
+      "$BIN" --help | grep -E -- "^ +(-[A-Za-z], )?${sub%%=*}( |$)" > /dev/null \
+        || bad "flag '$sub' is not an option of the agent-balancer tool itself (in $CURRENT)"
+      return 0
+      ;;
+  esac
   if ! listed_in "$listed" "$sub"; then
-    bad "command '$sub' is not in agent-balancer --help"
+    bad "command '$sub' is not in agent-balancer --help (in $CURRENT)"
     return 0
   fi
   words=("$sub")
   if [ "$sub" = config ]; then
     if ! listed_in "$config_listed" "${1:-}"; then
-      bad "command 'config ${1:-}' is not in agent-balancer config --help"
+      bad "command 'config ${1:-}' is not in agent-balancer config --help (in $CURRENT)"
       return 0
     fi
     words+=("$1")
@@ -335,7 +364,7 @@ check_command() {
     else
       found="$(printf '%s\n' "$help" | grep -E -- "^ +(-[A-Za-z], )?$word( |$)" || true)"
     fi
-    [ -n "$found" ] || bad "flag '$word' is not an option of agent-balancer ${words[*]}"
+    [ -n "$found" ] || bad "flag '$word' is not an option of agent-balancer ${words[*]} (in $CURRENT)"
   done
 }
 
@@ -386,8 +415,32 @@ status_line() {
     -e "^next( for fable)?: ($LABELS|none)\$" <<<"$1"
 }
 
-for doc in $DOCS; do
+for doc in $DOCS $COMMAND_DOCS; do
   [ -f "$doc" ] || { bad "the doc $doc is missing"; continue; }
+  CURRENT="$doc"
+  case " $COMMAND_DOCS " in
+    *" $doc "*)
+      # These files hold prose and tables as well, so only each agent-balancer command in their code
+      # is read, with the same checks of its subcommand and flags.
+      set -f
+      while IFS= read -r item; do
+        case "$item" in S\ * | L\ *) check_part L "${item#? }" ;; esac
+      done <<EOF
+$(read_code "$doc")
+EOF
+      # A span that starts with a subcommand, such as `link --repair`, is read as that command.
+      while IFS= read -r item; do
+        item="${item//\`/}"
+        # shellcheck disable=SC2086
+        set -- $item
+        if [ -n "${1:-}" ] && listed_in "$listed" "$1"; then check_command agent-balancer "$@"; fi
+      done <<EOF
+$(grep -oE '`[^`]+`' "$doc" || true)
+EOF
+      set +f
+      continue
+      ;;
+  esac
   if grep -qiE '<(code|pre|kbd|samp|tt)[[:space:]>]' "$doc"; then
     bad "$doc uses an HTML code tag: write code in Markdown"
   fi

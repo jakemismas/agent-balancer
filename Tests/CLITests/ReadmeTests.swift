@@ -779,7 +779,7 @@ import Testing
             [
                 "scripts/check-readme.sh", "README.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md",
                 "SECURITY.md", "LICENSE", "docs/CONTRACT.md", "docs/ARCHITECTURE.md", guide,
-                "docs/ORCHESTRATORS.md", "scripts/readme-fixture.sh",
+                "docs/ORCHESTRATORS.md", "scripts/readme-fixture.sh", skill, "llms.txt",
             ] + LeakShapes.sceneSources + LeakShapes.picturePaths + extra
         for file in files {
             let to = root.appendingPathComponent(file)
@@ -845,6 +845,8 @@ import Testing
     /// A word in Japanese script, standing for a name written outside ASCII.
     static let nameOutsideASCII = "\u{30C6}\u{30B9}\u{30C8}"
 
+    static let skill = "skill/agent-balancer/SKILL.md"
+
     static func guardCases() -> [GuardCase] {
         let readme = "README.md"
         let readmeScenes = "Sources/AgentBalancerBar/ReadmeScenes.swift"
@@ -891,11 +893,15 @@ import Testing
         let account = "names an account outside the fixture"
         let word = "has a word that is neither"
         let script = Self.scriptKey
+        let itself = "is not an option of the agent-balancer tool itself"
         let name = Self.nameOutsideASCII
         return [
             edit(
                 "a bare `link --repairs`", span, guide, "`agent-balancer link <label> --repair`",
                 "`link --repairs`"),
+            edit(
+                "a renamed top-level flag in the contract", itself, "docs/CONTRACT.md",
+                "agent-balancer --version", "agent-balancer --versions"),
             edit("a bare `eventz`", span, guide, "`agent-balancer events`", "`eventz`"),
             edit("a bare flag", span, readme, "`agent-balancer pick --json`", "`--json`"),
             edit(
@@ -1292,6 +1298,40 @@ import Testing
         let (status, cleaned, printed) = try Self.checkCopy(guardCase.change)
         #expect(status == 1, "\(printed)")
         #expect(printed.contains("FAIL readme: ") && printed.contains(guardCase.key), "\(printed)")
+        #expect(cleaned, "the temporary file outlived the run")
+    }
+
+    /// One planted rename in each of SKILL.md, CONTRACT.md and llms.txt: the check fails, and its
+    /// message names the file and the flag or command.
+    @Test(arguments: [
+        (
+            "skill/agent-balancer/SKILL.md", "agent-balancer events --json --after <cursor>",
+            "agent-balancer events --json --afters <cursor>", "flag '--afters'"
+        ),
+        ("docs/CONTRACT.md", "`link --repair`", "`link --repairs`", "flag '--repairs'"),
+        (
+            "docs/CONTRACT.md", "`config clear-main`", "`config clear-mains`",
+            "command 'config clear-mains'"
+        ),
+        (
+            "llms.txt", "`agent-balancer status --json --cached`",
+            "`agent-balancer status --json --cacheds`", "flag '--cacheds'"
+        ),
+        (
+            "llms.txt", "`agent-balancer events --json`", "`agent-balancer eventz --json`",
+            "command 'eventz'"
+        ),
+        ("docs/CONTRACT.md", "[--type <type>]", "[--typez <type>]", "flag '--typez'"),
+        ("docs/CONTRACT.md", "[--dry-run]", "[--dry-runs]", "flag '--dry-runs'"),
+    ])
+    func aRenamedCommandOrFlagInASkillContractOrLlmsFileFailsNamingTheFile(
+        file: String, old: String, new: String, named: String
+    ) throws {
+        let (status, cleaned, printed) = try Self.checkCopy {
+            try Self.replace(old, with: new, in: file, under: $0)
+        }
+        #expect(status == 1, "\(printed)")
+        #expect(printed.contains("\(named)") && printed.contains("(in \(file))"), "\(printed)")
         #expect(cleaned, "the temporary file outlived the run")
     }
 

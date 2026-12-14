@@ -39,7 +39,8 @@ final class Capture: @unchecked Sendable {
 }
 
 /// Runs one child with an argument array and no shell, captures both streams up to a cap and ends
-/// the child at the timeout. Shared by the `claude` runner and the menu app's CLI runner.
+/// the child at the timeout. Shared by the `claude` runner and the menu app's CLI runner. The safety
+/// scan lets only the Runner folder name the process type or the spawn calls, in comments too.
 enum ChildProcess {
     static func run(
         executable exe: URL, program: String, arguments: [String],

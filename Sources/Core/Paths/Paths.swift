@@ -51,6 +51,9 @@ public enum Paths {
 }
 
 /// Folder and file names under the data folder (docs/ARCHITECTURE.md section 13).
+///
+/// Lock order: `pick.lock`, then `probe-<label>.lock`; `history.lock`, then `token-records.lock`.
+/// Take locks in this order everywhere so two commands never wait on each other.
 public enum Layout {
     public static let readingsFolders = ["state", "readings"]
     public static let locksFolders = ["locks"]

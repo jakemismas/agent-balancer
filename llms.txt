@@ -25,7 +25,8 @@ The main commands, each a subcommand of `agent-balancer`:
 ## Optional
 
 - [Architecture](docs/ARCHITECTURE.md): how the code is built, and the repository file map.
+- [Module map](docs/ARCHITECTURE.md#module-map): each folder of `Sources/`, its job, what it depends on and what uses it.
 - [Changelog](CHANGELOG.md): what changed in each version.
 - [Security policy](SECURITY.md): how to report a vulnerability.
-- [Contributing](CONTRIBUTING.md): how to build, test and propose a change.
+- [Contributing](CONTRIBUTING.md): how to build, test and propose a change, how to run one test suite and the no-screen rules.
 - [Releasing](docs/RELEASING.md): how a release is cut.

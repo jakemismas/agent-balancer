@@ -41,6 +41,41 @@ permission, and the shipped app holds none of its code. It refuses to run unless
 is installed at `/opt/homebrew/bin` or `/usr/local/bin`, where Manage accounts looks for it, and it
 refuses an output folder that is your home or inside its `.claude` or `.agent-balancer`.
 
+## Working in the code
+
+First reads:
+
+- The [module map](docs/ARCHITECTURE.md#module-map) at the top of `docs/ARCHITECTURE.md`: each
+  folder of `Sources/`, its job, what it depends on and what uses it.
+- [docs/CONTRACT.md](docs/CONTRACT.md) for anything a caller sees.
+- `scripts/check-safety.sh` for the rules the scan enforces. It matches text, so a rule applies to
+  comments and strings too.
+
+Run one suite:
+
+```
+swift build --build-tests
+swift test --skip-build --filter <SuiteName>
+```
+
+A command line test runs the built `agent-balancer`, so build first. On a Mac with only the Command
+Line Tools, add the plugin flags that `scripts/check.sh` passes.
+
+Test layout:
+
+- `Tests/CoreTests` holds unit tests of `Sources/Core`, including the view models.
+- `Tests/CLITests` runs the built tool under a temporary home with the fake `claude`, and holds the
+  tests that read the docs and the sources.
+- `Tests/Fixtures` holds recorded outputs, the golden files and the fake `claude` in `bin/`.
+
+No test shows a window, activates the app, posts a notification or writes the pasteboard. Tests
+reach those calls only through injected seams, and `NoScreenTests` reads every test source and
+fails on a banned call.
+
+To add a test, copy the nearest suite and use Swift Testing (`import Testing`), never XCTest. Give
+each test its own temporary home. Build a planted token from split strings, so the source never
+holds a whole one. Filter the output of a run that plants tokens before you print it.
+
 ## Safety rules
 
 `scripts/check.sh` runs `scripts/check-safety.sh`, a text scan of the sources, so

@@ -1,7 +1,9 @@
 import Foundation
 
 /// The only file that writes or deletes. Every create, rename and mode change works relative to a
-/// folder handle opened with `O_NOFOLLOW`, so a planted symlink never redirects a write.
+/// folder handle opened with `O_NOFOLLOW`, so a planted symlink never redirects a write. The safety
+/// scan lets only this file name the calls that write or delete, in comments and strings too, so
+/// keep such words out of other files.
 public struct NoFollowWriter: Sendable {
     public let root: URL
     /// Off only for `doctor`'s reads of names and access lists, which go on inside a folder the

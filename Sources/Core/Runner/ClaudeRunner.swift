@@ -248,8 +248,8 @@ public struct ClaudeRunner: Sendable {
     }
 }
 
-/// The probe command line of docs/ARCHITECTURE.md section 6.2. The probe itself ships in a later
-/// slice; the form is fixed here so the safe-mode rule lives in one place.
+/// The probe command line of docs/ARCHITECTURE.md section 6.2, kept in one place so the safe-mode
+/// rule has one home.
 public enum ProbeForm {
     /// The model name a Fable probe passes to `--model`.
     public static let fableModel = "fable"

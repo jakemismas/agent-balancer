@@ -111,6 +111,42 @@ import Testing
         #expect(text.contains("It does not pick."))
     }
 
+    /// The module map link names a heading that exists, every path the map names exists, and the
+    /// contributing guide has its section on working in the code.
+    @Test func theModuleMapAndTheContributingSectionExist() throws {
+        let text = try Self.file()
+        #expect(text.contains("](docs/ARCHITECTURE.md#module-map)"))
+        let doc = try ReadmeTests.read("docs/ARCHITECTURE.md")
+        let start = try #require(doc.range(of: "\n## Module map\n"))
+        let end = try #require(doc.range(of: "\n## ", range: start.upperBound..<doc.endIndex))
+        let map = String(doc[start.upperBound..<end.lowerBound])
+        let paths = map.matches(of: /`((?:Sources|scripts)\/[A-Za-z0-9._\/-]+)`/).map {
+            String($0.output.1)
+        }
+        #expect(paths.count >= 20)
+        let core = Support.root.appendingPathComponent("Sources/Core")
+        let folders = try FileManager.default.contentsOfDirectory(
+            at: core, includingPropertiesForKeys: [.isDirectoryKey]
+        ).filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        #expect(folders.count >= 18)
+        for folder in folders {
+            #expect(
+                map.contains("`Sources/Core/\(folder.lastPathComponent)/`"),
+                "\(folder.lastPathComponent)")
+        }
+        for path in paths {
+            #expect(
+                FileManager.default.fileExists(
+                    atPath: Support.root.appendingPathComponent(path).path),
+                "\(path)")
+        }
+        let contributing = try ReadmeTests.read("CONTRIBUTING.md")
+        #expect(contributing.contains("\n## Working in the code\n"))
+        #expect(
+            contributing.contains(
+                "swift build --build-tests\nswift test --skip-build --filter <SuiteName>"))
+    }
+
     @Test func itIsPrintableAsciiWithMadeUpDataOnly() throws {
         let text = try Self.file()
         #expect(

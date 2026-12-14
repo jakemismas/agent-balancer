@@ -42,7 +42,8 @@ extension Account {
 }
 
 public enum AccountKinds {
-    /// The handler for a kind this version implements, or nil for one that arrives later.
+    /// The handler for a login or folder account. A token account has none: `TokenKind` and the
+    /// Tokens module serve it, so a new kind needs both.
     public static func handler(for kind: String) -> AccountKindHandler? {
         switch kind {
         case Kind.login: return LoginKind()

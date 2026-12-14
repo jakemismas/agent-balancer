@@ -45,7 +45,8 @@ public struct PickDecision: Equatable, Sendable {
 }
 
 /// The pure picker of docs/ARCHITECTURE.md section 7.2: `(config, readings, now, model)` to a
-/// decision. It reads no file and starts no process.
+/// decision. It reads no file and starts no process. Keep it free of I/O and the clock: `PickService`
+/// does both, so the decision stays testable as a table.
 public enum Picker {
     private struct Eligible {
         var index: Int

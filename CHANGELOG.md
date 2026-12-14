@@ -621,6 +621,11 @@
   still waits for your approval, and a refresh clears an old Open at login error and reads the
   system's state again. The app stops retrying a sign-in notice for an account you removed. It used
   to keep an old error until the next change and keep the notice of a removed account.
+- The architecture guide opens with a module map: each folder of `Sources/`, its job, what it
+  depends on and what uses it. CONTRIBUTING.md has a "Working in the code" section on how to run one
+  test suite, how the tests are laid out and the no-screen rules, and `llms.txt` links both. Two
+  outdated code comments are corrected, and a few more say where the safety scan and the lock order
+  apply.
 
 ## 1.2.0
 

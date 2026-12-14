@@ -113,6 +113,7 @@ public struct PickService: Sendable {
             }
         }
         // What the probes found is recorded however the pick ends, after the pick lock is let go.
+        // This defer is declared before the lock's, so it runs after the lock is released.
         defer {
             // A rejection a probe found after the deadline counts too.
             observations.add(watch.close().filter(Self.rejectsSignIn))

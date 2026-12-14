@@ -569,7 +569,8 @@ import Testing
             .map { String($0.dropFirst(3)) }
         #expect(
             headings == [
-                "Tools", "Build and check", "Safety rules", "Issue first", "Landing", "License",
+                "Tools", "Build and check", "Working in the code", "Safety rules", "Issue first",
+                "Landing", "License",
             ])
         try Self.expectPoints(
             [
@@ -587,6 +588,16 @@ import Testing
                         "swift build -c release", "the README check", "the release check",
                         "builds the app and the command line tool",
                         "makes the README pictures in `docs/media/` from the running app",
+                    ]
+                ),
+                (
+                    "Working in the code",
+                    [
+                        "[module map](docs/ARCHITECTURE.md#module-map)",
+                        "swift build --build-tests swift test --skip-build --filter <SuiteName>",
+                        "`Tests/CoreTests`",
+                        "`Tests/CLITests`", "`Tests/Fixtures`", "`NoScreenTests`",
+                        "never XCTest", "split strings",
                     ]
                 ),
                 (

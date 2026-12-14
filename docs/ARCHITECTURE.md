@@ -4,6 +4,130 @@ This document is the binding, living design of agent-balancer. A change to a con
 updates this file in the same change. Section numbers and titles are stable because other
 documents and issues cite them.
 
+## Module map
+
+This map is read from the code. Core is one library target, so the compiler lets any Core folder
+use any other. The folders below do call each other in both directions in places; the lists show
+the calls that exist, not a layering the build enforces. `Env`, `Models`, `Paths` and `Scrub` are
+shared by most folders, so the lists leave them out unless a folder has no other link. Section 4
+holds the file layout and the contracts, and section 13 the permission rules.
+
+Core, in `Sources/Core/`:
+
+- **Env**, `Sources/Core/Env/`: the one reader of the process environment (`Env`, `ToolContext`),
+  the shared list of environment names that never reach a child (`ProtectedEnv`) and the terminal
+  check for a typed consent (`ConsentTerminal`). Depends on: `Models` for messages and errors.
+  Used by: nearly every other folder.
+- **Scrub**, `Sources/Core/Scrub/`: redacts token-like text (`Scrubber`) and makes labels and times
+  safe to print (`Display`, `LocalTime`). Depends on: `Env`. Used by: most folders and every
+  command's output.
+- **Models**, `Sources/Core/Models/`: plain data and the error vocabulary (`Account`, `Kind`,
+  `Reading`, `StateCode`, `Issue`, `ToolError`, `Messages`, the `config.json` and `status.json`
+  shapes). Depends on: `Paths` and `Scrub` for a few helpers, and on types of `Accounts`,
+  `Config`, `Launch`, `Links` and `Readings` that its values name. Used by: every folder.
+- **Paths**, `Sources/Core/Paths/`: every file read, write, delete and lock under the data folder.
+  `NoFollowWriter` is the only file that writes or deletes, `NoFollowReader` the only reader,
+  `Layout` names every folder and lock file, `AccessList` and `FileStamp` read modes and access
+  lists, and `RenderOutput` checks the folder the app's render flags write into. Depends on: `Env`
+  and `Models`. Used by: every folder that touches a file.
+- **Runner**, `Sources/Core/Runner/`: starts `claude` (`ClaudeRunner`, with `ProbeForm` for the
+  probe command line) and the agent-balancer tool (`CLIRunner`, for the app) through one child
+  process runner (`ChildProcess`) with an argument array, a timeout and an output cap. Also
+  `ChildEnvironment` (the two child environments of section 6.2), `ProgramCheck` and
+  `ToolInterface` (the version the app and the tool share). Depends on: `Env`, `Paths`, `Scrub`,
+  `Models`, and `Picker` for the shell quoting of a path in a printed command. Used by:
+  `Accounts`, `Launch`, `Links`, `Readers`, `Readings`, `Tokens`, `Picker`, `ViewModels`.
+- **Readers**, `Sources/Core/Readers/`: turn `claude` output and session files into typed values:
+  `AuthStatusReader`, `ProbeReader` and `SessionsReader` (the live sessions of the default
+  folder). Depends on: `Runner`, `Accounts`, `Config`, `Launch`, `Readings`. Used by: `Accounts`,
+  `Doctor`, `History`, `Launch`, `Picker`, `Readings`, `Status`, `Tokens`, `Uninstall`,
+  `ViewModels`.
+- **Accounts**, `Sources/Core/Accounts/`: the checks that differ per account kind. `AccountKinds`
+  serves a handler for a login or folder account (`LoginKind`, `FolderKind`); a token account has
+  no handler there and is served by `TokenKind` and the Tokens folder, so a new kind needs both.
+  Also the sign-in state (`SignIn.swift`), the `signin-check` report and the sign-in notice
+  record. Depends on: `Config`, `History`, `Links`, `Readers`, `Runner`, `Status`, `Tokens`. Used
+  by: `Config`, `Doctor`, `History`, `Links`, `Models`, `Picker`, `Readers`, `Readings`,
+  `Status`, `Tokens`, `Uninstall`, `ViewModels`.
+- **Config**, `Sources/Core/Config/`: load, validate and save `config.json` (`ConfigStore`,
+  `ConfigValidator`, `ConfigLimits`). Depends on: `Accounts` and `Launch` for folder and caller
+  setting checks. Used by: every command and most folders.
+- **Launch**, `Sources/Core/Launch/`: the per-launch settings file that carries a token
+  (`LaunchFiles`), the lease of an open pick (`LeaseStore`), the removal of unclaimed files
+  (`Upkeep`) and the check of a caller's settings (`CallerSettings`). Depends on: `Tokens`,
+  `Readers`, `Readings`, `Runner`, `Config`. Used by: `Picker`, `Tokens`, `Readers`, `Readings`,
+  `Status`, `Doctor`, `Uninstall`, `Config`, `Models`.
+- **Tokens**, `Sources/Core/Tokens/`: the token file and the life of a token account: store and
+  secret (`TokenStore`, `TokenSecret`), capture from `claude setup-token` or a paste
+  (`TokenCapture`), `TokenLogin`, and add, replace and remove under the pick lock
+  (`TokenAccounts`). Depends on: `Launch`, `Runner`, `Readers`, `Readings`, `Status`, `History`,
+  `Accounts`, `Config`. Used by: the commands, `Accounts`, `Launch`, `Picker`, `Readings`,
+  `Status`, `Doctor`, `Uninstall`, `History`.
+- **Links**, `Sources/Core/Links/`: the hook record (`HookRecord`, the one reader of the default
+  folder's settings file), the links of folder accounts into the shared config (`Linker`) and
+  the verdict `verify` saves (`Verifier`). Depends on: `Accounts`, `Config`, `History`, `Runner`.
+  Used by: `Accounts`, `Picker`, `Status`, `History`, `Doctor`, `Uninstall`, `Models`.
+- **Readings**, `Sources/Core/Readings/`: probes accounts in parallel, one lock per account, and
+  saves one reading file each (`Refresher`, `ReadingStore`, `ReadingMerge`), with the bounds on
+  reset times and the advice to turn off a five-hour window (`ResetBounds`, `FiveHourSuggestion`).
+  Depends on: `Runner`, `Readers`, `Accounts`, `Config`, `History`, `Launch`, `Status`, `Tokens`.
+  Used by: `Picker`, `Status`, `Tokens`, `Launch`, `Readers`, `History`, `ViewModels`, `Models`.
+- **History**, `Sources/Core/History/`: append-only readings history and events (`ReadingHistory`,
+  `EventLog`), the change of state into events (`Transitions`) and the answers to `events` and
+  `history` (`EventsQuery` and `HistoryQuery`, in `Queries.swift`). The files are written during a
+  status rebuild. Depends on: `Accounts`, `Config`, `Links`, `Picker`, `Readers`, `Readings`,
+  `Tokens`. Used by: `Status`, `Picker`, `Readings`, `Accounts`, `Links`, `Tokens`, `Doctor`,
+  `Uninstall`, `ViewModels`.
+- **Status**, `Sources/Core/Status/`: merges readings, sign-in checks and sessions into
+  `state/status.json` and the history (`StatusBuilder`, whose `rebuild` ends every writing
+  command), and lets the terminate signal end a command only between safe writes
+  (`TerminateGate`). Depends on: `History`, `Readings`, `Readers`, `Accounts`, `Links`, `Launch`,
+  `Tokens`, `Picker`, `Config`. Used by: `Picker`, `Readings`, `Tokens`, `Accounts`, `Uninstall`,
+  and most writing commands, through `Shared.rebuildStatus`.
+- **Picker**, `Sources/Core/Picker/`: `Picker.decide` is the pure decision; `PickService` does the
+  work around it (checks, refresh, the pick lock, the launch file, the lease); `RunService`
+  prepares `run`; `PickResult` holds the result and the recipe. Depends on: `Readings`, `Launch`,
+  `Links`, `Accounts`, `Status`, `History`, `Readers`, `Runner`, `Tokens`, `Config`. Used by: the
+  `pick` and `run` commands, `Status`, `History`, `ViewModels`, `Runner`.
+- **Doctor**, `Sources/Core/Doctor/`: the `doctor` checks that need no `claude`. Depends on:
+  `Launch`, `Uninstall`, `Tokens`, `Links`, `Readers`, `History`, `Accounts`, `Config`. Used by:
+  the `doctor` command.
+- **Uninstall**, `Sources/Core/Uninstall/`: the plan for `uninstall` and the removal of what the
+  tool made. Depends on: `Tokens`, `Links`, `Launch`, `Status`, `History`, `Readers`, `Accounts`,
+  `Config`. Used by: the `uninstall` command and `Doctor`.
+- **ViewModels**, `Sources/Core/ViewModels/`: what the app shows, as values with no UI code:
+  `StatusReader`, `MenuBuilder`, `MenuController`, `ManageViewModel`, `RefreshChanges`,
+  `SetupChecklist` and `SignInNotices`. Depends on: `Runner` (`CLIRunner`), `Picker`, `Readings`,
+  `Readers`, `History`, `Accounts`, `Config`. Used by: the app. The app writes no file; its actions
+  run the command line tool.
+- `Sources/Core/Version.swift`: the release number the tool and the app report. Used by: `Runner`.
+
+The command line tool, `Sources/agent-balancer/`: `main.swift` lists the commands, and
+`Commands/` holds one file per command (`Add`, `Config`, `Doctor`, `Events`, `History`, `Init`,
+`Link`, `Login`, `Pick`, `Refresh`, `Remove`, `Run`, `SignInCheck`, `SignInNoted`, `Status`,
+`Uninstall`, `Unlink`, `Verify`) and `Shared.swift` for what several share, such as the status
+rebuild that ends a writing command. It parses arguments, calls Core and prints. Depends on: Core
+and swift-argument-parser. Used by: people, scripts and, through `CLIRunner`, the app. Command and
+flag names are a contract (docs/CONTRACT.md).
+
+The menu bar app, `Sources/AgentBalancerBar/`: SwiftUI views over `ViewModels`. `AppModel.swift`
+holds the app model and delegate, `StatusMenu.swift` the menu bar item and panel, `PanelView.swift`
+and `RowView.swift` the panel, `Manage/` the Manage accounts window, `UsagePage.swift` the one web
+address in `Sources/`, and the render and README capture files (`RenderMode.swift`,
+`RenderScenes.swift`, `ReadmeScenes.swift`, `ReadmeCapture.swift`) draw views for the docs. Depends
+on: `ViewModels` for nearly everything it draws, and `Runner`, `Env`, `Models`, `Paths` and
+`Scrub`. Used by: nothing.
+It starts no child process of its own; it reaches the tool through `CLIRunner`.
+
+Where a rule lives: the child process type appears only in `Runner`; a token is read only in
+`Tokens` and `Launch`; a write or delete goes only through `NoFollowWriter`; a file is read only
+through `Paths`; the environment is read only in `Env`. `scripts/check-safety.sh` scans for these
+as text, comments and strings included.
+
+The two meanings of "protected": `ProtectedEnv` is the group of environment names the tool never
+passes to a child. The protected folders of `RenderOutput` and `NoFollowWriter` are the home
+folders a render may not write into.
+
 ## Build settings
 
 The toolchain settings every slice builds with:
@@ -79,7 +203,7 @@ agent-balancer/
   Package.swift
   Sources/
     Core/                    library, no UI
-      Models/      Account, Window, Reading, AccountStatus, StatusFile, PickResult, Config
+      Models/      Account, Window, Reading, AccountStatus, StatusFile, Config
       Config/      load, validate, migrate (schemaVersion), defaults
       Paths/       data folder, account folders, 0700 and 0600 enforcement with the access list check (`AccessList`, libc's access list calls only), no-follow writer (NoFollowWriter.swift, the only file the safety scan lets write or delete), the plans of the steps after a `login` sign-in and their checks before it (WritePlan.swift, 4A.4), `FileStamp` (a stat of a path: device, inode, size, modification and change time, never an open)
       Runner/      Process with an argument array (never a shell), timeout, output size cap,
@@ -99,8 +223,9 @@ agent-balancer/
       Readings/    reading cache (state/readings/<label>.json), the merge rule of 6.3, and the
                    refresher that runs probes under a lock per account
       Env/         the one shared group of protected environment names (6.2)
-      Picker/      pure function: (config, readings, now, model) -> PickResult; `RunService.swift`
-                   adds `PickService.prepareRun`, the checks, lease and launch file of `run`
+      Picker/      pure function: (config, readings, now, model) -> PickDecision; `PickResult.swift` holds
+                   the result `PickService.pick` returns; `RunService.swift` adds
+                   `PickService.prepareRun`, the checks, lease and launch file of `run`
       Accounts/    AccountKind (login, token, folder): each kind's checks, probe context and
                    recipe parts. Other modules branch on kind too, by `Kind` and its families
       Launch/      launch files: caller settings allowlist, merge, lease, upkeep (`Upkeep`, 4A.6)
@@ -120,7 +245,7 @@ agent-balancer/
                    (`login`'s steps for a token account, with every later step's checks first)
       History/     append-only readings history (`ReadingHistory`), state-change events
                    (`EventLog`), the rule that turns a change of state into one event
-                   (`Transitions`), and the `events` and `history` answers (`Queries`)
+                   (`Transitions`), and the `events` and `history` answers (`EventsQuery` and `HistoryQuery`, in `Queries.swift`)
       Scrub/       token-like string redaction used by Runner and the logger
       ViewModels/  what the menu app shows, with no UI code: `StatusSnapshot` (a lenient reader of
                    `status.json` and `StatusReader`, which reads it and `config.json` through the

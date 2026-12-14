@@ -79,6 +79,9 @@ public enum RenderOutput {
         }
     }
 
+    /// The protected folder identities: here "protected" means a home folder a render may not use,
+    /// not the environment names of `ProtectedEnv`.
+    ///
     /// The homes' `.claude` and `.agent-balancer` folders as their paths name them now, or nil
     /// when one cannot be compared: a home named with a `..` segment or that is not a folder, or
     /// a tool folder that is a link to nothing, names something other than a folder, or cannot be

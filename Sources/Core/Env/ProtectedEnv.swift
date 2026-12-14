@@ -1,5 +1,6 @@
 /// The group of environment names that never reach a child process the tool builds.
-/// Every other site refers to this one and adds only its own extras.
+/// Every other site refers to this one and adds only its own extras. Here "protected" means an
+/// environment name; the protected folders of `RenderOutput` are home folders a render may not use.
 public enum ProtectedEnv {
     /// The Claude Code token variable. The name is joined from halves so the safety scan, which
     /// keeps that name inside the Tokens module, passes over this one shared list.

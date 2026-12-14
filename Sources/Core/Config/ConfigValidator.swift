@@ -32,6 +32,7 @@ public enum ConfigValidator {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
+        formatter.timeZone = LocalTime.zone
         return text >= formatter.string(from: now)
     }
 

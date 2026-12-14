@@ -51,18 +51,23 @@ private func tombstone(_ label: String) -> [String: String] {
         #expect(ConfigValidator.isValidDate("2026-12-31"))
     }
 
-    @Test func acceptsTodayAndLaterButNotThePast() {
+    /// "Today" is the day in the zone `LocalTime.zone` reads, so the same moment is a different day
+    /// in Auckland and in Los Angeles.
+    @Test(
+        .localZone("Pacific/Auckland"),
+        arguments: [
+            ("Pacific/Auckland", "2026-11-12", "2026-11-11"),
+            ("America/Los_Angeles", "2026-11-11", "2026-11-10"),
+        ])
+    func acceptsTodayAndLaterButNotThePast(zone: String, today: String, yesterday: String) {
         let now = ISO8601DateFormatter().date(from: "2026-11-11T12:00:00Z") ?? Date()
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        let today = formatter.string(from: now)
-        #expect(ConfigValidator.isTodayOrLater(today, now: now))
-        #expect(ConfigValidator.isTodayOrLater("2099-01-01", now: now))
-        #expect(!ConfigValidator.isTodayOrLater("2020-01-01", now: now))
-        #expect(!ConfigValidator.isTodayOrLater("2026-13-45", now: now))
-        let yesterday = formatter.string(from: now.addingTimeInterval(-86_400))
-        #expect(!ConfigValidator.isTodayOrLater(yesterday, now: now))
+        LocalTime.$taskZone.withValue(TimeZone(identifier: zone)) {
+            #expect(ConfigValidator.isTodayOrLater(today, now: now))
+            #expect(ConfigValidator.isTodayOrLater("2099-01-01", now: now))
+            #expect(!ConfigValidator.isTodayOrLater("2020-01-01", now: now))
+            #expect(!ConfigValidator.isTodayOrLater("2026-13-45", now: now))
+            #expect(!ConfigValidator.isTodayOrLater(yesterday, now: now))
+        }
     }
 
     @Test func aStoredImpossibleDateFailsConfigValidation() {
@@ -70,6 +75,42 @@ private func tombstone(_ label: String) -> [String: String] {
             Account(label: "a", kind: Kind.token, role: Role.pool, endsAt: "2026-13-45")
         ])
         #expect(throws: ToolError.self) { try ConfigValidator.validate(config) }
+    }
+}
+
+/// With the zone bound to another one between two reads, the pick and the menu read the same end day.
+@Suite struct EndDayZoneTests {
+    @Test(.localZone("UTC")) func theMenuAndThePickAgreeBeforeAndAfterAZoneChange() throws {
+        for (identifier, instant) in [
+            ("UTC", "2026-11-17T00:00:00Z"),
+            ("America/Los_Angeles", "2026-11-17T08:00:00Z"),
+            ("Pacific/Auckland", "2026-11-16T11:00:00Z"),
+            ("UTC", "2026-11-17T00:00:00Z"),
+        ] {
+            let zone = TimeZone(identifier: identifier)
+            try LocalTime.$taskZone.withValue(zone) {
+                let end = try #require(Picker.endsAtEnd("2026-11-16"))
+                #expect(end == ISO8601DateFormatter().date(from: instant), "\(identifier)")
+                #expect(MenuFormat.when(end) == "Tue 12:00 AM", "\(identifier)")
+                // The menu counts the day as today up to the pick's end and as past from it.
+                #expect(MenuFormat.daysUntil("2026-11-16", now: end - 1) == 0, "\(identifier)")
+                #expect(MenuFormat.daysUntil("2026-11-16", now: end) == -1, "\(identifier)")
+                #expect(MenuFormat.endWarns("2026-11-16", now: end - 1), "\(identifier)")
+            }
+        }
+    }
+
+    /// A day of 25 hours still ends at the next local midnight, whatever the machine's own zone is.
+    @Test(.localZone("UTC")) func aDayThatGainsAnHourEndsAtTheNextLocalMidnight() throws {
+        for (identifier, day, instant) in [
+            ("America/Los_Angeles", "2026-11-01", "2026-11-02T08:00:00Z"),
+            ("Pacific/Auckland", "2027-04-04", "2027-04-04T12:00:00Z"),
+        ] {
+            try LocalTime.$taskZone.withValue(TimeZone(identifier: identifier)) {
+                let end = try #require(Picker.endsAtEnd(day))
+                #expect(end == ISO8601DateFormatter().date(from: instant), "\(identifier)")
+            }
+        }
     }
 }
 
@@ -810,5 +851,29 @@ extension RemoveAndReplaceRuleTests {
                 requireAccount: true)
         }
         #expect(!exists(try TokenPaths.fileURL(context: t.context, label: "pool-ll")))
+    }
+}
+
+/// Runs in child processes, so changing the process zone here never reaches another test.
+@Suite struct SystemZoneFollowTests {
+    @Test func aNewSystemZoneMovesTheZoneThePickAndTheMenuRead() async {
+        await #expect(processExitsWith: .success) {
+            setenv("TZ", "America/Los_Angeles", 1)
+            NSTimeZone.resetSystemTimeZone()
+            guard LocalTime.zone.identifier == "America/Los_Angeles",
+                let before = Picker.endsAtEnd("2026-11-16"),
+                before == ISO8601DateFormatter().date(from: "2026-11-17T08:00:00Z")
+            else { exit(1) }
+
+            setenv("TZ", "Pacific/Auckland", 1)
+            NSTimeZone.resetSystemTimeZone()
+            guard LocalTime.zone.identifier == "Pacific/Auckland",
+                let after = Picker.endsAtEnd("2026-11-16"),
+                after == ISO8601DateFormatter().date(from: "2026-11-16T11:00:00Z"),
+                MenuFormat.daysUntil("2026-11-16", now: after - 1) == 0,
+                MenuFormat.daysUntil("2026-11-16", now: after) == -1,
+                MenuFormat.endWarns("2026-11-16", now: after - 1)
+            else { exit(2) }
+        }
     }
 }

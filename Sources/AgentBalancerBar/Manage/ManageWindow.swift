@@ -166,6 +166,8 @@ final class LiveManageWindow: ManageWindowHandle {
 
     init(content: AnyView, closed: @escaping @MainActor @Sendable () -> Void) {
         closer = ManageWindowCloser(closed: closed)
+        // The end date picker reads this zone, the one the check and the pick use.
+        let content = AnyView(content.environment(\.timeZone, LocalTime.zone))
         let controller = NSHostingController(rootView: content)
         // The content's own minimum size becomes the window's, as a scene's content size did.
         controller.sizingOptions = [.minSize]

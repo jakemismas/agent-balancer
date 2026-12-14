@@ -74,13 +74,15 @@ extension Trait where Self == LocalZone {
     @Test func noShippedCodeBindsATasksZone() throws {
         let sources = try Self.code(under: "Sources")
         #expect(sources.count > 50)
-        #expect(try Self.lines(sources, matching: #"[$_]taskZone\b"#) == [])
+        let hits = try Self.lines(sources, matching: #"[$_]taskZone\b"#)
+        #expect(hits == [])
     }
 
     /// No test assigns the process's zone, which every test that binds none reads at once.
     @Test func noTestAssignsTheZone() throws {
         let tests = try Self.code(under: "Tests")
         #expect(tests.count > 100)
-        #expect(try Self.lines(tests, matching: #"\bLocalTime\s*\.\s*zone\s*=(?!=)"#) == [])
+        let hits = try Self.lines(tests, matching: #"\bLocalTime\s*\.\s*zone\s*=(?!=)"#)
+        #expect(hits == [])
     }
 }

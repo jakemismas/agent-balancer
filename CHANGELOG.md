@@ -626,6 +626,11 @@
   test suite, how the tests are laid out and the no-screen rules, and `llms.txt` links both. Two
   outdated code comments are corrected, and a few more say where the safety scan and the lock order
   apply.
+- The menu, the `pick` end of day, the end date check and the Manage window's end date field read
+  the end day in one time zone, the system's, and a running process follows a zone change at its
+  next read. A Manage window that is already open keeps the zone it opened with. The app used to
+  read the system zone once, so after a zone change it kept the old day while a new `pick` used the
+  new one.
 
 ## 1.2.0
 

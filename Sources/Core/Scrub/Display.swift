@@ -28,16 +28,17 @@ public enum Display {
 }
 
 /// The time zone the short times in texts are written in. It is the person's own zone; tests bind
-/// one fixed zone so golden files do not depend on the machine.
+/// one fixed zone so golden files do not depend on the machine. With nothing bound or set it
+/// follows the system zone, so a running process reads a zone change at its next read.
 public enum LocalTime {
-    nonisolated(unsafe) private static var own: TimeZone = .current
+    nonisolated(unsafe) private static var own: TimeZone?
 
     /// A zone for one task and the tasks it starts, so tests in different zones run side by side.
     /// Only tests bind it.
     @TaskLocal package static var taskZone: TimeZone?
 
     public static var zone: TimeZone {
-        get { taskZone ?? own }
+        get { taskZone ?? own ?? TimeZone.current }
         set { own = newValue }
     }
 }

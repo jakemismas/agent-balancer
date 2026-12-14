@@ -547,11 +547,8 @@ import Testing
     /// A day before today, or text that is not a day, gives the reason the sheet shows under the
     /// form, which also keeps its Add button off; Add then runs nothing.
     @Test @MainActor func aRefusedEndDateShowsItsReasonAndLeavesAddOff() async throws {
-        // The rule takes today in the process's zone, as this formatter does, not the bound zone.
-        let local = DateFormatter()
-        local.locale = Locale(identifier: "en_US_POSIX")
-        local.dateFormat = "yyyy-MM-dd"
-        let today = local.string(from: Self.now)
+        // The rule takes today in the zone the app shows times in, which the suite binds.
+        let today = ManageFormat.localDay(Self.now)
         let utc = DateFormatter()
         utc.locale = Locale(identifier: "en_US_POSIX")
         utc.timeZone = TimeZone(identifier: "UTC")

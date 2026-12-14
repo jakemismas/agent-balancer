@@ -325,8 +325,11 @@ public enum Picker {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
+        formatter.timeZone = LocalTime.zone
         guard let day = formatter.date(from: text) else { return nil }
-        return Calendar.current.date(byAdding: .day, value: 1, to: day)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = LocalTime.zone
+        return calendar.date(byAdding: .day, value: 1, to: day)
     }
 
     static func shortTime(_ date: Date?) -> String {

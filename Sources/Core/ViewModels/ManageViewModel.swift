@@ -1038,6 +1038,7 @@ enum ManageFormat {
     static func isoDay(_ date: Date) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = LocalTime.zone
         f.dateFormat = "yyyy-MM-dd"
         return f.string(from: date)
     }

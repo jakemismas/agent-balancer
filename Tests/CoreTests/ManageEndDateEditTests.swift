@@ -97,8 +97,8 @@ extension ManageViewModelTests {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd"
-        // The tool takes today or later in this Mac's own zone.
-        let today = format.string(from: Self.now)
+        // The tool takes today or later in the zone the app shows times in.
+        let today = ManageFormat.localDay(Self.now)
         let fake = try Fake()
         let vm = Self.model(fake)
         vm.selection = "tok-date"

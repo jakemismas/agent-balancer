@@ -2550,7 +2550,8 @@ Field rules:
   from it for the account there now, neither its error nor its working nor its duplicate check.
 - `reserve` is present only on `main` accounts:
   `{ "linePercent": 63.3, "marginPercent": 5, "launchAllowed": true, "daysLeft": 4.0 }`.
-  `launchAllowed` is the reserve line's answer alone (7.2 rule 2); `pick` also applies rules 7
+  `launchAllowed` is the reserve line's answer alone (7.2 rule 2), and an empty points list never
+  allows a launch; `pick` also applies rules 7
   (open leases), 9 and 10, and `next` rules 9 and 10, so either can refuse a main account whose
   `launchAllowed` is true.
 - `fiveHour` is null when the stored reading holds no 5-hour window, whether or not the plan has

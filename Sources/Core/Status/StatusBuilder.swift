@@ -360,7 +360,8 @@ public enum StatusBuilder {
             let used = reading?.sevenDay?.usedPercent
             reserve = ReserveStatus(
                 linePercent: Reading.round1(line), marginPercent: spec.marginPercent,
-                launchAllowed: used.map { $0 + Double(spec.marginPercent) <= line } ?? false,
+                launchAllowed: !spec.points.isEmpty
+                    && (used.map { $0 + Double(spec.marginPercent) <= line } ?? false),
                 daysLeft: days.map { (($0 * 10).rounded()) / 10 })
         }
         var signIn = e.signIn

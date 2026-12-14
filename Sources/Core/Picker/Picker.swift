@@ -174,7 +174,7 @@ public enum Picker {
             let days = weekly.resetsAt.map { $0.timeIntervalSince(now) / 86_400 }
             let line = reserveLine(reserve, daysLeft: days)
             let margin = Double(reserve.marginPercent)
-            if used + margin > line {
+            if reserve.points.isEmpty || used + margin > line {
                 return .no(
                     String(
                         format:
@@ -295,12 +295,14 @@ public enum Picker {
     // MARK: Helpers
 
     /// The reserve line of section 7.2 rule 2: the configured value, linear between points, flat
-    /// beyond the ends. With no known reset the first point (the most days) applies, which is
-    /// the lowest line. No points means no launch.
+    /// beyond the ends. With no known reset the lowest line of any point applies. No points
+    /// means no launch: the picker refuses the main account whatever line this returns.
     static func reserveLine(_ reserve: Reserve, daysLeft: Double?) -> Double {
         let points = reserve.points.sorted { $0.daysLeft > $1.daysLeft }
         guard let first = points.first, let last = points.last else { return 0 }
-        guard let d = daysLeft else { return Double(first.maxUsedPercent) }
+        guard let d = daysLeft else {
+            return Double(points.map(\.maxUsedPercent).min() ?? first.maxUsedPercent)
+        }
         if d >= Double(first.daysLeft) { return Double(first.maxUsedPercent) }
         if d <= Double(last.daysLeft) { return Double(last.maxUsedPercent) }
         for (a, b) in zip(points, points.dropFirst()) {

@@ -140,6 +140,9 @@ import Testing
         "1.2.0": Pin(
             bytes: 3283,
             sha256: "cc18d3a8b29b4d63a7f5b67f2da25d72592ff99fb4cc2da1c64eb804a1cb7a27"),
+        "1.3.0": Pin(
+            bytes: 53090,
+            sha256: "9cb1714b6d8951b523ec1cdff8eff4de743603a2015af34d965046ea0d85bb8d"),
     ]
 
     /// What a pin step prints when it read no notes.

@@ -586,6 +586,11 @@
   read `agent-balancer status --json --cached`, pick with `agent-balancer pick --json`, and launch
   with the recipe the pick returns; `agent-balancer run` stays a command for a person.
 - The Manage window's "On" end date now starts at today, however long the app has been running.
+- The main account's reserve line fails closed at its edges. A main account whose reserve list has
+  no points is no longer picked at zero use: `pick` refuses it with the reserve reason, and `status`
+  shows `launchAllowed` as false for it. With no known weekly reset, the line is the lowest point of
+  the list. It used to be the first point, which in a hand-edited list can be the highest line. Grid
+  tests pin the pick's other boundaries.
 
 ## 1.2.0
 

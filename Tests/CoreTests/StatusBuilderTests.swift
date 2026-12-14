@@ -415,6 +415,31 @@ import Testing
         #expect(both.document.next.all.reason == "Soonest weekly reset: resets \(resets).")
     }
 
+    // MARK: The reserve answer at its edges
+
+    func launchAllowed(points: [ReservePoint], margin: Int, weekly: Double) -> Bool? {
+        var main = account(role: Role.main)
+        main.reserve = Reserve(points: points, marginPercent: margin)
+        let built = build([main], readings: ["main": reading(weekly: weekly)])
+        return row(built).reserve?.launchAllowed
+    }
+
+    @Test func anEmptyReservePointsListNeverAllowsALaunchAtZeroUseAndNoMargin() {
+        #expect(launchAllowed(points: [], margin: 0, weekly: 0) == false)
+    }
+
+    @Test func anEmptyReservePointsListNeverAllowsALaunchWithAMargin() {
+        #expect(launchAllowed(points: [], margin: 5, weekly: 0) == false)
+        #expect(launchAllowed(points: [], margin: 5, weekly: 40) == false)
+    }
+
+    @Test func aNonEmptyReserveKeepsItsAnswerOnEachSideOfTheLine() {
+        let points = [ReservePoint(daysLeft: 5, maxUsedPercent: 50)]
+        #expect(launchAllowed(points: points, margin: 5, weekly: 45) == true)
+        #expect(launchAllowed(points: points, margin: 5, weekly: 45.1) == false)
+        #expect(launchAllowed(points: points, margin: 0, weekly: 0) == true)
+    }
+
     // MARK: In use
 
     @Test func inUseCountsASessionByIdTowardTheLabelItsLaunchFileNames() throws {

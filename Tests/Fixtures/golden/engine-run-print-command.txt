@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+claude --settings '<home>/.agent-balancer/launch/main/<lease>.json' --model sonnet
+--- stderr

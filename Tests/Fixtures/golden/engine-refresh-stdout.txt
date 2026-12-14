@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+main: read (5 hour 12.3%, week 45.6%)
+pool-a: read (5 hour 12.3%, week 45.6%)
+--- stderr

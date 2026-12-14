@@ -1,0 +1,8 @@
+-p Reply with the single word OK. --model haiku --tools  --disallowedTools mcp__* --strict-mcp-config --max-turns 1 --no-session-persistence --max-budget-usd 0.05 --output-format stream-json --verbose --safe-mode
+-p Reply with the single word OK. --model haiku --tools  --disallowedTools mcp__* --strict-mcp-config --max-turns 1 --no-session-persistence --max-budget-usd 0.05 --output-format stream-json --verbose --safe-mode --settings <home>/.agent-balancer/tokens/pool-a.json
+auth status --json
+auth status --json
+auth status --json
+auth status --text
+auth status --text
+auth status --text

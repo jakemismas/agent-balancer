@@ -1,0 +1,28 @@
+exit 2
+--- stdout
+{
+  "args" : null,
+  "backgroundOnly" : false,
+  "candidates" : [
+    {
+      "eligible" : false,
+      "label" : "main",
+      "reason" : "Limited until <weekday and time>."
+    },
+    {
+      "eligible" : false,
+      "label" : "pool-a",
+      "reason" : "Limited until <weekday and time>."
+    }
+  ],
+  "env" : null,
+  "label" : null,
+  "launchArgs" : null,
+  "launchPrefix" : null,
+  "model" : "default",
+  "pickedAt" : "<time>",
+  "reason" : "No account has room. main: Limited until <weekday and time>. pool-a: Limited until <weekday and time>.",
+  "schemaVersion" : 1,
+  "unsetEnv" : null
+}
+--- stderr

@@ -1,0 +1,10 @@
+exit 0
+--- stdout
+account: main
+reason: Soonest weekly reset: resets <weekday and time>. Model unknown, so Fable room not checked.
+launch prefix: 
+launch args: --settings '<home>/.agent-balancer/launch/main/<lease>.json'
+args: --settings <home>/.agent-balancer/launch/main/<lease>.json
+  main: eligible, Resets <weekday and time>.
+  pool-a: eligible, Resets <weekday and time>.
+--- stderr

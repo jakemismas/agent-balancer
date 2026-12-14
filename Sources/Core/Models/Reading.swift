@@ -150,6 +150,10 @@ public struct Reading: Codable, Equatable, Sendable {
     /// For a token account, the stamp of the token file the probe that fed this reading ran with
     /// (`TokenPaths.Facts.stamp`), so the reading shows which token worked; nil when not known.
     public var tokenStamp: String? = nil
+    /// The engine that gave this reading; absent means `claude`.
+    public var engine: String? = nil
+
+    public var resolvedEngine: String { Engine.resolved(engine) }
 
     public init(
         source: String = ReadingSource.probe, readAt: Date, windows: [String: WindowReading] = [:],

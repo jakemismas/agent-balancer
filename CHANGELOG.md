@@ -648,6 +648,10 @@
 - The docs check now reads `skill/agent-balancer/SKILL.md`, `docs/CONTRACT.md` and `llms.txt` as
   well as the README and the guide, flags on a wrapped command line included. It fails, and names
   the file, when a command or flag they show is not in `--help`.
+- The engine types and the engine table that other vendors will use are in place, and nothing uses
+  them yet. A stored account or reading can carry an optional `engine` field, and a file without it
+  reads as `claude`. Golden files pin the current `pick`, `status`, `refresh`, `doctor` and `run`
+  output.
 
 ## 1.2.0
 

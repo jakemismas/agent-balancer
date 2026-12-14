@@ -1,0 +1,3 @@
+<time> default main <lease> Soonest weekly reset: resets <weekday and time>. Model unknown, so Fable room not checked.
+<time> default pool-a <lease> Soonest weekly reset: resets <weekday and time>. Model unknown, so Fable room not checked.
+<time> default main <lease> Soonest weekly reset: resets <weekday and time>. Model unknown, so Fable room not checked.

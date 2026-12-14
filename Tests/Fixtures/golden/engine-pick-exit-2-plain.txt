@@ -1,0 +1,7 @@
+exit 2
+--- stdout
+account: none
+reason: No account has room. main: Limited until <weekday and time>. pool-a: Limited until <weekday and time>.
+  main: skipped, Limited until <weekday and time>.
+  pool-a: skipped, Limited until <weekday and time>.
+--- stderr

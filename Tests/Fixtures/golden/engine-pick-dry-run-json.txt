@@ -1,0 +1,29 @@
+exit 0
+--- stdout
+{
+  "args" : null,
+  "backgroundOnly" : false,
+  "candidates" : [
+    {
+      "eligible" : true,
+      "label" : "main",
+      "reason" : "Resets <weekday and time>."
+    },
+    {
+      "eligible" : true,
+      "label" : "pool-a",
+      "reason" : "Resets <weekday and time>."
+    }
+  ],
+  "dryRun" : true,
+  "env" : null,
+  "label" : "main",
+  "launchArgs" : null,
+  "launchPrefix" : null,
+  "model" : "default",
+  "pickedAt" : "<time>",
+  "reason" : "Soonest weekly reset: resets <weekday and time>. Model unknown, so Fable room not checked.",
+  "schemaVersion" : 1,
+  "unsetEnv" : null
+}
+--- stderr

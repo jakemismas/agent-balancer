@@ -1,0 +1,37 @@
+{
+  "accountKey" : "key-pool-a",
+  "email" : "pool-a@example.com",
+  "expectedPlanTier" : "max_20x",
+  "kind" : "token",
+  "label" : "pool-a",
+  "role" : "pool"
+}
+{
+  "accountKey" : "key-main",
+  "email" : "main@example.com",
+  "endingSoon" : true,
+  "endsAt" : "2026-12-01",
+  "expectedPlanTier" : "max_20x",
+  "fable" : {
+    "allowLaunches" : false
+  },
+  "kind" : "login",
+  "label" : "main",
+  "noLimit" : [
+    "five_hour"
+  ],
+  "reserve" : {
+    "marginPercent" : 5,
+    "points" : [
+      {
+        "daysLeft" : 5,
+        "maxUsedPercent" : 50
+      },
+      {
+        "daysLeft" : 2,
+        "maxUsedPercent" : 90
+      }
+    ]
+  },
+  "role" : "main"
+}

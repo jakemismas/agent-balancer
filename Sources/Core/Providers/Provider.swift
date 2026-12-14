@@ -1,0 +1,56 @@
+import Foundation
+
+/// Why an engine gave no reading.
+public enum Unavailable: Equatable, Sendable {
+    case notInstalled, signedOut, timeout, personOnly
+    case versionUntested(String)
+    /// A field was missing, mistyped or out of range; it is never read as 0.
+    case vendorChanged(field: String)
+}
+
+public enum ReadOutcome: Equatable, Sendable {
+    case reading(Reading)
+    case unavailable(Unavailable)
+}
+
+/// What an engine's own check says of an account's sign-in. `unknown` never counts as `ok`.
+public enum SignInHealth: Equatable, Sendable {
+    case ok, signedOut, unknown
+}
+
+/// A child process the Runner starts for a read.
+public enum ChildCommand: Equatable, Sendable {
+    case run(Program, arguments: [String])
+    case exchange(Program, arguments: [String], requests: [Data], responseID: Int)
+}
+
+/// What a launch needs: the program, its arguments and the environment it gets.
+public struct LaunchRecipe: Equatable, Sendable {
+    public var program: Program
+    /// `claude`: exactly one `--settings <file>`; every other engine: none.
+    public var arguments: [String]
+    /// The allowlist plus at most this engine's home variable.
+    public var environment: [String: String]
+    public var unsetNames: [String]
+
+    public init(
+        program: Program, arguments: [String], environment: [String: String],
+        unsetNames: [String]
+    ) {
+        self.program = program
+        self.arguments = arguments
+        self.environment = environment
+        self.unsetNames = unsetNames
+    }
+}
+
+/// One engine's reader and launcher. Nothing uses it yet.
+public protocol Provider: Sendable {
+    var spec: EngineSpec { get }
+    func readCommand(for account: Account) -> ChildCommand?
+    /// Pure. Unknown vendor keys are ignored and every field outside the engine's contract is
+    /// dropped.
+    func parse(_ output: RunOutput, for account: Account, now: Date) -> ReadOutcome
+    func health(from outcome: ReadOutcome) -> SignInHealth
+    func recipe(for account: Account, caller: CallerSettings?) throws -> LaunchRecipe
+}

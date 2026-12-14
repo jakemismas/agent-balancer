@@ -1,0 +1,10 @@
+auth status --json
+auth status --text
+auth status --json
+auth status --text
+auth status --json
+auth status --text
+auth status --json
+auth status --text
+--settings <home>/.agent-balancer/launch/main/<lease>.json --model sonnet
+--settings <home>/.agent-balancer/launch/pool-a/<lease>.json --model sonnet

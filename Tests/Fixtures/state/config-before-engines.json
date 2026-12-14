@@ -1,0 +1,60 @@
+{
+  "accounts" : [
+    {
+      "accountKey" : "key-main",
+      "email" : "main@example.com",
+      "expectedPlanTier" : "max_20x",
+      "kind" : "login",
+      "label" : "main",
+      "role" : "pool"
+    },
+    {
+      "accountKey" : "key-pool-a",
+      "kind" : "token",
+      "label" : "pool-a",
+      "role" : "pool"
+    }
+  ],
+  "fable" : {
+    "capPercentOfWeekly" : 50,
+    "minRoomPercentOfCap" : 10,
+    "probe" : false,
+    "probeBudgetUsd" : 0.5,
+    "probeTimeoutSeconds" : 20,
+    "recheckAfterWeeklyRisePercent" : 5
+  },
+  "history" : {
+    "retentionDays" : 35
+  },
+  "launch" : {
+    "envNames" : [
+
+    ],
+    "keepDays" : 35,
+    "settingsKeys" : [
+      "env"
+    ]
+  },
+  "menu" : {
+    "showFable" : false
+  },
+  "picker" : {
+    "deadlineSeconds" : 45,
+    "endingSoonAssumeDays" : 2,
+    "expectedRunPercent" : 5,
+    "leaseMinutes" : 10,
+    "limitedAtPercent" : 95,
+    "maxReadingAgeMinutes" : 15,
+    "minRoomPercent" : 5
+  },
+  "probe" : {
+    "passProxyEnv" : false,
+    "safeMode" : true,
+    "timeoutSeconds" : 60
+  },
+  "refresh" : {
+    "backgroundMinutes" : 60
+  },
+  "schemaVersion" : 1,
+  "sharedSource" : "~\/.claude"
+}

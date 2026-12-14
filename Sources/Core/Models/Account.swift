@@ -84,6 +84,10 @@ public struct Account: Codable, Equatable, Sendable {
     public var tokenCreatedAt: String?
     /// Usage windows, by their reading names, that the user says this plan has no limit on.
     public var noLimit: [String]?
+    /// The engine of the account; absent means `claude`.
+    public var engine: String? = nil
+
+    public var resolvedEngine: String { Engine.resolved(engine) }
 
     public init(
         label: String, kind: String, role: String, email: String? = nil,

@@ -91,6 +91,10 @@ Core, in `Sources/Core/`:
   prepares `run`; `PickResult` holds the result and the recipe. Depends on: `Readings`, `Launch`,
   `Links`, `Accounts`, `Status`, `History`, `Readers`, `Runner`, `Tokens`, `Config`. Used by: the
   `pick` and `run` commands, `Status`, `History`, `Tokens`, `ViewModels`, `Runner`.
+- **Providers**, `Sources/Core/Providers/`: the engine table (`EngineTable`, constants only: the
+  programs, their argument lists, home variables, kinds and read policies) and the provider types
+  (`Provider`, `ReadOutcome`, `ChildCommand`, `LaunchRecipe`). Nothing calls them yet. Depends on:
+  `Models`, `Runner`, `Launch`. Used by: nothing.
 - **Doctor**, `Sources/Core/Doctor/`: the `doctor` checks that need no `claude`. Depends on:
   `Launch`, `Uninstall`, `Tokens`, `Links`, `Readers`, `History`, `Accounts`, `Config`. Used by:
   the `doctor` command.

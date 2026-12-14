@@ -1,0 +1,128 @@
+exit 0
+--- stdout
+{
+  "accounts" : [
+    {
+      "accountKey" : "key-main",
+      "configDir" : null,
+      "email" : "main@example.com",
+      "endingSoon" : false,
+      "endsAt" : null,
+      "error" : null,
+      "fable" : {
+        "guaranteedLeftPercentOfCap" : null,
+        "possibleLeftPercentOfCap" : null,
+        "resetsAt" : null,
+        "source" : "none",
+        "usedPercent" : null
+      },
+      "fiveHour" : null,
+      "fiveHourSuggestion" : null,
+      "fullLogin" : true,
+      "inUse" : {
+        "count" : 0,
+        "sessions" : [
+
+        ]
+      },
+      "kind" : "login",
+      "label" : "main",
+      "limited" : null,
+      "linked" : null,
+      "loginExpiresAt" : null,
+      "loginExpiresSource" : null,
+      "planTier" : null,
+      "readingsAge" : null,
+      "reserve" : null,
+      "role" : "pool",
+      "signIn" : null,
+      "state" : "ok",
+      "stateSince" : null,
+      "warnings" : [
+
+      ],
+      "weekly" : {
+        "readAt" : null,
+        "resetsAt" : null,
+        "source" : "none",
+        "usedPercent" : null
+      },
+      "windows" : [
+
+      ]
+    },
+    {
+      "accountKey" : "key-pool-a",
+      "configDir" : null,
+      "email" : null,
+      "endingSoon" : false,
+      "endsAt" : null,
+      "error" : null,
+      "fable" : {
+        "guaranteedLeftPercentOfCap" : null,
+        "possibleLeftPercentOfCap" : null,
+        "resetsAt" : null,
+        "source" : "none",
+        "usedPercent" : null
+      },
+      "fiveHour" : null,
+      "fiveHourSuggestion" : null,
+      "fullLogin" : false,
+      "inUse" : {
+        "count" : 0,
+        "sessions" : [
+
+        ]
+      },
+      "kind" : "token",
+      "label" : "pool-a",
+      "limited" : null,
+      "linked" : null,
+      "loginExpiresAt" : "<time>",
+      "loginExpiresSource" : "estimate",
+      "planTier" : null,
+      "readingsAge" : null,
+      "reserve" : null,
+      "role" : "pool",
+      "signIn" : {
+        "command" : null,
+        "endsAt" : "<time>",
+        "endsSource" : "token-estimate",
+        "latestEndsAt" : null,
+        "level" : "ok",
+        "notifiedEndsAt" : null
+      },
+      "state" : "ok",
+      "stateSince" : null,
+      "warnings" : [
+
+      ],
+      "weekly" : {
+        "readAt" : null,
+        "resetsAt" : null,
+        "source" : "none",
+        "usedPercent" : null
+      },
+      "windows" : [
+
+      ]
+    }
+  ],
+  "banner" : null,
+  "generatedAt" : "<time>",
+  "next" : {
+    "all" : {
+      "label" : null,
+      "reason" : "No account has room. main: no weekly reading pool-a: no weekly reading"
+    },
+    "fable" : {
+      "label" : null,
+      "reason" : "No account has room. main: no weekly reading pool-a: no weekly reading"
+    }
+  },
+  "schemaVersion" : 1,
+  "settings" : {
+    "showFable" : false
+  }
+}
+--- stderr

@@ -1,0 +1,22 @@
+{
+  "fable" : {
+    "guaranteedRoomPercentOfCap" : 8.8,
+    "source" : "estimate",
+    "upToPercentOfWeekly" : 45.6
+  },
+  "readAt" : "<time>",
+  "schemaVersion" : 1,
+  "source" : "probe",
+  "windows" : {
+    "five_hour" : {
+      "readAt" : "<time>",
+      "resetsAt" : "<time>",
+      "usedPercent" : 12.3
+    },
+    "seven_day" : {
+      "readAt" : "<time>",
+      "resetsAt" : "<time>",
+      "usedPercent" : 45.6
+    }
+  }
+}

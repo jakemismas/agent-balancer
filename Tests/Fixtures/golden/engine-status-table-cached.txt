@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+main [login, pool] ok week 45.6% 5h 12.3% resets <weekday and time> in use 0
+pool-a [token, pool] ok week 45.6% 5h 12.3% resets <weekday and time> in use 0
+next: main
+next for fable: none
+--- stderr

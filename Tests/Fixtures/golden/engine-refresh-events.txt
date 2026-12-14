@@ -1,0 +1,3 @@
+{"createdAt":"<time>","header":true,"recordId":"<record>"}
+{"accountKey":"key-main","at":"<time>","label":"main","seq":1,"text":"Account added.","type":"account_added"}
+{"accountKey":"key-pool-a","at":"<time>","label":"pool-a","seq":2,"text":"Account added.","type":"account_added"}

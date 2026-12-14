@@ -1,0 +1,10 @@
+{
+  "all" : {
+    "label" : "main",
+    "reason" : "Soonest weekly reset: resets <weekday and time>."
+  },
+  "fable" : {
+    "label" : null,
+    "reason" : "No account has room. main: Fable room not readable and not guaranteed above 50% weekly use. pool-a: Fable room not readable and not guaranteed above 50% weekly use."
+  }
+}

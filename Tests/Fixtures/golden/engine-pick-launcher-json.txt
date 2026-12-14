@@ -1,0 +1,55 @@
+exit 0
+--- stdout
+{
+  "args" : [
+    "--settings",
+    "<home>\/.agent-balancer\/launch\/pool-a\/<lease>.json"
+  ],
+  "backgroundOnly" : false,
+  "candidates" : [
+    {
+      "eligible" : true,
+      "label" : "main",
+      "reason" : "Resets <weekday and time>."
+    },
+    {
+      "eligible" : true,
+      "label" : "pool-a",
+      "reason" : "Resets <weekday and time>."
+    }
+  ],
+  "env" : {
+
+  },
+  "label" : "pool-a",
+  "launchArgs" : null,
+  "launchPrefix" : null,
+  "model" : "default",
+  "pickedAt" : "<time>",
+  "reason" : "Soonest weekly reset: resets <weekday and time>. Model unknown, so Fable room not checked.",
+  "schemaVersion" : 1,
+  "unsetEnv" : [
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+    "CLAUDE_CODE_CUSTOM_OAUTH_URL",
+    "CLAUDE_CODE_SIMPLE",
+    "CLAUDE_CODE_SAFE_MODE",
+    "CLAUDE_CODE_PERSONAL_HOOKS_OFF",
+    "CLAUDE_CODE_RESTRICTED",
+    "CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG",
+    "CLAUDE_CODE_MANAGED_SETTINGS_PATH",
+    "CLAUDE_CODE_REMOTE_SETTINGS_PATH",
+    "CLAUDE_CODE_MOCK_REMOTE_SETTINGS",
+    "CLAUDE_JOB_DIR",
+    "CLAUDE_PID"
+  ]
+}
+--- stderr

@@ -1,0 +1,171 @@
+exit 0
+--- stdout
+{
+  "accounts" : [
+    {
+      "accountKey" : "key-main",
+      "configDir" : null,
+      "email" : "main@example.com",
+      "endingSoon" : false,
+      "endsAt" : null,
+      "error" : null,
+      "fable" : {
+        "guaranteedLeftPercentOfCap" : 8.8,
+        "possibleLeftPercentOfCap" : 100,
+        "resetsAt" : null,
+        "source" : "estimate",
+        "usedPercent" : null
+      },
+      "fiveHour" : {
+        "readAt" : "<time>",
+        "resetsAt" : "<time>",
+        "source" : "probe",
+        "usedPercent" : 12.3
+      },
+      "fiveHourSuggestion" : null,
+      "fullLogin" : true,
+      "inUse" : {
+        "count" : 0,
+        "sessions" : [
+
+        ]
+      },
+      "kind" : "login",
+      "label" : "main",
+      "limited" : null,
+      "linked" : null,
+      "loginExpiresAt" : "<time>",
+      "loginExpiresSource" : "auth",
+      "planTier" : "max_20x",
+      "readingsAge" : <age>,
+      "reserve" : null,
+      "role" : "pool",
+      "signIn" : {
+        "command" : null,
+        "endsAt" : "<time>",
+        "endsSource" : "auth-json",
+        "latestEndsAt" : null,
+        "level" : "ok",
+        "notifiedEndsAt" : null
+      },
+      "state" : "ok",
+      "stateSince" : "<time>",
+      "warnings" : [
+
+      ],
+      "weekly" : {
+        "readAt" : "<time>",
+        "resetsAt" : "<time>",
+        "source" : "probe",
+        "usedPercent" : 45.6
+      },
+      "windows" : [
+        {
+          "name" : "five_hour",
+          "readAt" : "<time>",
+          "resetsAt" : "<time>",
+          "source" : "probe",
+          "usedPercent" : 12.3
+        },
+        {
+          "name" : "seven_day",
+          "readAt" : "<time>",
+          "resetsAt" : "<time>",
+          "source" : "probe",
+          "usedPercent" : 45.6
+        }
+      ]
+    },
+    {
+      "accountKey" : "key-pool-a",
+      "configDir" : null,
+      "email" : null,
+      "endingSoon" : false,
+      "endsAt" : null,
+      "error" : null,
+      "fable" : {
+        "guaranteedLeftPercentOfCap" : 8.8,
+        "possibleLeftPercentOfCap" : 100,
+        "resetsAt" : null,
+        "source" : "estimate",
+        "usedPercent" : null
+      },
+      "fiveHour" : {
+        "readAt" : "<time>",
+        "resetsAt" : "<time>",
+        "source" : "probe",
+        "usedPercent" : 12.3
+      },
+      "fiveHourSuggestion" : null,
+      "fullLogin" : false,
+      "inUse" : {
+        "count" : 0,
+        "sessions" : [
+
+        ]
+      },
+      "kind" : "token",
+      "label" : "pool-a",
+      "limited" : null,
+      "linked" : null,
+      "loginExpiresAt" : "<time>",
+      "loginExpiresSource" : "estimate",
+      "planTier" : null,
+      "readingsAge" : <age>,
+      "reserve" : null,
+      "role" : "pool",
+      "signIn" : {
+        "command" : null,
+        "endsAt" : "<time>",
+        "endsSource" : "token-estimate",
+        "latestEndsAt" : null,
+        "level" : "ok",
+        "notifiedEndsAt" : null
+      },
+      "state" : "ok",
+      "stateSince" : "<time>",
+      "warnings" : [
+
+      ],
+      "weekly" : {
+        "readAt" : "<time>",
+        "resetsAt" : "<time>",
+        "source" : "probe",
+        "usedPercent" : 45.6
+      },
+      "windows" : [
+        {
+          "name" : "five_hour",
+          "readAt" : "<time>",
+          "resetsAt" : "<time>",
+          "source" : "probe",
+          "usedPercent" : 12.3
+        },
+        {
+          "name" : "seven_day",
+          "readAt" : "<time>",
+          "resetsAt" : "<time>",
+          "source" : "probe",
+          "usedPercent" : 45.6
+        }
+      ]
+    }
+  ],
+  "banner" : null,
+  "generatedAt" : "<time>",
+  "next" : {
+    "all" : {
+      "label" : "main",
+      "reason" : "Soonest weekly reset: resets <weekday and time>."
+    },
+    "fable" : {
+      "label" : null,
+      "reason" : "No account has room. main: Fable room not readable and not guaranteed above 50% weekly use. pool-a: Fable room not readable and not guaranteed above 50% weekly use."
+    }
+  },
+  "schemaVersion" : 1,
+  "settings" : {
+    "showFable" : false
+  }
+}
+--- stderr

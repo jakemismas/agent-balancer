@@ -138,7 +138,10 @@ enum CodexReplies {
         #expect(recipe.program == .codex && recipe.arguments.isEmpty)
         #expect(recipe.environment.isEmpty)
         try EnginePick.checkRecipe(recipe, spec: EngineTable.codex)
-        #expect(Set(recipe.unsetNames) == Set(EnginePick.protectedNames))
+        #expect(
+            recipe.unsetNames == [
+                "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENAI_API_KEY", "CODEX_API_KEY",
+            ])
     }
 
     // MARK: readings

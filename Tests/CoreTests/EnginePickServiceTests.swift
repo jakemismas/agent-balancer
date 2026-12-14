@@ -63,12 +63,10 @@ import Testing
         #expect(json["launchPrefix"] is NSNull)
         #expect(json["launchArgs"] is NSNull)
         #expect(json["backgroundOnly"] as? Bool == false)
-        // Every protected name goes, less the home variable the recipe sets itself.
+        // A test engine has no key row, and its recipe sets its own home variable, so only the
+        // other home variable goes.
         let unset = try #require(json["unsetEnv"] as? [String])
-        #expect(
-            unset == EnginePick.protectedNames.filter { $0 != "CODEX_HOME" },
-            "\(unset)")
-        #expect(unset.contains("OPENAI_API_KEY") && unset.contains("CODEX_API_KEY"))
+        #expect(unset == ["CLAUDE_CONFIG_DIR"], "\(unset)")
         #expect(json["env"] as? [String: String] != nil)
     }
 

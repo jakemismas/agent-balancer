@@ -3,11 +3,14 @@ import Foundation
 /// What `run` hands the command once the checks pass: the launch line and the argument array.
 public struct RunLaunch: Sendable {
     public let label: String
+    /// The program to start: `claude`, or `codex` for a Codex account, which has no launch file.
+    public let program: Program
     /// The account's kind: only a token account's launch file holds a token.
     public let kind: String
     public let leaseId: String
     /// `--settings` and the launch file, then the person's own arguments. The settings pair comes
-    /// first so nothing the person typed can take it or turn it into prompt text.
+    /// first so nothing the person typed can take it or turn it into prompt text. A Codex launch
+    /// takes none.
     public let arguments: [String]
     /// The literal launch line: `claude`, `launchArgs`, then the person's arguments. It names the
     /// launch file and never holds a token. Only `run --print-command` has one; it is empty for a
@@ -15,6 +18,19 @@ public struct RunLaunch: Sendable {
     public let line: String
     /// The account folder to start `claude` in, for a folder account; nil for the other kinds.
     public let configDir: URL?
+
+    public init(
+        label: String, program: Program = .claude, kind: String, leaseId: String,
+        arguments: [String], line: String, configDir: URL?
+    ) {
+        self.label = label
+        self.program = program
+        self.kind = kind
+        self.leaseId = leaseId
+        self.arguments = arguments
+        self.line = line
+        self.configDir = configDir
+    }
 }
 
 /// The first argument names a `claude` subcommand: `run` starts a session, and such a verb would
@@ -123,13 +139,20 @@ extension PickService {
         guard ConfigValidator.isValidLabel(label),
             let account = config.account(label)
         else { throw ToolError("No account is labelled '\(Display.safe(label, limit: 32))'.") }
-        // `run` starts Claude Code; an account of another engine is started by that engine.
-        guard account.resolvedEngine == Engine.claude else {
+        switch account.resolvedEngine {
+        case Engine.claude:
+            try Self.checkRunArguments(arguments)
+        case Engine.codex:
+            // A launch takes no table arguments, and none from a person or a file.
+            if !arguments.isEmpty {
+                throw ToolError(
+                    "run starts Codex with no arguments. Start `codex` yourself to pass any.")
+            }
+        default:
             throw ToolError(
-                "'\(Display.safe(label, limit: 32))' is not a Claude Code account, and `run` starts Claude Code only."
+                "'\(Display.safe(label, limit: 32))' is an account of an engine `run` does not start."
             )
         }
-        try Self.checkRunArguments(arguments)
         return (config, account)
     }
 
@@ -150,6 +173,9 @@ extension PickService {
         -> RunLaunch
     {
         let (config, account) = try checkedAccount(label: label, arguments: arguments)
+        if account.resolvedEngine == Engine.codex {
+            return try prepareCodexRun(account: account, config: config, printOnly: printOnly)
+        }
         let runner = ProviderSeam.make(context: context).runner
         let ambient = AmbientState(context.ambient)
         if printOnly {
@@ -255,7 +281,7 @@ extension PickService {
                 + (["claude", launchArgs] + arguments.map(Self.shellQuote)).joined(separator: " ")
         }
         return RunLaunch(
-            label: label, kind: account.kind, leaseId: id,
+            label: label, program: .claude, kind: account.kind, leaseId: id,
             arguments: ["--settings", path] + arguments, line: line, configDir: configDir)
     }
 
@@ -277,8 +303,10 @@ extension PickService {
     /// still there or cannot be checked, or nil when it is gone.
     @discardableResult
     public func abandon(_ launch: RunLaunch) -> String? {
+        // A Codex launch has no launch file, only a lease.
         func discard() -> String? {
-            LaunchFiles.discard(
+            if launch.program != .claude { return nil }
+            return LaunchFiles.discard(
                 context: context, label: launch.label, leaseId: launch.leaseId,
                 holdsToken: launch.kind == Kind.token, command: "run",
                 rerun: "agent-balancer run \(launch.label)")

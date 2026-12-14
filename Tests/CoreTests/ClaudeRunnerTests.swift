@@ -123,6 +123,27 @@ import Testing
         #expect(!seen.contains("ANTHROPIC_API_KEY") && !seen.contains("CLAUDE_CONFIG_DIR"))
     }
 
+    @Test func aClaudeRunChildGetsExactlyTheNamesTheRuleAllows() throws {
+        let t = try TestHome()
+        try t.installFake()
+        var ambient = [
+            "HOME": t.home.path, "PATH": "/usr/bin:/bin", "TERM": "xterm", "EDITOR": "vi",
+            "ANTHROPIC_API_KEY": Canaries.apiKey(), "ANTHROPIC_AUTH_TOKEN": "planted",
+            ProtectedEnv.tokenVariable: Canaries.oauth(),
+        ]
+        for name in ChildEnvironmentTests.sevenNames { ambient[name] = "planted" }
+        let runner = ClaudeRunner(context: t.context(ambient: ambient))
+        _ = try runner.run(arguments: ["--version"], environment: .person)
+        let seen = Set(t.fakeRecord("env-names.txt").split(separator: "\n").map(String.init))
+        let shellAdded: Set<String> = ["PWD", "SHLVL", "_", "OLDPWD"]
+        // Another vendor's keys pass; Claude's credentials and every ambient home variable do not.
+        #expect(
+            seen.subtracting(shellAdded) == [
+                "HOME", "PATH", "TERM", "EDITOR", "OPENAI_API_KEY", "CODEX_API_KEY",
+                "GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY",
+            ], "saw \(seen)")
+    }
+
     @Test func timeoutEndsTheChild() throws {
         let t = try TestHome()
         try t.installFake()

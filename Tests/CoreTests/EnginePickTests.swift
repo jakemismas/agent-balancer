@@ -264,7 +264,7 @@ import Testing
         #expect(result.candidates.first?.reason.contains("cannot be the main account") == true)
     }
 
-    @Test(arguments: EnginePick.typedRefusedNames)
+    @Test(arguments: ["CODEX_HOME"])
     func aTypedLineIsRefusedWhileAProtectedNameIsSetInTheShell(name: String) throws {
         let w = try two()
         try w.read("a1")
@@ -279,6 +279,19 @@ import Testing
         #expect(launcher.label == "a1")
         // The recipe sets its own home variable, so that one is not removed.
         #expect(launcher.unsetEnv?.contains(name) == (name != "CODEX_HOME"))
+    }
+
+    /// A test engine has no key row, so only its own home variable refuses its typed line.
+    @Test(arguments: EnginePick.protectedNames.filter { $0 != "CODEX_HOME" })
+    func aTypedLineIsGivenWhileANameOutsideTheEnginesRowIsSet(name: String) throws {
+        let w = try two()
+        try w.read("a1")
+        var service = PickService(context: ToolContext(home: w.home.home, ambient: [name: "x"]))
+        service.registry = w.service.registry
+        #expect(try service.pick(PickRequest(engine: Self.alpha)).label == "a1", "\(name)")
+        // Its recipe sets its own home variable, so only the other one is removed.
+        let launcher = try service.pick(PickRequest(caller: .launcher, engine: Self.alpha))
+        #expect(launcher.unsetEnv == ["CLAUDE_CONFIG_DIR"], "\(name)")
     }
 
     // MARK: The main account's reserve

@@ -62,6 +62,9 @@ public struct PickService: Sendable {
     public var warn: @Sendable (String) -> Void = { _ in }
     /// The engines a pick may use. The tool uses the table's; a test gives it a test-only engine.
     public var registry: EngineRegistry = .standard
+    /// Where tests look for `codex` so none outside their temporary home is reached. The tool
+    /// leaves it nil and uses the engine table's fixed folders.
+    var codexCandidates: [URL]?
 
     public init(context: ToolContext) {
         self.context = context
@@ -90,15 +93,25 @@ public struct PickService: Sendable {
         let prefixlessReason =
             request.caller == .typed ? SessionFolder.prefixlessReason(context: context) : nil
         let ambientKey = inherited.key
-        // No measurement says a background worker ignores a hooks-off or stored-login name.
-        if request.caller == .typed {
-            try Self.checkHooksOff(inherited)
-            try Self.checkStoredLogin(inherited)
-        }
-        // A refused binary stops every pick, a dry run too, before its sign-in checks.
+        // A refusal that stops every Claude pick. A task that lists another engine leaves Claude
+        // out and judges that engine; a Claude-only scope exits 1 as before.
         let seam = ProviderSeam.make(context: context, config: config)
         let runner = seam.runner
-        try runner.checkFound()
+        do {
+            // No measurement says a background worker ignores a hooks-off or stored-login name.
+            if request.caller == .typed {
+                try Self.checkHooksOff(inherited)
+                try Self.checkStoredLogin(inherited)
+            }
+            // A refused binary stops every pick, a dry run too, before its sign-in checks.
+            try runner.checkFound()
+        } catch let refusal as ToolError {
+            guard let scope, scope.order.contains(where: { $0 != Engine.claude }) else {
+                throw refusal
+            }
+            return try pickOtherEngines(
+                request, scope: scope, caller: caller, claudeRefusal: refusal.message)
+        }
 
         // Settings of the default folder: hook record, and key names (never values).
         let state = settingsState()

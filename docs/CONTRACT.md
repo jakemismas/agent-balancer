@@ -105,12 +105,18 @@ schema version 1 and these.
 | `candidates[].engine` | string | The engine of that account |
 
 For another engine, `args` is the engine's own arguments and never carries `--settings`, `env` holds
-at most that engine's home variable, and `unsetEnv` names every protected variable the recipe does
-not set: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`,
-`GOOGLE_API_KEY` and `XAI_API_KEY`. Typed form: `launchPrefix` is the engine's own literal, empty
-when it has none, `launchArgs` is the engine's own literal argument string, and `backgroundOnly` is
-false, since no other engine has a `claude --bg` form. Under `--caller launcher`, `launchPrefix` and
-`launchArgs` stay null, as they are today.
+at most that engine's home variable, and `unsetEnv` names every account home variable
+(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and that engine's own keys, less a name the recipe sets: for
+Codex, `OPENAI_API_KEY` and `CODEX_API_KEY`. It never names another vendor's key, such as
+`GEMINI_API_KEY`, `GOOGLE_API_KEY` or `XAI_API_KEY` for Codex, since that key cannot choose the
+account. A `claude` recipe keeps all five of those keys too, and its `unsetEnv` also names
+`CODEX_HOME` when your environment holds it. Typed form: `launchPrefix` is the engine's own literal,
+empty when it has none, `launchArgs` is the engine's own literal argument string, and
+`backgroundOnly` is false, since no other engine has a `claude --bg` form. A typed line cannot
+remove a variable, so while your shell holds that engine's home variable or one of its own keys
+(for Codex `CODEX_HOME`, `OPENAI_API_KEY` or `CODEX_API_KEY`), a typed pick skips its accounts with
+a `reason` that names the variable; another vendor's key skips nothing. Under `--caller launcher`,
+`launchPrefix` and `launchArgs` stay null, as they are today.
 
 The pick orders the engines by what each vendor reports the same way, the time of the weekly reset.
 An account whose 5-hour use is known goes first, then the soonest weekly expiry to the minute (a
@@ -161,6 +167,35 @@ third shows when the account cannot be picked: `no_reading` (never read, or the 
 outside the tested versions) or `unknown`. A failed read is `unavailable`: its stored reading is
 removed and `pick` offers no recipe for it. The same fields are in `engines.codex.accounts[]` of
 `status --json`. No account id, email or plan name of Codex is stored anywhere.
+
+The Codex recipe that `pick` gives is the program `codex` and nothing else. `args` is empty, so
+there is no `--settings`, and `env` is empty, since your account uses Codex's own default folder.
+No key or token travels with it. `unsetEnv` names `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
+`OPENAI_API_KEY` and `CODEX_API_KEY`, so a started program inherits no account home and no Codex
+key; another vendor's key, such as `GEMINI_API_KEY`, is not named and passes. No recipe is given
+while `codex` is missing from or refused in the folders this tool checks.
+
+```
+agent-balancer run <label>
+```
+
+starts Codex in your own terminal, with the terminal attached, no argument and your environment
+minus `OPENAI_API_KEY`, `CODEX_API_KEY`, every account home variable (`CLAUDE_CONFIG_DIR`,
+`CODEX_HOME`) and Claude Code's protected group. Other names, such as `GEMINI_API_KEY`, pass.
+`run` takes no arguments for Codex, and a chat shell gets the line
+to type and exits 1, as for Claude Code. When the session ends, `run` reads the account's usage
+again, as `refresh` does, and records a `limited` event when the vendor says ordinary use is closed
+or a window has reached `picker.limitedAtPercent`, and a `limit_cleared` event when a later read
+shows it open. A failed read records nothing and does not change the exit status, which is the one
+Codex gave. `agent-balancer run --print-command <label>` prints `codex` and starts nothing. It
+refuses and exits 1 while your shell holds `CODEX_HOME`, `OPENAI_API_KEY` or `CODEX_API_KEY`, which
+a typed line cannot remove; another vendor's key does not refuse it. A background read of a Codex
+account waits as long as one of Claude Code does: a reading younger than
+`picker.maxReadingAgeMinutes` is kept.
+
+When a task lists `claude` and another engine and only Claude is refused (hooks off, a stored login
+name in the shell, or a `claude` program the tool refuses), `pick --task` leaves Claude out with
+that reason and judges the other engines. A task that lists `claude` alone still exits 1.
 
 ## Apply the recipe
 

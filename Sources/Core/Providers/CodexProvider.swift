@@ -36,6 +36,6 @@ public struct CodexProvider: Provider {
         }
         return LaunchRecipe(
             program: spec.program, arguments: [], environment: [:],
-            unsetNames: EnginePick.unsetNames(environment: [:]))
+            unsetNames: EnginePick.unsetNames(spec: spec, environment: [:]))
     }
 }

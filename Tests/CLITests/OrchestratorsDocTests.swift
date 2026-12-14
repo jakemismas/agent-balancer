@@ -165,7 +165,7 @@ import Testing
         let fields = try Self.answerKeys().intersection(named)
         // Like a field, a variable the source defines counts only where the contract names it.
         let variables = Set(Recipe.unsetNames).union(ProtectedEnv.credentialNames)
-            .union(ProtectedEnv.loginLocationNames)
+            .union(ProtectedEnv.loginLocationNames).union(EnginePick.protectedNames)
             .intersection(contract.matches(of: /`([A-Z][A-Z0-9_]*)`/).map { String($0.output.1) })
         let subcommands = Set(try Self.subcommands())
         let config = try #require(
@@ -184,7 +184,7 @@ import Testing
             }
         ).union(["accounts", "label", "planTier", "readAt", "resetsAt", "usedPercent"])
         let levels = Set(SignInLevel.allCases.map(\.rawValue))
-        let words = Set(["claude", "typed", "fable", "lab", Kind.token]).union(statusNames)
+        let words = Set(Engine.all + ["typed", "fable", "lab", Kind.token]).union(statusNames)
             .union(levels).union(try StatusContractDocTests.tablePaths())
         var names: [String] = []
         for line in Self.prose(try ReadmeTests.read(Self.page)) {

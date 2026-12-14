@@ -104,16 +104,23 @@ public enum Recipe {
     public static let unsetNames = ProtectedEnv.baselineUnset
 
     /// The names a launcher removes, less `CLAUDE_CONFIG_DIR` when the recipe's `env` sets it. The
-    /// list is the fixed names plus every protected name the caller's environment holds.
-    public static func unsetNames(env: [String: String], ambient: [String: String] = [:])
-        -> [String]
-    {
+    /// list is the fixed names plus every protected name the caller's environment holds, then each
+    /// name it holds that a Claude child loses by the table of `ChildEnvironment`, such as
+    /// `CODEX_HOME`.
+    static func unsetNames(
+        env: [String: String], ambient: [String: String] = [:],
+        stripAll: Bool = ChildEnvironment.stripsEveryListedName
+    ) -> [String] {
         var names = unsetNames
         for name in ambient.keys.sorted()
         where (ProtectedEnv.isProtected(name) || ChildEnvironment.dropsForLaunch(name))
             && !names.contains(name)
             && name.range(of: #"\A[A-Za-z_][A-Za-z0-9_]*\z"#, options: .regularExpression) != nil
         {
+            names.append(name)
+        }
+        for name in ChildEnvironment.strippedNames(for: EngineTable.claude, stripAll: stripAll)
+        where ambient[name] != nil && !names.contains(name) {
             names.append(name)
         }
         return names.filter { env[$0] == nil }

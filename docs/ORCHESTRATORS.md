@@ -278,15 +278,23 @@ holds every field above, with `schemaVersion` at `2`, and these.
 
 Start `program` with `args` after your own flags, as an argument array. For another engine `args`
 never carries `--settings`, `env` holds at most that engine's home variable, and `unsetEnv` lists
-every protected name the recipe does not set, so remove each from the environment you pass.
+the account home variables and that engine's own keys the recipe does not set, so remove each from
+the environment you pass.
 Exit codes mean what they mean above. Exit 2 with a `reason` that says an engine is off means no
 account of it was added. Without `--engine` or `--task`, `pick` answers as it did before and never
 offers an account of another engine.
 
 A Codex account is added by the person with `agent-balancer add <label> --engine codex` and read by
 `agent-balancer refresh`. `pick --engine codex` offers it once a reading exists, and gives the program
-codex, with empty `args` and `env`. A failed read leaves no reading, so `pick` gives exit 2 for it
-until a refresh succeeds. `status --json` shows it under `engines.codex.accounts[]`.
+`codex`, with empty `args` and `env`, so there is no `--settings` and no credential, and an
+`unsetEnv` that names `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENAI_API_KEY` and `CODEX_API_KEY`;
+another vendor's key is not named. A failed read leaves no reading, so `pick` gives exit 2 for it
+until a refresh succeeds, and it gives exit 2 while `codex` is missing from or refused in the
+folders this tool checks. `status --json` shows it under `engines.codex.accounts[]`. When a task
+lists `claude` and `codex` and only Claude is refused, `pick --task` skips Claude with its reason
+in `candidates` and offers the Codex account. A person starts it with
+`agent-balancer run <label>`, which takes no arguments for Codex and reads its usage again when the
+session ends.
 
 ## Read state between launches
 

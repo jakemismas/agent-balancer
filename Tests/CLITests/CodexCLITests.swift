@@ -422,7 +422,7 @@ import Testing
             ["signin-check"], ["status"], ["refresh"],
         ] {
             let out = try cli.run(args)
-            if ["login", "run", "verify"].contains(args[0]) {
+            if ["login", "verify"].contains(args[0]) {
                 #expect(out.status != 0, "\(args)")
             }
         }
@@ -431,8 +431,10 @@ import Testing
         #expect(
             text(login.stderr).contains("`codex login`")
                 || text(login.stdout).contains("`codex login`") || login.status != 0)
+        // `run` starts Codex itself for a Codex account, and never Claude Code.
         let run = try cli.run(["run", "cx"])
-        #expect(text(run.stderr).contains("is not a Claude Code account"))
+        #expect(run.status == 0)
+        #expect(!text(run.stderr).contains("is not a Claude Code account"))
     }
 
     @Test func doctorNamesTheEngineAndChecksNoSignInForIt() throws {

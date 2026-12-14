@@ -5,7 +5,9 @@ import Foundation
 struct RunCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "run",
-        abstract: "Start Claude Code on one account, with that account's launch file.")
+        abstract:
+            "Start Claude Code or Codex on one account. Claude Code gets that account's launch file."
+    )
 
     @Flag(name: .customLong("print-command"), help: "Print the launch line and start nothing.")
     var printCommand = false
@@ -34,10 +36,18 @@ struct RunCommand: ParsableCommand {
         }
         let status: Int32
         do {
-            status = try ProviderSeam.make(context: context).runner.launchAttached(
-                arguments: launch.arguments, configDir: launch.configDir)
+            if launch.program == .codex {
+                status = try CodexRunner(context: context).launchAttached()
+            } else {
+                status = try ProviderSeam.make(context: context).runner.launchAttached(
+                    arguments: launch.arguments, configDir: launch.configDir)
+            }
         } catch {
             throw service.abandoned(launch, after: error)
+        }
+        // Codex is read again once its session ends, so a limit it reached is recorded.
+        if launch.program == .codex, let line = service.afterCodexRun(label: launch.label) {
+            print(line)
         }
         if status != 0 { throw ExitCode(status) }
     }

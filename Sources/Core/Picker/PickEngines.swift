@@ -65,7 +65,7 @@ extension PickService {
             let evaluation = EnginePick.evaluate(
                 spec: spec, accounts: accounts, readings: readings, config: config,
                 exclude: request.exclude, ambient: context.ambient, caller: request.caller,
-                hasProvider: provider != nil,
+                hasProvider: provider != nil, programRefusal: programRefusal(of: spec),
                 health: { account, reading in
                     provider?.health(from: reading.map { .reading($0) } ?? .unavailable(.signedOut))
                         ?? .unknown
@@ -76,11 +76,28 @@ extension PickService {
         return out
     }
 
+    /// Why the program of `spec` cannot be started, or nil. A recipe for a program that is missing
+    /// or refused could not be launched, so no account of its engine is offered. Only `codex` is
+    /// looked up here; no program is started.
+    func programRefusal(of spec: EngineSpec) -> String? {
+        guard spec.engine == Engine.codex else { return nil }
+        do {
+            _ = try codexRunner().locate()
+            return nil
+        } catch let error as ToolError {
+            return Display.safe(error.message, limit: 300)
+        } catch {
+            return "codex could not be checked"
+        }
+    }
+
     /// The answer when no account of `claude` is in the running: only the other engines are judged,
     /// under the pick lock, and nothing of the Claude flow runs. The main account's reserve is
-    /// neither read nor spent.
+    /// neither read nor spent. `claudeRefusal` is why Claude was left out of a scope that lists
+    /// it: each Claude account is then a candidate that is skipped with that reason.
     func pickOtherEngines(
-        _ request: PickRequest, scope: EngineScope, caller: CallerSettings?
+        _ request: PickRequest, scope: EngineScope, caller: CallerSettings?,
+        claudeRefusal: String? = nil
     ) throws -> PickResult {
         let lock = try PickLock.take(context: context, wait: lockWaitSeconds, busy: "pick busy")
         defer { lock.release() }
@@ -91,7 +108,16 @@ extension PickService {
         let others = otherEvaluation(
             scope: scope, config: config, store: ReadingStore(context: context),
             request: request, leases: leases, now: now)
-        let none = PickDecision(chosen: nil, reason: "", candidates: [])
+        var none = PickDecision(chosen: nil, reason: "", candidates: [])
+        var refusedClaude = ""
+        if let claudeRefusal {
+            let why = Display.safe(Scrubber.scrubText(claudeRefusal), limit: 300)
+            none.candidates = config.claudeOnly.accounts.map {
+                CandidateResult(
+                    label: $0.label, eligible: false, reason: why, engine: Engine.claude)
+            }
+            refusedClaude = "claude: \(why)"
+        }
         let writer = NoFollowWriter(root: context.dataRoot)
         let result: PickResult
         if let winner = EnginePick.choose(others.contenders, order: scope.order) {
@@ -103,7 +129,9 @@ extension PickService {
                 pickedAt: now, model: request.model ?? "default", label: nil, env: nil, args: nil,
                 launchPrefix: nil, launchArgs: nil, unsetEnv: nil, backgroundOnly: false,
                 reason: "", candidates: [], dryRun: request.dryRun)
-            Self.markEngines(&empty, claude: none, scope: scope, others: others)
+            Self.markEngines(
+                &empty, claude: none, scope: scope, others: others,
+                claudeNote: refusedClaude.isEmpty ? nil : refusedClaude)
             result = empty
             if !request.dryRun {
                 logPick(
@@ -142,7 +170,8 @@ extension PickService {
                 result.launchPrefix = spec.launchPrefix
                 result.launchArgs = spec.launchArgs
             case .launcher:
-                result.unsetEnv = EnginePick.unsetNames(environment: recipe.environment)
+                result.unsetEnv = EnginePick.unsetNames(
+                    spec: spec, environment: recipe.environment)
             }
             let id = freshLeaseId(leases)
             leaseId = id
@@ -164,7 +193,7 @@ extension PickService {
     /// every engine of the scope, in the person's order.
     static func markEngines(
         _ result: inout PickResult, claude: PickDecision, scope: EngineScope,
-        others: OtherEvaluation, winner: EnginePick.Contender? = nil
+        others: OtherEvaluation, winner: EnginePick.Contender? = nil, claudeNote: String? = nil
     ) {
         result.schema = PickResult.engineSchema
         if let winner {
@@ -192,7 +221,8 @@ extension PickService {
             result.reason += " Chosen across engines: \(chosen)."
         }
         if result.label == nil {
-            var detail = others.off.map { "Engine \($0) is off: no account was added." }
+            var detail = claudeNote.map { [$0] } ?? []
+            detail += others.off.map { "Engine \($0) is off: no account was added." }
             detail += scope.order.filter { $0 != Engine.claude }.flatMap { engine in
                 (others.candidates[engine] ?? []).map {
                     "\(Display.safe($0.label)): \($0.reason)"

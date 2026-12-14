@@ -87,6 +87,43 @@ public enum ChildEnvironment {
             || (name.hasPrefix(ProtectedEnv.codePrefix) && !launchPassCodeNames.contains(name))
     }
 
+    /// Switch for the ruling on unrelated vendor keys: true makes every list below all of
+    /// `EnginePick.protectedNames` (a typed line all but `CLAUDE_CONFIG_DIR`), false keeps to the
+    /// table below.
+    static let stripsEveryListedName = false
+
+    /// The one table of what each engine's child never receives from the caller, beside every
+    /// engine home variable and, for Claude, the whole protected group.
+    static let engineCredentialNames: [String: [String]] = [
+        Engine.claude: [],
+        Engine.codex: ["OPENAI_API_KEY", "CODEX_API_KEY"],
+        Engine.antigravity: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+    ]
+
+    /// Every engine's home variable: an ambient one could point a child at another account.
+    static var engineHomeNames: [String] { EngineTable.specs.compactMap(\.homeVariable) }
+
+    /// Names a child of `spec` loses before its own home variable is set: a person's launch drops
+    /// them, and each recipe's `unsetEnv` names them for a launcher.
+    static func strippedNames(for spec: EngineSpec, stripAll: Bool = stripsEveryListedName)
+        -> [String]
+    {
+        if stripAll { return EnginePick.protectedNames }
+        return engineHomeNames + (engineCredentialNames[spec.engine] ?? [])
+    }
+
+    /// Names that, set in the shell of a typed line for `spec`, change what its program reads: its
+    /// own home variable and credential names, which a typed line cannot remove. Claude's typed
+    /// line follows the ambient rule instead.
+    static func typedRefusedNames(for spec: EngineSpec, stripAll: Bool = stripsEveryListedName)
+        -> [String]
+    {
+        if stripAll {
+            return EnginePick.protectedNames.filter { $0 != ProtectedEnv.configDirVariable }
+        }
+        return [spec.homeVariable].compactMap { $0 } + (engineCredentialNames[spec.engine] ?? [])
+    }
+
     /// For a person's own interactive launch: the user's environment minus the protected group,
     /// with the terminal attached. `TERM` and `SSH_AUTH_SOCK` pass through.
     public static func person(context: ToolContext, configDir: URL?) -> [String: String] {
@@ -100,6 +137,7 @@ public enum ChildEnvironment {
         var env = context.ambient.filter {
             !ProtectedEnv.isProtected($0.key) && !dropsForLaunch($0.key)
         }
+        for name in strippedNames(for: spec) { env[name] = nil }
         if let home = home(of: spec, folder: configDir, context: context) {
             env[home.name] = home.path
         }

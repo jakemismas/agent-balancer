@@ -228,4 +228,194 @@ import Testing
             ChildEnvironment.person(context: ctx, configDir: ctx.defaultClaudeFolder)[
                 "CLAUDE_CONFIG_DIR"] == nil)
     }
+
+    // MARK: what each engine's child receives (the table of the child-environment rule)
+
+    static let sevenNames = [
+        "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY",
+        "GOOGLE_API_KEY", "XAI_API_KEY",
+    ]
+
+    /// Per engine: the listed names that still reach a person's launch, and the home variable
+    /// the tool sets for a folder that is not the default.
+    static let personTable: [(spec: EngineSpec, passes: Set<String>, home: String?)] = [
+        (
+            EngineTable.claude,
+            ["OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY"],
+            "CLAUDE_CONFIG_DIR"
+        ),
+        (EngineTable.codex, ["GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY"], "CODEX_HOME"),
+        (
+            EngineTable.specs.first { $0.engine == Engine.antigravity }!,
+            ["OPENAI_API_KEY", "CODEX_API_KEY", "XAI_API_KEY"], nil
+        ),
+    ]
+
+    func plantedEverything() -> [String: String] {
+        var ambient = ["PATH": "/usr/bin", "USER": "me", "TERM": "xterm", "EDITOR": "vi"]
+        for name in Self.sevenNames { ambient[name] = "planted" }
+        for name in protectedAmbient.keys { ambient[name] = "planted" }
+        ambient["ANTHROPIC_AUTH_TOKEN"] = "planted"
+        return ambient
+    }
+
+    @Test(arguments: 0..<3)
+    func aPersonLaunchGetsExactlyTheNamesOfTheTable(index: Int) {
+        let row = Self.personTable[index]
+        let ctx = context(plantedEverything())
+        let base: Set<String> = ["PATH", "USER", "TERM", "EDITOR"]
+        let env = ChildEnvironment.person(spec: row.spec, context: ctx, configDir: nil)
+        #expect(Set(env.keys) == base.union(row.passes))
+        let made = home.appendingPathComponent("acct", isDirectory: true)
+        let folder = ChildEnvironment.person(spec: row.spec, context: ctx, configDir: made)
+        let set = row.home.map { [$0] } ?? []
+        #expect(Set(folder.keys) == base.union(row.passes).union(set))
+        if let name = row.home { #expect(folder[name] == made.path) }
+    }
+
+    @Test(arguments: 0..<3)
+    func aProbeGetsOnlyTheAllowlistAndItsOwnHome(index: Int) {
+        let row = Self.personTable[index]
+        let ctx = context(plantedEverything())
+        let env = ChildEnvironment.probe(
+            spec: row.spec, context: ctx, programFolder: claudeDir, configDir: nil,
+            passProxyEnv: false)
+        #expect(Set(env.keys) == ["PATH", "HOME", "USER"])
+        let made = home.appendingPathComponent("acct", isDirectory: true)
+        let folder = ChildEnvironment.probe(
+            spec: row.spec, context: ctx, programFolder: claudeDir, configDir: made,
+            passProxyEnv: false)
+        #expect(Set(folder.keys) == Set(["PATH", "HOME", "USER"] + (row.home.map { [$0] } ?? [])))
+        for name in Self.sevenNames where name != row.home {
+            #expect(folder[name] == nil, "\(name)")
+        }
+    }
+
+    @Test func theStripTableNamesEveryHomeVariableAndTheSwitchStripsAllSeven() {
+        #expect(Set(ChildEnvironment.engineHomeNames) == ["CLAUDE_CONFIG_DIR", "CODEX_HOME"])
+        for row in Self.personTable {
+            let names = Set(ChildEnvironment.strippedNames(for: row.spec))
+            #expect(names.isDisjoint(with: row.passes))
+            #expect(names.union(row.passes) == Set(Self.sevenNames))
+        }
+        #expect(!ChildEnvironment.stripsEveryListedName)
+        // Set, the switch makes every list all seven: each child, each recipe and each typed line,
+        // where a typed line still leaves out the Claude home it cannot read.
+        let six = Self.sevenNames.filter { $0 != "CLAUDE_CONFIG_DIR" }
+        for spec in EngineTable.specs {
+            #expect(
+                ChildEnvironment.strippedNames(for: spec, stripAll: true) == Self.sevenNames,
+                "\(spec.engine)")
+            #expect(
+                EnginePick.unsetNames(spec: spec, environment: [:], stripAll: true)
+                    == Self.sevenNames, "\(spec.engine)")
+            #expect(
+                ChildEnvironment.typedRefusedNames(for: spec, stripAll: true) == six,
+                "\(spec.engine)")
+        }
+        #expect(
+            EnginePick.unsetNames(
+                spec: EngineTable.codex, environment: ["CODEX_HOME": "/x"], stripAll: true)
+                == Self.sevenNames.filter { $0 != "CODEX_HOME" })
+        // The Claude recipe then lists the five keys the caller holds; its fixed list already has
+        // the Claude home.
+        let planted = plantedForEveryEngine()
+        #expect(
+            Recipe.unsetNames(env: [:], ambient: planted, stripAll: true) == Recipe.unsetNames + six
+        )
+        #expect(Recipe.unsetNames(env: [:], ambient: planted) == Recipe.unsetNames + ["CODEX_HOME"])
+    }
+
+    // MARK: one row per engine: what a person's launch, a probe and a launcher's child keep
+
+    /// Claude's own credential names, planted beside the seven listed names.
+    static let claudeCredentialNames = [
+        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", ProtectedEnv.tokenVariable,
+    ]
+
+    /// The keys of other vendors that a Claude child keeps.
+    static let fiveKeys = [
+        "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY",
+    ]
+
+    static let antigravity = EngineTable.specs.first { $0.engine == Engine.antigravity }!
+
+    /// Per engine, of the planted names: what a person's launch keeps, the recipe's `unsetEnv`
+    /// under a launcher, in order, and what the launcher's child then keeps.
+    static let engineRows:
+        [(spec: EngineSpec, person: Set<String>, unsetEnv: [String], launcher: Set<String>)] = [
+            (
+                EngineTable.claude, Set(fiveKeys), ProtectedEnv.baselineUnset + ["CODEX_HOME"],
+                Set(fiveKeys)
+            ),
+            (
+                EngineTable.codex, ["GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY"],
+                ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENAI_API_KEY", "CODEX_API_KEY"],
+                Set(["GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY"] + claudeCredentialNames)
+            ),
+            (
+                antigravity, ["OPENAI_API_KEY", "CODEX_API_KEY", "XAI_API_KEY"],
+                ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_API_KEY", "GOOGLE_API_KEY"],
+                Set(["OPENAI_API_KEY", "CODEX_API_KEY", "XAI_API_KEY"] + claudeCredentialNames)
+            ),
+        ]
+
+    func plantedForEveryEngine() -> [String: String] {
+        var ambient = ["PATH": "/usr/bin", "USER": "me", "TERM": "xterm", "EDITOR": "vi"]
+        for name in Self.sevenNames + Self.claudeCredentialNames { ambient[name] = "planted" }
+        return ambient
+    }
+
+    /// The `unsetEnv` a launcher gets for a login account of `spec`'s engine. Antigravity has no
+    /// recipe in this version, so its row is the list a pick would give it.
+    func launcherUnsetEnv(_ spec: EngineSpec, context ctx: ToolContext) throws -> [String] {
+        switch spec.engine {
+        case Engine.claude:
+            let file = home.appendingPathComponent(".agent-balancer/files/a/l-1.json")
+            let account = Account(label: "a", kind: Kind.login, role: Role.pool)
+            return try ClaudeProvider(context: ctx).with(launchFile: file)
+                .recipe(for: account, caller: nil).unsetNames
+        case Engine.codex:
+            var account = Account(label: "cx", kind: Kind.login, role: Role.pool)
+            account.engine = Engine.codex
+            return try CodexProvider().recipe(for: account, caller: nil).unsetNames
+        default:
+            return EnginePick.unsetNames(spec: spec, environment: [:])
+        }
+    }
+
+    @Test(arguments: 0..<3)
+    func eachEngineChildKeepsExactlyItsRowOfTheTable(index: Int) throws {
+        let row = Self.engineRows[index]
+        let planted = plantedForEveryEngine()
+        let ctx = context(planted)
+        let base: Set<String> = ["PATH", "USER", "TERM", "EDITOR"]
+        let listed = Set(Self.sevenNames + Self.claudeCredentialNames)
+        let person = ChildEnvironment.person(spec: row.spec, context: ctx, configDir: nil)
+        #expect(Set(person.keys) == base.union(row.person), "\(row.spec.engine)")
+        #expect(listed.subtracting(person.keys) == listed.subtracting(row.person))
+        let probe = ChildEnvironment.probe(
+            spec: row.spec, context: ctx, programFolder: claudeDir, configDir: nil,
+            passProxyEnv: false)
+        #expect(Set(probe.keys) == ["PATH", "HOME", "USER"], "\(row.spec.engine)")
+        // A launcher starts the program with its own environment minus `unsetEnv`.
+        let unset = try launcherUnsetEnv(row.spec, context: ctx)
+        #expect(unset == row.unsetEnv, "\(row.spec.engine): \(unset)")
+        let kept = Set(planted.keys).subtracting(unset)
+        #expect(kept == base.union(row.launcher), "\(row.spec.engine)")
+        #expect(listed.subtracting(kept) == listed.subtracting(row.launcher))
+    }
+
+    @Test func aTypedLineOfEachEngineIsRefusedOnlyForItsOwnHomeAndKeys() {
+        #expect(
+            ChildEnvironment.typedRefusedNames(for: EngineTable.codex) == [
+                "CODEX_HOME", "OPENAI_API_KEY", "CODEX_API_KEY",
+            ])
+        #expect(
+            ChildEnvironment.typedRefusedNames(for: Self.antigravity) == [
+                "GEMINI_API_KEY", "GOOGLE_API_KEY",
+            ])
+        // A test engine has no key row, so only its own home variable refuses its line.
+        #expect(ChildEnvironment.typedRefusedNames(for: FakeEngine.spec("fakea")) == ["CODEX_HOME"])
+    }
 }

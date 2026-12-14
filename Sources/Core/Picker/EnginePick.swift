@@ -6,16 +6,12 @@ import Foundation
 /// week says nothing about another's, so no percent is compared across engines. The functions
 /// here read no file, start no process and ask no clock.
 public enum EnginePick {
-    /// Names a child of another engine never receives from the caller's environment. A launcher
-    /// removes each of them, less the one the recipe sets itself.
+    /// The seven names of the child-environment rule. `ChildEnvironment` says which of them each
+    /// engine's child loses; with its switch set, every child loses all seven.
     public static let protectedNames = [
         "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY",
         "GOOGLE_API_KEY", "XAI_API_KEY",
     ]
-
-    /// Names that, set in the shell of a typed line, would change what an engine's program reads.
-    /// A typed line cannot remove them, so no line is given while one is set.
-    public static let typedRefusedNames = protectedNames.filter { $0 != "CLAUDE_CONFIG_DIR" }
 
     /// The best account of one engine and what ranks it against the others.
     public struct Contender: Equatable, Sendable {
@@ -49,7 +45,8 @@ public enum EnginePick {
     public static func evaluate(
         spec: EngineSpec, accounts: [Account], readings: [String: Reading], config: Config,
         exclude: [String] = [], ambient: [String: String] = [:], caller: PickCaller = .typed,
-        hasProvider: Bool = true, health: (Account, Reading?) -> SignInHealth,
+        hasProvider: Bool = true, programRefusal: String? = nil,
+        health: (Account, Reading?) -> SignInHealth,
         openLeases: [String: Int], now: Date
     ) -> Evaluation {
         let inputs = accounts.map { account -> PickInput in
@@ -57,6 +54,7 @@ public enum EnginePick {
             let skip = skipReason(
                 spec: spec, account: account, reading: reading, exclude: exclude,
                 ambient: ambient, caller: caller, hasProvider: hasProvider,
+                programRefusal: programRefusal,
                 health: hasProvider ? health(account, reading) : .unknown, now: now)
             return PickInput(account: account, reading: reading, skip: skip)
         }
@@ -79,18 +77,24 @@ public enum EnginePick {
     /// Why an account of another engine is left out before the picker's own rules, or nil.
     static func skipReason(
         spec: EngineSpec, account: Account, reading: Reading?, exclude: [String],
-        ambient: [String: String], caller: PickCaller, hasProvider: Bool, health: SignInHealth,
-        now: Date
+        ambient: [String: String], caller: PickCaller, hasProvider: Bool,
+        programRefusal: String? = nil, health: SignInHealth, now: Date
     ) -> String? {
         if exclude.contains(account.label) { return "excluded by caller" }
         if account.role == Role.main {
             return "An account of this engine cannot be the main account."
         }
         guard hasProvider else { return "no reader for this engine in this version" }
+        // A program that is missing or refused could not run the recipe.
+        if let programRefusal { return programRefusal }
         guard spec.kinds.contains(account.kind) else {
             return "this account kind is not available for this engine"
         }
-        if caller == .typed, let name = typedRefusedNames.first(where: { ambient[$0] != nil }) {
+        if caller == .typed,
+            let name = ChildEnvironment.typedRefusedNames(for: spec).first(where: {
+                ambient[$0] != nil
+            })
+        {
             return
                 "\(name) is set in this shell and changes what this engine reads, so no line is given."
         }
@@ -141,10 +145,15 @@ public enum EnginePick {
 
     // MARK: Recipe
 
-    /// The names a launcher removes for `spec`'s program: every protected name, less the one the
-    /// recipe sets.
-    public static func unsetNames(environment: [String: String]) -> [String] {
-        protectedNames.filter { environment[$0] == nil }
+    /// The names a launcher removes for `spec`'s program: the names its child loses by the table
+    /// of `ChildEnvironment`, less the one the recipe sets.
+    static func unsetNames(
+        spec: EngineSpec, environment: [String: String],
+        stripAll: Bool = ChildEnvironment.stripsEveryListedName
+    ) -> [String] {
+        ChildEnvironment.strippedNames(for: spec, stripAll: stripAll).filter {
+            environment[$0] == nil
+        }
     }
 
     /// A recipe for another engine carries no `--settings`, no credential, and at most this

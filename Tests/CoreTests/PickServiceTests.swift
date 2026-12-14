@@ -210,6 +210,26 @@ import Testing
                 .contains(ProtectedEnv.configDirVariable))
     }
 
+    /// Another engine's home variable could point the child elsewhere, so a launcher removes it;
+    /// other vendors' keys serve the person's own tools inside Claude, so it never removes them.
+    @Test func aLauncherRecipeOfClaudeUnsetsAnAmbientCodexHomeAndNeverTheFiveKeys() throws {
+        var ambient = ["CODEX_HOME": "/elsewhere"]
+        for name in ChildEnvironmentTests.fiveKeys { ambient[name] = "planted" }
+        let (t, service) = try setUp([login()], ambient: ambient)
+        for request in [
+            PickRequest(caller: .launcher), PickRequest(caller: .launcher, engine: Engine.claude),
+        ] {
+            let result = try service.pick(request)
+            #expect(result.label == "main")
+            let unset = try #require(result.unsetEnv)
+            #expect(unset == Recipe.unsetNames + ["CODEX_HOME"], "\(unset)")
+            for name in ChildEnvironmentTests.fiveKeys {
+                #expect(!unset.contains(name), "\(name)")
+            }
+        }
+        withExtendedLifetime(t) {}
+    }
+
     /// The rows of the environment case table (docs/ARCHITECTURE.md section 4A.3).
     static let keyRows: [[String: String]] = [
         [ProtectedEnv.tokenVariable: "x"], ["ANTHROPIC_API_KEY": "x"],

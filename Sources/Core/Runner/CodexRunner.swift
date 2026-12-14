@@ -1,8 +1,8 @@
 import Foundation
 
-/// Starts `codex` for a read and nothing else: `--version` and one `app-server` exchange, each with
-/// arguments from the engine table. The program is found only in its fixed folders, after the tests
-/// of a binary that `claude` gets.
+/// Starts `codex` for a read (`--version` and one `app-server` exchange, each with arguments from
+/// the engine table) and for a person's launch, which takes no argument. The program is found only
+/// in its fixed folders, after the tests of a binary that `claude` gets.
 public struct CodexRunner: Sendable {
     public let context: ToolContext
     private let locator: ClaudeRunner
@@ -35,6 +35,13 @@ public struct CodexRunner: Sendable {
         {
             throw ToolError(error.message + " " + Self.installHint, code: error.code)
         }
+    }
+
+    /// Starts `codex` for a person with the terminal attached: no argument, the person's
+    /// environment minus what `ChildEnvironment.person` strips for Codex, and no home variable, so
+    /// Codex uses its own default folder. Returns the exit status, or 128 plus the signal number.
+    public func launchAttached() throws -> Int32 {
+        try locator.launchAttached(spec: EngineTable.codex, arguments: [], configDir: nil)
     }
 
     private func environment(for exe: URL, passProxyEnv: Bool) -> [String: String] {

@@ -24,8 +24,8 @@ import Testing
         Step(name: "remove", args: ["remove", "lab"]),
     ]
 
-    /// The same five steps for the Codex account `add --engine codex` makes. `run` refuses a
-    /// Codex account, and the scan still holds it to no canary byte and no change.
+    /// The same five steps for the Codex account `add --engine codex` makes. `run` starts the fake
+    /// `codex` and reads usage again, and the scan holds all of it to no canary byte and no change.
     static let codexSteps: [Step] = [
         Step(name: "add", args: ["add", "cx", "--engine", "codex"]),
         Step(name: "refresh", args: ["refresh"]),
@@ -204,7 +204,7 @@ import Testing
     }
 
     /// The Codex steps do their work too: the account is added, read and removed, and `run`
-    /// refuses it without starting anything.
+    /// starts the fake `codex` for real and reads usage again.
     @Test func theCodexStepsRunAndDoTheirWork() throws {
         let cli = try Self.setUp()
         defer { cli.cleanup() }
@@ -215,10 +215,11 @@ import Testing
                 #expect(cli.read("state/readings/cx.json").contains("\"app_server\""))
             }
         }
-        for name in ["add", "refresh", "pick", "status", "remove"] {
+        for name in ["add", "refresh", "pick", "run-print", "run", "status", "remove"] {
             #expect(statuses[name] == 0, "\(name) exited \(String(describing: statuses[name]))")
         }
-        #expect(statuses["run-print"] != 0 && statuses["run"] != 0)
+        let launched = cli.fakeRecord("codex-launches.log").split(separator: "\n").count
+        #expect(launched == 1, "run never started the fake codex")
         #expect(cli.fakeRecord("codex-args.log").contains("app-server"), "refresh never read")
         #expect(!cli.fakeRecord("args.log").contains("--settings"), "run started Claude Code")
         #expect(!cli.read("config.json").contains("\"cx\""), "remove left the account")

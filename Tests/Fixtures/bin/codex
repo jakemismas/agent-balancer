@@ -56,7 +56,17 @@ case "$1" in
     exit 0
     ;;
 esac
-# Any other start answers with the reply the test staged: a read, a login or a launch.
+# A start with no argument is a launch: the names it received are kept apart from a read's, since a
+# read follows it. It prints nothing, since a session's output is the person's own, and ends with
+# the status a test chose.
+if [ "$#" -eq 0 ]; then
+  env | cut -d= -f1 | sort > "$dir/codex-launch-env-names.txt"
+  printf '%s\n' "${CODEX_HOME-unset}" > "$dir/codex-launch-home.txt"
+  printf '%s\n' "$$" >> "$dir/codex-launches.log"
+  if [ -f "$dir/codex-exit" ]; then exit "$(cat "$dir/codex-exit")"; fi
+  exit 0
+fi
+# Any other start answers with the reply the test staged: a login or a version.
 if [ -f "$dir/codex-stdout.txt" ]; then cat "$dir/codex-stdout.txt"; fi
 if [ -f "$dir/codex-exit" ]; then exit "$(cat "$dir/codex-exit")"; fi
 exit 0

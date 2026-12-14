@@ -679,6 +679,10 @@
   and weekly usage through `codex app-server`, and `status` shows a row for it. A Codex read that
   fails or does not match the expected shape leaves no reading, so the account is not picked. `run`
   does not start Codex yet.
+- `pick --engine codex`, or `--task` with a task that lists codex, can return a Codex account with
+  its recipe, and `run <label>` starts Codex in your terminal and reads its usage again when the
+  session ends. A Claude run and a Claude recipe no longer pass along an ambient `CODEX_HOME`, and a
+  task that lists claude and codex skips Claude, with its reason, when only Claude is refused.
 
 ## 1.2.0
 

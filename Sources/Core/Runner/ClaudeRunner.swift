@@ -225,17 +225,22 @@ public struct ClaudeRunner: Sendable {
     /// arguments are passed as an array. Returns the child's exit status, or 128 plus the signal
     /// number when a signal ended it. A folder account's folder goes in as `CLAUDE_CONFIG_DIR`.
     public func launchAttached(arguments: [String], configDir: URL? = nil) throws -> Int32 {
+        try launchAttached(spec: EngineTable.claude, arguments: arguments, configDir: configDir)
+    }
+
+    /// The same start for the program of `spec`, found by this runner's own lookup.
+    func launchAttached(spec: EngineSpec, arguments: [String], configDir: URL?) throws -> Int32 {
         let exe = try locate()
         let proc = Process()
         proc.executableURL = exe
         proc.arguments = arguments
         proc.environment = ChildEnvironment.person(
-            spec: EngineTable.claude, context: context, configDir: configDir)
+            spec: spec, context: context, configDir: configDir)
         // Left unset, the three standard streams are the caller's own.
         do {
             try proc.run()
         } catch {
-            throw ToolError("Could not start claude.", code: .checkFailed)
+            throw ToolError("Could not start \(spec.program.rawValue).", code: .checkFailed)
         }
         proc.waitUntilExit()
         if proc.terminationReason == .uncaughtSignal { return 128 + proc.terminationStatus }

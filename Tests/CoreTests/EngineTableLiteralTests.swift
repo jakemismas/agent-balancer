@@ -22,9 +22,10 @@ import Testing
     }
 
     @Test func aLauncherNeverRemovesTheHomeVariableItsRecipeSets() {
-        let names = EnginePick.unsetNames(environment: ["CODEX_HOME": "/x"])
+        let names = EnginePick.unsetNames(
+            spec: EngineTable.codex, environment: ["CODEX_HOME": "/x"])
         #expect(!names.contains("CODEX_HOME"))
-        #expect(names.count == 6)
-        #expect(EnginePick.unsetNames(environment: [:]).count == 7)
+        #expect(names == ["CLAUDE_CONFIG_DIR", "OPENAI_API_KEY", "CODEX_API_KEY"])
+        #expect(EnginePick.unsetNames(spec: EngineTable.codex, environment: [:]).count == 4)
     }
 }

@@ -196,7 +196,7 @@ folders a render may not write into.
 
 ## Providers
 
-An engine is one coding agent the tool can read and launch. Claude Code and Codex are wired in; Codex is read only.
+An engine is one coding agent the tool can read and launch. Claude Code and Codex are wired in; Codex is read, picked and started by `run`.
 The engine table (`EngineTable`) holds every fixed fact about an engine as a constant: its program,
 the argument lists the tool starts it with, its home variable, its account kinds, its read policy,
 its tested version window and the vendor page its reader relies on. No argument and no folder
@@ -270,6 +270,25 @@ A reading keeps the program version from `codex --version`; one outside the test
 (`0.177.0` to `0.177.999`, the minor line of the release whose schema the fixtures record) is kept
 and never picked.
 
+The Codex recipe is the program `codex` with no argument, an empty environment and `unsetNames` of
+the Codex row of `ChildEnvironment` (6.2): `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENAI_API_KEY` and
+`CODEX_API_KEY`; `EnginePick.checkRecipe` refuses a `--settings`, a credential or a home
+variable that is not the engine's own. A pick offers no Codex account while `codex` is missing from
+or refused in its fixed folders (`PickService.programRefusal`, which only looks the program up).
+`run` on a Codex account (`prepareCodexRun`) takes a lease and logs the run, writes no launch file,
+and refuses any argument after the double dash; `CodexRunner.launchAttached` starts the program in
+the person's terminal with `ChildEnvironment.person`, which drops Claude Code's protected group,
+both home variables and the Codex keys, so no home variable or Codex key is inherited, while other
+vendors' keys pass. `run --print-command` refuses while the shell holds `CODEX_HOME`,
+`OPENAI_API_KEY` or `CODEX_API_KEY`. A chat shell gets the line to type, as for Claude Code. When
+the session ends `afterCodexRun` reads usage again with `CodexReader` (forced) and `CodexLimit`
+records one `limited` event when the vendor says ordinary use is closed or a window has reached
+`picker.limitedAtPercent`, and one `limit_cleared` when it is open again. A background read waits
+for `picker.maxReadingAgeMinutes`, the same rule Claude's reading follows.
+When a scoped pick lists `claude` and another engine and only Claude is refused (hooks off, a stored
+login name, a refused binary), `pickOtherEngines` judges the other engines with each Claude account
+a skipped candidate; a Claude-only scope still throws.
+
 ## Build settings
 
 The toolchain settings every slice builds with:
@@ -319,8 +338,11 @@ These rules hold in every slice. Breaking one is a critical defect.
    events, history, logs or `picks.log`.
 7. No shell execution. Every child process runs through `Process` with an argument array, and
    `Process` appears only in the `Runner` module.
-8. Child processes get one of the two environments of section 6.2. Keys, tokens and an ambient
-   `CLAUDE_CONFIG_DIR` never pass through. A token reaches `claude` only as the path of a
+8. Child processes get one of the two environments of section 6.2. A child never gets an ambient
+   account home variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) or its own engine's credentials;
+   other vendors' keys pass in a person launch and stay out of a recipe's `unsetEnv`, and a typed
+   line is refused only for the engine's own home variable and keys. One table in
+   `ChildEnvironment` gives all three lists. A token reaches `claude` only as the path of a
    `--settings` file.
 9. No executable path is read from config or any file in the data folder.
 10. Every write and delete goes through the no-follow `Paths` writer. The tool never follows a
@@ -850,7 +872,8 @@ stored login in a foreground launch and does not reach a background worker. A to
    version adds to choose an account counts once it is listed.
 3. `pick --caller launcher` skips nothing and returns `unsetEnv`: a fixed list, less
    `CLAUDE_CONFIG_DIR` when `env` sets it, plus every protected name (6.2), `CLAUDE_JOB_DIR`,
-   `CLAUDE_PID` and `CLAUDE_CODE_*` name the caller's environment holds. The fixed list is
+   `CLAUDE_PID` and `CLAUDE_CODE_*` name the caller's environment holds, then each home variable
+   of another engine it holds, such as `CODEX_HOME` (6.2). The fixed list is
    `CLAUDE_CONFIG_DIR`, the Claude Code token variable, `ANTHROPIC_API_KEY`,
    `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`,
    `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_USE_MANTLE`, the two
@@ -1959,8 +1982,22 @@ claude -p "Reply with the single word OK." --model haiku --tools "" --disallowed
   `probe.passProxyEnv` is true (default false). Person launches (`login`, `run`) are interactive
   sessions, so they get the user's own environment minus the protected group (an ambient
   `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` included), `CLAUDE_JOB_DIR` and
-  `CLAUDE_PID`, with the terminal attached. `doctor` warns, by name only and never by value, when
-  protected variables exist in the user's shell.
+  `CLAUDE_PID`, with the terminal attached. The same launch also drops every engine's home
+  variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and the credential names of its own engine, then
+  sets its own home variable only for a folder that is not the engine's default. Per child: a
+  `claude` child loses the protected group and both home variables, and keeps `OPENAI_API_KEY`,
+  `CODEX_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY` and `XAI_API_KEY`; a `codex` child also
+  loses `OPENAI_API_KEY` and `CODEX_API_KEY` and keeps the other three; an Antigravity child loses
+  `GEMINI_API_KEY` and `GOOGLE_API_KEY`. The probe allowlist above is stricter and drops all of
+  them. A launcher's `unsetEnv` follows the same rows (4A.3 rule 3): a `claude` recipe adds each
+  home variable of another engine the caller holds (`CODEX_HOME`) and never names the five keys,
+  and a `codex` recipe names `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENAI_API_KEY` and
+  `CODEX_API_KEY`, less a home variable it sets. A typed line for an engine other than `claude`
+  cannot remove a variable, so it is not given while the shell holds that engine's own home
+  variable or keys (for `codex`: `CODEX_HOME`, `OPENAI_API_KEY` and `CODEX_API_KEY`). One table in
+  code (`ChildEnvironment`) holds these lists, and one switch makes each of them all seven names (a
+  typed line all but `CLAUDE_CONFIG_DIR`) for every child. `doctor` warns, by name only and never
+  by value, when protected variables exist in the user's shell.
 - `--tools` does not cover MCP tools, so the probe also denies `mcp__*` tools and passes
   `--strict-mcp-config` with no `--mcp-config`.
 - The runner finds `claude` only in a fixed list (`~/.local/bin`, `/opt/homebrew/bin`,
@@ -3058,9 +3095,9 @@ plus `engine` and `program` (null with no pick, and `program` null with `--dry-r
 `candidates[].engine`. An unknown engine or task exits 1; an engine with no account exits 2 with a
 `reason` that says it is off. For an engine other than `claude`, `launchPrefix` and `launchArgs`
 are the engine table's own literals (empty when the table has none), `backgroundOnly` is false,
-and under `--caller launcher` the first two are null and `unsetEnv` lists the protected names
-(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`,
-`GOOGLE_API_KEY`, `XAI_API_KEY`) the recipe does not set. `status --json` gains `engines` and
+and under `--caller launcher` the first two are null and `unsetEnv` lists the names that engine's
+child loses (6.2) the recipe does not set: for `codex`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
+`OPENAI_API_KEY` and `CODEX_API_KEY`. `status --json` gains `engines` and
 `tasks` only while an account of another engine exists (10.1). The ranking is in Providers.
 
 ### 10.3 `agent-balancer events --json`

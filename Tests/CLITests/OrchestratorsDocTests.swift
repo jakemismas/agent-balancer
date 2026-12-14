@@ -83,6 +83,25 @@ import Testing
         return keys
     }
 
+    /// The names the MCP server uses: its tools, the pick tool's inputs, and the keys of a tool's
+    /// answer, read off a real answer the way `answerKeys` reads the encoders.
+    static func mcpNames() throws -> Set<String> {
+        let home = try Support.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let server = MCPServer(context: ToolContext(home: home, ambient: [:]))
+        let call =
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"status\"}}"
+        let reply = try #require(server.reply(to: Data(call.utf8)))
+        let object = try #require(
+            try JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any])
+        let result = try #require(object["result"] as? [String: Any])
+        var names = Set(result.keys).union(MCPTool.allCases.map(\.rawValue))
+            .union(PickInputs.names)
+        for item in result["content"] as? [[String: Any]] ?? [] { names.formUnion(item.keys) }
+        #expect(names.isSuperset(of: ["content", "isError", "text", "status", "pick", "dryRun"]))
+        return names
+    }
+
     /// Each `agent-balancer <subcommand>` the page writes, in a code span, a code line or the
     /// sketch's argument list, is a subcommand, and each flag after it is one of its options. A
     /// flag the page names alone is an option of `pick` or `events`, the commands it explains.
@@ -186,6 +205,7 @@ import Testing
         let levels = Set(SignInLevel.allCases.map(\.rawValue))
         let words = Set(Engine.all + ["typed", "fable", "lab", Kind.token]).union(statusNames)
             .union(levels).union(try StatusContractDocTests.tablePaths())
+            .union(try Self.mcpNames())
         var names: [String] = []
         for line in Self.prose(try ReadmeTests.read(Self.page)) {
             // With `_` and `-`, so a snake-case or dashed slip of a field is read too.

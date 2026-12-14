@@ -537,3 +537,16 @@ public struct PickService: Sendable {
         try? writer.append(Data(line.utf8), folders: Layout.stateFolders, name: Layout.picksLogName)
     }
 }
+
+extension PickService {
+    /// One pick with the warnings it found in its answer: what `pick` prints, and what the MCP
+    /// server's pick tool answers with.
+    public func answer(_ request: PickRequest) throws -> PickResult {
+        var service = self
+        let warnings = PickWarnings()
+        service.warn = { warnings.add($0) }
+        var result = try service.pick(request)
+        result.warnings = warnings.items
+        return result
+    }
+}

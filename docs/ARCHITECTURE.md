@@ -34,6 +34,7 @@ numbered section wins.
 | Refresh timing or the daily cost | 6.4 | `Sources/Core/Readings/Refresher.swift` | `Tests/CLITests/RefreshCLITests.swift` |
 | The `status --json` document | 10.1, 13 | `Sources/Core/Status/StatusBuilder.swift` | `Tests/CLITests/StatusContractCLITests.swift` |
 | The `pick --json` output or exit codes | 10.2, 16 | `Sources/agent-balancer/Commands/Pick.swift` | `Tests/CLITests/PickCLITests.swift` |
+| The MCP server or its two tools | 16 | `Sources/Core/MCP/MCPServer.swift` | `Tests/CLITests/MCPCLITests.swift` |
 | The `events` or `history` answers | 10.3, 10.4 | `Sources/Core/History/Queries.swift` | `Tests/CoreTests/HistoryTests.swift` |
 | Error codes, messages or account states | 9 | `Sources/Core/Models/Errors.swift` | `Tests/CoreTests/StatusBuilderTests.swift` |
 | In-use detection | 8, 4A.6 | `Sources/Core/Readers/SessionsReader.swift` | `Tests/CLITests/StatusCLITests.swift` |
@@ -139,8 +140,9 @@ Core, in `Sources/Core/`:
   `Uninstall`, `ViewModels`.
 - **Status**, `Sources/Core/Status/`: merges readings, sign-in checks and sessions into
   `state/status.json` and the history (`StatusBuilder`, whose `rebuild` ends every writing
-  command), and lets the terminate signal end a command only between safe writes
-  (`TerminateGate`). Depends on: `History`, `Readings`, `Readers`, `Accounts`, `Links`, `Launch`,
+  command), holds the text `status --json` prints (`Sources/Core/Status/StatusJSON.swift`, which
+  the MCP server's `status` tool shares), and lets the terminate signal end a command only
+  between safe writes (`TerminateGate`). Depends on: `History`, `Readings`, `Readers`, `Accounts`, `Links`, `Launch`,
   `Tokens`, `Picker`, `Config`. Used by: `Picker`, `Readings`, `Tokens`, `Accounts`, `Uninstall`,
   and most writing commands, through `Shared.rebuildStatus`.
 - **Picker**, `Sources/Core/Picker/`: `Picker.decide` is the pure decision; `PickService` does the
@@ -154,6 +156,16 @@ Core, in `Sources/Core/`:
   (`ClaudeProvider`) and the one place that builds the runner (`ProviderSeam`). Depends on:
   `Models`, `Runner`, `Launch`, `Readers`, `Accounts`, `Picker`. Used by: `Readings`, `Picker`,
   `Status` and the commands. See "Providers" below.
+- **MCP**, `Sources/Core/MCP/`: the MCP server of `agent-balancer mcp` (`MCPServer`:
+  newline-delimited JSON-RPC 2.0 on standard input and output, read by `MCPLineReader`, which
+  keeps at most one line of 1 MiB), its two tools (`MCPTool` and `MCPTools`: `status`, the bytes
+  of `status --json --cached`, and `pick`, `PickService.answer` as `--caller launcher`) and the
+  setup lines `mcp --print-config` prints (`MCPSetup`). Its rule: exactly these two tools; it
+  writes only through the pick and the status rebuild, so nothing outside the data folder; a pick
+  runs the same sign-in checks and usage probes the `pick` command runs, and the server starts no
+  other program; it opens no socket, never runs a recipe, and its standard output carries only its
+  replies. Depends on: `Status`, `Picker`, `Config`, and `Runner` for `CLIRunner`'s fixed paths.
+  Used by: the `mcp` command.
 - **Doctor**, `Sources/Core/Doctor/`: the `doctor` checks that need no `claude`. Depends on:
   `Launch`, `Uninstall`, `Tokens`, `Links`, `Readers`, `History`, `Accounts`, `Config`. Used by:
   the `doctor` command.
@@ -170,8 +182,8 @@ Core, in `Sources/Core/`:
 
 The command line tool, `Sources/agent-balancer/`: `main.swift` lists the commands, and
 `Commands/` holds one file per command (`Add`, `Config`, `Doctor`, `Events`, `History`, `Init`,
-`Link`, `Login`, `Pick`, `Refresh`, `Remove`, `Run`, `SignInCheck`, `SignInNoted`, `Status`,
-`Uninstall`, `Unlink`, `Verify`) and `Shared.swift` for what several share, such as the status
+`Link`, `Login`, `MCP`, `Pick`, `Refresh`, `Remove`, `Run`, `SignInCheck`, `SignInNoted`,
+`Status`, `Uninstall`, `Unlink`, `Verify`) and `Shared.swift` for what several share, such as the status
 rebuild that ends a writing command. It parses arguments, calls Core and prints. Depends on: Core
 and swift-argument-parser. Used by: people, scripts and, through `CLIRunner`, the app. Command and
 flag names are a contract (docs/CONTRACT.md).
@@ -419,7 +431,13 @@ agent-balancer/
       Status/      `StatusBuilder`: merges readings, sign-in checks and in-use sessions into the
                    status document and rebuilds `state/status.json` (sections 10.1 and 13);
                    `TerminateGate` makes the terminate signal wait for a probe's rejection that
-                   `refresh` is keeping (6.4)
+                   `refresh` is keeping (6.4); `StatusJSON.swift` holds the text `status --json`
+                   prints, which the MCP `status` tool answers with
+      MCP/         the MCP server of `agent-balancer mcp` (section 16, item 14): `MCPServer`
+                   (newline-delimited JSON-RPC 2.0 on standard input and output, with
+                   `MCPLineReader`, its line reader bounded at 1 MiB), `MCPTool` and `MCPTools`
+                   (exactly `status` and `pick`) and `MCPSetup` (the lines `mcp --print-config`
+                   prints, which the tool never writes)
       Doctor/      `DoctorChecks`: the launch file count and oldest age, the synced-folder test,
                    and the folders and files whose access list lets others in (section 13), all
                    used by the `doctor` command (the other checks stay in the command)
@@ -444,7 +462,7 @@ agent-balancer/
                    (launch refresh, the refresh timer, the `status --cached` poll, Refresh now)
     agent-balancer/          CLI (swift-argument-parser)
       Commands/    one file per command: Init, Doctor, Config, Link, Refresh, Pick, Status, Events,
-                   SignInCheck, History, Add, Login, Remove, Run, Uninstall, and the `Shared` helper that ends a writing command with the status
+                   SignInCheck, History, Add, Login, Remove, Run, Uninstall, MCP, and the `Shared` helper that ends a writing command with the status
                    rebuild
     AgentBalancerBar/        SwiftUI menu bar app (LSUIElement): its menu bar item and borderless
                              menu panel (`StatusMenu.swift`), the views, the change animations'
@@ -4634,6 +4652,19 @@ public copy.
     person in their own terminal. `docs/CONTRACT.md` says so, and the skill file tells a user's
     Claude never to run them. In a chat shell `run` prints the command to type in a terminal and
     writes nothing.
+14. **The MCP server:** `agent-balancer mcp` serves this contract to an MCP client as exactly two
+    tools over newline-delimited JSON-RPC 2.0 on standard input and output. `status` answers with
+    the bytes of `status --json --cached` and starts no child process. `pick` is
+    `pick --json --caller launcher` with the same inputs, run in the server's process: the same
+    lease, the same `picks.log` line and the same answer, and a refusal comes back with `isError`
+    true and the command's text. The server never runs a recipe and has no launch tool and no
+    config writer; it writes only what the pick and the status rebuild write, under
+    `~/.agent-balancer/`, never a vendor home, a config file or another tool's settings.
+    `agent-balancer mcp --print-config` only prints the setup lines for Claude Code and Codex.
+    It answers the protocol revisions 2025-11-25, 2025-06-18 and 2024-11-05, but not 2025-03-26,
+    whose servers must take batches, and a request that names another under `params._meta` gets
+    -32022. Standard output carries only its replies, a line over 1 MiB is refused unread, and it
+    exits when its input closes. `docs/CONTRACT.md` has the full form.
 
 Notes for the caller's side: the caller's own policy must allow `--settings <launch file>` in a
 typed line; its launch check must ask the supervisor the recipe points at, not the default one;

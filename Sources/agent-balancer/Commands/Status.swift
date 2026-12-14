@@ -15,6 +15,11 @@ struct StatusCommand: ParsableCommand {
 
     func run() throws {
         let context = try ToolContext.current()
+        // One function prints these bytes here and in the MCP server's status tool.
+        if cached && json {
+            print(try StatusBuilder.cachedText(context: context))
+            return
+        }
         let config = try ConfigStore(context: context).loadRequired()
         var observations = StatusObservations()
         if !cached {
@@ -29,10 +34,10 @@ struct StatusCommand: ParsableCommand {
                 observations.auth[account.label] = AuthObservation(check)
             }
         }
-        guard let document = try StatusBuilder.rebuild(context: context, observations: observations)
-        else { throw ToolError("status busy: another command is updating the status. Try again.") }
+        let document = try StatusBuilder.requiredDocument(
+            context: context, observations: observations)
         if json {
-            print(String(decoding: try StatusDocument.encoder().encode(document), as: UTF8.self))
+            print(try StatusBuilder.text(of: document))
         } else {
             Self.printTable(document)
             if StatusBuilder.tokenRejectionsUnreadable(context: context) {

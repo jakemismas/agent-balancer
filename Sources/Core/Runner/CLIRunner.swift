@@ -74,6 +74,15 @@ public struct CLIRunner: Sendable {
         return nil
     }
 
+    /// The first candidate that passes the test, passing over one that is missing or refused;
+    /// nil when none passes. The setup lines of `mcp --print-config` name it; nothing runs it.
+    func firstPassing() -> URL? {
+        let check = ProgramCheck(context: context)
+        return candidates.first { candidate in
+            (try? check.lookUpProgram(candidate, shown: context.display(candidate))) != nil
+        }
+    }
+
     /// Runs the tool with `arguments` in the allowlisted child environment of section 6.2. A
     /// missing or refused tool throws. A timeout is reported in the output, with the child ended.
     /// First it asks the tool its version: a call that needs a later interface than the tool

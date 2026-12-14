@@ -692,6 +692,12 @@
   within a day with at least 20% left, each in its own terms, such as "Codex work: 60% of this week
   resets in 5 h". A Codex account that cannot be read shows why and the command that fixes it, and
   one malformed engine entry no longer hides the other engines. A Claude-only setup looks as before.
+- `agent-balancer mcp` serves `status` and `pick` to an MCP client such as Claude Code or Codex over
+  stdio: `status` answers with the bytes of `status --json --cached`, and `pick` is the same pick as
+  the CLI as a launcher, with the same lease and log line. The server never runs a recipe, and it
+  frees each pick's child processes once it answers, so a long session keeps finding accounts. `mcp
+  --print-config` prints the setup line for Claude Code and the config block for Codex, and writes
+  nothing.
 
 ## 1.2.0
 

@@ -94,6 +94,11 @@ public struct PickResult: Encodable, Equatable, Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return encoder
     }
+
+    /// The answer as `pick --json` prints it, before the line break.
+    public func jsonText() throws -> String {
+        String(decoding: try Self.encoder().encode(self), as: UTF8.self)
+    }
 }
 
 /// The one renderer of the typed strings. They are built only from values that passed the

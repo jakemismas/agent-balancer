@@ -56,15 +56,11 @@ struct PickCommand: ParsableCommand {
         let request = PickRequest(
             model: model, settings: settings, fullLogin: fullLogin, caller: applyAs,
             exclude: exclude, dryRun: dryRun, engine: engine, task: task)
-        var service = PickService(context: context)
-        let warnings = PickWarnings()
-        service.warn = { warnings.add($0) }
-        var result = try service.pick(request)
-        result.warnings = warnings.items
+        // The MCP server's pick tool makes the same call and answers with the same text.
+        let result = try PickService(context: context).answer(request)
 
         if json {
-            let data = try PickResult.encoder().encode(result)
-            print(String(decoding: data, as: UTF8.self))
+            print(try result.jsonText())
         } else {
             Self.printText(result)
         }

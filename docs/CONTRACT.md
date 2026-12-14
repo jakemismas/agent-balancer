@@ -415,6 +415,74 @@ event can be stale, and only `pick` applies the checks that gate a launch.
 Separate callers are serialized only by the pick lock and the lease. Launch within the lease
 window or pick again.
 
+## Serve status and pick over MCP
+
+```
+agent-balancer mcp
+agent-balancer mcp --print-config
+```
+
+`agent-balancer mcp` is an MCP server for a client such as Claude Code or Codex. It speaks
+newline-delimited JSON-RPC 2.0 on standard input and output: one message per line, and standard
+output carries nothing but its replies. It answers one request at a time, in the order they come,
+and exits 0 when its input closes. It opens no network socket and never runs a recipe. A pick runs
+the same sign-in checks and usage probes the `pick` command runs, and the server starts no other
+program. It lists exactly two tools:
+
+- `status` takes no input. Its answer is the document `agent-balancer status --json --cached`
+  prints, the same bytes, built in the server's own process, so it starts no child process.
+- `pick` is the pick of `agent-balancer pick --json --caller launcher`, run in the server's own
+  process: the same lease, the same line in `picks.log` and, for the same inputs, the same
+  answer. Each input is optional and is the value of one flag, and `--caller` is always
+  `launcher`:
+  - `model`: a string, as `--model`.
+  - `settings`: a JSON object, the value `--settings` takes.
+  - `fullLogin`: true or false, as `--full-login`.
+  - `exclude`: a list of labels, as `--exclude`.
+  - `dryRun`: true or false, as `--dry-run`.
+  - `engine`: a string, as `--engine`.
+  - `task`: a string, as `--task`.
+
+A tool answers with a result whose `content` holds one `text` item: the JSON the command prints,
+without its line break. When nothing fits, that text is the answer of exit 2, with a null `label`:
+do not launch. Where the command exits 1, the result has `isError` true and its text is the
+command's error message. The server never runs the recipe: apply it as "Apply the recipe" says,
+or start its `program` as "Pick across engines" says, and pick again for the next launch. A pick
+takes as long as the command, so give a tool call the same timeout of at least 90 seconds. Each
+server is a separate caller: the pick lock and the lease serialize its picks with every other pick.
+
+`agent-balancer mcp --print-config` prints the setup and writes nothing, so the tool never changes a
+vendor's config file. Run the first line in your own terminal, and add the block to Codex's config
+yourself:
+
+```
+# Claude Code: run this line in your own terminal.
+claude mcp add --scope user agent-balancer -- /opt/homebrew/bin/agent-balancer mcp
+
+# Codex: add these lines to ~/.codex/config.toml yourself.
+[mcp_servers.agent-balancer]
+command = "/opt/homebrew/bin/agent-balancer"
+args = ["mcp"]
+```
+
+The path is the first of the tool's fixed paths, `/opt/homebrew/bin/agent-balancer` and
+`/usr/local/bin/agent-balancer`, whose tool passes the test of a binary (docs/ARCHITECTURE.md
+section 6.2), else the first. A path whose tool is refused is passed over.
+
+The protocol: `initialize` answers with the revision the client asks for when it is 2025-11-25,
+2025-06-18 or 2024-11-05, and with 2025-11-25 otherwise, and offers the `tools` capability. A
+client that asks for 2025-03-26 gets 2025-11-25 too: that revision requires a server to take
+batches, and this server refuses them. `ping` answers an empty result, and a notification gets no
+reply. A request whose `params._meta` names, under `io.modelcontextprotocol/protocolVersion`, a
+revision outside that list gets error -32022, "Unsupported protocol version", with the `supported`
+revisions and the `requested` one in its `data`. An unknown method gets -32601; an unknown tool,
+or an input the tool's schema does not allow, gets -32602; a line that is not JSON gets -32700; and
+a line longer than 1048576 bytes, a batch or another message that is not one request object gets
+-32600.
+
+What the server writes is what the pick and the status rebuild write, under `~/.agent-balancer/`,
+as the commands write it: never a vendor home, a config file or another tool's settings.
+
 ## Version and interface
 
 ```

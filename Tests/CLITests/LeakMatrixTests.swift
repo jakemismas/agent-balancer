@@ -100,10 +100,14 @@ enum LeakMatrix {
     }
 }
 
-/// One run of a command. `typesCanary` names the canary typed at its prompt.
+/// One run of a command. `typesCanary` names the canary typed at its prompt; `input` is what the
+/// run reads on standard input, with a canary where `%@` is; `rule` names the command whose
+/// output rules its standard output follows, when it is not the run's own.
 struct MatrixRun: Sendable {
     let args: [String]
     var typesCanary: String? = nil
+    var input: String? = nil
+    var rule: String? = nil
 }
 
 @Suite struct LeakMatrixTests {
@@ -170,8 +174,24 @@ struct MatrixRun: Sendable {
             "signin-noted": [
                 MatrixRun(args: ["signin-noted", "main", "--ends-at", "2099-01-01T00:00:00Z"])
             ],
+            // The status tool's answer is the status document, so its rules are those of status.
+            "mcp": [
+                MatrixRun(
+                    args: ["mcp"], input: mcpSession(MCPWire.call(1, "status")), rule: "status"),
+                MatrixRun(args: ["mcp"], input: mcpSession(MCPWire.call(1, "pick"))),
+                MatrixRun(
+                    args: ["mcp"],
+                    input: mcpSession(MCPWire.call(1, "pick", "{\"settings\":\(callerSettings)}"))),
+                MatrixRun(
+                    args: ["mcp"],
+                    input: mcpSession(MCPWire.call(1, "pick", "{\"engine\":\"codex\"}"))),
+                MatrixRun(args: ["mcp", "--print-config"]),
+            ],
         ]
     }
+
+    /// The MCP handshake, then `call`.
+    static func mcpSession(_ call: String) -> String { MCPWire.session([call]) }
 
     /// The reply shapes every fake vendor gets: one that matches the registry, so the usual paths
     /// run; one where the email matches and only the plan differs; one whose email, plan and probe
@@ -344,17 +364,19 @@ struct MatrixRun: Sendable {
                 defer { cli.cleanup() }
                 try Self.plantReplies(cli, canaries, reply)
                 var args = run.args
+                let token = LeakMatrix.named(canaries, "oauth-token").value
                 if let index = args.firstIndex(where: { $0.contains("%@") }) {
-                    let token = LeakMatrix.named(canaries, "oauth-token").value
                     args[index] = args[index].replacingOccurrences(of: "%@", with: token)
                 }
-                let typed = run.typesCanary.map { LeakMatrix.named(canaries, $0).value + "\n" }
+                let typed =
+                    run.typesCanary.map { LeakMatrix.named(canaries, $0).value + "\n" }
+                    ?? run.input?.replacingOccurrences(of: "%@", with: token)
                 let out = try cli.run(args, env: env, stdin: typed)
                 ran += 1
                 let usageError = out.status == 64
                 #expect(!usageError, "\(command): the entry's arguments do not parse")
                 found += LeakMatrix.findings(
-                    Self.places(cli, out), canaries: canaries, command: command,
+                    Self.places(cli, out), canaries: canaries, command: run.rule ?? command,
                     label: "\(command) \(reply.rawValue)")
             }
         }
@@ -573,6 +595,61 @@ struct MatrixRun: Sendable {
         let out = try cli.run(["login", "tok"], env: env)
         #expect(out.status != 64)
         #expect(cli.fakeRecord("args.log").contains("setup-token"), "setup-token never ran")
+    }
+
+    /// The MCP runs reach their tools, so a clean scan is not a scan of runs that refused at once:
+    /// the status tool answers with the document, a pick answers, the planted caller settings are
+    /// refused with the command's text, and the setup text prints.
+    @Test func theMatrixMCPRunsReachTheirTools() throws {
+        let canaries = LeakMatrix.canaries()
+        let env = Self.environment(canaries)
+        let token = LeakMatrix.named(canaries, "oauth-token").value
+        var answers: [(isError: Bool?, text: String?)] = []
+        let runs = try #require(Self.entries()["mcp"])
+        #expect(runs.count == 5)
+        for run in runs {
+            let cli = try Self.seed(canaries)
+            defer { cli.cleanup() }
+            let input = run.input?.replacingOccurrences(of: "%@", with: token)
+            let out = try cli.run(run.args, env: env, stdin: input)
+            #expect(out.status == 0, "\(run.args)")
+            if run.input == nil {
+                let printed = String(decoding: out.stdout, as: UTF8.self)
+                #expect(printed.contains("[mcp_servers.agent-balancer]"))
+                continue
+            }
+            let reply = MCPWire.reply(out, 1)
+            answers.append((MCPWire.isError(reply), MCPWire.text(reply)))
+        }
+        #expect(answers.count == 4)
+        #expect(answers[0].isError == false && answers[0].text?.contains("\"accounts\"") == true)
+        #expect(answers[1].isError == false && answers[1].text?.contains("\"candidates\"") == true)
+        #expect(answers[2].isError == true)
+        #expect(answers[2].text?.contains("launch.envNames") == true)
+        #expect(answers[3].isError == false && answers[3].text?.contains("\"engine\"") == true)
+        #expect(runs[0].rule == "status" && runs.dropFirst().allSatisfy { $0.rule == nil })
+    }
+
+    /// The status tool's run is held to the rules of status output, and every other MCP run to
+    /// those of the tool's own output: an email or a plan name passes only in the first.
+    @Test func onlyTheStatusToolsAnswerMayHoldAnEmailOrAPlanName() {
+        let canaries = LeakMatrix.canaries()
+        for fact in ["email", "plan-name"] {
+            let value = LeakMatrix.named(canaries, fact).value
+            let places = ["stdout": Data(("{\"text\":\"" + value + "\"}").utf8)]
+            let status = LeakMatrix.findings(
+                places, canaries: canaries, command: "status", label: "mcp")
+            #expect(status.isEmpty, "\(fact)")
+            let pick = LeakMatrix.findings(places, canaries: canaries, command: "mcp", label: "mcp")
+            #expect(pick == ["mcp: canary \(fact) in stdout"], "\(fact)")
+        }
+        for fact in ["oauth-token", "org-id", "account-id", "prompt"] {
+            let value = LeakMatrix.named(canaries, fact).value
+            let places = ["stdout": Data(value.utf8)]
+            let found = LeakMatrix.findings(
+                places, canaries: canaries, command: "status", label: "mcp")
+            #expect(found.count == 1, "\(fact)")
+        }
     }
 
     @Test func theMatrixPlantsEveryCanaryChannel() throws {

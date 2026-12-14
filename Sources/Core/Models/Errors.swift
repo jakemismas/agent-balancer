@@ -434,6 +434,10 @@ public enum Messages {
     public static let tokenRejectionsUnreadable =
         "`\(tokenRejectionsPlace)` cannot be read, so `pick` and `run` keep every token account out. Run `agent-balancer refresh --force` in Terminal to check every account again, then move it out of `~/.agent-balancer`."
 
+    /// `status` exits 1 with this when another command held the history lock past the wait.
+    public static let statusBusy =
+        "status busy: another command is updating the status. Try again."
+
     /// Printed by `refresh` and `pick` when the status rebuild at their end saved nothing because
     /// another command held the status lock.
     public static let statusNotRebuilt =

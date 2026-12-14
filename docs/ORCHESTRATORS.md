@@ -382,6 +382,41 @@ for account in status["accounts"]:
 `agent-balancer signin-check` checks every account's sign-in end again without a usage probe. Run
 it, then read `status --json --cached`, when a level matters before the next refresh.
 
+## Use the MCP server
+
+An MCP client, such as Claude Code or Codex, can call `status` and `pick` as tools instead of
+running the commands. `agent-balancer mcp` serves exactly these two tools over standard input and
+output. A pick runs the same sign-in checks and usage probes the `pick` command runs, and the
+server starts no other program. It never runs a recipe and writes only what the commands write,
+under the tool's own folder. `agent-balancer mcp --print-config` prints the setup and writes
+nothing: run the first line in your own terminal, and paste the block into Codex's config
+yourself.
+
+```
+# Claude Code: run this line in your own terminal.
+claude mcp add --scope user agent-balancer -- /opt/homebrew/bin/agent-balancer mcp
+
+# Codex: add these lines to ~/.codex/config.toml yourself.
+[mcp_servers.agent-balancer]
+command = "/opt/homebrew/bin/agent-balancer"
+args = ["mcp"]
+```
+
+- `status` takes no input. Its answer is the document of `agent-balancer status --json --cached`,
+  the same bytes, and it starts no child process.
+- `pick` is `agent-balancer pick --json --caller launcher` run in the server, with the same lease,
+  the same line in the tool's pick log and, for the same inputs, the same answer. Each input is
+  optional and stands for one flag: `model` for `--model`, `settings` (a JSON object) for
+  `--settings`, `fullLogin` for `--full-login`, `exclude` (a list of labels) for `--exclude`,
+  `dryRun` for `--dry-run`, `engine` for `--engine` and `task` for `--task`.
+
+The text of each answer is the JSON the command prints, so read it as the sections above say. A
+null `label` is the command's exit 2: nothing fits, so do not launch. A refusal, the command's
+exit 1, comes back with `isError` true and the command's error text. The server hands the recipe
+back and never starts it: launch as [Launch Claude Code](#launch-claude-code) says, or start its
+`program` as [Pick across engines](#pick-across-engines) says, and pick again for the next launch.
+[CONTRACT.md](CONTRACT.md#serve-status-and-pick-over-mcp) has the protocol.
+
 ## A typed launch
 
 A caller that types a command line, such as a Claude Code session that starts workers in a

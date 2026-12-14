@@ -14,7 +14,7 @@ struct AgentBalancer: ParsableCommand {
             RefreshCommand.self, PickCommand.self, StatusCommand.self, EventsCommand.self,
             HistoryCommand.self, AddCommand.self, LoginCommand.self, RemoveCommand.self,
             RunCommand.self, UninstallCommand.self, SignInCheckCommand.self,
-            SignInNotedCommand.self,
+            SignInNotedCommand.self, MCPCommand.self,
         ]
     )
 }

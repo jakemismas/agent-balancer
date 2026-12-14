@@ -68,7 +68,7 @@ signed in and two or more Claude accounts.
    ```
 
 Upgrade with `brew upgrade agent-balancer` and the new zip. To uninstall, run
-`agent-balancer uninstall`, drag the app to the Trash, then `brew uninstall agent-balancer`. The
+`agent-balancer uninstall`, turn off Open at login in App Settings, drag the app to the Trash, then `brew uninstall agent-balancer`. The
 [guide](docs/GUIDE.md) covers the rest: where `claude` must be, privacy and limits.
 
 ## The app

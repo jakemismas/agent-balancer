@@ -112,6 +112,21 @@ import Testing
         withExtendedLifetime(t) {}
     }
 
+    /// The docs say a dry run carries no recipe at all, for either caller.
+    @Test(arguments: [PickCaller.typed, PickCaller.launcher])
+    func aDryRunPickCarriesNoRecipeFieldForEitherCaller(caller: PickCaller) throws {
+        let (t, service) = try setUp([login()])
+        let result = try service.pick(PickRequest(caller: caller, dryRun: true))
+        #expect(result.label == "main")
+        #expect(result.dryRun)
+        #expect(result.env == nil)
+        #expect(result.args == nil)
+        #expect(result.launchPrefix == nil)
+        #expect(result.launchArgs == nil)
+        #expect(result.unsetEnv == nil)
+        withExtendedLifetime(t) {}
+    }
+
     @Test func theCallersSettingsAreMergedAfterTheAllowlist() throws {
         let (t, service) = try setUp([login()]) { $0.launch.envNames = ["MY_FLAG"] }
         let result = try service.pick(PickRequest(settings: "{\"env\":{\"MY_FLAG\":\"1\"}}"))

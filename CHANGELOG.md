@@ -591,6 +591,14 @@
   shows `launchAllowed` as false for it. With no known weekly reset, the line is the lowest point of
   the list. It used to be the first point, which in a hand-edited list can be the highest line. Grid
   tests pin the pick's other boundaries.
+- The docs say what the commands print. `docs/CONTRACT.md` and `docs/ORCHESTRATORS.md` say that
+  `pick --dry-run` returns no recipe, with `env`, `args`, `launchPrefix`, `launchArgs` and
+  `unsetEnv` null, that `status` and `signin-check` exit 1 with a busy line when another command
+  holds the history lock, that a window's `usedPercent` and `readAt` can be null, that an account
+  with no reading has an empty `windows` list, and that `reserve.daysLeft` can be negative and
+  `readingsAge` is 0 for a reading stamped in the future. The orchestrator examples handle a timeout
+  and a null `usedPercent`. The uninstall steps in the README and the guide say to turn off Open at
+  login first. Tests check these rows against the code.
 
 ## 1.2.0
 

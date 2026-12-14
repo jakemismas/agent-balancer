@@ -480,10 +480,15 @@ import Testing
         let uninstall = try Self.section("Uninstall", of: guide)
         let miss = Self.outOfOrder(
             [
-                "`agent-balancer uninstall`", "Drag the app to the Trash",
+                "`agent-balancer uninstall`", "turn off Open at login", "Drag the app to the Trash",
                 "`brew uninstall agent-balancer`",
             ], in: uninstall)
         #expect(miss == nil, "\(miss ?? "")")
+        let readmeText = Self.flat(try Self.read("README.md"))
+        #expect(
+            readmeText.contains(
+                "`agent-balancer uninstall`, turn off Open at login in App Settings, drag the app to the Trash"
+            ))
     }
 
     /// Nothing sets the description and topics before the public flip, so the draft must stay.

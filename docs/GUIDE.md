@@ -352,7 +352,8 @@ why and names each copy that is still there.
    link it still lists in them that points where it made it point. A folder account you removed
    earlier is no longer listed, so its links stay: run `agent-balancer unlink <label>` before
    you remove a folder account.
-2. Drag the app to the Trash.
-3. `brew uninstall agent-balancer`.
+2. Open App Settings, which the gear in the title bar of Manage accounts opens, and turn off Open at login.
+3. Drag the app to the Trash.
+4. `brew uninstall agent-balancer`.
 
 Tokens may keep working until their year ends: uninstalling does not cancel them.

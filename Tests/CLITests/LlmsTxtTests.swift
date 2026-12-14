@@ -101,7 +101,7 @@ import Testing
     @Test func itStatesTheExitCodesAndWhatRunDoes() throws {
         let text = try Self.file()
         let contract = try ReadmeTests.read("docs/CONTRACT.md")
-        for row in ["| 0 | A recipe |", "| 2 | Nothing fits |", "| 1 | No pick:"] {
+        for row in ["| 0 | A recipe", "| 2 | Nothing fits |", "| 1 | No pick:"] {
             #expect(contract.contains(row), "\(row)")
         }
         #expect(

@@ -19,7 +19,7 @@ seconds and wait up to 30 seconds for the pick lock.
 
 | Exit | Meaning | What the caller does |
 |---|---|---|
-| 0 | A recipe | Apply it |
+| 0 | A recipe, or none with `--dry-run` | Apply the recipe. With `--dry-run` there is none: `env`, `args`, `launchPrefix`, `launchArgs` and `unsetEnv` are null, so launch nothing |
 | 2 | Nothing fits | Do not launch. Leave the item waiting and show `reason` |
 | 1 | No pick: a refused flag, refused settings, a busy lock or another error | Report the error text. No lease was written, and a launch file stays only when the error names it: never use that file; the commands the error names are for a person in their own terminal |
 
@@ -30,11 +30,11 @@ seconds and wait up to 30 seconds for the pick lock.
 | `schemaVersion` | number | `1` |
 | `label` | string or null | The chosen account, null when nothing fits |
 | `reason` | string | In every answer. The text is informational |
-| `env` | object of strings or null | Exit 0: an object, possibly empty. Exit 2: null |
-| `args` | list of strings or null | Exit 0: always `--settings` and a path. Exit 2: null |
-| `launchPrefix` | string or null | Typed form. A literal, possibly empty. Null under `--caller launcher` |
-| `launchArgs` | string or null | Typed form. A literal. Null under `--caller launcher` |
-| `unsetEnv` | list of strings or null | A list under `--caller launcher`, null otherwise |
+| `env` | object of strings or null | Exit 0: an object, possibly empty; null with `--dry-run`. Exit 2: null |
+| `args` | list of strings or null | Exit 0: always `--settings` and a path; null with `--dry-run`. Exit 2: null |
+| `launchPrefix` | string or null | Typed form. A literal, possibly empty. Null under `--caller launcher` and with `--dry-run` |
+| `launchArgs` | string or null | Typed form. A literal. Null under `--caller launcher` and with `--dry-run` |
+| `unsetEnv` | list of strings or null | A list under `--caller launcher`; null otherwise, at exit 2 and with `--dry-run` |
 | `backgroundOnly` | boolean | When true, a typed line must be a `claude --bg` launch |
 | `candidates` | list | Each entry has `label` and `eligible` (stable) and `reason` (informational) |
 
@@ -116,6 +116,16 @@ spends no model call, so it is the form for every periodic read. Plain `status -
 sign-in state. Only `refresh`, `pick` and a token account's `login` probe. The fields of
 `status --json` that its schema documents are stable in version 1.
 
+`status` exits 0 with the document, or exits 1 with no document when it cannot save. It exits 1 with
+the line `status busy: another command is updating the status. Try again.` when another command
+holds the history lock for more than 30 seconds. Nothing is wrong with the setup: wait a little and
+read again. `signin-check` exits 1 with the same line in the same case.
+
+A row's `readingsAge` is the age of its reading in seconds, null with no reading, and 0 for a
+reading stamped in the future. A `main` account's row carries `reserve`, and `reserve.daysLeft` is
+the days to the reset of its weekly window with one decimal, null when no reset time is stored, and
+negative when that time has passed.
+
 A `folder` account's row also carries `signInCheck`: what the last sign-in check of that folder that
 got an answer saw. `signed_in` is the expected account (any account when no email is set) signed in
 in its own folder, `signed_out` is no account, `other_account` is another account in that folder,
@@ -153,9 +163,9 @@ keeps its name and meaning:
 |---|---|---|
 | `accounts[].windows` | list | Every usage window of the account's stored reading, in this order: `five_hour`, `seven_day`, the Fable window `seven_day_overage_included`, then the rest by name. An account with no reading has an empty list. A caller never assumes a name is present |
 | `accounts[].windows[].name` | string | The window's name as the reading stores it |
-| `accounts[].windows[].usedPercent` | number | Percent used, 0 to 100 with one decimal. For the Fable window it is a share of the Fable cap, as `fable.usedPercent` is |
+| `accounts[].windows[].usedPercent` | number or null | Percent used, 0 to 100 with one decimal. The type allows null, so handle it; an account with no reading has an empty `windows` list. For the Fable window it is a share of the Fable cap, as `fable.usedPercent` is |
 | `accounts[].windows[].resetsAt` | string or null | ISO 8601 time the window resets, null when the reading holds none |
-| `accounts[].windows[].readAt` | string | ISO 8601 time that window's value was stored. A reading's age is `generatedAt` minus `readAt` |
+| `accounts[].windows[].readAt` | string or null | ISO 8601 time that window's value was stored. The type allows null, so handle it. A reading's age is `generatedAt` minus `readAt` |
 | `accounts[].windows[].source` | string | `probe` or `estimate`, the source of the reading |
 | `accounts[].signIn` | object or null | Null when no end is known for the account's sign-in and the sign-in is not rejected or signed out |
 | `accounts[].signIn.endsAt` | string or null | ISO 8601 time of the earliest end that Claude Code documents. Null only when `level` is `error` and no end is known |

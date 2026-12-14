@@ -235,7 +235,7 @@ import Testing
                     [
                         "Treat any other exit code as a failed call, like exit 1.",
                         "At exit 0 and 2 the answer is JSON on standard output; at exit 1 the error text is on standard error.",
-                        "| 0 | A recipe | Launch with it |",
+                        "| 0 | A recipe, or none with `--dry-run` | Launch with the recipe. With `--dry-run` there is none, so launch nothing |",
                         "| 2 | Nothing fits | Do not launch. Leave the work waiting, show `reason` and pick again later |",
                         "| 1 | No pick: a refused flag, refused settings, a busy lock or another error | Report the error text. No lease was written, and a launch file stays only when the error names it: never use that file; the commands the error names are for a person in their own terminal |",
                     ]
@@ -344,7 +344,10 @@ import Testing
         // The contract's words, then the page's; a launcher applies a recipe by launching with it.
         let same = { (words: String) in (words, words) }
         let meaning: [String: [(String, String)]] = [
-            "0": [("Apply it", "Launch with it")],
+            "0": [
+                ("Apply the recipe", "Launch with the recipe"),
+                same("A recipe, or none with `--dry-run`"),
+            ],
             "1": [
                 same("Report the error text. No lease was written"),
                 same(
@@ -439,7 +442,7 @@ import Testing
             "It never ranks accounts itself: the tool decides, and one pick is for one launch.",
             "one pick is for one launch",
             "Do not decide a launch from this read: only `pick` applies the checks that gate one.",
-            "Read the exit code before anything else: 0 is a recipe, 2 means nothing fits and you do not launch, and 1 is an error with no pick.",
+            "Read the exit code before anything else: 0 is a recipe (none with `--dry-run`, so launch nothing then), 2 means nothing fits and you do not launch, and 1 is an error with no pick.",
             "`agent-balancer run <label>` is the other way to start Claude Code, and it is for a person in their own terminal.",
             "It takes the label you give it and does not pick",
             "it prints the line to type in your own terminal and exits 1",
@@ -525,4 +528,92 @@ import Testing
         #expect(run.contains("agent-balancer run [--print-command] <label> -- [<arguments> ...]"))
         #expect(Self.lists(run, "--print-command"))
     }
+
+    /// The Python examples on the page: the fenced blocks that start with an import.
+    static func pythonExamples(_ doc: String) -> [String] {
+        var blocks: [String] = []
+        var current: [String]?
+        for line in doc.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("```python") {
+                current = []
+            } else if line.hasPrefix("```"), let done = current {
+                blocks.append(done.joined(separator: "\n"))
+                current = nil
+            } else if current != nil {
+                current?.append(String(line))
+            }
+        }
+        return blocks
+    }
+
+    /// An example that gives a command a timeout handles the expired one with a plain line, so
+    /// a state read is skipped and a pick stops.
+    @Test func everyExampleThatPassesATimeoutHandlesItsExpiry() throws {
+        let examples = Self.pythonExamples(try ReadmeTests.read(Self.page))
+        #expect(examples.count >= 2)
+        var runs = 0
+        for example in examples {
+            let timeouts = example.matches(of: /timeout=/).count
+            runs += timeouts
+            let handled = example.matches(of: /except subprocess\.TimeoutExpired:/).count
+            #expect(handled == timeouts, "\(timeouts) timeouts, \(handled) handled")
+        }
+        #expect(runs >= 3)
+        let doc = try ReadmeTests.read(Self.page)
+        #expect(doc.contains("No state report: the read timed out."))
+        #expect(doc.contains("The pick timed out. Nothing was launched."))
+    }
+
+    /// The type of a window percent allows null, so the page gives it as number or null, says an
+    /// account with no reading has an empty list, and no example compares it without a null test.
+    @Test func theExamplesAndTableTreatUsedPercentAsNullable() throws {
+        let doc = try ReadmeTests.read(Self.page)
+        #expect(
+            doc.contains(
+                "| `accounts[].windows[].usedPercent` | number or null |"))
+        #expect(!doc.contains("| `accounts[].windows[].usedPercent` | number |"))
+        for example in Self.pythonExamples(doc) {
+            for line in example.split(separator: "\n") where line.contains(#"["usedPercent"] >="#) {
+                #expect(line.contains(#"["usedPercent"] is not None"#), "\(line)")
+            }
+        }
+        let contract = try ReadmeTests.read("docs/CONTRACT.md")
+        #expect(contract.contains("| `accounts[].windows[].usedPercent` | number or null |"))
+        #expect(contract.contains("| `accounts[].windows[].readAt` | string or null |"))
+        for text in [ReadmeTests.flat(contract), ReadmeTests.flat(doc)] {
+            #expect(text.contains("The type allows null, so handle it"))
+            #expect(!text.contains("null when the window has no reading"))
+        }
+        #expect(
+            ReadmeTests.flat(doc).contains("an account with no reading has an empty `windows` list")
+        )
+    }
+
+    /// The busy exit of `status` is on both pages, and the dry-run nulls are in both tables.
+    @Test func bothPagesSayWhatStatusAndADryRunDo() throws {
+        let line = "status busy: another command is updating the status. Try again."
+        let contract = ReadmeTests.flat(try ReadmeTests.read("docs/CONTRACT.md"))
+        let page = ReadmeTests.flat(try ReadmeTests.read(Self.page))
+        #expect(contract.contains(line))
+        #expect(page.contains(line))
+        #expect(contract.contains("wait a little and read again"))
+        #expect(page.contains("wait a little and read again"))
+        for text in [contract, page] {
+            #expect(text.contains("possibly empty; null with `--dry-run`. Exit 2: null"))
+            #expect(text.contains("a path; null with `--dry-run`. Exit 2: null"))
+        }
+        let exitZero = "| 0 | A recipe, or none with `--dry-run` |"
+        let unset =
+            "A list under `--caller launcher`; null otherwise, at exit 2 and with `--dry-run` |"
+        for text in [contract, page] {
+            #expect(text.contains(exitZero))
+            #expect(text.contains(unset))
+            #expect(!text.contains("A list under `--caller launcher`, null otherwise"))
+        }
+        #expect(page.contains("recipe (none with `--dry-run`, so launch nothing then)"))
+        #expect(contract.contains("`reserve.daysLeft`"))
+        #expect(contract.contains("negative when that time has passed"))
+        #expect(contract.contains("0 for a reading stamped in the future"))
+    }
+
 }

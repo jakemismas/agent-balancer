@@ -35,14 +35,16 @@ agent-balancer status --json --cached
 
 It reads saved readings only, starts no child process and spends no model call. Exit 0 prints the
 document; any other exit is an error on standard error with nothing to parse, and the sketch below
-skips the report and goes on to the pick. An orchestrator relies on these fields, with the
+skips the report and goes on to the pick. Exit 1 with the line `status busy: another command is
+updating the status. Try again.` means another command holds the history lock: wait a little and
+read again. An orchestrator relies on these fields, with the
 contract's meaning:
 
 | Field | Type | Notes |
 |---|---|---|
 | `accounts[].windows` | list | Every usage window of the account's stored reading. A caller never assumes a name is present |
 | `accounts[].windows[].name` | string | The window's name as the reading stores it |
-| `accounts[].windows[].usedPercent` | number | Percent used, 0 to 100 with one decimal |
+| `accounts[].windows[].usedPercent` | number or null | Percent used, 0 to 100 with one decimal. The type allows null, so handle it; an account with no reading has an empty `windows` list |
 | `accounts[].windows[].resetsAt` | string or null | ISO 8601 time the window resets, null when the reading holds none |
 | `accounts[].signIn` | object or null | Null when no end is known for the account's sign-in and the sign-in is not rejected or signed out |
 | `accounts[].signIn.level` | string | `ok`, `notice`, `warning` or `error` |
@@ -58,7 +60,7 @@ agent-balancer pick --json --caller launcher --model opus
 ```
 
 Give the command a timeout of at least 90 seconds. Read the exit code before anything else: 0 is a
-recipe, 2 means nothing fits and you do not launch, and 1 is an error with no pick. The tables
+recipe (none with `--dry-run`, so launch nothing then), 2 means nothing fits and you do not launch, and 1 is an error with no pick. The tables
 below, [Read the exit code](#read-the-exit-code) and [Read the answer](#read-the-answer), have the
 detail. At exit 0 and 2 the answer is JSON on standard output. An orchestrator relies on these
 fields:
@@ -67,9 +69,9 @@ fields:
 |---|---|---|
 | `label` | string or null | The chosen account, null when nothing fits |
 | `reason` | string | In every answer. The text is informational |
-| `env` | object of strings or null | Exit 0: an object, possibly empty. Exit 2: null |
-| `args` | list of strings or null | Exit 0: always `--settings` and a path. Exit 2: null |
-| `unsetEnv` | list of strings or null | A list under `--caller launcher`, null otherwise |
+| `env` | object of strings or null | Exit 0: an object, possibly empty; null with `--dry-run`. Exit 2: null |
+| `args` | list of strings or null | Exit 0: always `--settings` and a path; null with `--dry-run`. Exit 2: null |
+| `unsetEnv` | list of strings or null | A list under `--caller launcher`; null otherwise, at exit 2 and with `--dry-run` |
 
 ### Step 3: launch
 
@@ -96,20 +98,28 @@ import subprocess
 MODEL = "opus"
 
 # Step 1: read state. It informs a dashboard; it does not decide.
-read = subprocess.run(
-    ["agent-balancer", "status", "--json", "--cached"],
-    capture_output=True, text=True, timeout=60)
-if read.returncode != 0:
-    print("No state report:", read.stderr.strip())
-else:
-    for account in json.loads(read.stdout)["accounts"]:
-        for window in account["windows"]:
-            print(account["label"], window["name"], window["usedPercent"], window["resetsAt"])
+read = None
+try:
+    read = subprocess.run(
+        ["agent-balancer", "status", "--json", "--cached"],
+        capture_output=True, text=True, timeout=60)
+except subprocess.TimeoutExpired:
+    print("No state report: the read timed out.")
+if read is not None:
+    if read.returncode != 0:
+        print("No state report:", read.stderr.strip())
+    else:
+        for account in json.loads(read.stdout)["accounts"]:
+            for window in account["windows"]:
+                print(account["label"], window["name"], window["usedPercent"], window["resetsAt"])
 
 # Step 2: pick, and read the exit code first.
-done = subprocess.run(
-    ["agent-balancer", "pick", "--json", "--caller", "launcher", "--model", MODEL],
-    capture_output=True, text=True, timeout=120)
+try:
+    done = subprocess.run(
+        ["agent-balancer", "pick", "--json", "--caller", "launcher", "--model", MODEL],
+        capture_output=True, text=True, timeout=120)
+except subprocess.TimeoutExpired:
+    raise SystemExit("The pick timed out. Nothing was launched.")
 if done.returncode not in (0, 2):
     raise SystemExit(done.stderr.strip())
 answer = json.loads(done.stdout)
@@ -146,7 +156,7 @@ seconds and wait up to 30 seconds for the pick lock.
 
 | Exit | Meaning | What your program does |
 |---|---|---|
-| 0 | A recipe | Launch with it |
+| 0 | A recipe, or none with `--dry-run` | Launch with the recipe. With `--dry-run` there is none, so launch nothing |
 | 2 | Nothing fits | Do not launch. Leave the work waiting, show `reason` and pick again later |
 | 1 | No pick: a refused flag, refused settings, a busy lock or another error | Report the error text. No lease was written, and a launch file stays only when the error names it: never use that file; the commands the error names are for a person in their own terminal |
 
@@ -305,16 +315,21 @@ A sketch in Python that lists the accounts needing a sign-in and the windows abo
 import json
 import subprocess
 
-done = subprocess.run(
-    ["agent-balancer", "status", "--json", "--cached"],
-    capture_output=True, text=True, timeout=60)
+try:
+    done = subprocess.run(
+        ["agent-balancer", "status", "--json", "--cached"],
+        capture_output=True, text=True, timeout=60)
+except subprocess.TimeoutExpired:
+    raise SystemExit("No state report: the read timed out.")
+if done.returncode != 0:
+    raise SystemExit("No state report: " + done.stderr.strip())
 status = json.loads(done.stdout)
 for account in status["accounts"]:
     sign_in = account["signIn"]
     if sign_in is not None and sign_in["level"] != "ok":
         print(account["label"], sign_in["level"], "run:", sign_in["command"])
     for window in account["windows"]:
-        if window["usedPercent"] >= 80:
+        if window["usedPercent"] is not None and window["usedPercent"] >= 80:
             print(account["label"], window["name"], window["usedPercent"], window["resetsAt"])
 ```
 

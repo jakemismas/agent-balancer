@@ -584,4 +584,21 @@ extension StatusBuilderTests {
         #expect(r.error?.code == "login_rejected")
         #expect(built.events.contains { $0.type == "error" })
     }
+
+    // MARK: Documented edges
+
+    @Test func aWeeklyResetInThePastGivesNegativeReserveDaysLeft() throws {
+        var past = reading()
+        past.windows[WindowName.sevenDay]?.resetsAt = now.addingTimeInterval(-2 * 86_400)
+        let built = build([account(role: Role.main)], readings: ["main": past])
+        let daysLeft = try #require(row(built).reserve?.daysLeft)
+        #expect(daysLeft == -2.0)
+    }
+
+    @Test func aReadingStampedInTheFutureGivesReadingsAgeZero() throws {
+        var future = reading()
+        future.readAt = now.addingTimeInterval(600)
+        let built = build([account()], readings: ["main": future])
+        #expect(row(built).readingsAge == 0)
+    }
 }

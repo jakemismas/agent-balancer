@@ -88,6 +88,8 @@ public enum AuthStatusReader {
         runner: ClaudeRunner, configDir: URL? = nil, timeout: TimeInterval = 60
     ) -> AuthReadResult {
         let output: RunOutput
+        // A shared deadline can allow less than `timeout`; the text then names no number.
+        let cut = ChildDeadline.allowed(timeout) < timeout
         do {
             output = try runner.run(
                 arguments: ["auth", "status", "--json"], configDir: configDir, timeout: timeout)
@@ -97,10 +99,11 @@ public enum AuthStatusReader {
             return .failed(Issue(.checkFailed, .error, "Check failed: claude could not run."))
         }
         if output.timedOut {
-            return .failed(
-                Issue(
-                    .checkFailed, .error,
-                    "Check failed: auth status timed out after \(Int(timeout)) s."))
+            let text =
+                cut
+                ? "Check failed: auth status was stopped at the command's time limit."
+                : "Check failed: auth status timed out after \(Int(timeout)) s."
+            return .failed(Issue(.checkFailed, .error, text))
         }
         guard var status = parse(output.stdout) else {
             return .failed(

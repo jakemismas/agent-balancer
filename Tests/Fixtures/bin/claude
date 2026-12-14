@@ -56,6 +56,21 @@ case "$1" in
       sign_in
       exit 0
     fi
+    # A check the test made hang records its pid and becomes a sleep of the staged length, so
+    # the pid is the process that sleeps and a leaked one ends by itself. `hang-auth` holds the
+    # seconds; `hang-auth-after` holds "<auth calls that answer first> <seconds>".
+    hang=""
+    if [ -f "$dir/hang-auth" ]; then hang="$(cat "$dir/hang-auth")"; fi
+    if [ -f "$dir/hang-auth-after" ]; then
+      set -- $(cat "$dir/hang-auth-after") "$@"
+      answered="$1"; seconds="$2"; shift 2
+      checks="$(grep -c '^auth status' "$dir/args.log")"
+      if [ "$checks" -gt "$answered" ]; then hang="$seconds"; fi
+    fi
+    if [ -n "$hang" ]; then
+      printf '%s\n' "$$" >> "$dir/hang-auth.pids"
+      exec sleep "$hang"
+    fi
     # The first check after the test staged a hold takes it, says so and waits until the test
     # lets it go, at most five minutes; the rename hands the hold to one check only.
     if [ -f "$dir/hold-auth" ] && mv "$dir/hold-auth" "$dir/held-auth" 2>/dev/null; then

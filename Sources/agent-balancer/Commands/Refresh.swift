@@ -17,6 +17,7 @@ struct RefreshCommand: ParsableCommand {
     var force = false
 
     func run() throws {
+        let started = Date()
         let context = try ToolContext.current()
         let config = try ConfigStore(context: context).loadRequired()
         // Read before this run's probes record anything, so a clock that moved forward ages
@@ -80,26 +81,39 @@ struct RefreshCommand: ParsableCommand {
         var observations = StatusObservations()
         observations.add(recorder.unrecorded(results))
         // What the probes found is recorded however the refresh ends, after any plan is saved.
-        defer { Shared.rebuildStatus(context, observations: observations) }
+        defer { Shared.rebuildStatus(context, observations: observations, warn: true) }
         // Every refresh checks the sign-in, which costs no usage, so a sign-in that is back clears
         // a check's `login_rejected` without waiting for the reading to age.
         var tiers: [String: (tier: String, emailDigest: String?)] = [:]
         let runner = ClaudeRunner(context: context)
-        for account in accounts where Kind.signInChecked.contains(account.kind) {
-            guard let outcome = results.first(where: { $0.label == account.label }),
-                !outcome.failed, let handler = AccountKinds.handler(for: account.kind)
-            else { continue }
-            let check = handler.check(account: account, runner: runner, now: Date())
-            let observation = AuthObservation(check)
-            observations.auth[account.label] = observation
-            // Only the first check that placed the expected sign-in in its own folder fixes the
-            // plan; a later one that sees another plan reports `plan_changed`, as `status` does.
-            if account.expectedPlanTier == nil, observation.seen == .signedIn,
-                let tier = check.planTier
-            {
-                tiers[account.label] = (tier, check.emailDigest)
+        // The checks share one end, earlier than the menu's, so the rebuild below still runs.
+        let end = CommandDeadline.end(
+            context: context, started: started, seconds: CommandDeadline.refreshSignInSeconds)
+        var cutOff: [String] = []
+        ChildDeadline.within(until: end) {
+            for account in accounts where Kind.signInChecked.contains(account.kind) {
+                guard let outcome = results.first(where: { $0.label == account.label }),
+                    !outcome.failed, let handler = AccountKinds.handler(for: account.kind)
+                else { continue }
+                guard Date() < end else {
+                    cutOff.append(account.label)
+                    continue
+                }
+                let check = handler.check(account: account, runner: runner, now: Date())
+                let observation = AuthObservation(check)
+                observations.auth[account.label] = observation
+                if Date() >= end, observation.seen == nil { cutOff.append(account.label) }
+                // Only the first check that placed the expected sign-in in its own folder fixes
+                // the plan; a later one that sees another plan reports `plan_changed`, as
+                // `status` does.
+                if account.expectedPlanTier == nil, observation.seen == .signedIn,
+                    let tier = check.planTier
+                {
+                    tiers[account.label] = (tier, check.emailDigest)
+                }
             }
         }
+        if !cutOff.isEmpty { print("Warning: " + Messages.signInChecksCutOff(cutOff)) }
         try Shared.recordExpectedTiers(context: context, tiers: tiers)
         if failed { throw ExitCode.failure }
     }

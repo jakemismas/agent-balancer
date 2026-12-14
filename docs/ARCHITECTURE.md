@@ -4228,8 +4228,11 @@ Threat numbers are not reused or renumbered.
 - **Debug-only seam:** in a debug build, as `swift test` builds it, the lease save that follows a
   registry save fails while the environment sets `AGENT_BALANCER_TEST_FAIL_LEASE_DROP`, in a
   rename (4A.4 step (3)) and in `remove` (stop (g)), so a test of the binary reaches those stops.
-  The variable is read inside `#if DEBUG` only, a source scan test checks that, and a release
-  build such as `swift build -c release` and the package reads no such variable.
+  The same holds for `AGENT_BALANCER_TEST_DEADLINE_SECONDS` and
+  `AGENT_BALANCER_TEST_STATUS_LOCK_SECONDS`, which let a test shorten the command deadline and the
+  status lock wait. Each variable is read inside `#if DEBUG` only, a source scan test checks every
+  `AGENT_BALANCER_TEST_` name in the sources, and a release build such as
+  `swift build -c release` and the package reads no such variable and uses the constants.
 - **Fake `claude`:** a small executable that answers `--version`, `--help`, `auth status` (exit 0
   logged in, exit 1 logged out, both with JSON) and `-p` from a scenario file: logged in, logged
   out, wrong email, plan changed, 401, timeout, no `rate_limit_event`, Fable window present. Tests

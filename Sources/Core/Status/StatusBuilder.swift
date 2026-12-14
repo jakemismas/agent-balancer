@@ -924,22 +924,41 @@ public enum StatusBuilder {
         try NoFollowWriter(root: context.dataRoot).require(rebuildPlan(context: context))
     }
 
+    /// How a rebuild at the end of a command ended.
+    public enum RebuildOutcome: Sendable, Equatable {
+        /// `state/current.json` was saved.
+        case saved
+        /// A lock stayed held, so the rebuild saved nothing, or not `state/current.json`.
+        case lockBusy
+        /// The rebuild failed; the failure is logged.
+        case failed
+    }
+
     /// Rebuilds after a command's own work is done. A failure is logged and never changes the
     /// command's output or exit code. Returns whether `state/current.json` was saved.
     @discardableResult
     public static func rebuildQuietly(
         context: ToolContext, observations: StatusObservations = StatusObservations()
     ) -> Bool {
+        rebuildOutcome(context: context, observations: observations) == .saved
+    }
+
+    /// `rebuildQuietly`, saying why nothing was saved.
+    public static func rebuildOutcome(
+        context: ToolContext, observations: StatusObservations = StatusObservations()
+    ) -> RebuildOutcome {
         NoFollowWriter.run(context.dataRoot, rebuildPlan(context: context)) {
             do {
-                return try rebuilt(
-                    context: context, observations: observations, now: Date(), lockWait: nil)?
-                    .savedState ?? false
+                let saved = try rebuilt(
+                    context: context, observations: observations, now: Date(),
+                    lockWait: CommandDeadline.statusLockWait(context))?
+                    .savedState
+                return saved == true ? .saved : .lockBusy
             } catch {
                 Self.log(
                     context,
                     "status rebuild failed: \((error as? ToolError)?.message ?? "unknown")")
-                return false
+                return .failed
             }
         }
     }

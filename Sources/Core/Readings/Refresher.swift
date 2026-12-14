@@ -701,3 +701,48 @@ public struct Refresher: Sendable {
         return parsed
     }
 }
+
+/// The time a command that the menu app runs may spend on its sign-in checks, shorter than the
+/// app's own timeout for that command so the status rebuild at its end still runs. Each bound
+/// holds for every child the checks start (`ChildDeadline`), whatever time each asks for.
+public enum CommandDeadline {
+    /// The app ends `refresh` at 300 seconds. 60 seconds stay for the status rebuild and the
+    /// plan records after the checks.
+    public static let refreshSignInSeconds: TimeInterval = 240
+    /// The app ends `signin-check` at 120 seconds.
+    public static let signInCheckSeconds: TimeInterval = 90
+    /// A test may shorten a bound, never lengthen it. A release build reads neither variable.
+    #if DEBUG
+        static let shortenName = "AGENT_BALANCER_TEST_DEADLINE_SECONDS"
+        static let statusLockName = "AGENT_BALANCER_TEST_STATUS_LOCK_SECONDS"
+    #endif
+
+    /// The end of a sign-in phase of `seconds` that began at `started`.
+    public static func end(
+        context: ToolContext, started: Date, seconds: TimeInterval
+    ) -> Date {
+        #if DEBUG
+            return started.addingTimeInterval(shortened(seconds, context.ambient[shortenName]))
+        #else
+            return started.addingTimeInterval(seconds)
+        #endif
+    }
+
+    /// How long a status rebuild waits for the history lock.
+    static func statusLockWait(_ context: ToolContext) -> TimeInterval {
+        #if DEBUG
+            return shortened(StatusBuilder.lockWaitSeconds, context.ambient[statusLockName])
+        #else
+            return StatusBuilder.lockWaitSeconds
+        #endif
+    }
+
+    #if DEBUG
+        static func shortened(_ seconds: TimeInterval, _ text: String?) -> TimeInterval {
+            guard let text, let value = Double(text), value.isFinite, value > 0 else {
+                return seconds
+            }
+            return min(seconds, value)
+        }
+    #endif
+}

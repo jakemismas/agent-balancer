@@ -145,6 +145,34 @@ import Testing
         #expect(issue.code == .checkFailed)
     }
 
+    @Test func aTimeoutNamesItsSecondsWhenNothingCutTheWait() throws {
+        let t = try TestHome()
+        try t.installFake()
+        try t.fakeFixture(auth: "logged_in")
+        try t.fake("delay", "10")
+        guard case .failed(let issue) = AuthStatusReader.read(runner: t.runner, timeout: 1) else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(issue.text == "Check failed: auth status timed out after 1 s.")
+    }
+
+    @Test func aTimeoutCutByASharedDeadlineNamesNoFalseNumber() throws {
+        let t = try TestHome()
+        try t.installFake()
+        try t.fakeFixture(auth: "logged_in")
+        try t.fake("delay", "10")
+        let result = ChildDeadline.within(until: Date().addingTimeInterval(0.5)) {
+            AuthStatusReader.read(runner: t.runner, timeout: 60)
+        }
+        guard case .failed(let issue) = result else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(issue.text == "Check failed: auth status was stopped at the command's time limit.")
+        #expect(!issue.text.contains("60"))
+    }
+
     @Test func missingBinaryIsCheckFailed() throws {
         let t = try TestHome()
         let runner = ClaudeRunner(context: t.context, candidates: [t.fakePath])

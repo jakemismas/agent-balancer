@@ -11,22 +11,34 @@ struct SignInCheckCommand: ParsableCommand {
     )
 
     func run() throws {
+        let started = Date()
         let context = try ToolContext.current()
         let config = try ConfigStore(context: context).loadRequired()
+        // The menu ends this command with the terminate signal; its children end first.
+        TerminateGate.shared.install()
         var observations = StatusObservations()
         var failures: [String: String] = [:]
         var signedOut: Set<String> = []
         let runner = ClaudeRunner(context: context)
         let now = Date()
-        for account in config.accounts where Kind.signInChecked.contains(account.kind) {
-            guard let handler = AccountKinds.handler(for: account.kind) else { continue }
-            let check = handler.check(account: account, runner: runner, now: now)
-            let observation = AuthObservation(check)
-            observations.auth[account.label] = observation
-            if let why = SignInCheckReport.failure(observation) {
-                failures[account.label] = why
-            } else if SignInCheckReport.signedOut(observation) {
-                signedOut.insert(account.label)
+        // The checks share one end, earlier than the menu's, so the rebuild below still runs.
+        let end = CommandDeadline.end(
+            context: context, started: started, seconds: CommandDeadline.signInCheckSeconds)
+        ChildDeadline.within(until: end) {
+            for account in config.accounts where Kind.signInChecked.contains(account.kind) {
+                guard let handler = AccountKinds.handler(for: account.kind) else { continue }
+                guard Date() < end else {
+                    failures[account.label] = "the deadline passed before this check started."
+                    continue
+                }
+                let check = handler.check(account: account, runner: runner, now: now)
+                let observation = AuthObservation(check)
+                observations.auth[account.label] = observation
+                if let why = SignInCheckReport.failure(observation) {
+                    failures[account.label] = why
+                } else if SignInCheckReport.signedOut(observation) {
+                    signedOut.insert(account.label)
+                }
             }
         }
         guard let document = try StatusBuilder.rebuild(context: context, observations: observations)

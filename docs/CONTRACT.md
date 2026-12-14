@@ -37,8 +37,11 @@ seconds and wait up to 30 seconds for the pick lock.
 | `unsetEnv` | list of strings or null | A list under `--caller launcher`; null otherwise, at exit 2 and with `--dry-run` |
 | `backgroundOnly` | boolean | When true, a typed line must be a `claude --bg` launch |
 | `candidates` | list | Each entry has `label` and `eligible` (stable) and `reason` (informational) |
+| `warnings` | list of strings | Present only when the status rebuild at the end of the pick was skipped because another command holds the status lock; absent otherwise |
 
 A recipe is returned only for an account that passed its checks at pick time.
+
+When the status rebuild at the end of a pick is skipped because another command holds the status lock, the answer carries a `warnings` list with one line saying so, and the text form prints it as a `Warning:` line. The key is absent otherwise, and the exit code and the other fields do not change. A failed rebuild carries no warning, and a pick that exits 1 carries none either.
 
 A typed pick offers a `login` or `token` account only where your own session is shown to run in
 the default folder; from inside another folder it offers folder accounts, each with its own

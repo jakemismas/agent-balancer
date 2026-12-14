@@ -7,6 +7,9 @@ import Foundation
 public final class TerminateGate: @unchecked Sendable {
     public static let shared = TerminateGate()
 
+    /// Seconds a child gets to end on the terminate signal before the kill signal.
+    static let childGraceSeconds: TimeInterval = 1.5
+
     private let lock = NSLock()
     private var source: DispatchSourceSignal?
 
@@ -18,9 +21,11 @@ public final class TerminateGate: @unchecked Sendable {
         guard source == nil else { return }
         let source = DispatchSource.makeSignalSource(
             signal: SIGTERM, queue: DispatchQueue(label: "agent-balancer.terminate"))
-        source.setEventHandler { [lock] in
+        source.setEventHandler { [lock, childGraceSeconds = Self.childGraceSeconds] in
             // Never let go: the process ends here, after the write that held the lock.
             lock.lock()
+            // Children end first, so none outlives the process and drops its account's lock.
+            ChildRegistry.shared.stopAll(grace: childGraceSeconds)
             signal(SIGTERM, SIG_DFL)
             kill(getpid(), SIGTERM)
         }

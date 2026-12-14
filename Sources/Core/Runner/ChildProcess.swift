@@ -38,6 +38,79 @@ final class Capture: @unchecked Sendable {
     }
 }
 
+/// A cut-off shared by every child started inside `within`: no child waits past it. Nested
+/// scopes keep the earlier end, so an inner wait never outlasts an outer one.
+public enum ChildDeadline {
+    @TaskLocal private static var end: Date?
+
+    /// Runs `body` with every child it starts cut off at `end`, or at the enclosing end when that
+    /// is earlier.
+    public static func within<T>(until end: Date, _ body: () throws -> T) rethrows -> T {
+        let earliest = current.map { min($0, end) } ?? end
+        return try $end.withValue(earliest, operation: body)
+    }
+
+    /// The end of the innermost enclosing scope, nil outside any.
+    public static var current: Date? { end }
+
+    /// The wait a child that asks for `timeout` seconds gets now: never more than what is left,
+    /// and 0 once the end has passed.
+    static func allowed(_ timeout: TimeInterval, now: Date = Date()) -> TimeInterval {
+        guard let end else { return timeout }
+        return max(0, min(timeout, end.timeIntervalSince(now)))
+    }
+}
+
+/// The children the tool has started and not yet seen end, so the terminate signal can end them
+/// before the tool does.
+final class ChildRegistry: @unchecked Sendable {
+    static let shared = ChildRegistry()
+
+    private let lock = NSLock()
+    private var live: [ObjectIdentifier: Process] = [:]
+    private var closed = false
+
+    /// Starts `proc` and keeps it listed. Throws, starting nothing, once `stopAll` has begun.
+    func start(_ proc: Process) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !closed else { throw ToolError("The tool is ending.", code: .checkFailed) }
+        try proc.run()
+        live[ObjectIdentifier(proc)] = proc
+    }
+
+    /// Holds the calling thread for good once `stopAll` has begun, so the command cannot go on
+    /// with the result of a child that was ended for the terminate signal and exit by itself
+    /// first. The signal's handler ends the process.
+    func holdIfStopping() {
+        lock.lock()
+        let stopping = closed
+        lock.unlock()
+        while stopping { sleep(1) }
+    }
+
+    func forget(_ proc: Process) {
+        lock.lock()
+        live[ObjectIdentifier(proc)] = nil
+        lock.unlock()
+    }
+
+    /// Ends every listed child: the terminate signal, then the kill signal for any still running
+    /// after `grace` seconds. No child starts after this. Takes at most `grace` plus a moment.
+    func stopAll(grace: TimeInterval) {
+        lock.lock()
+        closed = true
+        let children = Array(live.values)
+        lock.unlock()
+        for child in children where child.isRunning { child.terminate() }
+        let end = Date().addingTimeInterval(grace)
+        while Date() < end, children.contains(where: { $0.isRunning }) {
+            usleep(10_000)
+        }
+        for child in children where child.isRunning { kill(child.processIdentifier, SIGKILL) }
+    }
+}
+
 /// Runs one child with an argument array and no shell, captures both streams up to a cap and ends
 /// the child at the timeout. Shared by the `claude` runner and the menu app's CLI runner. The safety
 /// scan lets only the Runner folder name the process type or the spawn calls, in comments too.
@@ -48,6 +121,12 @@ enum ChildProcess {
         workingDirectory: URL, timeout: TimeInterval, outputCap: Int, inheritInput: Bool,
         rawOutput: ((Data) -> Void)?
     ) throws -> RunOutput {
+        // Past the shared end, no child starts; the result reads as a timeout.
+        let timeout = ChildDeadline.allowed(timeout)
+        if timeout <= 0 {
+            return RunOutput(
+                status: -1, stdout: "", stderr: "", timedOut: true, truncated: false)
+        }
         let proc = Process()
         proc.executableURL = exe
         proc.arguments = arguments
@@ -81,7 +160,7 @@ enum ChildProcess {
         let finished = DispatchSemaphore(value: 0)
         proc.terminationHandler = { _ in finished.signal() }
         do {
-            try proc.run()
+            try ChildRegistry.shared.start(proc)
         } catch {
             outPipe.fileHandleForReading.readabilityHandler = nil
             errPipe.fileHandleForReading.readabilityHandler = nil
@@ -89,6 +168,7 @@ enum ChildProcess {
         }
         if !inheritInput { try? inPipe.fileHandleForWriting.close() }
 
+        defer { ChildRegistry.shared.forget(proc) }
         var timedOut = false
         if finished.wait(timeout: .now() + timeout) == .timedOut {
             timedOut = true
@@ -98,6 +178,7 @@ enum ChildProcess {
                 finished.wait()
             }
         }
+        ChildRegistry.shared.holdIfStopping()
         if drained.wait(timeout: .now() + 2) == .timedOut {
             outPipe.fileHandleForReading.readabilityHandler = nil
             errPipe.fileHandleForReading.readabilityHandler = nil

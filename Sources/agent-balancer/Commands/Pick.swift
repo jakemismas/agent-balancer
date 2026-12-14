@@ -37,10 +37,16 @@ struct PickCommand: ParsableCommand {
             throw ToolError("--caller must be typed or launcher.")
         }
         let context = try ToolContext.current()
+        // An orchestrator may end a pick with the terminate signal; its probes end first.
+        TerminateGate.shared.install()
         let request = PickRequest(
             model: model, settings: settings, fullLogin: fullLogin, caller: applyAs,
             exclude: exclude, dryRun: dryRun)
-        let result = try PickService(context: context).pick(request)
+        var service = PickService(context: context)
+        let warnings = PickWarnings()
+        service.warn = { warnings.add($0) }
+        var result = try service.pick(request)
+        result.warnings = warnings.items
 
         if json {
             let data = try PickResult.encoder().encode(result)
@@ -66,6 +72,7 @@ struct PickCommand: ParsableCommand {
         if let args = result.args { print("args: \(args.joined(separator: " "))") }
         if let unset = result.unsetEnv { print("unset env: \(unset.joined(separator: " "))") }
         if result.backgroundOnly { print("background only: use claude --bg") }
+        for warning in result.warnings { print("Warning: \(Display.safe(warning, limit: 800))") }
         for candidate in result.candidates {
             let mark = candidate.eligible ? "eligible" : "skipped"
             print(

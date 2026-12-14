@@ -47,10 +47,13 @@ enum Shared {
     }
 
     /// Ends a command that wrote under the data folder: rebuilds `state/status.json`. A failure is
-    /// logged and never changes the command's output or exit code.
+    /// logged and never changes the command's exit code. With `warn`, a rebuild that saved
+    /// nothing prints a warning line, so a caller can tell a skipped rebuild from a finished one.
     static func rebuildStatus(
-        _ context: ToolContext, observations: StatusObservations = StatusObservations()
+        _ context: ToolContext, observations: StatusObservations = StatusObservations(),
+        warn: Bool = false
     ) {
-        StatusBuilder.rebuildQuietly(context: context, observations: observations)
+        let outcome = StatusBuilder.rebuildOutcome(context: context, observations: observations)
+        if warn && outcome == .lockBusy { print("Warning: " + Messages.statusNotRebuilt) }
     }
 }

@@ -37,12 +37,15 @@ public struct PickResult: Encodable, Equatable, Sendable {
     public var candidates: [CandidateResult]
     /// True for `--dry-run`: no lease and no launch file were written, so there is no recipe.
     public var dryRun: Bool
+    /// Warnings the pick found after it decided, such as a status rebuild that was skipped. The
+    /// JSON holds them only when there are some.
+    public var warnings: [String] = []
 
     public var picked: Bool { label != nil }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, pickedAt, model, label, env, args, launchPrefix, launchArgs, unsetEnv,
-            backgroundOnly, reason, candidates, dryRun
+            backgroundOnly, reason, candidates, dryRun, warnings
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -60,6 +63,7 @@ public struct PickResult: Encodable, Equatable, Sendable {
         try c.encode(reason, forKey: .reason)
         try c.encode(candidates, forKey: .candidates)
         if dryRun { try c.encode(true, forKey: .dryRun) }
+        if !warnings.isEmpty { try c.encode(warnings, forKey: .warnings) }
     }
 
     private func encodeOrNull<T: Encodable>(

@@ -21,6 +21,26 @@ public struct PickRequest: Sendable {
     }
 }
 
+/// Collects the warnings of one pick from any thread.
+public final class PickWarnings: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+
+    public init() {}
+
+    public func add(_ text: String) {
+        lock.lock()
+        lines.append(text)
+        lock.unlock()
+    }
+
+    public var items: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return lines
+    }
+}
+
 /// `pick`: refreshes stale readings, then under the pick lock decides, writes the launch file and
 /// the lease, and logs one line (docs/ARCHITECTURE.md sections 4A and 7.2). A thrown `ToolError`
 /// is exit 1, and no lease or `picks.log` line was written for it; a launch file written for it
@@ -30,6 +50,9 @@ public struct PickService: Sendable {
     public var clock: @Sendable () -> Date = { Date() }
     /// Seconds to wait for the pick lock.
     public var lockWaitSeconds: TimeInterval = 30
+    /// Receives the warning lines of a pick, which the pick finds after its answer is made. The
+    /// caller adds them to the answer (`PickResult.warnings`).
+    public var warn: @Sendable (String) -> Void = { _ in }
 
     public init(context: ToolContext) {
         self.context = context
@@ -117,7 +140,9 @@ public struct PickService: Sendable {
         defer {
             // A rejection a probe found after the deadline counts too.
             observations.add(watch.close().filter(Self.rejectsSignIn))
-            StatusBuilder.rebuildQuietly(context: context, observations: observations)
+            let outcome = StatusBuilder.rebuildOutcome(
+                context: context, observations: observations)
+            if outcome == .lockBusy { warn(Messages.statusNotRebuilt) }
         }
 
         // The decision, the launch file and the lease happen under the pick lock.

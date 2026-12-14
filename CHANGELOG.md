@@ -652,6 +652,11 @@
   them yet. A stored account or reading can carry an optional `engine` field, and a file without it
   reads as `claude`. Golden files pin the current `pick`, `status`, `refresh`, `doctor` and `run`
   output.
+- `refresh` and `signin-check` share one end earlier than the menu's timeout, so the status is still
+  rebuilt, and a sign-in check cut short by that end says so. `refresh`, `pick` and `signin-check`
+  end their `claude` child processes on SIGTERM. `refresh` and `pick` warn when the status could not
+  be rebuilt because another command holds its lock, and `pick --json` adds a `warnings` list only
+  in that case.
 
 ## 1.2.0
 

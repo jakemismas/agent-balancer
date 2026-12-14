@@ -852,4 +852,17 @@ public enum Messages {
     /// finds before the file goes.
     public static let tokenRejectionsUnreadable =
         "`\(tokenRejectionsPlace)` cannot be read, so `pick` and `run` keep every token account out. Run `agent-balancer refresh --force` in Terminal to check every account again, then move it out of `~/.agent-balancer`."
+
+    /// Printed by `refresh` and `pick` when the status rebuild at their end saved nothing because
+    /// another command held the status lock.
+    public static let statusNotRebuilt =
+        "The status was not rebuilt because another command held its lock. What this run found is not in the status yet. Run `agent-balancer refresh` again."
+
+    /// Printed by `refresh` for sign-in checks it did not start, or cut off, because its deadline
+    /// passed.
+    public static func signInChecksCutOff(_ labels: [String]) -> String {
+        let shown = labels.map { Display.safe($0, limit: 32) }.joined(separator: ", ")
+        return
+            "The sign-in check of \(shown) was not finished: the refresh ran out of time. The status keeps the last sign-in check it has."
+    }
 }

@@ -3,7 +3,9 @@ import Foundation
 /// Folder handling shared by the no-follow reader and writer, and facts about files.
 public enum Paths {
     static func checkName(_ name: String) throws {
-        let bad = name.isEmpty || name == "." || name == ".." || name.contains("/")
+        let bad =
+            name.isEmpty || name == "." || name == ".." || name.contains("/")
+            || name.utf8.contains(0)
         if bad { throw ToolError("Refused an unsafe file name.") }
     }
 

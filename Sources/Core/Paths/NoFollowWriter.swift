@@ -64,18 +64,7 @@ public struct NoFollowWriter: Sendable {
         if let (root, folders) = traced {
             trace.note(root, .file(joined(folders + [temp]), .create))
         }
-        var ok = true
-        data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
-            var offset = 0
-            while offset < buffer.count {
-                let n = Darwin.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
-                if n <= 0 {
-                    ok = false
-                    return
-                }
-                offset += n
-            }
-        }
+        var ok = writeAll(data, to: fd, name: name)
         if ok { ok = fsync(fd) == 0 && fchmod(fd, 0o600) == 0 }
         close(fd)
         // Each stop after the file was made takes this one path, so its file is named alike.
@@ -92,6 +81,24 @@ public struct NoFollowWriter: Sendable {
             trace.note(root, .file(joined(folders + [name]), existed ? .replace : .create))
         }
         if renameat(dir, temp, dir, name) != 0 { throw stop(ToolError("Could not write \(name).")) }
+        // The rename survives a power cut only once its folder is synced.
+        _ = folderSync.call(name, dir)
+    }
+
+    /// Writes all of `data` to `fd`. A call an interrupt cut short is repeated; any other failure
+    /// or a call that writes nothing returns false.
+    private static func writeAll(_ data: Data, to fd: Int32, name: String) -> Bool {
+        data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
+            var offset = 0
+            while offset < buffer.count {
+                let n = writeCall.call(
+                    name, fd, buffer.baseAddress! + offset, buffer.count - offset)
+                if n < 0 && errno == EINTR { continue }
+                if n <= 0 { return false }
+                offset += n
+            }
+            return true
+        }
     }
 
     /// Deletes the temporary file `temp` of a write that stopped. Returns whether it is gone.
@@ -418,6 +425,56 @@ public struct NoFollowWriter: Sendable {
         }
     }
 
+    /// Test seam: a value a test sets by file or folder name.
+    final class NameSeam<Value: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [String: Value] = [:]
+
+        /// Sets or, with nil, clears the value for `name`.
+        func set(_ name: String, _ new: Value?) {
+            lock.lock()
+            values[name] = new
+            lock.unlock()
+        }
+
+        func value(_ name: String) -> Value? {
+            lock.lock()
+            defer { lock.unlock() }
+            return values[name]
+        }
+    }
+
+    typealias WriteCall = @Sendable (Int32, UnsafeRawPointer, Int) -> Int
+
+    /// Test seam: stands in for `write` on the file `name`, to cut a call short or fail it.
+    final class WriteCallSeam: @unchecked Sendable {
+        let seam = NameSeam<WriteCall>()
+
+        func call(_ name: String, _ fd: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int {
+            guard let stand = seam.value(name) else { return Darwin.write(fd, bytes, count) }
+            return stand(fd, bytes, count)
+        }
+    }
+
+    static let writeCall = WriteCallSeam()
+
+    typealias FolderSyncCall = @Sendable (Int32) -> Int32
+
+    /// Test seam: stands in for the sync of the folder after the rename of the file `name`.
+    final class FolderSyncSeam: @unchecked Sendable {
+        let seam = NameSeam<FolderSyncCall>()
+
+        func call(_ name: String, _ dir: Int32) -> Int32 {
+            guard let stand = seam.value(name) else { return fsync(dir) }
+            return stand(dir)
+        }
+    }
+
+    static let folderSync = FolderSyncSeam()
+
+    /// Test seam: the mode `mkdirat` asks for the folder `name`, as a narrow umask would leave it.
+    static let folderMode = NameSeam<mode_t>()
+
     /// Runs after the temporary file is complete and before the rename.
     static let beforeRename = WriteHook()
 
@@ -453,12 +510,15 @@ public struct NoFollowWriter: Sendable {
         }
         var path: [String] = []
         do {
-            if madeRoot { _ = shutOthersOut(dir) }
+            if madeRoot {
+                _ = fchmod(dir, 0o700)
+                _ = shutOthersOut(dir)
+            }
             try check(dir, root: root, path: path, ownerId: ownerId, strict: strict)
             for name in folders {
                 try Paths.checkName(name)
                 if create { try beforeMakingFolder.run(name) }
-                let made = create && mkdirat(dir, name, 0o700) == 0
+                let made = create && mkdirat(dir, name, folderMode.value(name) ?? 0o700) == 0
                 if made { trace.note(root, .changed(joined(path))) }
                 let next = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
                 if next < 0 {
@@ -479,7 +539,11 @@ public struct NoFollowWriter: Sendable {
                 close(dir)
                 dir = next
                 path.append(name)
-                if made { _ = shutOthersOut(dir) }
+                if made {
+                    // The umask can narrow the mode `mkdirat` was given.
+                    _ = fchmod(dir, 0o700)
+                    _ = shutOthersOut(dir)
+                }
                 try check(dir, root: root, path: path, ownerId: ownerId, strict: strict)
             }
         } catch {
@@ -577,6 +641,7 @@ public struct NoFollowWriter: Sendable {
         guard mkdirat(dir, name, 0o700) == 0 else { return false }
         let made = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         if made >= 0 {
+            _ = fchmod(made, 0o700)
             _ = shutOthersOut(made)
             close(made)
         }
@@ -678,6 +743,11 @@ extension NoFollowWriter {
             NoFollowWriter.trace.note(root, .fileRefused(path))
             throw ToolError(Messages.notReplaceable(place))
         }
+        guard st.st_nlink == 1 else {
+            close(fd)
+            NoFollowWriter.trace.note(root, .fileRefused(path))
+            throw ToolError(Messages.hardLinked(place))
+        }
         _ = fchmod(fd, 0o600)
         guard NoFollowWriter.shutOthersOut(fd) else {
             close(fd)
@@ -719,7 +789,12 @@ extension NoFollowWriter {
                 }
                 throw ToolError(Messages.fileNotWritable(place))
             }
-            close(fd)
+            defer { close(fd) }
+            var opened = stat()
+            guard fstat(fd, &opened) == 0, opened.st_nlink == 1 else {
+                NoFollowWriter.trace.note(root, .fileRefused(path))
+                throw ToolError(Messages.hardLinked(place))
+            }
         }
         NoFollowWriter.trace.note(root, .checked(path, .appendable))
     }
@@ -965,21 +1040,14 @@ extension NoFollowWriter {
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid() else {
             throw ToolError("Refused to write \(name): it is not a regular file made by you.")
         }
+        guard st.st_nlink == 1 else {
+            throw ToolError(Messages.hardLinked(NoFollowWriter.place(folders + [name])))
+        }
         _ = fchmod(fd, 0o600)
         guard NoFollowWriter.shutOthersOut(fd) else { throw ToolError("Could not write \(name).") }
-        var ok = true
-        data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
-            var offset = 0
-            while offset < buffer.count {
-                let n = Darwin.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
-                if n <= 0 {
-                    ok = false
-                    return
-                }
-                offset += n
-            }
+        if !NoFollowWriter.writeAll(data, to: fd, name: name) {
+            throw ToolError("Could not write \(name).")
         }
-        if !ok { throw ToolError("Could not write \(name).") }
     }
 
     /// The names in `<root>/<folders...>`, or an empty list when that folder does not exist.
@@ -1627,8 +1695,12 @@ extension NoFollowWriter {
         var parent = base
         for (index, name) in names.enumerated() {
             // Only the output folder itself may be made; every folder above it must exist.
-            if index == names.count - 1 { _ = mkdirat(parent, name, 0o700) }
+            let made =
+                index == names.count - 1
+                && mkdirat(parent, name, folderMode.value(name) ?? 0o700) == 0
             let fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            // The umask can narrow the mode `mkdirat` was given.
+            if made, fd >= 0 { _ = fchmod(fd, 0o700) }
             guard fd >= 0 else {
                 throw fail("Refused the folder \(name): it is missing or a link.")
             }

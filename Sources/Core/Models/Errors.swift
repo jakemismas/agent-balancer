@@ -401,6 +401,12 @@ public enum Messages {
         fileRefused("`\(place)`", place, .notRegular, "replace or delete it")
     }
 
+    /// What the writer says about a file of the tool's that has another name, which a write
+    /// through it would change too.
+    public static func hardLinked(_ place: String) -> String {
+        "Refused `\(place)`: it is also linked under another name. Run `mv \(place) \(place).old` in Terminal, then run the command again."
+    }
+
     /// What a check before a write says about a file of the tool's that a later step replaces or
     /// deletes and could not, by the cause, with its fix. `subject` is what the text calls the
     /// file and `path` the path its commands take, which differ only for a launch file, named by

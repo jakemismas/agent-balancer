@@ -604,6 +604,11 @@
   the status file. The menu also reads a status file whose `next` entries have no `reason`. It used
   to count the stored reading age alone, so a stalled writer kept a row looking fresh, and it failed
   to read such a file.
+- The writer that saves the tool's files refuses to append to or lock a file that has another hard
+  link, and tells you to move the file aside in Terminal. It repeats a write an interrupt cut short,
+  syncs the folder after each file replace, sets each folder it creates to 0700 whatever the umask,
+  and refuses a file name with a NUL byte. It used to write through a linked file, fail on an
+  interrupted write, and let the umask narrow a new folder's mode.
 
 ## 1.2.0
 

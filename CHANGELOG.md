@@ -673,6 +673,8 @@
   task.<name> a,b` sets the engines a task may use. `status --json` gains `engines` and `tasks` once
   an account of another engine exists. Plain `pick` output does not change, and the tool interface
   number rises from 2 to 3.
+- The Manage window's view model file is split into four files in the same folder. Behavior does not
+  change.
 
 ## 1.2.0
 

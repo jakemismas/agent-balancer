@@ -163,18 +163,14 @@ public enum AuthStatusReader {
 
     /// 00:00 UTC of a real calendar day written yyyy-MM-dd, within the plausible range.
     static func utcDay(_ text: String) -> Date? {
-        let parts = text.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return nil }
+        guard let parts = CalendarDay.parts(text) else { return nil }
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        calendar.timeZone = TimeFormat.utc
         guard
             let date = calendar.date(
-                from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+                from: DateComponents(year: parts.year, month: parts.month, day: parts.day))
         else { return nil }
-        let back = calendar.dateComponents([.year, .month, .day], from: date)
-        guard back.year == parts[0], back.month == parts[1], back.day == parts[2],
-            plausibleSeconds.contains(date.timeIntervalSince1970)
-        else { return nil }
+        guard plausibleSeconds.contains(date.timeIntervalSince1970) else { return nil }
         return date
     }
 }

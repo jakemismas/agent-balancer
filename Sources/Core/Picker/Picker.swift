@@ -322,11 +322,8 @@ public enum Picker {
     /// An account's `endsAt` date is its last day: it ends when that local day is over.
     static func endsAtEnd(_ text: String?) -> Date? {
         guard let text, ConfigValidator.isValidDate(text) else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = LocalTime.zone
-        guard let day = formatter.date(from: text) else { return nil }
+        guard let day = TimeFormat.formatter("yyyy-MM-dd", in: LocalTime.zone).date(from: text)
+        else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = LocalTime.zone
         return calendar.date(byAdding: .day, value: 1, to: day)
@@ -334,10 +331,6 @@ public enum Picker {
 
     static func shortTime(_ date: Date?) -> String {
         guard let date else { return "an unknown time" }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "EEE h:mm a"
-        formatter.timeZone = LocalTime.zone
-        return formatter.string(from: date)
+        return TimeFormat.weekdayClock(date, in: LocalTime.zone)
     }
 }

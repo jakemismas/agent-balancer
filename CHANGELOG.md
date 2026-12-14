@@ -661,6 +661,9 @@
   format are split into files in the same folders. Behavior does not change.
 - `docs/ARCHITECTURE.md` opens with a start-here index: a short map, a table of the sections to read
   for each kind of change, and an index of the binding contracts.
+- Date and time text in the menu, the Manage window and the CLI comes from one shared formatter, and
+  every place that reads an end date uses one shared `yyyy-MM-dd` day reader. What you see does not
+  change.
 
 ## 1.2.0
 

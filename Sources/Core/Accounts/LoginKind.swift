@@ -65,10 +65,6 @@ public struct LoginKind: AccountKindHandler {
     }
 
     public static func shortDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "MMM d"
-        formatter.timeZone = LocalTime.zone
-        return formatter.string(from: date)
+        TimeFormat.string(date, "MMM d", in: LocalTime.zone)
     }
 }

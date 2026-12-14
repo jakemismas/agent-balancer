@@ -160,11 +160,7 @@ public struct ConfigStore: Sendable {
     /// The day in a backup's name, `yyyy-MM-dd` in the Gregorian calendar whatever the person's
     /// calendar is. The writer uses the local time zone.
     static func backupDayFormatter() -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
+        TimeFormat.formatter("yyyy-MM-dd", in: TimeFormat.system)
     }
 
     /// The name of the `number`th backup on the day of `date`: the first has no number, and the

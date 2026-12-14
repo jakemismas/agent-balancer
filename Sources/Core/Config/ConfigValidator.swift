@@ -13,27 +13,12 @@ public enum ConfigValidator {
     }
 
     /// A real calendar day written `YYYY-MM-DD`. `2026-13-45` and `2026-02-30` are refused.
-    public static func isValidDate(_ text: String) -> Bool {
-        guard text.range(of: #"\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z"#, options: .regularExpression) != nil
-        else { return false }
-        let parts = text.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return false }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
-        let parts3 = DateComponents(year: parts[0], month: parts[1], day: parts[2])
-        guard let day = calendar.date(from: parts3) else { return false }
-        let back = calendar.dateComponents([.year, .month, .day], from: day)
-        return back.year == parts[0] && back.month == parts[1] && back.day == parts[2]
-    }
+    public static func isValidDate(_ text: String) -> Bool { CalendarDay.parts(text) != nil }
 
     /// A real day that is `now`'s local day or later. A new `ends` value must pass this.
     public static func isTodayOrLater(_ text: String, now: Date = Date()) -> Bool {
         guard isValidDate(text) else { return false }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = LocalTime.zone
-        return text >= formatter.string(from: now)
+        return text >= TimeFormat.day(now, in: LocalTime.zone)
     }
 
     /// An ISO 8601 time such as `2026-11-11T17:03:00Z`.

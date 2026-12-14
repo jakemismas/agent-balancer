@@ -42,10 +42,7 @@ struct StatusCommand: ParsableCommand {
 
     static func time(_ date: Date?) -> String {
         guard let date else { return "-" }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "EEE h:mm a"
-        return formatter.string(from: date)
+        return TimeFormat.weekdayClock(date, in: TimeFormat.system)
     }
 
     static func percent(_ window: WindowStatus?) -> String {

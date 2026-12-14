@@ -1036,11 +1036,7 @@ public final class ManageViewModel {
 
 enum ManageFormat {
     static func isoDay(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = LocalTime.zone
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: date)
+        TimeFormat.day(date, in: LocalTime.zone)
     }
 
     /// "2026-11-16" becomes "Nov 16, 2026". Anything else goes through the display-safe pass.
@@ -1053,19 +1049,11 @@ enum ManageFormat {
 
     /// The calendar day of a moment in the zone the app shows times in.
     static func localDay(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = LocalTime.zone
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: date)
+        TimeFormat.day(date, in: LocalTime.zone)
     }
 
     static func clockTime(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = LocalTime.zone
-        f.dateFormat = "h:mm a"
-        return f.string(from: date)
+        TimeFormat.clock(date, in: LocalTime.zone)
     }
 }
 
@@ -1664,11 +1652,8 @@ public enum ManageBuilder {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = LocalTime.zone
         let sameDay = today && calendar.isDate(date, inSameDayAs: now)
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = LocalTime.zone
-        f.dateFormat = sameDay ? "h:mm a" : "EEEE h:mm a"
-        return f.string(from: date).replacingOccurrences(of: ":00 ", with: " ")
+        let text = TimeFormat.string(date, sameDay ? "h:mm a" : "EEEE h:mm a", in: LocalTime.zone)
+        return text.replacingOccurrences(of: ":00 ", with: " ")
     }
 
     /// The time of the account's latest reading: the newest window's, or the status's age of
@@ -1681,11 +1666,9 @@ public enum ManageBuilder {
         guard let read else { return DetailRow(name: "Last checked", value: notYet) }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = LocalTime.zone
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = LocalTime.zone
-        f.dateFormat = calendar.isDate(read, inSameDayAs: now) ? "h:mm a" : "MMM d, h:mm a"
-        return DetailRow(name: "Last checked", value: f.string(from: read))
+        let pattern = calendar.isDate(read, inSameDayAs: now) ? "h:mm a" : "MMM d, h:mm a"
+        return DetailRow(
+            name: "Last checked", value: TimeFormat.string(read, pattern, in: LocalTime.zone))
     }
 
     /// The earliest end Claude Code documents for the sign-in, by the status's `signIn`, or the

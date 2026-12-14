@@ -279,10 +279,7 @@ public enum StatusBuilder {
     }
 
     static func day(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
+        TimeFormat.day(date, in: TimeFormat.system)
     }
 
     static func historyLine(account: Account, reading: Reading, state: String) -> HistoryLine {

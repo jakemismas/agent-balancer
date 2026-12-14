@@ -1,16 +1,10 @@
 import Foundation
 
 public enum MenuFormat {
-    private static func formatter(_ format: String) -> DateFormatter {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = LocalTime.zone
-        f.dateFormat = format
-        return f
-    }
-
     /// "Wed 9:00 AM"
-    public static func when(_ date: Date) -> String { formatter("EEE h:mm a").string(from: date) }
+    public static func when(_ date: Date) -> String {
+        TimeFormat.weekdayClock(date, in: LocalTime.zone)
+    }
 
     /// "2026-11-16" becomes "Nov 16". Anything else, which can come from a rewritten status file,
     /// goes through the display-safe pass.
@@ -28,10 +22,7 @@ public enum MenuFormat {
     }
 
     static func dateParts(_ isoDate: String) -> (year: Int, month: Int, day: Int)? {
-        guard ConfigValidator.isValidDate(isoDate) else { return nil }
-        let parts = isoDate.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return nil }
-        return (parts[0], parts[1], parts[2])
+        CalendarDay.parts(isoDate)
     }
 
     /// How many days before an end date its badge starts to carry the warning mark.
@@ -88,7 +79,7 @@ public enum MenuFormat {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = LocalTime.zone
         guard calendar.isDate(date, inSameDayAs: now) else { return when(date) }
-        return formatter("h:mm a").string(from: date)
+        return TimeFormat.clock(date, in: LocalTime.zone)
     }
 
     /// 41.0 becomes "41%", 12.5 stays "12.5%".

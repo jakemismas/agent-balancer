@@ -263,11 +263,7 @@ struct ManageContent: View {
 
 enum ManageFooter {
     static func time(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = LocalTime.zone
-        f.dateFormat = "h:mm a"
-        return f.string(from: date)
+        TimeFormat.clock(date, in: LocalTime.zone)
     }
 }
 
@@ -894,12 +890,7 @@ struct EndDateDays {
 
     /// The year, month and day of a `YYYY-MM-DD` text, or nil when it is not one.
     static func parts(_ iso: String) -> (year: Int, month: Int, day: Int)? {
-        let pieces = iso.split(separator: "-", omittingEmptySubsequences: false)
-        guard pieces.count == 3, pieces[0].count == 4, pieces[1].count == 2, pieces[2].count == 2,
-            let year = Int(pieces[0]), let month = Int(pieces[1]), let day = Int(pieces[2]),
-            (1...12).contains(month), (1...31).contains(day)
-        else { return nil }
-        return (year, month, day)
+        CalendarDay.parts(iso)
     }
 
     /// Noon of the day `iso` names, or nil when it names no real day.

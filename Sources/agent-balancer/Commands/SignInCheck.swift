@@ -92,10 +92,6 @@ struct SignInCheckCommand: ParsableCommand {
     }
 
     static func day(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        return formatter.string(from: date)
+        TimeFormat.day(date, in: TimeFormat.utc)
     }
 }

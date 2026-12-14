@@ -4,6 +4,63 @@ This document is the binding, living design of agent-balancer. A change to a con
 updates this file in the same change. Section numbers and titles are stable because other
 documents and issues cite them.
 
+## Start here
+
+This section is an index. It holds no rule of its own: where it and a numbered section differ, the
+numbered section wins.
+
+### The map
+
+- `Sources/Core/` is the library with all the logic and no UI. The module map below lists its
+  folders, and section 4 holds the file layout.
+- `Sources/agent-balancer/` is the command line tool: one file per command in `Commands/`.
+- `Sources/AgentBalancerBar/` is the menu bar app. It draws what `Sources/Core/ViewModels/` builds
+  and reaches the tool through `CLIRunner`.
+- `Tests/CoreTests/` and `Tests/CLITests/` hold the tests, `scripts/` the checks and the build
+  scripts, and `docs/` this file, `docs/CONTRACT.md` and the guides.
+- Read the binding design rules first. They hold in every change.
+
+### If you change X, read Y
+
+| If you change | Read | Code | Tests |
+|---|---|---|---|
+| How `pick` chooses an account | 7.1, 7.2, 7.3 | `Sources/Core/Picker/Picker.swift` | `Tests/CoreTests/PickerTests.swift` |
+| The launch recipe or the caller settings allowlist | 4A.2, 4A.3 | `Sources/Core/Launch/CallerSettings.swift` | `Tests/CoreTests/CallerSettingsTests.swift` |
+| An account kind, or the checks a kind makes at pick time | 4A.1, 4A.5 | `Sources/Core/Accounts/AccountKind.swift` | `Tests/CoreTests/KindFamiliesTests.swift` |
+| A token account, `login` or the token file | 4A.4, 13 | `Sources/Core/Tokens/TokenAccounts.swift` | `Tests/CLITests/TokenAccountsCLITests.swift` |
+| A folder account | 5.1, 5.7, 4A.5 | `Sources/Core/Accounts/FolderKind.swift` | `Tests/CoreTests/FolderAccountsTests.swift` |
+| A child process or the environment it gets | 6.2, rules 7 and 8 | `Sources/Core/Runner/ChildEnvironment.swift` | `Tests/CoreTests/ChildEnvironmentTests.swift` |
+| The probe or how a usage reading is read | 6.1, 6.2, 6.3 | `Sources/Core/Readers/ProbeReader.swift` | `Tests/CoreTests/ProbeReaderTests.swift` |
+| Refresh timing or the daily cost | 6.4 | `Sources/Core/Readings/Refresher.swift` | `Tests/CLITests/RefreshCLITests.swift` |
+| The `status --json` document | 10.1, 13 | `Sources/Core/Status/StatusBuilder.swift` | `Tests/CLITests/StatusContractCLITests.swift` |
+| The `pick --json` output or exit codes | 10.2, 16 | `Sources/agent-balancer/Commands/Pick.swift` | `Tests/CLITests/PickCLITests.swift` |
+| The `events` or `history` answers | 10.3, 10.4 | `Sources/Core/History/Queries.swift` | `Tests/CoreTests/HistoryTests.swift` |
+| Error codes, messages or account states | 9 | `Sources/Core/Models/Errors.swift` | `Tests/CoreTests/StatusBuilderTests.swift` |
+| In-use detection | 8, 4A.6 | `Sources/Core/Readers/SessionsReader.swift` | `Tests/CLITests/StatusCLITests.swift` |
+| The config file or its bounds | 7.1 | `Sources/Core/Config/ConfigStore.swift` | `Tests/CoreTests/ConfigBoundsTests.swift` |
+| Any write or delete under the data folder, or a permission | 13, rules 5 and 10 | `Sources/Core/Paths/NoFollowWriter.swift` | `Tests/CoreTests/PathsTests.swift` |
+| `uninstall` or the install steps | 12 | `Sources/Core/Uninstall/Uninstall.swift` | `Tests/CLITests/UninstallRunCLITests.swift` |
+| The menu bar app or the Manage accounts window | 11 | `Sources/AgentBalancerBar/StatusMenu.swift` | `Tests/CLITests/StatusMenuTests.swift` |
+| The skill file for a user's Claude | 4A.7 | `skill/agent-balancer/SKILL.md` | `Tests/CLITests/SkillFileTests.swift` |
+| The engine table | Module map, Providers | `Sources/Core/Providers/EngineTable.swift` | `Tests/CoreTests/EngineTableTests.swift` |
+| A script or the check that gates a change | Build settings, 15 | `scripts/check.sh` | `Tests/CLITests/SafetyScriptTests.swift` |
+
+### Binding contracts
+
+- **Binding design rules**: the thirteen rules that hold in every change. `scripts/check-safety.sh`
+  scans rules 1, 2, 4, 7, 9 and 10 as text, checks which readers open the settings file (rule 3) and
+  scans for emails (rule 13); rules 3, 5, 6, 8, 11 and 12 are behavior that tests cover.
+- **Launch recipe and the ambient rule**: 4A.2 and 4A.3. Every recipe carries one `--settings`
+  file, and a caller's settings pass the allowlist or the pick exits 1.
+- **Fail closed per kind**: 4A.5. `pick` returns a recipe for an account only when its kind's checks
+  pass.
+- **Child process environments**: 6.2. Two environments exist, and no key or token passes through.
+- **Data folder layout and permissions**: 13. Modes, access list checks and the no-follow writer.
+- **JSON schemas**: 10 (`status`, `pick`, `events`, `history`). `docs/CONTRACT.md` states the same
+  fields for callers.
+- **Threat model**: 14. Each threat names the rule or test that holds it.
+- **The contract callers use**: 16, with `docs/CONTRACT.md` and `docs/ORCHESTRATORS.md`.
+
 ## Module map
 
 This map is read from the code. Core is one library target, so the compiler lets any Core folder

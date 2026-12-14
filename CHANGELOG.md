@@ -659,6 +659,8 @@
   in that case.
 - The big files for tokens, launch files, messages, the refresher, status rejections and the menu
   format are split into files in the same folders. Behavior does not change.
+- `docs/ARCHITECTURE.md` opens with a start-here index: a short map, a table of the sections to read
+  for each kind of change, and an index of the binding contracts.
 
 ## 1.2.0
 

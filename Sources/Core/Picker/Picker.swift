@@ -37,11 +37,23 @@ public struct PickInput: Sendable {
     }
 }
 
+/// What puts one eligible account ahead of another across engines: whether its 5-hour use is
+/// known, then when its weekly window or its end date expires.
+public struct PickRank: Equatable, Sendable {
+    public var fiveHourKnown: Bool
+    public var expiry: Date
+
+    /// The expiry as a minute count, so two expiries inside one minute tie.
+    public var expiryMinute: Double { (expiry.timeIntervalSince1970 / 60).rounded(.down) }
+}
+
 public struct PickDecision: Equatable, Sendable {
     /// Index into the inputs of the chosen account, or nil.
     public var chosen: Int?
     public var reason: String
     public var candidates: [CandidateResult]
+    /// The rank of the chosen account; nil when none was chosen.
+    public var rank: PickRank? = nil
 }
 
 /// The pure picker of docs/ARCHITECTURE.md section 7.2: `(config, readings, now, model)` to a
@@ -124,7 +136,9 @@ public enum Picker {
         } else if ranked.contains(where: { !$0.fiveHourKnown }) {
             reason += " Accounts with no 5-hour reading go last."
         }
-        return PickDecision(chosen: best.index, reason: reason, candidates: candidates)
+        return PickDecision(
+            chosen: best.index, reason: reason, candidates: candidates,
+            rank: PickRank(fiveHourKnown: best.fiveHourKnown, expiry: best.expiry))
     }
 
     // MARK: One account

@@ -184,7 +184,7 @@ no affiliation.
    brew test <owner>/tap/agent-balancer
    ```
 
-   The tool prints `1.3.0`, then `interface 2` on a second line, and the formula's test, which
+   The tool prints `1.3.0`, then `interface 3` on a second line, and the formula's test, which
    looks for `1.3.0`, accepts that for the `1.3.0-rc1` formula.
    Download `AgentBalancerBar.zip` from the prerelease, run
    `gh attestation verify AgentBalancerBar.zip --repo <owner>/agent-balancer`, and open the app

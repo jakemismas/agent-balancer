@@ -76,6 +76,67 @@ reads.
   every account set to refuse Fable launches, does not check Fable room, and says so in `reason`.
   `pick` trusts the name: it does not read what a model name maps to.
 
+## Pick across engines
+
+```
+agent-balancer pick --json --engine <engine> [--caller typed|launcher] [--dry-run]
+agent-balancer pick --json --task <name> [--caller typed|launcher] [--exclude <label>]
+```
+
+`--engine` judges the accounts of one engine with the rules `pick` uses today. `--task` judges the
+engines you listed for that task, which you set in your own terminal:
+
+```
+agent-balancer config set task.review claude,codex
+```
+
+An engine can win only when an account of it was added and, with `--task`, when the task lists it.
+An unknown engine, an unknown task, and both flags together exit 1. An engine with no account
+gives exit 2 and a `reason` that says it is off. Without either flag the pick is the one above:
+schema version 1, and it never offers an account of another engine.
+
+With either flag the answer is schema version 2, and `schemaVersion` is `2`. It holds every field of
+schema version 1 and these.
+
+| Field | Type | Notes |
+|---|---|---|
+| `engine` | string or null | The engine of the chosen account. Null when nothing fits |
+| `program` | string or null | The program to start: not `claude` for another engine. Null when nothing fits and with `--dry-run` |
+| `candidates[].engine` | string | The engine of that account |
+
+For another engine, `args` is the engine's own arguments and never carries `--settings`, `env` holds
+at most that engine's home variable, and `unsetEnv` names every protected variable the recipe does
+not set: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`,
+`GOOGLE_API_KEY` and `XAI_API_KEY`. Typed form: `launchPrefix` is the engine's own literal, empty
+when it has none, `launchArgs` is the engine's own literal argument string, and `backgroundOnly` is
+false, since no other engine has a `claude --bg` form. Under `--caller launcher`, `launchPrefix` and
+`launchArgs` stay null, as they are today.
+
+The pick orders the engines by what each vendor reports the same way, the time of the weekly reset.
+An account whose 5-hour use is known goes first, then the soonest weekly expiry to the minute (a
+weekly window with no reset time goes last), then your order for the task. Inside one engine the
+rules are today's: most room, then registry order. A percent never ranks one engine against another.
+No recipe is given for an account whose reading is missing, stale, unreadable or past a reset,
+that lacks a weekly window, that came from a program version outside the tested window, whose
+sign-in is not `ok`, or whose vendor says ordinary use is closed, which counts as limited. A pick of
+another engine never reads or spends the main account's reserve.
+
+`status --json` gains two keys only while an account of another engine exists, so a setup of Claude
+alone keeps the bytes it has. `accounts[]` stays the accounts of `claude`.
+
+| Field | Type | Notes |
+|---|---|---|
+| `engines` | object | Each engine other than `claude` that has an account, with `accounts[]` |
+| `engines.<engine>.accounts[].label` | string | The account's label |
+| `engines.<engine>.accounts[].kind` | string | The account's kind |
+| `engines.<engine>.accounts[].signIn` | string | `ok`, `signed_out` or `unknown` |
+| `engines.<engine>.accounts[].windows` | list | The stored windows, in the shape of `accounts[].windows` |
+| `engines.<engine>.accounts[].allowed` | boolean or null | Whether the vendor says ordinary use is allowed. Null when the engine does not say |
+| `engines.<engine>.accounts[].plan` | string or null | The plan the account is expected to hold |
+| `engines.<engine>.accounts[].vendorVersion` | string or null | The program version of the reading |
+| `engines.<engine>.accounts[].unavailable` | object or null | Null, or a `code` and the `command` that mends it |
+| `tasks` | object | The engines each task lists, in order |
+
 ## Apply the recipe
 
 The caller applies the recipe the same way for every account and never branches on the account kind.
@@ -290,18 +351,19 @@ window or pick again.
 agent-balancer --version
 ```
 
-prints two lines: the release, such as `1.3.0`, then `interface 2`. The interface number names
+prints two lines: the release, such as `1.3.0`, then `interface 3`. The interface number names
 the commands, keys and options the tool answers. It rises when a release adds one that the menu
 app runs, and a later number keeps every call of an earlier one. A tool from before the number
 prints only the release and counts as interface 1. Interface 2 adds `signin-check`,
-`signin-noted` and `config set menu.showFable`. The release alone cannot tell them apart: 1.3.0
+`signin-noted` and `config set menu.showFable`. Interface 3 adds `pick --engine`, `pick --task`,
+`config set task.<name>` and the `engines` and `tasks` keys of `status --json`. The release alone cannot tell them apart: 1.3.0
 rc1 and later builds of 1.3.0 all print `1.3.0`.
 
 The menu app asks the tool it found at launch and before each command it runs. When the tool speaks
 an older interface than the app, the menu and the App Settings window show one notice, the same in
 both: "The command line tool is out of date. Update it to use every feature:", then
 `brew upgrade agent-balancer` with a Copy button, then both versions, such as "Tool 1.3.0 (interface
-1), app 1.3.0 (interface 2).". The app does not run the calls that need the newer interface: the
+1), app 1.3.0 (interface 3).". The app does not run the calls that need the newer interface: the
 Fable meter setting, the daily sign-in check and the record of a sign-in notice. Its other calls run
 as before. A tool at the app's interface or a later one is never told to update.
 

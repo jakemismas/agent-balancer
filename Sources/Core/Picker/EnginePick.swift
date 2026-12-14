@@ -1,0 +1,164 @@
+import Foundation
+
+/// The pick across engines (docs/ARCHITECTURE.md section 4A.5). Each engine is judged by today's
+/// `Picker` rules over its own accounts; the engines' best accounts are then ordered by what
+/// every vendor reports the same way, the time of the weekly reset. A percent of one vendor's
+/// week says nothing about another's, so no percent is compared across engines. The functions
+/// here read no file, start no process and ask no clock.
+public enum EnginePick {
+    /// Names a child of another engine never receives from the caller's environment. A launcher
+    /// removes each of them, less the one the recipe sets itself.
+    public static let protectedNames = [
+        "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY",
+        "GOOGLE_API_KEY", "XAI_API_KEY",
+    ]
+
+    /// Names that, set in the shell of a typed line, would change what an engine's program reads.
+    /// A typed line cannot remove them, so no line is given while one is set.
+    public static let typedRefusedNames = protectedNames.filter { $0 != "CLAUDE_CONFIG_DIR" }
+
+    /// The best account of one engine and what ranks it against the others.
+    public struct Contender: Equatable, Sendable {
+        public var engine: String
+        public var label: String
+        public var rank: PickRank
+        public var reason: String
+
+        public init(engine: String, label: String, rank: PickRank, reason: String) {
+            self.engine = engine
+            self.label = label
+            self.rank = rank
+            self.reason = reason
+        }
+    }
+
+    /// One engine's verdict on its accounts.
+    public struct Evaluation: Equatable, Sendable {
+        public var contender: Contender?
+        /// One entry per account, in config order, each carrying its engine.
+        public var candidates: [CandidateResult]
+    }
+
+    // MARK: One engine
+
+    /// The accounts of `spec`'s engine judged by the picker's rules. `readings` holds each
+    /// account's stored reading; nothing here refreshes one. `health` is the engine's own word on
+    /// an account's sign-in. A reading `config.picker` calls stale, one past a reset, one without
+    /// a weekly window and one that came from a vendor version outside the tested window leave
+    /// the account out.
+    public static func evaluate(
+        spec: EngineSpec, accounts: [Account], readings: [String: Reading], config: Config,
+        exclude: [String] = [], ambient: [String: String] = [:], caller: PickCaller = .typed,
+        hasProvider: Bool = true, health: (Account, Reading?) -> SignInHealth,
+        openLeases: [String: Int], now: Date
+    ) -> Evaluation {
+        let inputs = accounts.map { account -> PickInput in
+            let reading = readings[account.label]
+            let skip = skipReason(
+                spec: spec, account: account, reading: reading, exclude: exclude,
+                ambient: ambient, caller: caller, hasProvider: hasProvider,
+                health: hasProvider ? health(account, reading) : .unknown, now: now)
+            return PickInput(account: account, reading: reading, skip: skip)
+        }
+        let decision = Picker.decide(
+            inputs: inputs, config: config, model: .other, openLeases: openLeases, now: now)
+        let candidates = decision.candidates.map {
+            CandidateResult(
+                label: $0.label, eligible: $0.eligible, reason: $0.reason, engine: spec.engine)
+        }
+        guard let index = decision.chosen, let rank = decision.rank else {
+            return Evaluation(contender: nil, candidates: candidates)
+        }
+        return Evaluation(
+            contender: Contender(
+                engine: spec.engine, label: accounts[index].label, rank: rank,
+                reason: decision.reason),
+            candidates: candidates)
+    }
+
+    /// Why an account of another engine is left out before the picker's own rules, or nil.
+    static func skipReason(
+        spec: EngineSpec, account: Account, reading: Reading?, exclude: [String],
+        ambient: [String: String], caller: PickCaller, hasProvider: Bool, health: SignInHealth,
+        now: Date
+    ) -> String? {
+        if exclude.contains(account.label) { return "excluded by caller" }
+        if account.role == Role.main {
+            return "An account of this engine cannot be the main account."
+        }
+        guard hasProvider else { return "no reader for this engine in this version" }
+        guard spec.kinds.contains(account.kind) else {
+            return "this account kind is not available for this engine"
+        }
+        if caller == .typed, let name = typedRefusedNames.first(where: { ambient[$0] != nil }) {
+            return
+                "\(name) is set in this shell and changes what this engine reads, so no line is given."
+        }
+        // With no reading the picker says so itself, and nothing is trusted.
+        guard let reading else { return nil }
+        switch health {
+        case .ok: break
+        case .signedOut: return "signed out"
+        case .unknown: return "sign-in not confirmed"
+        }
+        guard let window = spec.testedVersions else {
+            return "no tested version window is recorded for this engine"
+        }
+        guard let text = reading.vendorVersion, let version = VendorVersion(text) else {
+            return "the program version of the reading is unknown"
+        }
+        guard window.contains(version) else {
+            return "the program version is outside the tested window"
+        }
+        // The vendor says ordinary use is closed, so the account counts as limited.
+        if reading.allowed == false {
+            return "Limited until \(Picker.shortTime(reading.sevenDay?.resetsAt))."
+        }
+        return nil
+    }
+
+    // MARK: Across engines
+
+    /// True when `a` leads `b`: 5-hour use known first, then the sooner expiry to the minute,
+    /// then the earlier place in the person's list for the task. Two contenders of one engine
+    /// never reach here: the picker already ordered them by room and config order.
+    public static func leads(_ a: Contender, _ b: Contender, order: [String]) -> Bool {
+        if a.rank.fiveHourKnown != b.rank.fiveHourKnown { return a.rank.fiveHourKnown }
+        if a.rank.expiryMinute != b.rank.expiryMinute {
+            return a.rank.expiryMinute < b.rank.expiryMinute
+        }
+        return place(a.engine, in: order) < place(b.engine, in: order)
+    }
+
+    /// The contender that leads all the others, or nil for none.
+    public static func choose(_ contenders: [Contender], order: [String]) -> Contender? {
+        contenders.min { leads($0, $1, order: order) }
+    }
+
+    private static func place(_ engine: String, in order: [String]) -> Int {
+        order.firstIndex(of: engine) ?? Int.max
+    }
+
+    // MARK: Recipe
+
+    /// The names a launcher removes for `spec`'s program: every protected name, less the one the
+    /// recipe sets.
+    public static func unsetNames(environment: [String: String]) -> [String] {
+        protectedNames.filter { environment[$0] == nil }
+    }
+
+    /// A recipe for another engine carries no `--settings`, no credential, and at most this
+    /// engine's own home variable. Anything else is refused, so nothing is written for it.
+    public static func checkRecipe(_ recipe: LaunchRecipe, spec: EngineSpec) throws {
+        guard recipe.program == spec.program else {
+            throw ToolError("The recipe of this engine names another program.")
+        }
+        guard !recipe.arguments.contains("--settings") else {
+            throw ToolError("A recipe for this engine cannot carry a settings file.")
+        }
+        let allowed = Set([spec.homeVariable].compactMap { $0 })
+        guard Set(recipe.environment.keys).isSubset(of: allowed) else {
+            throw ToolError("A recipe for this engine may set only its own home variable.")
+        }
+    }
+}

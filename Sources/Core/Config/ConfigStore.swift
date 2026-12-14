@@ -68,7 +68,7 @@ public struct ConfigStore: Sendable {
 
     private static let topKeys: Set<String> = [
         "schemaVersion", "sharedSource", "accounts", "probe", "refresh", "fable", "picker",
-        LaunchFiles.configKey, "history", "menu",
+        LaunchFiles.configKey, "history", "menu", "tasks",
     ]
     private static let accountKeys: Set<String> = [
         "label", "kind", "role", "email", "expectedPlanTier", "accountKey", "reserve", "endsAt",

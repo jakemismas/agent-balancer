@@ -216,6 +216,21 @@ from it, and every command gets its runner from it, so a second engine changes o
 `ChildEnvironment` takes the engine's spec, so a child gets the allowlist plus at most its own
 engine's home variable, and never that variable's default folder.
 
+`EngineRegistry` holds the table's entries and the providers of the engines other than `claude`; the
+tool uses `EngineRegistry.standard`, and a test hands it a test-only engine. `EnginePick` is the
+pick across engines. Each engine is judged by `Picker.decide` over its own accounts, with the
+account's reading as the reading store holds it: a reading that is missing, stale, unreadable, past
+a reset, without a weekly window, from a program version outside the engine's tested window or
+without a recorded window, whose sign-in the provider does not call `ok`, or whose vendor says
+ordinary use is closed (`allowed` false, counted as limited) gives no recipe. The best account of
+each engine is then ordered: 5-hour use known first, then the soonest weekly expiry to the minute
+(a weekly window with no reset time last), then the person's order for the task. A percent never
+ranks one engine against another, so a change of one engine's percentages while it stays eligible
+never changes which engine wins. A pick of another engine never reads or spends the main account's
+reserve and starts no program; a winner of another engine gets a lease and no launch file, and its
+recipe passes `EnginePick.checkRecipe`: no `--settings`, no credential, at most its own home
+variable.
+
 Only `Runner` starts a child process. `scripts/check-safety.sh` fails when the child process type
 appears in a provider file, and `ProviderScanTests` plants one to show it.
 
@@ -2907,12 +2922,19 @@ Field rules:
   reading is old. `all` is the answer for a model placed as not Fable, so a pick that names no
   model, or one `pick` cannot place, can also differ on an account with `fable.allowLaunches: false`
   (7.2 rule 4).
+- Top-level `engines` and `tasks` exist only while an account of an engine other than `claude`
+  exists; with `claude` alone the document keeps the bytes it has. `engines.<engine>.accounts[]`
+  rows carry `label`, `kind`, `signIn` (`ok`, `signed_out` or `unknown`), `windows[]` in the shape
+  of `accounts[].windows`, `allowed`, `plan`, `vendorVersion` (shown only when it reads as a
+  version) and `unavailable` (null, or a `code` and a `command`). `tasks` maps each task name to
+  its engines. `accounts[]` stays the accounts of `claude` only. The rebuild reads no program for
+  them, so `--cached` starts no child process.
 - Error and warning texts are scrubbed of token-like strings, email addresses and ids before they
   are stored.
 
 ### 10.2 `agent-balancer pick --json`
 
-Full form: `pick --json [--model <name>] [--settings <json>] [--full-login] [--caller typed|launcher] [--exclude <label>] [--dry-run]`.
+Full form: `pick --json [--model <name>] [--settings <json>] [--full-login] [--caller typed|launcher] [--exclude <label>] [--dry-run] [--engine <engine>] [--task <name>]`.
 A token account's answer:
 
 ```json
@@ -2993,6 +3015,16 @@ Flags:
   `unsetEnv` all null, because no launch file exists to name. It still refreshes stale readings
   and takes the pick lock, and it refuses a `claude` the runner refuses as a pick does, with the
   whole text and exit 1, before any of that (6.2).
+
+`--engine <engine>` and `--task <name>` (not together) answer in schema version 2: every field above
+plus `engine` and `program` (null with no pick, and `program` null with `--dry-run`) and
+`candidates[].engine`. An unknown engine or task exits 1; an engine with no account exits 2 with a
+`reason` that says it is off. For an engine other than `claude`, `launchPrefix` and `launchArgs`
+are the engine table's own literals (empty when the table has none), `backgroundOnly` is false,
+and under `--caller launcher` the first two are null and `unsetEnv` lists the protected names
+(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`,
+`GOOGLE_API_KEY`, `XAI_API_KEY`) the recipe does not set. `status --json` gains `engines` and
+`tasks` only while an account of another engine exists (10.1). The ranking is in Providers.
 
 ### 10.3 `agent-balancer events --json`
 
@@ -3239,7 +3271,7 @@ empty lists, and the events record keeps only each label's newest line.
   command line tool is out of date. Update it to use every feature: brew upgrade agent-balancer".
   The menu and App Settings show one notice, drawn by one view: those words beside a
   warning triangle, then `brew upgrade agent-balancer` with a Copy button, then a small line with
-  both versions, such as "Tool 1.3.0 (interface 1), app 1.3.0 (interface 2).", left out when the
+  both versions, such as "Tool 1.3.0 (interface 1), app 1.3.0 (interface 3).", left out when the
   tool named no release. The menu shows it under the title; App Settings shows it under the Show
   Fable meter checkbox, which it turns off. Nothing else turns off: the other calls of an
   out-of-date tool run as before, and a tool at the app's interface or a later one is never shown

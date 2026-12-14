@@ -5,11 +5,14 @@ public struct CandidateResult: Codable, Equatable, Sendable {
     public var label: String
     public var eligible: Bool
     public var reason: String
+    /// The account's engine. Only an answer of schema 2 carries it.
+    public var engine: String?
 
-    public init(label: String, eligible: Bool, reason: String) {
+    public init(label: String, eligible: Bool, reason: String, engine: String? = nil) {
         self.label = label
         self.eligible = eligible
         self.reason = reason
+        self.engine = engine
     }
 }
 
@@ -23,7 +26,16 @@ public enum PickCaller: String, Sendable {
 /// null. The renderer for the typed strings is `Recipe`.
 public struct PickResult: Encodable, Equatable, Sendable {
     public static let currentSchema = 1
+    /// The schema of an answer to `pick --engine` or `pick --task`: every field of schema 1 plus
+    /// `engine`, `program` and `candidates[].engine`.
+    public static let engineSchema = 2
 
+    /// The schema this answer is written in.
+    public var schema = PickResult.currentSchema
+    /// The engine of the chosen account. Schema 2 only; null with no pick.
+    public var engine: String?
+    /// The program to start. Schema 2 only; null with no pick and with `--dry-run`.
+    public var program: String?
     public var pickedAt: Date
     public var model: String
     public var label: String?
@@ -45,12 +57,16 @@ public struct PickResult: Encodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, pickedAt, model, label, env, args, launchPrefix, launchArgs, unsetEnv,
-            backgroundOnly, reason, candidates, dryRun, warnings
+            backgroundOnly, reason, candidates, dryRun, warnings, engine, program
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(Self.currentSchema, forKey: .schemaVersion)
+        try c.encode(schema, forKey: .schemaVersion)
+        if schema >= Self.engineSchema {
+            try encodeOrNull(&c, engine, .engine)
+            try encodeOrNull(&c, program, .program)
+        }
         try c.encode(pickedAt, forKey: .pickedAt)
         try c.encode(model, forKey: .model)
         try encodeOrNull(&c, label, .label)

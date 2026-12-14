@@ -27,7 +27,7 @@ public struct ReadingStore: Sendable {
                 folders: Layout.readingsFolders, name: Layout.readingName(label))
         else { return nil }
         guard let reading = try? Reading.decoder().decode(Reading.self, from: data),
-            reading.source == ReadingSource.probe || reading.source == ReadingSource.estimate
+            ReadingSource.known.contains(reading.source)
         else { return nil }
         return reading.sanitized()
     }

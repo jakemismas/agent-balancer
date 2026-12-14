@@ -22,6 +22,10 @@ struct ConfigCommand: ParsableCommand {
             print("probe.safeMode: \(config.probe.safeMode)")
             print("refresh.backgroundMinutes: \(config.refresh.backgroundMinutes)")
             print("menu.showFable: \(config.menu.showFable) (default false)")
+            for name in config.tasks.keys.sorted() {
+                let engines = (config.tasks[name] ?? []).map { Display.safe($0) }
+                print("task.\(Display.safe(name)): \(engines.joined(separator: ", "))")
+            }
             for a in config.accounts {
                 print("account \(Display.safe(a.label))")
                 print("  kind: \(Display.safe(a.kind))")
@@ -105,6 +109,7 @@ struct ConfigCommand: ParsableCommand {
                 config set <label> email|ends|ending-soon|label|no-limit <value>
                 config set refresh.backgroundMinutes <n>
                 config set menu.showFable true|false
+                config set task.<name> claude,codex
                 An account keeps one end marker: `ends <date>` clears ending-soon, `ending-soon
                 true` clears the date, and `ends none` clears both. `no-limit five_hour` says the
                 account's plan has no 5-hour limit; `no-limit none` takes it back.
@@ -151,6 +156,35 @@ struct ConfigCommand: ParsableCommand {
             }
         }
 
+        static let taskPrefix = "task."
+
+        /// `task.<name> claude,codex`: the engines a task may use, in the person's order. `none`
+        /// takes the task back.
+        static func setTask(_ words: [String], in config: inout Config) throws -> [String] {
+            let name = String(words[0].dropFirst(taskPrefix.count))
+            guard ConfigValidator.isValidEngineName(name) else {
+                throw ToolError(
+                    "A task name is 1 to 32 lowercase letters, digits or hyphens, starting with a letter."
+                )
+            }
+            if words[1] == "none" {
+                config.tasks[name] = nil
+                return ["Task '\(name)' is removed."]
+            }
+            let engines = words[1].split(separator: ",", omittingEmptySubsequences: false)
+                .map(String.init)
+            let known = EngineRegistry.standard.names
+            guard (1...ConfigValidator.maxEnginesPerTask).contains(engines.count),
+                Set(engines).count == engines.count, engines.allSatisfy({ known.contains($0) })
+            else {
+                throw ToolError(
+                    "A task lists one or more different engines from \(known.joined(separator: ", ")), separated by commas."
+                )
+            }
+            config.tasks[name] = engines
+            return ["Task '\(name)' uses \(engines.joined(separator: ", "))."]
+        }
+
         /// Applies one change to `config` and returns the lines to print.
         static func change(_ words: [String], in config: inout Config) throws -> [String] {
             if words.count == 2, words[0] == "refresh.backgroundMinutes" {
@@ -170,10 +204,13 @@ struct ConfigCommand: ParsableCommand {
                 config.menu.showFable = words[1] == "true"
                 return ["menu.showFable is \(words[1])."]
             }
+            if words.count == 2, words[0].hasPrefix(Self.taskPrefix) {
+                return try setTask(words, in: &config)
+            }
             let globalKeys = ["refresh.backgroundMinutes", MenuSettings.showFableKey]
             guard words.count == 3, !globalKeys.contains(words[0]) else {
                 throw ToolError(
-                    "Usage: config set <label> email|ends|ending-soon|label|no-limit <value>, or config set refresh.backgroundMinutes <n>, or config set menu.showFable true|false."
+                    "Usage: config set <label> email|ends|ending-soon|label|no-limit <value>, or config set refresh.backgroundMinutes <n>, or config set menu.showFable true|false, or config set task.<name> claude,codex."
                 )
             }
             let label = words[0]

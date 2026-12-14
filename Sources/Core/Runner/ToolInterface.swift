@@ -6,7 +6,7 @@ import Foundation
 /// runs raises the number, and `needed` names the calls that need it.
 public enum ToolInterface {
     /// The interface this build of the tool speaks and this build of the app needs.
-    public static let current = 2
+    public static let current = 3
     /// The interface of a tool that prints no number: the calls the 1.3.0 rc1 app made.
     public static let unnumbered = 1
     /// The fix for an older tool: the tool's one install is Homebrew's formula.
@@ -15,10 +15,20 @@ public enum ToolInterface {
     /// What `agent-balancer --version` prints: the release, then the interface.
     public static var versionText: String { "\(Version.current)\ninterface \(current)" }
 
-    /// The interface a call needs: 2 for `signin-check`, `signin-noted` and
-    /// `config set menu.showFable`, which came with it, and 1 for every other call the app runs.
+    /// The interface a call needs: 3 for `pick --engine`, `pick --task` and `config set task.<name>`;
+    /// 2 for `signin-check`, `signin-noted` and `config set menu.showFable`, which came with it;
+    /// and 1 for every other call the app runs.
     public static func needed(_ arguments: [String]) -> Int {
         switch arguments.first {
+        case "pick"
+        where arguments.contains {
+            $0 == "--engine" || $0 == "--task" || $0.hasPrefix("--engine=")
+                || $0.hasPrefix("--task=")
+        }:
+            return 3
+        case "config"
+        where arguments.count > 2 && arguments[1] == "set" && arguments[2].hasPrefix("task."):
+            return 3
         case "signin-check", "signin-noted":
             return 2
         case "config"

@@ -60,8 +60,19 @@ import Testing
         let events = EventsAnswer(
             generatedAt: Date(), recordId: nil, cursor: 0, oldestSeq: nil, gap: false, more: false,
             events: [])
+        // The answer of `--engine` and `--task` adds `engine` and `program`.
+        var scoped = pick
+        scoped.schema = PickResult.engineSchema
+        scoped.engine = Engine.claude
+        scoped.program = Program.claude.rawValue
+        scoped.candidates = [
+            CandidateResult(label: "lab", eligible: true, reason: "", engine: "claude")
+        ]
         var keys: Set<String> = []
-        for data in [try PickResult.encoder().encode(pick), try JSONEncoder().encode(events)] {
+        for data in [
+            try PickResult.encoder().encode(pick), try PickResult.encoder().encode(scoped),
+            try JSONEncoder().encode(events),
+        ] {
             let object = try #require(
                 try JSONSerialization.jsonObject(with: data) as? [String: Any])
             keys.formUnion(object.keys)

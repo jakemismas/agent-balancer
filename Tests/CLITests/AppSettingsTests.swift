@@ -487,11 +487,12 @@ import Testing
 
     /// The window passes the view model's own verdict to the checkbox and the notice.
     @Test func theWindowTurnsTheCheckboxOffForAnOutOfDateToolOnly() async throws {
-        let cases: [(String, Bool)] = [
-            ("1.3.0", true), ("1.3.0\ninterface 1", true), ("1.3.0\ninterface 2", false),
-            ("1.4.0\ninterface 3", false),
+        // The Fable setting needs interface 2; the notice shows for any tool below the app's.
+        let cases: [(String, Bool, Bool)] = [
+            ("1.3.0", true, true), ("1.3.0\ninterface 1", true, true),
+            ("1.3.0\ninterface 2", false, true), ("1.4.0\ninterface 3", false, false),
         ]
-        for (version, outOfDate) in cases {
+        for (version, outOfDate, noticed) in cases {
             let home = try Support.makeTempDir()
             defer { try? FileManager.default.removeItem(at: home) }
             let exe = home.appendingPathComponent("bin/agent-balancer")
@@ -515,7 +516,7 @@ import Testing
             let shown = try #require(window.body as? AppSettingsView)
             #expect(shown.fableBlocked == outOfDate, "\(version)")
             #expect(shown.olderTool == model.olderTool, "\(version)")
-            #expect((shown.olderTool != nil) == outOfDate, "\(version)")
+            #expect((shown.olderTool != nil) == noticed, "\(version)")
             #expect(ViewTree.togglesEnabled(in: shown.body) == [!outOfDate, true], "\(version)")
             #expect(
                 ViewTree.all(ManageContent.ToolNotice.self, in: shown.body).map(\.model)

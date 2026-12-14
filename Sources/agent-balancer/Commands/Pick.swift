@@ -32,6 +32,20 @@ struct PickCommand: ParsableCommand {
     @Flag(name: .customLong("dry-run"), help: "Decide only. Write no lease and no launch file.")
     var dryRun = false
 
+    @Option(
+        name: .long,
+        help:
+            "Judge only the accounts of this engine: claude, codex or antigravity. Answers in schema 2."
+    )
+    var engine: String?
+
+    @Option(
+        name: .long,
+        help:
+            "Judge the engines you listed for this task with config set task.<name>. Answers in schema 2."
+    )
+    var task: String?
+
     func run() throws {
         guard let applyAs = PickCaller(rawValue: caller) else {
             throw ToolError("--caller must be typed or launcher.")
@@ -41,7 +55,7 @@ struct PickCommand: ParsableCommand {
         TerminateGate.shared.install()
         let request = PickRequest(
             model: model, settings: settings, fullLogin: fullLogin, caller: applyAs,
-            exclude: exclude, dryRun: dryRun)
+            exclude: exclude, dryRun: dryRun, engine: engine, task: task)
         var service = PickService(context: context)
         let warnings = PickWarnings()
         service.warn = { warnings.add($0) }
@@ -63,6 +77,8 @@ struct PickCommand: ParsableCommand {
         } else {
             print("account: none")
         }
+        if let engine = result.engine { print("engine: \(Display.safe(engine))") }
+        if let program = result.program { print("program: \(Display.safe(program))") }
         print("reason: \(Display.safe(result.reason, limit: 800))")
         // Both strings print as the JSON holds them, so a caller may copy either form.
         if let prefix = result.launchPrefix, let args = result.launchArgs {

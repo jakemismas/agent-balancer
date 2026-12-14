@@ -1,0 +1,211 @@
+import Foundation
+
+/// The engines a scoped pick may use, in the person's order.
+struct EngineScope: Sendable {
+    var order: [String]
+}
+
+/// What the engines other than `claude` say of a scoped pick.
+struct OtherEvaluation: Sendable {
+    /// The best account of each engine that has one.
+    var contenders: [EnginePick.Contender] = []
+    /// One list per engine, in the scope's order.
+    var candidates: [String: [CandidateResult]] = [:]
+    /// The engines of the scope that are off, so no account of theirs was judged.
+    var off: [String] = []
+}
+
+extension PickService {
+    /// The engines `--engine` or `--task` name, or nil for a plain pick. An unknown engine or task
+    /// exits 1, and so do both flags together.
+    func engineScope(_ request: PickRequest, config: Config) throws -> EngineScope? {
+        if request.engine != nil && request.task != nil {
+            throw ToolError("--engine and --task cannot be used together.")
+        }
+        if let engine = request.engine {
+            guard registry.spec(for: engine) != nil else {
+                let names = registry.names.joined(separator: ", ")
+                throw ToolError("--engine must be one of: \(names).")
+            }
+            return EngineScope(order: [engine])
+        }
+        if let task = request.task {
+            guard let list = config.tasks[task] else {
+                throw ToolError(
+                    "No task is named '\(Display.safe(task, limit: 64))'. Set one with `agent-balancer config set task.<name> claude,codex`."
+                )
+            }
+            return EngineScope(order: list)
+        }
+        return nil
+    }
+
+    /// Judges the accounts of every engine of the scope except `claude`, from stored readings.
+    /// No reading is refreshed and no program starts.
+    func otherEvaluation(
+        scope: EngineScope, config: Config, store: ReadingStore, request: PickRequest,
+        leases: [Lease], now: Date
+    ) -> OtherEvaluation {
+        var out = OtherEvaluation()
+        let counts = LeaseStore.counts(leases)
+        for engine in scope.order where engine != Engine.claude {
+            guard let spec = registry.spec(for: engine) else { continue }
+            let accounts = config.accounts.filter { $0.resolvedEngine == engine }
+            guard !accounts.isEmpty else {
+                out.off.append(engine)
+                continue
+            }
+            var readings: [String: Reading] = [:]
+            for account in accounts {
+                if let reading = try? store.load(label: account.label) {
+                    readings[account.label] = reading
+                }
+            }
+            let provider = registry.provider(for: engine)
+            let evaluation = EnginePick.evaluate(
+                spec: spec, accounts: accounts, readings: readings, config: config,
+                exclude: request.exclude, ambient: context.ambient, caller: request.caller,
+                hasProvider: provider != nil,
+                health: { account, reading in
+                    provider?.health(from: reading.map { .reading($0) } ?? .unavailable(.signedOut))
+                        ?? .unknown
+                }, openLeases: counts, now: now)
+            out.candidates[engine] = evaluation.candidates
+            if let contender = evaluation.contender { out.contenders.append(contender) }
+        }
+        return out
+    }
+
+    /// The answer when no account of `claude` is in the running: only the other engines are judged,
+    /// under the pick lock, and nothing of the Claude flow runs. The main account's reserve is
+    /// neither read nor spent.
+    func pickOtherEngines(
+        _ request: PickRequest, scope: EngineScope, caller: CallerSettings?
+    ) throws -> PickResult {
+        let lock = try PickLock.take(context: context, wait: lockWaitSeconds, busy: "pick busy")
+        defer { lock.release() }
+        let now = clock()
+        let config = try ConfigStore(context: context).loadRequired()
+        let leaseStore = LeaseStore(context: context)
+        let leases = try leaseStore.current(now: now, leaseMinutes: config.picker.leaseMinutes)
+        let others = otherEvaluation(
+            scope: scope, config: config, store: ReadingStore(context: context),
+            request: request, leases: leases, now: now)
+        let none = PickDecision(chosen: nil, reason: "", candidates: [])
+        let writer = NoFollowWriter(root: context.dataRoot)
+        let result: PickResult
+        if let winner = EnginePick.choose(others.contenders, order: scope.order) {
+            result = try finishOther(
+                winner, request: request, scope: scope, others: others, claude: none,
+                caller: caller, leases: leases, leaseStore: leaseStore, now: now, writer: writer)
+        } else {
+            var empty = PickResult(
+                pickedAt: now, model: request.model ?? "default", label: nil, env: nil, args: nil,
+                launchPrefix: nil, launchArgs: nil, unsetEnv: nil, backgroundOnly: false,
+                reason: "", candidates: [], dryRun: request.dryRun)
+            Self.markEngines(&empty, claude: none, scope: scope, others: others)
+            result = empty
+            if !request.dryRun {
+                logPick(
+                    time: now, model: result.model, label: nil, leaseId: nil, reason: result.reason,
+                    writer: writer)
+            }
+        }
+        return result
+    }
+
+    /// The answer for a winner of another engine: its recipe from the engine's provider, checked
+    /// against the rules for a recipe of another engine, then a lease and a log line. No launch file
+    /// is written: that engine's recipe holds no settings file and no credential.
+    func finishOther(
+        _ winner: EnginePick.Contender, request: PickRequest, scope: EngineScope,
+        others: OtherEvaluation, claude: PickDecision, caller: CallerSettings?, leases: [Lease],
+        leaseStore: LeaseStore, now: Date, writer: NoFollowWriter
+    ) throws -> PickResult {
+        guard let spec = registry.spec(for: winner.engine),
+            let provider = registry.provider(for: winner.engine),
+            let account = try ConfigStore(context: context).loadRequired().account(winner.label)
+        else { throw ToolError("The engine of the chosen account is not available.") }
+        var result = PickResult(
+            pickedAt: now, model: request.model ?? "default", label: winner.label, env: nil,
+            args: nil, launchPrefix: nil, launchArgs: nil, unsetEnv: nil, backgroundOnly: false,
+            reason: winner.reason, candidates: [], dryRun: request.dryRun)
+        var leaseId: String?
+        if !request.dryRun {
+            let recipe = try provider.recipe(for: account, caller: caller)
+            try EnginePick.checkRecipe(recipe, spec: spec)
+            result.program = recipe.program.rawValue
+            result.env = recipe.environment
+            result.args = recipe.arguments
+            switch request.caller {
+            case .typed:
+                result.launchPrefix = spec.launchPrefix
+                result.launchArgs = spec.launchArgs
+            case .launcher:
+                result.unsetEnv = EnginePick.unsetNames(environment: recipe.environment)
+            }
+            let id = freshLeaseId(leases)
+            leaseId = id
+            var held = leases
+            held.append(
+                Lease(id: id, label: winner.label, model: request.model ?? "default", at: now))
+            try leaseStore.save(held)
+        }
+        Self.markEngines(&result, claude: claude, scope: scope, others: others, winner: winner)
+        if !request.dryRun {
+            logPick(
+                time: now, model: result.model, label: result.label, leaseId: leaseId,
+                reason: result.reason, writer: writer)
+        }
+        return result
+    }
+
+    /// Writes the schema 2 fields of an answer: the chosen account's engine and the candidates of
+    /// every engine of the scope, in the person's order.
+    static func markEngines(
+        _ result: inout PickResult, claude: PickDecision, scope: EngineScope,
+        others: OtherEvaluation, winner: EnginePick.Contender? = nil
+    ) {
+        result.schema = PickResult.engineSchema
+        if let winner {
+            result.engine = winner.engine
+        } else if result.label != nil {
+            result.engine = Engine.claude
+            if !result.dryRun { result.program = Program.claude.rawValue }
+        }
+        var merged: [CandidateResult] = []
+        for engine in scope.order {
+            if engine == Engine.claude {
+                merged += claude.candidates.map {
+                    CandidateResult(
+                        label: $0.label, eligible: $0.eligible, reason: $0.reason,
+                        engine: Engine.claude)
+                }
+            } else {
+                merged += others.candidates[engine] ?? []
+            }
+        }
+        result.candidates = merged
+        // Say so when more than one engine had an account in the running.
+        let chosen = winner?.engine ?? result.engine
+        if let chosen, others.contenders.count + (claude.chosen == nil ? 0 : 1) > 1 {
+            result.reason += " Chosen across engines: \(chosen)."
+        }
+        if result.label == nil {
+            var detail = others.off.map { "Engine \($0) is off: no account was added." }
+            detail += scope.order.filter { $0 != Engine.claude }.flatMap { engine in
+                (others.candidates[engine] ?? []).map {
+                    "\(Display.safe($0.label)): \($0.reason)"
+                }
+            }
+            let tail = detail.joined(separator: " ")
+            if result.reason.isEmpty {
+                result.reason =
+                    tail.isEmpty ? "No account is configured." : "No account has room. " + tail
+            } else if !tail.isEmpty {
+                result.reason += " " + tail
+            }
+            result.reason = Display.safe(result.reason, limit: 800)
+        }
+    }
+}

@@ -258,6 +258,31 @@ and do not choose a label yourself:
 Decide a launch from `pick` only, never from `events`, `history` or an old `status`: only `pick`
 applies the checks that gate a launch.
 
+## Pick across engines
+
+When a person has added accounts of more than one engine, ask for the engine or the task:
+
+```
+agent-balancer pick --json --caller launcher --task <name>
+```
+
+A person sets the task in their own terminal with `agent-balancer config set task.<name> claude,codex`.
+The list is the person's order. Use `--engine <engine>` instead to judge one engine. The answer
+holds every field above, with `schemaVersion` at `2`, and these.
+
+| Field | What it holds |
+|---|---|
+| `engine` | The engine of the chosen account, or null when nothing fits |
+| `program` | The program to start. Start this, never `claude`, when `engine` is not `claude`. Null when nothing fits and with `--dry-run` |
+| `candidates` | Each entry also has the `engine` of the account |
+
+Start `program` with `args` after your own flags, as an argument array. For another engine `args`
+never carries `--settings`, `env` holds at most that engine's home variable, and `unsetEnv` lists
+every protected name the recipe does not set, so remove each from the environment you pass.
+Exit codes mean what they mean above. Exit 2 with a `reason` that says an engine is off means no
+account of it was added. Without `--engine` or `--task`, `pick` answers as it did before and never
+offers an account of another engine.
+
 ## Read state between launches
 
 `agent-balancer status --json --cached` reads saved readings only. It starts no child process and

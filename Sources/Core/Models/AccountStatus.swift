@@ -281,9 +281,13 @@ public struct StatusDocument: Encodable, Equatable, Sendable {
     public var accounts: [AccountStatus]
     public var next: NextStatus
     public var settings: StatusSettings = StatusSettings(showFable: false)
+    /// The accounts of engines other than `claude`; nil, so no key, while only `claude` is enabled.
+    public var engines: [String: EngineEntryStatus]? = nil
+    /// The engines each task lists; present with `engines`.
+    public var tasks: [String: [String]]? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, generatedAt, banner, accounts, next, settings
+        case schemaVersion, generatedAt, banner, accounts, next, settings, engines, tasks
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -294,6 +298,8 @@ public struct StatusDocument: Encodable, Equatable, Sendable {
         try c.encode(accounts, forKey: .accounts)
         try c.encode(next, forKey: .next)
         try c.encode(settings, forKey: .settings)
+        if let engines { try c.encode(engines, forKey: .engines) }
+        if let tasks { try c.encode(tasks, forKey: .tasks) }
     }
 
     public static func encoder() -> JSONEncoder {

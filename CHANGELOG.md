@@ -669,6 +669,10 @@
 - `doctor` no longer prints the plan tier, `config show` prints it only with `--emails`, and a plan
   change's issue text names no plan. The safety scan now fails on the file names of vendor sign-ins
   and on vendor log, transcript and endpoint names in the sources.
+- `pick --engine <engine>` and `pick --task <name>` choose across engines, and `config set
+  task.<name> a,b` sets the engines a task may use. `status --json` gains `engines` and `tasks` once
+  an account of another engine exists. Plain `pick` output does not change, and the tool interface
+  number rises from 2 to 3.
 
 ## 1.2.0
 

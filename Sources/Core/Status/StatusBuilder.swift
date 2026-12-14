@@ -400,10 +400,11 @@ public enum StatusBuilder {
     @discardableResult
     public static func rebuild(
         context: ToolContext, observations: StatusObservations = StatusObservations(),
-        now: Date = Date(), lockWait: TimeInterval? = nil
+        now: Date = Date(), lockWait: TimeInterval? = nil, registry: EngineRegistry = .standard
     ) throws -> StatusDocument? {
-        try rebuilt(context: context, observations: observations, now: now, lockWait: lockWait)?
-            .document
+        try rebuilt(
+            context: context, observations: observations, now: now, lockWait: lockWait,
+            registry: registry)?.document
     }
 
     /// `rebuild`, with whether it saved `state/current.json`. `afterRecordsRead` runs once the
@@ -411,12 +412,12 @@ public enum StatusBuilder {
     /// stall a rebuild there.
     static func rebuilt(
         context: ToolContext, observations: StatusObservations, now: Date, lockWait: TimeInterval?,
-        afterRecordsRead: () -> Void = {}
+        registry: EngineRegistry = .standard, afterRecordsRead: () -> Void = {}
     ) throws -> (document: StatusDocument, savedState: Bool)? {
         try NoFollowWriter.run(context.dataRoot, rebuildPlan(context: context)) {
             try rebuiltSteps(
                 context: context, observations: observations, now: now, lockWait: lockWait,
-                afterRecordsRead: afterRecordsRead)
+                registry: registry, afterRecordsRead: afterRecordsRead)
         }
     }
 
@@ -428,7 +429,7 @@ public enum StatusBuilder {
 
     private static func rebuiltSteps(
         context: ToolContext, observations: StatusObservations, now: Date, lockWait: TimeInterval?,
-        afterRecordsRead: () -> Void
+        registry: EngineRegistry, afterRecordsRead: () -> Void
     ) throws -> (document: StatusDocument, savedState: Bool)? {
         let writer = NoFollowWriter(root: context.dataRoot)
         let wait = lockWait ?? lockWaitSeconds
@@ -448,7 +449,9 @@ public enum StatusBuilder {
         }
         afterRecordsRead()
 
-        let config = try ConfigStore(context: context).loadRequired()
+        let fullConfig = try ConfigStore(context: context).loadRequired()
+        // `accounts[]` and everything built from it stay the accounts of `claude`.
+        let config = fullConfig.claudeOnly
         let store = ReadingStore(context: context)
         var readings: [String: Reading] = [:]
         for account in config.accounts {
@@ -513,6 +516,21 @@ public enum StatusBuilder {
             notices: SignInNoticeRecord(context: context).load(),
             settingsFile: HookRecord.settingsShown(context))
 
+        var document = built.document
+        if fullConfig.hasOtherEngine {
+            var other: [String: Reading] = [:]
+            for account in fullConfig.accounts where account.resolvedEngine != Engine.claude {
+                if let reading = try? store.load(label: account.label) {
+                    other[account.label] = reading
+                }
+            }
+            if let section = EngineStatus.build(
+                config: fullConfig, readings: other, registry: registry)
+            {
+                document.engines = section.engines
+                document.tasks = section.tasks
+            }
+        }
         var current = built.current
         let events = EventLog(context: context)
         // The transitions live in current.json; keeping the old file when the events could not be
@@ -590,9 +608,9 @@ public enum StatusBuilder {
             savedState = false
         }
         try writer.put(
-            try StatusDocument.encoder().encode(built.document) + Data([0x0A]),
+            try StatusDocument.encoder().encode(document) + Data([0x0A]),
             folders: Layout.stateFolders, name: statusName)
-        return (built.document, savedState)
+        return (document, savedState)
     }
 
     /// Reads the durable rejections under the records lock, then lets it go. Nil, logged, when

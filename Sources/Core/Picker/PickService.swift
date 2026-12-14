@@ -7,10 +7,15 @@ public struct PickRequest: Sendable {
     public var caller: PickCaller
     public var exclude: [String]
     public var dryRun: Bool
+    /// `--engine`: judge the accounts of this one engine. The answer is schema 2.
+    public var engine: String?
+    /// `--task`: judge the engines the person listed for this task, in their order. Schema 2.
+    public var task: String?
 
     public init(
         model: String? = nil, settings: String? = nil, fullLogin: Bool = false,
-        caller: PickCaller = .typed, exclude: [String] = [], dryRun: Bool = false
+        caller: PickCaller = .typed, exclude: [String] = [], dryRun: Bool = false,
+        engine: String? = nil, task: String? = nil
     ) {
         self.model = model
         self.settings = settings
@@ -18,6 +23,8 @@ public struct PickRequest: Sendable {
         self.caller = caller
         self.exclude = exclude
         self.dryRun = dryRun
+        self.engine = engine
+        self.task = task
     }
 }
 
@@ -53,13 +60,18 @@ public struct PickService: Sendable {
     /// Receives the warning lines of a pick, which the pick finds after its answer is made. The
     /// caller adds them to the answer (`PickResult.warnings`).
     public var warn: @Sendable (String) -> Void = { _ in }
+    /// The engines a pick may use. The tool uses the table's; a test gives it a test-only engine.
+    public var registry: EngineRegistry = .standard
 
     public init(context: ToolContext) {
         self.context = context
     }
 
     public func pick(_ request: PickRequest) throws -> PickResult {
-        let config = try ConfigStore(context: context).loadRequired()
+        let fullConfig = try ConfigStore(context: context).loadRequired()
+        let scope = try engineScope(request, config: fullConfig)
+        // The Claude flow below sees the accounts of `claude` only.
+        let config = fullConfig.claudeOnly
         if let name = request.model, !PickModel.isValidName(name) {
             throw ToolError("--model is not a valid model name.")
         }
@@ -67,6 +79,9 @@ public struct PickService: Sendable {
             throw ToolError("--exclude needs a valid account label.")
         }
         let caller = try CallerSettings.validate(request.settings, launch: config.launch)
+        if let scope, !scope.order.contains(Engine.claude) {
+            return try pickOtherEngines(request, scope: scope, caller: caller)
+        }
         let model = PickModel.parse(request.model)
         let started = clock()
         let inherited = AmbientState(context.ambient)
@@ -155,7 +170,7 @@ public struct PickService: Sendable {
         let now = clock()
         // A role, reserve or end saved while the probes ran or the pick waited counts.
         let current = try Self.registryNow(checked: config, context: context)
-        let decided = current.config
+        let decided = current.config.claudeOnly
         let accounts = current.accounts
         let leaseStore = LeaseStore(context: context)
         var leases = try leaseStore.current(now: now, leaseMinutes: decided.picker.leaseMinutes)
@@ -199,6 +214,13 @@ public struct PickService: Sendable {
         var path: URL?
         var typedArgs: String?
         var typedPrefix = ""
+        // The other engines of a scoped pick are judged once, from their stored readings.
+        let others = scope.map {
+            otherEvaluation(
+                scope: $0, config: current.config, store: store, request: request, leases: leases,
+                now: now)
+        }
+        var otherWinner: EnginePick.Contender?
         while true {
             let inputs = accounts.map {
                 PickInput(
@@ -207,6 +229,21 @@ public struct PickService: Sendable {
             decision = Picker.decide(
                 inputs: inputs, config: decided, model: model,
                 openLeases: LeaseStore.counts(leases), now: now)
+            if let scope, let others, !others.contenders.isEmpty {
+                var field = others.contenders
+                if let index = decision.chosen, let rank = decision.rank {
+                    field.append(
+                        EnginePick.Contender(
+                            engine: Engine.claude, label: inputs[index].account.label, rank: rank,
+                            reason: decision.reason))
+                }
+                if let best = EnginePick.choose(field, order: scope.order),
+                    best.engine != Engine.claude
+                {
+                    otherWinner = best
+                    break
+                }
+            }
             guard let index = decision.chosen else { break }
             let account = inputs[index].account
             if request.dryRun { break }
@@ -251,6 +288,13 @@ public struct PickService: Sendable {
             break
         }
 
+        if let winner = otherWinner, let scope, let others {
+            let result = try finishOther(
+                winner, request: request, scope: scope, others: others, claude: decision,
+                caller: caller, leases: leases, leaseStore: leaseStore, now: now, writer: writer)
+            lock.release()
+            return result
+        }
         let chosen = decision.chosen.map { accounts[$0] }
         let label = chosen?.label
         var result = PickResult(
@@ -278,6 +322,9 @@ public struct PickService: Sendable {
             logPick(
                 time: result.pickedAt, model: result.model, label: result.label,
                 leaseId: leaseId, reason: result.reason, writer: writer)
+        }
+        if let scope, let others {
+            Self.markEngines(&result, claude: decision, scope: scope, others: others)
         }
         lock.release()
         return result

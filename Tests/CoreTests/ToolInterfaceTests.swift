@@ -27,7 +27,7 @@ import Testing
 
         static let fine = "echo \"Done: $1\"\nexit 0"
         static let older = "1.3.0"
-        static let current = "1.3.0\ninterface 2"
+        static let current = "1.3.0\ninterface 3"
         static let later = "1.4.0\ninterface 3"
         /// What the 1.3.0 rc1 tool prints for `config set menu.showFable true`.
         static let rc1Usage =
@@ -140,7 +140,7 @@ import Testing
         "The command line tool is out of date. Update it to use every feature: brew upgrade agent-balancer"
     /// The small line for a 1.3.0 tool that prints no interface: this build's release on the app's
     /// side, so a release bump keeps these.
-    static let olderDetail = "Tool 1.3.0 (interface 1), app \(Version.current) (interface 2)."
+    static let olderDetail = "Tool 1.3.0 (interface 1), app \(Version.current) (interface 3)."
     /// The one line a current tool's refusal shows where a screen shows text only.
     static let rejectionText =
         "The command line tool did not accept this command. Run agent-balancer doctor in Terminal for details."
@@ -178,7 +178,7 @@ import Testing
         }
         #expect(ToolVersion(release: "1.3.0", interface: nil).speaks == 1)
         #expect(ToolVersion(release: "1.3.0", interface: 7).speaks == 7)
-        #expect(ToolVersion.app == ToolVersion(release: Version.current, interface: 2))
+        #expect(ToolVersion.app == ToolVersion(release: Version.current, interface: 3))
     }
 
     /// Every way to write the interface line: a form the app can read gives its number, one it
@@ -301,7 +301,7 @@ import Testing
             let expected = call == ["config", "set", "menu.showFable"] ? 2 : 1
             #expect(ToolInterface.needed(call) == expected, "\(call)")
         }
-        #expect(ToolInterface.versionText == "\(Version.current)\ninterface 2")
+        #expect(ToolInterface.versionText == "\(Version.current)\ninterface 3")
     }
 
     /// The app runs the tool only through these calls: a call added to a view model without a
@@ -408,7 +408,7 @@ import Testing
             (nil, nil), ("Fine", nil),
             (FakeTool.older, ToolVersion(release: "1.3.0", interface: nil)),
             ("1.3.0\ninterface 1", ToolVersion(release: "1.3.0", interface: 1)),
-            (FakeTool.current, ToolVersion(release: "1.3.0", interface: 2)),
+            (FakeTool.current, ToolVersion(release: "1.3.0", interface: 3)),
             (FakeTool.later, ToolVersion(release: "1.4.0", interface: 3)),
         ]
         for (body, own) in answers {
@@ -484,7 +484,7 @@ import Testing
             if let tool {
                 #expect(
                     mismatch.detail
-                        == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 2)."
+                        == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 3)."
                 )
             } else {
                 #expect(mismatch.detail == nil)
@@ -526,7 +526,7 @@ import Testing
             if let tool {
                 #expect(
                     rejection.detail
-                        == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 2)."
+                        == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 3)."
                 )
             } else {
                 #expect(rejection.detail == nil)
@@ -615,7 +615,7 @@ import Testing
     @Test func aCheckThatJudgesNothingKeepsTheLastAnswerForTheSameFile() throws {
         let verdicts: [(String, ToolVersion)] = [
             (FakeTool.older, ToolVersion(release: "1.3.0", interface: nil)),
-            (FakeTool.current, ToolVersion(release: "1.3.0", interface: 2)),
+            (FakeTool.current, ToolVersion(release: "1.3.0", interface: 3)),
         ]
         for (answer, verdict) in verdicts {
             let tool = try FakeTool(version: nil)
@@ -708,11 +708,11 @@ import Testing
         // An upgrade puts a new file at the path; the next call asks again and runs.
         try tool.install(version: FakeTool.current, body: FakeTool.fine)
         #expect(try runner.run(["signin-check"], timeout: 30).status == 0)
-        #expect(runner.version(at: tool.exe) == ToolVersion(release: "1.3.0", interface: 2))
+        #expect(runner.version(at: tool.exe) == ToolVersion(release: "1.3.0", interface: 3))
         #expect(runner.olderTool(at: tool.exe) == nil)
         // A copy of the runner reads the same answer.
         let copy = runner
-        #expect(copy.version(at: tool.exe) == ToolVersion(release: "1.3.0", interface: 2))
+        #expect(copy.version(at: tool.exe) == ToolVersion(release: "1.3.0", interface: 3))
         // And a downgrade is seen before the next command, which is then not run.
         try tool.install(version: FakeTool.older, body: FakeTool.fine)
         #expect(throws: ToolMismatch.self) { _ = try runner.run(["signin-noted", "lab"]) }

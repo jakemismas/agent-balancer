@@ -4,6 +4,12 @@ import Foundation
 public enum ReadingSource {
     public static let probe = "probe"
     public static let estimate = "estimate"
+    /// A reading from an engine's own long-running program, such as `codex app-server`.
+    public static let appServer = "app_server"
+    /// A reading from an engine's usage command, such as `agy usage --json`.
+    public static let usageCommand = "usage_command"
+    /// The sources a stored reading may name; any other reads as no reading.
+    public static let known: Set<String> = [probe, estimate, appServer, usageCommand]
 }
 
 /// Window names the tool knows. Others a probe reports are kept under their own name.
@@ -152,6 +158,10 @@ public struct Reading: Codable, Equatable, Sendable {
     public var tokenStamp: String? = nil
     /// The engine that gave this reading; absent means `claude`.
     public var engine: String? = nil
+    /// Whether the vendor says ordinary usage is allowed; nil when the engine does not report it.
+    public var allowed: Bool? = nil
+    /// The program version the reading came from, such as `0.120.0`; nil for `claude`.
+    public var vendorVersion: String? = nil
 
     public var resolvedEngine: String { Engine.resolved(engine) }
 

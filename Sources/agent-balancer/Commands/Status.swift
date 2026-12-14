@@ -22,7 +22,8 @@ struct StatusCommand: ParsableCommand {
             // and never runs a command for a token account.
             let runner = ProviderSeam.make(context: context).runner
             let now = Date()
-            for account in config.accounts where Kind.signInChecked.contains(account.kind) {
+            for account in config.claudeOnly.accounts
+            where Kind.signInChecked.contains(account.kind) {
                 guard let handler = AccountKinds.handler(for: account.kind) else { continue }
                 let check = handler.check(account: account, runner: runner, now: now)
                 observations.auth[account.label] = AuthObservation(check)

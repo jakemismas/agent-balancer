@@ -15,7 +15,7 @@ import Testing
         defer { cli.cleanup() }
         let out = try cli.run(["--version"])
         #expect(out.status == 0)
-        #expect(String(decoding: out.stdout, as: UTF8.self) == "\(Version.current)\ninterface 2\n")
+        #expect(String(decoding: out.stdout, as: UTF8.self) == "\(Version.current)\ninterface 3\n")
         #expect(out.stderr.isEmpty)
         let runner = CLIRunner(
             context: ToolContext(home: cli.home, ambient: [:]), candidates: [cli.exe],
@@ -172,7 +172,7 @@ import Testing
             guide.contains(
                 "When the tool is out of date for the app, the menu and App Settings say so"))
         let releasing = try ContractAndArchitectureTextTests.prose("docs/RELEASING.md")
-        #expect(releasing.contains("The tool prints `1.3.0`, then `interface 2` on a second line"))
+        #expect(releasing.contains("The tool prints `1.3.0`, then `interface 3` on a second line"))
         let template = try String(
             contentsOf: Support.root.appendingPathComponent(".github/ISSUE_TEMPLATE/bug.yml"),
             encoding: .utf8)
@@ -307,7 +307,7 @@ import Testing
         if let tool = mismatch.tool {
             #expect(
                 ViewTree.texts(in: body).last
-                    == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 2).",
+                    == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 3).",
                 "\(place)")
         }
         let chips = ViewTree.all(CopyChip.self, in: body)
@@ -381,7 +381,7 @@ import Testing
         if let tool = rejection.tool {
             #expect(
                 texts.last
-                    == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 2).",
+                    == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 3).",
                 "\(place)")
         }
         for text in texts {

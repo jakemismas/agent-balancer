@@ -178,6 +178,9 @@ public struct Config: Codable, Equatable, Sendable {
     public var launch: LaunchSettings
     public var history: HistorySettings
     public var menu: MenuSettings
+    /// The engines a task may use, in the person's order, by task name (`config set task.<name>`).
+    /// Absent from the file while empty.
+    public var tasks: [String: [String]]
 
     /// Whether account rows show the Fable meter. The app and status read this.
     public var showFable: Bool { menu.showFable }
@@ -188,7 +191,8 @@ public struct Config: Codable, Equatable, Sendable {
         accounts: [Account] = [], probe: ProbeSettings = ProbeSettings(),
         refresh: RefreshSettings = RefreshSettings(), fable: FableSettings = FableSettings(),
         picker: PickerSettings = PickerSettings(), launch: LaunchSettings = LaunchSettings(),
-        history: HistorySettings = HistorySettings(), menu: MenuSettings = MenuSettings()
+        history: HistorySettings = HistorySettings(), menu: MenuSettings = MenuSettings(),
+        tasks: [String: [String]] = [:]
     ) {
         self.schemaVersion = schemaVersion
         self.sharedSource = sharedSource
@@ -200,11 +204,28 @@ public struct Config: Codable, Equatable, Sendable {
         self.launch = launch
         self.history = history
         self.menu = menu
+        self.tasks = tasks
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, sharedSource, accounts, probe, refresh, fable, picker, launch, history,
-            menu
+            menu, tasks
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(schemaVersion, forKey: .schemaVersion)
+        try c.encode(sharedSource, forKey: .sharedSource)
+        try c.encode(accounts, forKey: .accounts)
+        try c.encode(probe, forKey: .probe)
+        try c.encode(refresh, forKey: .refresh)
+        try c.encode(fable, forKey: .fable)
+        try c.encode(picker, forKey: .picker)
+        try c.encode(launch, forKey: .launch)
+        try c.encode(history, forKey: .history)
+        try c.encode(menu, forKey: .menu)
+        // Left out while empty, so a registry that names no task keeps the bytes it always had.
+        if !tasks.isEmpty { try c.encode(tasks, forKey: .tasks) }
     }
 
     public init(from decoder: Decoder) throws {
@@ -220,6 +241,7 @@ public struct Config: Codable, Equatable, Sendable {
         launch = try c.decodeIfPresent(LaunchSettings.self, forKey: .launch) ?? LaunchSettings()
         history = try c.decodeIfPresent(HistorySettings.self, forKey: .history) ?? HistorySettings()
         menu = try c.decodeIfPresent(MenuSettings.self, forKey: .menu) ?? MenuSettings()
+        tasks = try c.decodeIfPresent([String: [String]].self, forKey: .tasks) ?? [:]
     }
 
     public func account(_ label: String) -> Account? {
@@ -227,4 +249,17 @@ public struct Config: Codable, Equatable, Sendable {
     }
 
     public var loginAccount: Account? { accounts.first { $0.kind == Kind.login } }
+
+    /// The engines with at least one account. `claude` counts only when it has one.
+    public var enabledEngines: Set<String> { Set(accounts.map(\.resolvedEngine)) }
+
+    /// True when an account of an engine other than `claude` was added.
+    public var hasOtherEngine: Bool { accounts.contains { $0.resolvedEngine != Engine.claude } }
+
+    /// The registry as the Claude flow sees it: the accounts of `claude` only.
+    public var claudeOnly: Config {
+        var copy = self
+        copy.accounts = accounts.filter { $0.resolvedEngine == Engine.claude }
+        return copy
+    }
 }

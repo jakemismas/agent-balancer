@@ -84,10 +84,15 @@ public struct EngineSpec: Sendable {
     public let testedVersions: ClosedRange<VendorVersion>?
     /// The vendor page the reader relies on, written without a scheme.
     public let sourceDoc: String
+    /// The literal a typed line starts with in front of the program; empty when the engine has none.
+    public let launchPrefix: String
+    /// The literal argument string a typed line carries after the program.
+    public let launchArgs: String
 
     public init(
         engine: String, program: Program, homeVariable: String?, kinds: [String],
-        readPolicy: ReadPolicy, testedVersions: ClosedRange<VendorVersion>?, sourceDoc: String
+        readPolicy: ReadPolicy, testedVersions: ClosedRange<VendorVersion>?, sourceDoc: String,
+        launchPrefix: String = "", launchArgs: String = ""
     ) {
         self.engine = engine
         self.program = program
@@ -96,6 +101,8 @@ public struct EngineSpec: Sendable {
         self.readPolicy = readPolicy
         self.testedVersions = testedVersions
         self.sourceDoc = sourceDoc
+        self.launchPrefix = launchPrefix
+        self.launchArgs = launchArgs
     }
 }
 

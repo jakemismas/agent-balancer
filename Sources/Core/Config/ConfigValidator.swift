@@ -69,6 +69,7 @@ public enum ConfigValidator {
             throw ToolError("launch.envNames holds a name that is not valid.")
         }
         try CallerSettings.checkLaunchLists(launch)
+        try checkTasks(config.tasks)
         var seen = Set<String>()
         var logins = 0
         for account in config.accounts {
@@ -88,7 +89,13 @@ public enum ConfigValidator {
             guard Role.all.contains(account.role) else {
                 throw ToolError("Account '\(label)' has an unknown role. Use main or pool.")
             }
-            if account.kind == Kind.login { logins += 1 }
+            if let engine = account.engine, !isValidEngineName(engine) {
+                throw ToolError("Account '\(label)': engine is not valid.")
+            }
+            // The one login account is the default Claude folder's; another engine has its own.
+            if account.kind == Kind.login && account.resolvedEngine == Engine.claude {
+                logins += 1
+            }
             if account.kind == Kind.folder, let context {
                 try FolderPaths.requireUsable(context: context, label: account.label)
             }
@@ -127,6 +134,34 @@ public enum ConfigValidator {
         }
         if logins > 1 {
             throw ToolError("Only one login account is allowed: it is the default folder's.")
+        }
+    }
+
+    /// The shape of an engine or task name.
+    public static func isValidEngineName(_ text: String) -> Bool {
+        text.range(of: #"\A[a-z][a-z0-9-]{0,31}\z"#, options: .regularExpression) != nil
+    }
+
+    /// The most tasks a registry may name, and the most engines one task may list.
+    public static let maxTasks = 32
+    public static let maxEnginesPerTask = 8
+
+    static func checkTasks(_ tasks: [String: [String]]) throws {
+        guard tasks.count <= maxTasks else {
+            throw ToolError("tasks may name at most \(maxTasks) tasks.")
+        }
+        for (name, engines) in tasks {
+            guard isValidEngineName(name) else {
+                throw ToolError(
+                    "A task name is not valid. Use 1 to 32 lowercase letters, digits or hyphens, starting with a letter."
+                )
+            }
+            guard (1...maxEnginesPerTask).contains(engines.count),
+                Set(engines).count == engines.count, engines.allSatisfy(isValidEngineName)
+            else {
+                throw ToolError(
+                    "Task '\(name)' must list 1 to \(maxEnginesPerTask) different engine names.")
+            }
         }
     }
 

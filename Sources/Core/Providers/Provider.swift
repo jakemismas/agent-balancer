@@ -44,7 +44,8 @@ public struct LaunchRecipe: Equatable, Sendable {
     }
 }
 
-/// One engine's reader and launcher. Nothing uses it yet.
+/// One engine's reader and launcher. The pick and the status use it for an engine other than
+/// `claude`, whose own flow does not go through it yet.
 public protocol Provider: Sendable {
     var spec: EngineSpec { get }
     func readCommand(for account: Account) -> ChildCommand?

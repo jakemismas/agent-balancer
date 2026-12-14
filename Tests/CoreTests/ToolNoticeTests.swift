@@ -10,7 +10,7 @@ extension ToolInterfaceTests {
     static let notice = BannerModel(
         text: "The command line tool is out of date. Update it to use every feature:",
         command: "brew upgrade agent-balancer",
-        detail: "Tool 1.3.0 (interface 1), app \(Version.current) (interface 2).")
+        detail: "Tool 1.3.0 (interface 1), app \(Version.current) (interface 3).")
     static let now = ManageViewModelTests.now
 
     @MainActor static func waitFor(_ seconds: Double, _ condition: () -> Bool) async -> Bool {
@@ -233,7 +233,7 @@ extension ToolInterfaceTests {
         let runner = tool.runner
         let vm = ManageViewModel(context: tool.context, runner: runner, clock: { Self.now })
         vm.windowOpened()
-        let rejection = ToolRejection(tool: ToolVersion(release: "1.3.0", interface: 2))
+        let rejection = ToolRejection(tool: ToolVersion(release: "1.3.0", interface: 3))
         await vm.setShowFable(true)
         #expect(vm.fableRejection == rejection && vm.fableError == Self.rejectionText)
         await Self.checkOffMain(runner)
@@ -381,7 +381,7 @@ extension ToolInterfaceTests {
         let tool = try FakeTool(version: FakeTool.current)
         try tool.status()
         let runner = tool.runner
-        #expect(await Self.checkOffMain(runner) == ToolVersion(release: "1.3.0", interface: 2))
+        #expect(await Self.checkOffMain(runner) == ToolVersion(release: "1.3.0", interface: 3))
         let vm = ManageViewModel(context: tool.context, runner: runner, clock: { Self.now })
         #expect(vm.olderTool == nil && !vm.fableNeedsNewerTool)
         await vm.setShowFable(true)

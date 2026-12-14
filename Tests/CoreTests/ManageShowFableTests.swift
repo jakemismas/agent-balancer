@@ -117,7 +117,7 @@ extension ManageViewModelTests {
         fake.failNext()
         await model.setShowFable(true)
         let error = try #require(model.fableError)
-        #expect(!error.contains("sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789"))
+        #expect(!error.contains(fake.leak))
         #expect(model.showFable == false)
     }
 

@@ -667,7 +667,7 @@ import Testing
             $0.replacingOccurrences(of: "\\b", with: "").replacingOccurrences(of: "\\(", with: "")
                 .replacingOccurrences(of: "[a-z]*", with: "")
         }
-        #expect(names.count == 7)
+        #expect(names.count == 11)
         for name in names { #expect(rules.contains("`\(name)`"), "\(name)") }
         #expect(rules.contains("a function whose name starts with `execv`"))
         #expect(!rules.contains("an `exec` function"))

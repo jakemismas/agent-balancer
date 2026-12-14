@@ -529,7 +529,9 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: launch.arguments[1]))
     }
 
-    @Test func runLooksForClaudeBeforeItWritesAnything() throws {
+    /// Without the guard a `claude` of the host would be found.
+    @Test(.enabled(if: HostClaude.absent))
+    func runLooksForClaudeBeforeItWritesAnything() throws {
         let (t, service) = try setUp(settings: hookBody, accounts: [token()])
         try installToken(t)
         try FileManager.default.removeItem(at: t.fakePath)

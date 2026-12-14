@@ -137,6 +137,17 @@ final class TestHome {
     var runner: ClaudeRunner { ClaudeRunner(context: context) }
 }
 
+/// True when neither Homebrew bin folder holds a `claude`, so a test that removes the fake
+/// cannot reach the host's own.
+enum HostClaude {
+    static var absent: Bool {
+        ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"].allSatisfy {
+            if case .missing = FileFacts.look(URL(fileURLWithPath: $0)) { return true }
+            return false
+        }
+    }
+}
+
 enum MainActorWait {
     /// Every suite shares the main actor, which a slow runner can keep busy for many minutes.
     static let ceiling: TimeInterval = 20 * 60

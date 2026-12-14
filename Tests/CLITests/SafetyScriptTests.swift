@@ -395,7 +395,112 @@ import Testing
             Plant(
                 rule: "settingsread", path: "Sources/Core/Picker/RunService.swift",
                 body: "let u = context.default" + "ClaudeFolder\n"),
-        ] + pipePlants()
+            // Spacing, tabs and the other ways to say the same thing.
+            Plant(
+                rule: "keychain", path: "Sources/Core/A/A.swift", body: "import  Sec" + "urity\n"),
+            Plant(
+                rule: "keychain", path: "Sources/Core/A/A.swift", body: "import\tSec" + "urity\n"),
+            Plant(
+                rule: "keychain", path: "Sources/Core/A/A.swift",
+                body: "@testable import Sec" + "urity\n"),
+            Plant(rule: "network", path: "Sources/Core/A/A.swift", body: "import  Net" + "work\n"),
+            Plant(rule: "network", path: "Sources/Core/A/A.swift", body: "import\tNet" + "work\n"),
+            Plant(rule: "network", path: "Sources/Core/A/A.swift", body: "import  Web" + "Kit\n"),
+            Plant(
+                rule: "network", path: "Sources/Core/A/A.swift",
+                body: "let s = CF" + "Stream.self\n"),
+            Plant(
+                rule: "network", path: "Sources/Core/A/A.swift",
+                body: "Stream.get" + "StreamsToHost(h, 1)\n"),
+            Plant(
+                rule: "network", path: "Sources/Core/A/A.swift",
+                body: "let h = Ho" + "st(name: n)\n"),
+            Plant(
+                rule: "network", path: "Sources/Core/A/A.swift", body: "_ = bi" + "nd(fd, a, n)\n"),
+            Plant(
+                rule: "network", path: "Sources/Core/A/A.swift", body: "_ = lis" + "ten(fd, 1)\n"),
+            Plant(
+                rule: "network", path: "Sources/Core/A/A.swift",
+                body: "_ = send" + "to(fd, b, n, 0, a, l)\n"),
+            Plant(
+                rule: "network", path: "Sources/Core/A/A.swift",
+                body: "let u = \"w" + "ss://x.test\"\n"),
+            Plant(
+                rule: "network", path: "Sources/Core/A/A.swift",
+                body: "let u = \"f" + "tp://x.test\"\n"),
+            Plant(rule: "process", path: "Sources/Core/A/A.swift", body: "_ = exe" + "cl(p, a)\n"),
+            Plant(rule: "process", path: "Sources/Core/A/A.swift", body: "let r = for" + "k()\n"),
+            Plant(
+                rule: "process", path: "Sources/Core/A/A.swift",
+                body: "let s = NSApple" + "Script(source: t)\n"),
+            Plant(rule: "xctest", path: "Sources/Core/A/A.swift", body: "import  XC" + "Test\n"),
+            Plant(rule: "xctest", path: "Sources/Core/A/A.swift", body: "import\tXC" + "Test\n"),
+            Plant(
+                rule: "process", path: "Sources/Core/Runner/Other.swift",
+                body: "let p = Pro" + "cess()\n"),
+            Plant(
+                rule: "process", path: "Sources/Core/Runner/CLIRunner.swift",
+                body: "let p = Pro" + "cess()\n"),
+            Plant(
+                rule: "runnershell", path: "Sources/Core/Runner/ClaudeRunner.swift",
+                body: "let s = \"/bin/" + "sh\"\n"),
+            Plant(
+                rule: "runnershell", path: "Sources/Core/Runner/Other.swift",
+                body: "let s = \"/bin/" + "zsh\"\n"),
+            Plant(
+                rule: "runnershell", path: "Sources/Core/Runner/Other.swift",
+                body: "let a = [\"-" + "c\", x]\n"),
+            Plant(
+                rule: "flagbare", path: "Sources/Core/A/A.swift", body: "let a = \"--ba" + "re\"\n"),
+            Plant(
+                rule: "flagbare", path: "Sources/Core/Runner/ClaudeRunner.swift",
+                body: "let a = \"--ba" + "re\"\n"),
+            Plant(
+                rule: "flagsafemode", path: "Sources/Core/A/A.swift",
+                body: "let a = \"--safe" + "-mode\"\n"),
+            Plant(
+                rule: "flagsafemode", path: "Sources/Core/Runner/Other.swift",
+                body: "let a = \"--safe" + "-mode\"\n"),
+            Plant(
+                rule: "tokenliteral", path: "Tests/CoreTests/T.swift",
+                body: "let t = \"sk-" + "ant-oat01-abcdefghijklmnopqrstuvwxyz0123\"\n"),
+            Plant(
+                rule: "tokenliteral", path: "Sources/Core/A/A.swift",
+                body: "let t = \"sk-" + "ant-api03-abcdefghijklmnopqrstuvwxyz0123\"\n"),
+            Plant(
+                rule: "tokenliteral", path: "Tests/CoreTests/fake.sh",
+                body: "echo sk-" + "ant-oat01-abcdefghijklmnopqrstuvwxyz0123\n"),
+            Plant(
+                rule: "process", path: "Sources/Core/A/A.swift",
+                body: "let r = forkp" + "ty(&m, &s)\n"
+            ),
+            Plant(
+                rule: "network", path: "Sources/Core/A/A.swift",
+                body: "Stream.getBound"
+                    + "Streams(withBufferSize: 1, inputStream: &i, outputStream: &o)\n"
+            ),
+        ] + processEnvironmentPlants() + pipePlants()
+    }
+
+    /// Builds of a child process in the two files that may hold one, none of which sets its
+    /// environment within 8 lines, so each fails the scan.
+    static func processEnvironmentPlants() -> [Plant] {
+        let kind = "Pro" + "cess"
+        let far = String(repeating: "x\n", count: 8) + "p.environment = e\n"
+        let bodies = [
+            "let p = \(kind)()\np.arguments = []\n",
+            "let p = Foundation.\(kind)()\np.arguments = []\n",
+            "let p = \(kind).init()\np.arguments = []\n",
+            "let p=\(kind)()\np.arguments = []\n",
+            "var p: \(kind) = \(kind)()\nq.environment = e\n",
+            "try \(kind)().run()\n",
+            "let p = \(kind)()\n" + far,
+        ]
+        return bodies.flatMap { body in
+            ["ChildProcess", "ClaudeRunner"].map {
+                Plant(rule: "processenv", path: "Sources/Core/Runner/\($0).swift", body: body)
+            }
+        }
     }
 
     /// A script that sets pipefail with `set` and runs `lines`.
@@ -477,7 +582,20 @@ import Testing
                 "Sources/Core/Paths/NoFollowWriter.swift",
                 "try d.wri" + "te(to: u)\nunlink" + "(p)\n_ = acl_set" + "_fd_np(fd, e, t)\n"
             ),
-            ("Sources/Core/Runner/R.swift", "let p = Pro" + "cess()\n"),
+            (
+                "Sources/Core/Runner/ChildProcess.swift",
+                "let p = Pro" + "cess()\np.environment = env\n"
+            ),
+            ("Sources/Core/Runner/ClaudeRunner.swift", "let a = \"--safe" + "-mode\"\n"),
+            (
+                "Sources/Core/Picker/RunService.swift",
+                "let a = [\"--ba" + "re\", \"--safe" + "-mode\"]\n"
+            ),
+            (
+                "Sources/AgentBalancerBar/V.swift",
+                "import SwiftUI\nlet b = Binding(get: g, set: s)\nlet r = Row(rows: 3)\n"
+                    + "let c = \"-p\"\nlet n = bindings.count + listens\n"
+            ),
             ("Sources/Core/Env/E.swift", "let e = Process" + "Info.processInfo\n"),
             (
                 "Sources/Core/Paths/P.swift",
@@ -506,6 +624,31 @@ import Testing
         }
         let result = try Self.runScript(root: root)
         #expect(result.status == 0, "\(String(decoding: result.stdout, as: UTF8.self))")
+    }
+
+    /// The environment may come anywhere within the 8 lines after the build, on any spelling.
+    @Test func aProcessThatSetsItsEnvironmentPasses() throws {
+        let kind = "Pro" + "cess"
+        let near = String(repeating: "x\n", count: 7) + "p.environment = e\n"
+        let bodies = [
+            "let p = \(kind)()\np.environment = env\n",
+            "let p = Foundation.\(kind)()\np.environment = env\n",
+            "let p = \(kind).init()\np.environment = env\n",
+            "let p=\(kind)()\np.environment=env\n",
+            "var p: \(kind) = \(kind)()\np.environment = env\n",
+            "let p = \(kind)()\n" + near,
+        ]
+        for file in ["ChildProcess", "ClaudeRunner"] {
+            for body in bodies {
+                let root = try Support.makeTempDir()
+                defer { try? FileManager.default.removeItem(at: root) }
+                let path = "Sources/Core/Runner/\(file).swift"
+                try Self.write(Plant(rule: "none", path: path, body: body), into: root)
+                let result = try Self.runScript(root: root)
+                let text = String(decoding: result.stdout, as: UTF8.self)
+                #expect(result.status == 0, "\(file) \(body): \(text)")
+            }
+        }
     }
 
     @Test func fixturesFolderPasses() throws {

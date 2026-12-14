@@ -175,7 +175,9 @@ import Testing
         #expect((row["signIn"] as? [String: Any])?["level"] as? String == "warning")
     }
 
-    @Test func aMissingClaudeFailsTheCheckAndExitsOne() throws {
+    /// Without the guard the check would start the host's own `claude`.
+    @Test(.enabled(if: Support.noHostClaude))
+    func aMissingClaudeFailsTheCheckAndExitsOne() throws {
         let cli = try checkedOnce()
         defer { cli.cleanup() }
         try FileManager.default.removeItem(at: cli.fakePath)
@@ -201,8 +203,12 @@ import Testing
     }
 
     @Test func aFailedCheckWithNoStoredEndSaysNoEarlierEndIsStored() throws {
-        let cli = try setUp([login()], installFake: false)
+        // The fake is installed and answers with text that is not a status, so the runner uses it
+        // first and never falls through to a claude on the host.
+        let cli = try setUp([login()])
         defer { cli.cleanup() }
+        try cli.fake("auth.json", "this is not a status\n")
+        try cli.fake("auth.exit", "0")
         let out = try cli.run(["signin-check"])
         #expect(out.status == 1)
         #expect(text(out).contains("No earlier sign-in end is stored."), "\(text(out))")

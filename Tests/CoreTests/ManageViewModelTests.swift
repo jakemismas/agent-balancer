@@ -41,6 +41,8 @@ import Testing
         let home: URL
         let tool: URL
         let log: URL
+        /// A token-shaped line the fake tool prints when it fails, built at runtime.
+        let leak = Canaries.oauth()
 
         init(
             ambient: [String: String] = [:],
@@ -64,7 +66,7 @@ import Testing
                   exit 1
                 fi
                 if [ -f "\(home.path)/fail" ]; then
-                  echo "Something went wrong with sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789" >&2
+                  echo "Something went wrong with \(leak)" >&2
                   exit 1
                 fi
                 echo "Fine: $1"
@@ -282,7 +284,7 @@ import Testing
     }
 
     @Test func noArgumentArrayHoldsAToken() {
-        let token = "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789"
+        let token = Canaries.oauth()
         let commands: [ManageCommand] = [
             .add(label: token, email: nil, kind: Kind.token, end: .never),
             .login(label: token), .loginBrowser(label: token), .removeAccount(label: token),

@@ -631,6 +631,15 @@
   next read. A Manage window that is already open keeps the zone it opened with. The app used to
   read the system zone once, so after a zone change it kept the old day while a new `pick` used the
   new one.
+- The safety scan catches more. `scripts/check-safety.sh` matches imports of Security, Network,
+  WebKit and XCTest however they are spaced or led by a keyword, stream and socket calls, the
+  `execl`, `fork`, `vfork` and `forkpty` calls, `NSAppleScript`, a shell named in the runner, and
+  the `--bare` and `--safe-mode` flags outside the files that refuse them. Only the two runner files
+  that build a child can name the process type, and each `Process` there must set its environment
+  within 8 lines. The scan fails on any whole token-shaped literal in Sources or Tests, so three
+  tests build theirs at run time, and a sign-in check test no longer falls through to a `claude` on
+  the host. CONTRIBUTING.md lists the rules. The scan used to miss these and to exempt the whole
+  runner folder.
 
 ## 1.2.0
 

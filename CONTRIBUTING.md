@@ -24,7 +24,7 @@ scripts/check.sh
 check, the release check and the secret scan, and fails on any step. It needs gitleaks on your
 `PATH` and fails without it. CI runs the same script on every pull request. The tests step prints
 the number of skipped tests. A `claude` in `/opt/homebrew/bin` or `/usr/local/bin` on your Mac
-skips two of them, which run in CI.
+skips four of them, which run in CI.
 
 `scripts/build-app.sh` builds the menu bar app into `build/`. `scripts/render-views.sh` builds the
 app and the command line tool, draws the app's views into `build/renders/` and runs the README
@@ -86,9 +86,10 @@ holds a whole one. Filter the output of a run that plants tokens before you prin
 - No Keychain or Security framework calls, and no source names `.credentials.json` or
   `.claude.json`.
 - No shell execution and no child processes outside the `Runner` module: no source outside it
-  names `Process`, `NSTask` or `posix_spawn`, or calls `system`, `popen`, `dlopen` or a function
-  whose name starts with `execv`. A test also checks that the `claude` runner builds no shell
-  command.
+  names `Process`, `NSTask`, `NSAppleScript` or `posix_spawn`, or calls `system`, `popen`,
+  `dlopen`, a function whose name starts with `execv` or `execl`, or a fork call that the scan
+  matches with `(v?fork` and `forkpty)`. Only the `ChildProcess` and `ClaudeRunner` files inside
+  the module can name them. A test also checks that the `claude` runner builds no shell command.
 - Tokens are read only by the `Tokens` and `Launch` modules: no other source and no test names the
   token or launch folders.
 - Only the `Paths` module reads files, and only the no-follow writer writes or deletes them.

@@ -48,10 +48,45 @@ SRC="Sources"
 # Scanned trees: sources, build tool plugins and the manifest (it runs code at build time).
 SCAN="Sources Plugins Package.swift"
 
-scan keychain 'import Security|SecItem[A-Z]|SecKeychain|Keychain|kSec[A-Z]|LocalAuthentication' '' $SCAN
-scan network 'URLSession|URLRequest|NSURLConnection|import Network|NWConnection|NWListener|CFSocket|CFNetwork|getaddrinfo|\bsocket\(|\bconnect\(' '' $SCAN
+scan keychain 'import[[:space:]]+((typealias|struct|class|enum|protocol|let|var|func)[[:space:]]+)?Security\b|SecItem[A-Z]|SecKeychain|Keychain|kSec[A-Z]|LocalAuthentication' '' $SCAN
+scan network 'URLSession|URLRequest|NSURLConnection|import[[:space:]]+((typealias|struct|class|enum|protocol|let|var|func)[[:space:]]+)?(Network|WebKit)\b|NWConnection|NWListener|CFSocket|CFNetwork|CFStream|getStreamsToHost|getBoundStreams|\bHost\(name:|getaddrinfo|\bsocket\(|\bconnect\(|\bbind\(|\blisten\(|\bsendto\(|\b(wss?|ftp)://' '' $SCAN
 scan credfile 'credentials\.json|\.claude\.json' '' $SCAN
-scan process '\bProcess\b|NSTask|posix_spawn|\bsystem\(|\bpopen\(|\bexecv[a-z]*\(|\bdlopen\(' 'Sources/Core/Runner/' $SCAN
+# Only the two files that build the child process may name Process.
+scan process '\bProcess\b|NSTask|posix_spawn|\bsystem\(|\bpopen\(|\bexecv[a-z]*\(|\bexecl[a-z]*\(|\b(v?fork|forkpty)\(|NSAppleScript|\bdlopen\(' 'Sources/Core/Runner/(ChildProcess|ClaudeRunner)\.swift:' $SCAN
+# In the two files that may build a child, every Process (also Foundation.Process and Process.init) is
+# bound to a name and gets that name's environment set within 8 lines. A chained or unbound one fails.
+PROCENV_AWK='
+  { line[NR] = $0 }
+  END {
+    for (i = 1; i <= NR; i++) {
+      s = line[i]
+      if (s ~ /^[ \t]*\/\//) continue
+      if (!match(s, /(^|[^A-Za-z0-9_])(Foundation\.)?Process(\.init)?\(/)) continue
+      pre = substr(s, 1, RSTART - 1 + (RLENGTH > 0 && substr(s, RSTART, 1) ~ /[^A-Za-z0-9_]/))
+      name = ""
+      if (pre ~ /(let|var)[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*(:[^=]*)?=[ \t]*$/) {
+        name = pre
+        sub(/[ \t]*(:[^=]*)?=[ \t]*$/, "", name)
+        sub(/.*[ \t]/, "", name)
+      }
+      ok = 0
+      if (name != "") {
+        re = "(^|[^A-Za-z0-9_.])" name "\\.environment[ \t]*=([^=]|$)"
+        for (j = i + 1; j <= i + 8 && j <= NR; j++) if (line[j] ~ re) { ok = 1; break }
+      }
+      if (!ok) printf "%s:%d\n", FILENAME, i
+    }
+  }'
+for f in Sources/Core/Runner/ChildProcess.swift Sources/Core/Runner/ClaudeRunner.swift; do
+  [ -f "$f" ] || continue
+  hits=$(LC_ALL=C awk "$PROCENV_AWK" "$f")
+  report processenv "$hits"
+done
+# The runner starts the program directly with an argument array, never through a shell.
+scan runnershell '/bin/(ba|z|da|k|c|tc)?sh\b|"-[a-z]*c"' '' Sources/Core/Runner
+# Flags that change what a session or probe reads. The refused-options list names both.
+scan flagbare '--bare' 'Sources/Core/Picker/RunService\.swift:' Sources
+scan flagsafemode '--safe-mode' 'Sources/(Core/Runner/ClaudeRunner|Core/Picker/RunService)\.swift:' Sources
 scan fileread '[cC]ontentsOf|FileHandle|\bfopen\(|\bopen\(|contents\(atPath|InputStream|\b(openat|freopen|fdopen|opendir|fdopendir|readlink|readlinkat|mmap)\(|NSData\(|Data\(referencing|UserDefaults|NSUbiquitousKeyValueStore|CFPreferences|AppStorage|enumerator\(at|subpathsOfDirectory' 'Sources/Core/Paths/' $SCAN
 scan envread 'ProcessInfo|\bgetenv\(|\bsetenv\(|\benviron\b' 'Sources/Core/Env/' $SCAN
 # Only the readers named in the architecture open the default folder's settings file: `HookRecord`,
@@ -69,7 +104,15 @@ scan write 'write\(to|write\(contentsOf|\.write\(|\bfwrite\(|createFile|createDi
 scan write '(^|[^A-Za-z0-9_.])write\(|\bp?writev?\(|\b(fputs|fputc|fputws|putc|putc_unlocked|fprintf|vfprintf|dprintf|vdprintf)\(|\b(f?copyfile|fcopyfile|clonefile(at)?|fclonefileat|copy_file_range|sendfile)\(|\bexchangedata\(|\b(utimes|futimes|lutimes|utime|utimensat|futimens)\(|\b(mknod(at)?|mkfifo(at)?|fsetxattr|fremovexattr)\(' "$WRITER" $SCAN
 # Preference stores, descriptor re-opens and resource-value writes also write outside the no-follow writer.
 scan write 'UserDefaults|NSUbiquitousKeyValueStore|CFPreferences|AppStorage|\b(freopen|openat)\(|setResourceValues?|writeTo(File|URL)|NSKeyedArchiver|NSFileCoordinator' "$WRITER" $SCAN
-scan xctest 'import XCTest|XCTestCase|XCTAssert' '' $SCAN Tests
+scan xctest 'import[[:space:]]+((typealias|struct|class|enum|protocol|let|var|func)[[:space:]]+)?XCTest\b|XCTestCase|XCTAssert' '' $SCAN Tests
+
+# A whole token-shaped literal in a test or source file. Tests build theirs at run time.
+TOKEN_RE="sk-""ant-[A-Za-z0-9_-]{20,}"
+for d in Sources Tests; do
+  [ -e "$d" ] || continue
+  hits=$(grep -rEnHI -e "$TOKEN_RE" "$d" 2>/dev/null || true)
+  report tokenliteral "$hits"
+done
 
 # One usage-page URL constant, in one named file of the app, and no other http text in Sources.
 USAGE_FILE="Sources/AgentBalancerBar/UsagePage.swift"

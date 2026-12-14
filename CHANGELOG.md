@@ -657,6 +657,8 @@
   end their `claude` child processes on SIGTERM. `refresh` and `pick` warn when the status could not
   be rebuilt because another command holds its lock, and `pick --json` adds a `warnings` list only
   in that case.
+- The big files for tokens, launch files, messages, the refresher, status rejections and the menu
+  format are split into files in the same folders. Behavior does not change.
 
 ## 1.2.0
 

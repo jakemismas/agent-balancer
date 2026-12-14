@@ -640,6 +640,11 @@
   tests build theirs at run time, and a sign-in check test no longer falls through to a `claude` on
   the host. CONTRIBUTING.md lists the rules. The scan used to miss these and to exempt the whole
   runner folder.
+- Each duplicated helper has one home: the ISO 8601 reader, the pick lock guard, the one-decimal
+  percent format, the tool error text lookup and the window display names, which the menu and Manage
+  both read from `WindowName`. Four members only tests used moved to test support, the meter order
+  lives on `MetersModel.ordered`, three test files are renamed to match their suites, and the
+  private refresh recorder is named for what it stores. The change keeps behavior.
 
 ## 1.2.0
 

@@ -5,19 +5,12 @@ public enum QueryInput {
     /// A time as ISO 8601 text, or a span back from now such as `30m`, `24h` or `7d`.
     public static func time(_ text: String, now: Date) throws -> Date {
         let bad = ToolError("--since needs a time like 2026-11-09T21:10:00Z, or a span like 24h.")
-        if let date = parseISO(text) { return date }
+        if let date = SnapshotDates.parse(text) { return date }
         guard let unit = text.last, "mhd".contains(unit), let amount = Int(text.dropLast()),
             amount >= 0, amount <= 100_000
         else { throw bad }
         let seconds: Double = unit == "m" ? 60 : unit == "h" ? 3_600 : 86_400
         return now.addingTimeInterval(-Double(amount) * seconds)
-    }
-
-    private static func parseISO(_ text: String) -> Date? {
-        let plain = ISO8601DateFormatter()
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return plain.date(from: text) ?? fractional.date(from: text)
     }
 
     public static func label(_ text: String?) throws -> String? {

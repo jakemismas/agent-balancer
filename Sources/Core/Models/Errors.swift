@@ -54,12 +54,17 @@ public struct ToolError: Error, LocalizedError, Equatable, Sendable {
 
     public var errorDescription: String? { message }
 
+    /// The text of `error`: a `ToolError`'s own message, else the system's description.
+    public static func text(of error: Error) -> String {
+        (error as? ToolError)?.message ?? error.localizedDescription
+    }
+
     /// `error` with `more` after its text and with its code, for a step that failed and left
     /// something with a fix of its own.
     public static func adding(_ more: String, to error: Error) -> ToolError {
         let tool = error as? ToolError
         return ToolError(
-            (tool?.message ?? error.localizedDescription) + " " + more, code: tool?.code)
+            text(of: error) + " " + more, code: tool?.code)
     }
 }
 

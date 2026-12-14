@@ -49,7 +49,7 @@ struct RefreshCommand: ParsableCommand {
         // The menu ends a refresh past its timeout with the terminate signal, which waits for a
         // rejection being kept.
         TerminateGate.shared.install()
-        let recorder = ProbeRecorder(context: context)
+        let recorder = RefreshRecorder(context: context)
         var refresher = Refresher(context: context, config: config)
         refresher.recorded = recorded
         refresher.keepsRejections = true
@@ -116,16 +116,16 @@ struct RefreshCommand: ParsableCommand {
 
     static func summary(_ reading: Reading, prefix: String) -> String {
         func percent(_ window: WindowReading?) -> String {
-            window.map { String(format: "%.1f%%", $0.usedPercent) } ?? "n/a"
+            window.map { Display.percent1($0.usedPercent) } ?? "n/a"
         }
         return
             "\(prefix) (5 hour \(percent(reading.fiveHour)), week \(percent(reading.sevenDay)))"
     }
 }
 
-/// Records what each account's probes found in the status as its refresh ends, so a refresh that
-/// is ended early, as the menu ends one past its timeout, keeps what its finished probes found.
-private final class ProbeRecorder: @unchecked Sendable {
+/// Records each account's finished refresh in the status as it ends, so a refresh that is ended
+/// early, as the menu ends one past its timeout, keeps what its finished accounts found.
+private final class RefreshRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private let context: ToolContext
     private var recorded: [String: AccountRefresh] = [:]

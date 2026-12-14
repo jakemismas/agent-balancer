@@ -12,6 +12,14 @@ public enum WindowName {
     public static let sevenDay = "seven_day"
     /// The Fable weekly meter (docs/ARCHITECTURE.md section 4A.6).
     public static let fable = "seven_day_overage_included"
+    /// How the menu and Manage name the five-hour window.
+    public static let fiveHourTitle = "5 hours"
+    /// How Manage names the weekly window; the menu names its weekly meter `allModelsTitle`.
+    public static let sevenDayTitle = "Weekly all models"
+    /// How the menu's weekly meter is named.
+    public static let allModelsTitle = "All models"
+    /// How the menu and Manage name the Fable meter.
+    public static let fableTitle = "Fable"
     /// The windows the picker reads from `Reading.windows`.
     public static let picker: Set<String> = [fiveHour, sevenDay]
     /// The windows a plan may lack, which an account's `noLimit` may name.

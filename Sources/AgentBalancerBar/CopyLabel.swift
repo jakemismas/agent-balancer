@@ -56,7 +56,7 @@ enum CopyLabel {
             guard words.count >= 5, words[2] == "set" else { return fallback }
             let account = words[3]
             if account.hasPrefix("-") { return fallback }
-            if words[4] == "no-limit", words.count >= 6, words[5] == "five_hour" {
+            if words[4] == "no-limit", words.count >= 6, words[5] == WindowName.fiveHour {
                 return "Copy the command that sets no five-hour limit for \(account)"
             }
             if words[4] == "email" { return "Copy the command that sets the email for \(account)" }

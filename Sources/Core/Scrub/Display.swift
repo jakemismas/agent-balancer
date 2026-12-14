@@ -4,6 +4,11 @@ import Foundation
 public enum Display {
     public static let defaultLimit = 120
 
+    /// A percentage with one decimal place and a percent sign, such as `42.5%`.
+    public static func percent1(_ value: Double) -> String {
+        String(format: "%.1f%%", value)
+    }
+
     /// Replaces every control, format, line and paragraph separator scalar with a visible
     /// `\u{XX}` escape, then caps the length.
     public static func safe(_ text: String, limit: Int = defaultLimit) -> String {

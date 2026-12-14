@@ -82,6 +82,12 @@ import Testing
                 == "pool-b")
         #expect(try log.answer(EventsQuery(since: "1h"), now: now).events.count == 2)
         #expect(try log.answer(EventsQuery(since: "2030-01-01T00:00:00Z"), now: now).events.isEmpty)
+        // A fractional-second time is a time, not a refused --since.
+        #expect(
+            try log.answer(EventsQuery(since: "2030-01-01T00:00:00.500Z"), now: now).events.isEmpty)
+        #expect(
+            try log.answer(EventsQuery(since: "2000-01-01T00:00:00.250Z"), now: now).events.count
+                == 2)
     }
 
     @Test func badQueriesAreRefused() throws {

@@ -1226,14 +1226,6 @@ extension NoFollowWriter {
         if !ok { throw ToolError(Messages.notExcludedFromBackup(Self.place(folders))) }
     }
 
-    /// Whether `<root>/<folders...>` carries the backup exclusion. A missing folder reads as no.
-    public func isExcludedFromBackup(folders: [String]) throws -> Bool {
-        let dir = try NoFollowWriter.openFolder(root: root, folders: folders, create: false)
-        if dir < 0 { return false }
-        defer { close(dir) }
-        return fgetxattr(dir, Self.backupExcludeName, nil, 0, 0, 0) >= 0
-    }
-
     /// Removes the folder `name` under `<root>/<parent...>` only when it is empty and a real folder
     /// made by the user. Returns whether it was removed.
     @discardableResult

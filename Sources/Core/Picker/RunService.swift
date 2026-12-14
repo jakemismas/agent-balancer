@@ -183,10 +183,9 @@ extension PickService {
         }
 
         let writer = NoFollowWriter(root: context.dataRoot)
-        guard
-            let lock = try writer.acquireLock(
-                folders: Layout.locksFolders, name: Layout.pickLockName, wait: lockWaitSeconds)
-        else { throw ToolError("Another pick is running. Try again in a moment.") }
+        let lock = try PickLock.take(
+            context: context, wait: lockWaitSeconds,
+            busy: "Another pick is running. Try again in a moment.")
         defer { lock.release() }
 
         let now = clock()

@@ -277,43 +277,33 @@ actor ZoneGate {
     var isHeld: Bool { held }
 }
 
-@Suite(.localZone("Asia/Tokyo")) struct LocalZoneTraitTests {
-    @Test func eachTestRunsHoldingTheGateWithItsZone() async {
-        #expect(await ZoneGate.shared.isHeld)
-        #expect(LocalTime.zone.identifier == "Asia/Tokyo")
-        async let child = LocalTime.zone.identifier
-        #expect(await child == "Asia/Tokyo")
-    }
-
-    /// Two zones bound at once, taking turns line by line: each task reads only its own.
-    @Test func twoZonesBoundAtOnceNeverMix() async throws {
-        let monday = try #require(ISO8601DateFormatter().date(from: "2026-11-16T17:00:00Z"))
-        let expected = ["UTC": "Mon 5:00 PM", "America/Los_Angeles": "Mon 9:00 AM"]
-        let wrong = await withTaskGroup(of: Int.self) { group in
-            for (identifier, text) in expected {
-                let zone = TimeZone(identifier: identifier)
-                group.addTask {
-                    await LocalTime.$taskZone.withValue(zone) {
-                        var misses = 0
-                        for _ in 0..<500 {
-                            if MenuFormat.when(monday) != text { misses += 1 }
-                            await Task.yield()
-                        }
-                        return misses
-                    }
-                }
-            }
-            return await group.reduce(0, +)
-        }
-        #expect(wrong == 0)
+extension LaunchFiles {
+    /// The folder that holds every launch folder. No file is opened.
+    static func rootURL(context: ToolContext) -> URL {
+        context.dataRoot.appendingPathComponent(folder, isDirectory: true)
     }
 }
 
-/// The zone with nothing bound, as the shipped app reads it.
-@Suite struct LocalTimeUnboundTests {
-    @Test func withNoZoneBoundItIsTheSystemZone() {
-        #expect(LocalTime.$taskZone.get() == nil)
-        #expect(LocalTime.zone == TimeZone.current)
-        #expect(LocalTime.zone.identifier == TimeZone.current.identifier)
+extension CLIRunner {
+    /// True when `locate` finds a usable tool.
+    var isAvailable: Bool { (try? locate()) != nil }
+}
+
+extension NoFollowWriter {
+    /// Whether `<root>/<folders...>` carries the backup exclusion. A missing folder reads as no.
+    func isExcludedFromBackup(folders: [String]) throws -> Bool {
+        let dir = try NoFollowWriter.openFolder(root: root, folders: folders, create: false)
+        if dir < 0 { return false }
+        defer { close(dir) }
+        return fgetxattr(dir, Self.backupExcludeName, nil, 0, 0, 0) >= 0
+    }
+}
+
+extension FileFacts {
+    /// Follows links. Returns nil when the path does not exist, does not resolve or cannot be
+    /// checked.
+    static func inspect(_ url: URL) -> FileFacts? {
+        guard case .found(let facts) = look(url) else { return nil }
+        return facts
     }
 }

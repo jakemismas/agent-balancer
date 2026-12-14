@@ -146,6 +146,7 @@ import Testing
                             if five.percent != nil && !hidden { names.append("5 hours") }
                             names.append("All models")
                             if setting.shown && fable.shows { names.append("Fable") }
+                            // `ordered` is the order RowView draws the meters in.
                             #expect(m.ordered.map(\.name) == names, "\(what)")
                             #expect((m.fiveHour != nil) == names.contains("5 hours"), "\(what)")
                             #expect((m.fable != nil) == names.contains("Fable"), "\(what)")

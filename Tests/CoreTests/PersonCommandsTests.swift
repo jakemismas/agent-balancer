@@ -66,6 +66,24 @@ import Testing
         #expect(TokenAccounts.openLeaseCount(context: t.context, leaseMinutes: 30) == 1)
     }
 
+    @Test func runWhileAnotherPickHoldsTheLockSaysSo() throws {
+        let (t, base) = try setUp([login()])
+        var service = base
+        service.lockWaitSeconds = 0
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        let held = try #require(
+            try writer.acquireLock(
+                folders: Layout.locksFolders, name: Layout.pickLockName, wait: 0))
+        defer { held.release() }
+        do {
+            _ = try service.prepareRun(label: "main", arguments: [], printOnly: true)
+            Issue.record("the run started while the lock was held")
+        } catch {
+            #expect(ToolError.text(of: error) == "Another pick is running. Try again in a moment.")
+        }
+        #expect(launchFiles(t).isEmpty)
+    }
+
     @Test func runKeepsSettingsAheadOfASecondDoubleDash() throws {
         let (t, service) = try setUp([login()])
         defer { withExtendedLifetime(t) {} }

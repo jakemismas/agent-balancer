@@ -139,10 +139,14 @@ public struct NextModel: Equatable, Sendable {
             return NextModel(rows: [NextRow(title: noRoom, detail: "")])
         case (let a?, let f?) where a == f:
             return NextModel(rows: [
-                NextRow(title: MenuBuilder.shownLabel(a), detail: "All models and Fable")
+                NextRow(
+                    title: MenuBuilder.shownLabel(a),
+                    detail: "\(WindowName.allModelsTitle) and \(WindowName.fableTitle)")
             ])
         default:
-            return NextModel(rows: [row(all, "All models"), row(fable, "Fable")])
+            return NextModel(rows: [
+                row(all, WindowName.allModelsTitle), row(fable, WindowName.fableTitle),
+            ])
         }
     }
 
@@ -711,9 +715,6 @@ public enum MenuBuilder {
         return .normal
     }
 
-    /// The window name an account's `noLimit` holds to hide the five-hour meter.
-    static let fiveHourName = "five_hour"
-
     static func meters(
         _ a: AccountSnapshot, weekly: SnapshotWindow, used: Double, showFable: Bool = false,
         now: Date? = nil
@@ -722,21 +723,21 @@ public enum MenuBuilder {
         let reset = weekly.resetsAt
         let resetWords = reset.map { ", resets " + MenuFormat.when($0) } ?? ""
         let allModels = MeterModel(
-            name: "All models", kind: .solid(clamp(used) / 100), tone: tone(used),
+            name: WindowName.allModelsTitle, kind: .solid(clamp(used) / 100), tone: tone(used),
             valueText: MenuFormat.percent(used) + " used",
             accessibilityLabel: "\(label), all models" + resetWords,
             accessibilityValue: MenuFormat.percent(used) + " used")
         var fiveHour: MeterModel?
         var fiveReset: Date?
         if let five = a.fiveHour, let fu = five.usedPercent,
-            a.noLimit?.contains(fiveHourName) != true
+            a.noLimit?.contains(WindowName.fiveHour) != true
         {
             fiveReset = five.resetsAt
             let words = five.resetsAt.map { ", resets " + MenuFormat.resetWhen($0, now: now) } ?? ""
             fiveHour = MeterModel(
-                name: "5 hours", kind: .solid(clamp(fu) / 100), tone: tone(fu),
+                name: WindowName.fiveHourTitle, kind: .solid(clamp(fu) / 100), tone: tone(fu),
                 valueText: MenuFormat.percent(fu) + " used",
-                accessibilityLabel: "\(label), 5 hours" + words,
+                accessibilityLabel: "\(label), \(WindowName.fiveHourTitle)" + words,
                 accessibilityValue: MenuFormat.percent(fu) + " used")
         }
         var fable: MeterModel?
@@ -745,18 +746,20 @@ public enum MenuBuilder {
             let fableResetWords = fableReset.map { ", resets " + MenuFormat.when($0) } ?? ""
             if let fu = f.usedPercent {
                 fable = MeterModel(
-                    name: "Fable", kind: .solid(clamp(fu) / 100), tone: .normal,
+                    name: WindowName.fableTitle, kind: .solid(clamp(fu) / 100), tone: .normal,
                     valueText: MenuFormat.percent(fu) + " used",
-                    accessibilityLabel: "\(label), Fable" + fableResetWords,
+                    accessibilityLabel: "\(label), \(WindowName.fableTitle)" + fableResetWords,
                     accessibilityValue: MenuFormat.percent(fu) + " of the Fable cap used")
             } else if f.source == "estimate" || f.guaranteedLeftPercentOfCap != nil {
                 let free = clamp(f.guaranteedLeftPercentOfCap ?? 0)
                 let possible = 100 - free
                 let text = "up to " + MenuFormat.percent(possible) + " used (est.)"
                 fable = MeterModel(
-                    name: "Fable", kind: .estimate(free: free / 100, possible: possible / 100),
+                    name: WindowName.fableTitle,
+                    kind: .estimate(free: free / 100, possible: possible / 100),
                     tone: .normal, valueText: text,
-                    accessibilityLabel: "\(label), Fable, estimate" + fableResetWords,
+                    accessibilityLabel: "\(label), \(WindowName.fableTitle), estimate"
+                        + fableResetWords,
                     accessibilityValue: text + " of the Fable cap")
             }
         }
@@ -771,10 +774,11 @@ public enum MenuBuilder {
         switch (five, weekly) {
         case (nil, nil): return nil
         case (nil, let w?): return "Resets " + MenuFormat.when(w)
-        case (let f?, nil): return "5 hours resets " + MenuFormat.resetWhen(f, now: now)
+        case (let f?, nil):
+            return WindowName.fiveHourTitle + " resets " + MenuFormat.resetWhen(f, now: now)
         case (let f?, let w?):
-            return "5 hours resets " + MenuFormat.resetWhen(f, now: now)
-                + " \u{00B7} All models resets "
+            return WindowName.fiveHourTitle + " resets " + MenuFormat.resetWhen(f, now: now)
+                + " \u{00B7} " + WindowName.allModelsTitle + " resets "
                 + MenuFormat.when(w)
         }
     }

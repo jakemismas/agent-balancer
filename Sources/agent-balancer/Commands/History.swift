@@ -30,7 +30,7 @@ struct HistoryCommand: ParsableCommand {
         for account in answer.accounts {
             print("\(Display.safe(account.label)): \(account.readings.count) readings")
             for reading in account.readings {
-                let week = reading.weekly?.usedPercent.map { String(format: "%.1f%%", $0) } ?? "n/a"
+                let week = reading.weekly?.usedPercent.map { Display.percent1($0) } ?? "n/a"
                 let stamp = ISO8601DateFormatter().string(from: reading.at)
                 print("  \(stamp) \(Display.safe(reading.state)) week \(week)")
             }

@@ -50,7 +50,7 @@ struct StatusCommand: ParsableCommand {
 
     static func percent(_ window: WindowStatus?) -> String {
         guard let used = window?.usedPercent else { return "n/a" }
-        return String(format: "%.1f%%", used)
+        return Display.percent1(used)
     }
 
     static func printTable(_ document: StatusDocument) {

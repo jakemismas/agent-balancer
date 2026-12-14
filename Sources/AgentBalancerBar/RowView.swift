@@ -203,13 +203,11 @@ struct RowView: View {
         switch model.body {
         case .meters(let m):
             VStack(alignment: .leading, spacing: MenuMetrics.meterGap) {
-                if let five = m.fiveHour {
-                    MeterLine(model: five, palette: palette, textOpacity: dim)
-                }
-                MeterLine(model: m.all, palette: palette, textOpacity: dim)
-                if let f = m.fable {
+                ForEach(m.ordered, id: \.name) { meter in
                     MeterLine(
-                        model: f, palette: palette, help: MenuTips.fableMeter, textOpacity: dim)
+                        model: meter, palette: palette,
+                        help: meter.name == WindowName.fableTitle ? MenuTips.fableMeter : nil,
+                        textOpacity: dim)
                 }
             }
             .padding(.top, MenuMetrics.nameToMeters)

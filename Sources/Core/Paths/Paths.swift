@@ -204,14 +204,7 @@ public struct FileFacts: Sendable {
         return nil
     }
 
-    /// Follows links. Returns nil when the path does not exist, does not resolve or cannot be
-    /// checked.
-    public static func inspect(_ url: URL) -> FileFacts? {
-        guard case .found(let facts) = look(url) else { return nil }
-        return facts
-    }
-
-    /// Follows links, as `inspect` does, and tells a path with nothing there from one it cannot
+    /// Follows links, and tells a path with nothing there from one it cannot
     /// check, and where that check stops, so a check of what is there can fail closed.
     public static func look(_ url: URL) -> Lookup {
         errno = 0

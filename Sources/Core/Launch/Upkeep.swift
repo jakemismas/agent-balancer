@@ -106,16 +106,13 @@ public enum Upkeep {
                 removed: 0, temporariesLeft: TokenAccounts.temporariesKept(context: context),
                 notRun: Messages.upkeepNotRun(why))
         }
-        func text(_ error: Error) -> String {
-            (error as? ToolError)?.message ?? error.localizedDescription
-        }
         let writer = NoFollowWriter(root: context.dataRoot)
         let held: FileLock?
         do {
             held = try writer.acquireLock(
                 folders: Layout.locksFolders, name: Layout.pickLockName, wait: 5)
         } catch {
-            return notRun(text(error))
+            return notRun(ToolError.text(of: error))
         }
         guard let lock = held else { return notRun(Messages.upkeepLockBusy) }
         defer { lock.release() }
@@ -125,7 +122,7 @@ public enum Upkeep {
             leases = try LeaseStore(context: context).current(
                 now: now, leaseMinutes: config.picker.leaseMinutes)
         } catch {
-            return notRun(text(error))
+            return notRun(ToolError.text(of: error))
         }
         let removed = run(
             context: context, snapshot: SessionsReader.read(context: context), openLeases: leases,

@@ -39,14 +39,16 @@ Core, in `Sources/Core/`:
   `Accounts`, `Launch`, `Links`, `Readers`, `Readings`, `Tokens`, `Picker`, `ViewModels`.
 - **Readers**, `Sources/Core/Readers/`: turn `claude` output and session files into typed values:
   `AuthStatusReader`, `ProbeReader` and `SessionsReader` (the live sessions of the default
-  folder). Depends on: `Runner`, `Accounts`, `Config`, `Launch`, `Readings`. Used by: `Accounts`,
+  folder). Depends on: `Runner`, `Accounts`, `Config`, `Launch`, `Readings`, and `ViewModels` for
+  `SnapshotDates`, the one ISO 8601 reader. Used by: `Accounts`,
   `Doctor`, `History`, `Launch`, `Picker`, `Readings`, `Status`, `Tokens`, `Uninstall`,
   `ViewModels`.
 - **Accounts**, `Sources/Core/Accounts/`: the checks that differ per account kind. `AccountKinds`
   serves a handler for a login or folder account (`LoginKind`, `FolderKind`); a token account has
   no handler there and is served by `TokenKind` and the Tokens folder, so a new kind needs both.
   Also the sign-in state (`SignIn.swift`), the `signin-check` report and the sign-in notice
-  record. Depends on: `Config`, `History`, `Links`, `Readers`, `Runner`, `Status`, `Tokens`. Used
+  record. Depends on: `Config`, `History`, `Links`, `Readers`, `Runner`, `Status`, `Tokens`, and
+  `ViewModels` for `SnapshotDates`. Used
   by: `Config`, `Doctor`, `History`, `Links`, `Models`, `Picker`, `Readers`, `Readings`,
   `Status`, `Tokens`, `Uninstall`, `ViewModels`.
 - **Config**, `Sources/Core/Config/`: load, validate and save `config.json` (`ConfigStore`,
@@ -61,7 +63,7 @@ Core, in `Sources/Core/`:
   secret (`TokenStore`, `TokenSecret`), capture from `claude setup-token` or a paste
   (`TokenCapture`), `TokenLogin`, and add, replace and remove under the pick lock
   (`TokenAccounts`). Depends on: `Launch`, `Runner`, `Readers`, `Readings`, `Status`, `History`,
-  `Accounts`, `Config`. Used by: the commands, `Accounts`, `Launch`, `Picker`, `Readings`,
+  `Accounts`, `Config`, and `Picker` for `PickLock`, the one pick lock guard. Used by: the commands, `Accounts`, `Launch`, `Picker`, `Readings`,
   `Status`, `Doctor`, `Uninstall`, `History`.
 - **Links**, `Sources/Core/Links/`: the hook record (`HookRecord`, the one reader of the default
   folder's settings file), the links of folder accounts into the shared config (`Linker`) and
@@ -76,7 +78,7 @@ Core, in `Sources/Core/`:
   `EventLog`), the change of state into events (`Transitions`) and the answers to `events` and
   `history` (`EventsQuery` and `HistoryQuery`, in `Queries.swift`). The files are written during a
   status rebuild. Depends on: `Accounts`, `Config`, `Links`, `Picker`, `Readers`, `Readings`,
-  `Tokens`. Used by: `Status`, `Picker`, `Readings`, `Accounts`, `Links`, `Tokens`, `Doctor`,
+  `Tokens`, and `ViewModels` for `SnapshotDates`. Used by: `Status`, `Picker`, `Readings`, `Accounts`, `Links`, `Tokens`, `Doctor`,
   `Uninstall`, `ViewModels`.
 - **Status**, `Sources/Core/Status/`: merges readings, sign-in checks and sessions into
   `state/status.json` and the history (`StatusBuilder`, whose `rebuild` ends every writing
@@ -88,7 +90,7 @@ Core, in `Sources/Core/`:
   work around it (checks, refresh, the pick lock, the launch file, the lease); `RunService`
   prepares `run`; `PickResult` holds the result and the recipe. Depends on: `Readings`, `Launch`,
   `Links`, `Accounts`, `Status`, `History`, `Readers`, `Runner`, `Tokens`, `Config`. Used by: the
-  `pick` and `run` commands, `Status`, `History`, `ViewModels`, `Runner`.
+  `pick` and `run` commands, `Status`, `History`, `Tokens`, `ViewModels`, `Runner`.
 - **Doctor**, `Sources/Core/Doctor/`: the `doctor` checks that need no `claude`. Depends on:
   `Launch`, `Uninstall`, `Tokens`, `Links`, `Readers`, `History`, `Accounts`, `Config`. Used by:
   the `doctor` command.
@@ -98,7 +100,8 @@ Core, in `Sources/Core/`:
 - **ViewModels**, `Sources/Core/ViewModels/`: what the app shows, as values with no UI code:
   `StatusReader`, `MenuBuilder`, `MenuController`, `ManageViewModel`, `RefreshChanges`,
   `SetupChecklist` and `SignInNotices`. Depends on: `Runner` (`CLIRunner`), `Picker`, `Readings`,
-  `Readers`, `History`, `Accounts`, `Config`. Used by: the app. The app writes no file; its actions
+  `Readers`, `History`, `Accounts`, `Config`. Used by: the app, and `Readers`, `History` and
+  `Accounts` for `SnapshotDates` (`StatusSnapshot.swift`). The app writes no file; its actions
   run the command line tool.
 - `Sources/Core/Version.swift`: the release number the tool and the app report. Used by: `Runner`.
 

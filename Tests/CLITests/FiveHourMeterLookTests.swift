@@ -157,15 +157,13 @@ import Testing
         #expect(abs((three - two) - (two - one)) <= 6, "steps \(two - one) and \(three - two)")
     }
 
-    /// The meter views are drawn in one order, five hours, All models, Fable, and the five-hour
-    /// meter is a MeterLine like the others, so it is spoken by its bar and silent in its texts.
-    @Test func theRowDrawsFiveHoursThenAllModelsThenFableThroughOneMeterLine() throws {
+    /// The meter views are drawn in the order `MetersModel.ordered` holds, five hours, All models,
+    /// Fable, and the five-hour meter is a MeterLine like the others, so it is spoken by its bar
+    /// and silent in its texts.
+    @Test func theRowDrawsItsMetersInTheModelsOrderThroughOneMeterLine() throws {
         let row = ColorSchemeTests.folded(try AppSurfaceTests.source("RowView.swift"))
-        let five = try #require(row.range(of: "if let five = m.fiveHour { MeterLine(model: five,"))
-        let all = try #require(row.range(of: "MeterLine(model: m.all,"))
-        let fable = try #require(row.range(of: "if let f = m.fable { MeterLine("))
-        #expect(five.lowerBound < all.lowerBound && all.lowerBound < fable.lowerBound)
-        #expect(row.components(separatedBy: "MeterLine(").count - 1 == 3)
+        #expect(row.contains("ForEach(m.ordered, id: \\.name)"))
+        #expect(row.components(separatedBy: "MeterLine(").count - 1 == 1)
         let meter = try AppSurfaceTests.source("Meter.swift")
         let bar = try #require(AppSurfaceTests.block(after: "struct MeterBar: View", in: meter))
         #expect(bar.contains(".accessibilityLabel(model.accessibilityLabel)"))

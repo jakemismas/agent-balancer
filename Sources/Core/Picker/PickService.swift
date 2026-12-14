@@ -122,10 +122,8 @@ public struct PickService: Sendable {
 
         // The decision, the launch file and the lease happen under the pick lock.
         let writer = NoFollowWriter(root: context.dataRoot)
-        guard
-            let lock = try writer.acquireLock(
-                folders: Layout.locksFolders, name: Layout.pickLockName, wait: lockWaitSeconds)
-        else { throw ToolError("pick busy") }
+        let lock = try PickLock.take(
+            context: context, wait: lockWaitSeconds, busy: "pick busy")
         defer { lock.release() }
 
         let now = clock()

@@ -69,13 +69,12 @@ public enum TokenAccounts {
 
     static let lockWaitSeconds: TimeInterval = 30
 
-    static func takeLock(_ context: ToolContext) throws -> FileLock {
-        let writer = NoFollowWriter(root: context.dataRoot)
-        guard
-            let lock = try writer.acquireLock(
-                folders: Layout.locksFolders, name: Layout.pickLockName, wait: lockWaitSeconds)
-        else { throw ToolError("Another pick is running. Try again in a moment.") }
-        return lock
+    static func takeLock(_ context: ToolContext, wait: TimeInterval = lockWaitSeconds) throws
+        -> FileLock
+    {
+        try PickLock.take(
+            context: context, wait: wait,
+            busy: "Another pick is running. Try again in a moment.")
     }
 
     /// How long a command waits for a label's probe lock: a refresh holds it through the plain
@@ -762,7 +761,7 @@ public enum TokenAccounts {
                     try move.step.finish()
                 } catch {
                     unfinished =
-                        ((error as? ToolError)?.message ?? error.localizedDescription) + " "
+                        ToolError.text(of: error) + " "
                         + Messages.renamedLeasesNotDropped(
                             old: move.old, new: move.new,
                             place: NoFollowWriter.place(Layout.stateFolders + [Layout.leasesName]))

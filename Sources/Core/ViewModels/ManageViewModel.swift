@@ -1441,7 +1441,7 @@ public enum ManageBuilder {
         panel.endsText = endsText(ends)
         panel.noLimit = DetailRow(
             name: "No 5-hour limit",
-            value: a.noLimit?.contains(MenuBuilder.fiveHourName) == true ? "On" : "Off")
+            value: a.noLimit?.contains(WindowName.fiveHour) == true ? "On" : "Off")
 
         let signedOut = signedOutText(kind, since: a.stateSince, now: now)
         switch state {
@@ -1545,16 +1545,16 @@ public enum ManageBuilder {
     /// by its own words, a weekly one starting "Weekly".
     static func windowName(_ name: String) -> String {
         switch name {
-        case WindowName.fiveHour: return "5 hours"
-        case WindowName.sevenDay: return "Weekly all models"
-        case WindowName.fable: return "Fable"
+        case WindowName.fiveHour: return WindowName.fiveHourTitle
+        case WindowName.sevenDay: return WindowName.sevenDayTitle
+        case WindowName.fable: return WindowName.fableTitle
         default: break
         }
         var words = name.split(separator: "_").map(String.init)
         if words.count > 2, words[0] == "seven", words[1] == "day" {
             words = ["Weekly"] + words.dropFirst(2)
         } else if words.count > 2, words[0] == "five", words[1] == "hour" {
-            words = ["5 hours"] + words.dropFirst(2)
+            words = [WindowName.fiveHourTitle] + words.dropFirst(2)
         }
         return capitalized(Display.safe(words.joined(separator: " "), limit: 48))
     }
@@ -1562,7 +1562,7 @@ public enum ManageBuilder {
     /// Five hours, weekly all models and Fable, whatever the menu shows, then every other window
     /// the status holds in its order. A window with no reading says so in words.
     static func usage(_ a: AccountSnapshot, now: Date) -> [UsageRow] {
-        let noLimit = a.noLimit?.contains(MenuBuilder.fiveHourName) == true
+        let noLimit = a.noLimit?.contains(WindowName.fiveHour) == true
         var rows = [
             usageRow(
                 WindowName.fiveHour,
@@ -1797,7 +1797,7 @@ public enum ManageBuilder {
         switch a.limited?.window {
         case "weekly"?: window = "Weekly"
         case "fiveHour"?:
-            window = "5 hours"
+            window = WindowName.fiveHourTitle
             until = a.limited?.until.map { "until " + MenuFormat.resetWhen($0, now: now) }
         case let other?: window = capitalized(Display.safe(other, limit: 32))
         case nil: window = nil

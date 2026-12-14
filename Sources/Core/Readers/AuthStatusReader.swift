@@ -67,10 +67,7 @@ public enum AuthStatusReader {
     /// and 2200. Anything else gives nil, as does a boolean or a number that is not finite.
     static func date(_ value: Any?) -> Date? {
         if let text = value as? String {
-            let plain = ISO8601DateFormatter()
-            let fractional = ISO8601DateFormatter()
-            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            guard let d = plain.date(from: text) ?? fractional.date(from: text),
+            guard let d = SnapshotDates.parse(text),
                 plausibleSeconds.contains(d.timeIntervalSince1970)
             else { return nil }
             return d

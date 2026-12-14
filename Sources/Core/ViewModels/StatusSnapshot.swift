@@ -347,6 +347,7 @@ public struct StatusSnapshot: Decodable, Equatable, Sendable {
 }
 
 enum SnapshotDates {
+    /// ISO 8601 with whole or fractional seconds. Text after a valid prefix is ignored; text without one gives nil.
     static func parse(_ text: String) -> Date? {
         let plain = ISO8601DateFormatter()
         if let date = plain.date(from: text) { return date }

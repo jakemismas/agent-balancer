@@ -365,3 +365,12 @@ struct CLIHome {
         return text
     }
 }
+
+extension LaunchFiles {
+    /// The folder that holds every launch folder. No file is opened.
+    static func rootURL(context: ToolContext) -> URL {
+        // Read off the shipped path of a launch file, so the folder name stays in one place.
+        let sample = try? fileURL(context: context, label: "a", leaseId: "l-00000000")
+        return sample!.deletingLastPathComponent().deletingLastPathComponent()
+    }
+}

@@ -97,10 +97,7 @@ extension SignInNoticeRecord {
         let shape =
             #"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"#
         guard text.range(of: shape, options: .regularExpression) != nil else { return nil }
-        let plain = ISO8601DateFormatter()
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return plain.date(from: text) ?? fractional.date(from: text)
+        return SnapshotDates.parse(text)
     }
 
     /// `signin-noted`: records `end`, the instant the notice was given for, as the label's noticed

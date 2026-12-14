@@ -36,11 +36,6 @@ public enum LaunchFiles {
 
     static func makeLeaseId() -> String { "l-" + Paths.randomHex(4) }
 
-    /// The folder that holds every launch folder. No file is opened.
-    public static func rootURL(context: ToolContext) -> URL {
-        context.dataRoot.appendingPathComponent(folder, isDirectory: true)
-    }
-
     /// The absolute path of a launch file. No file is opened.
     public static func fileURL(context: ToolContext, label: String, leaseId: String) throws -> URL {
         guard ConfigValidator.isValidLabel(label), isValidLeaseId(leaseId) else {

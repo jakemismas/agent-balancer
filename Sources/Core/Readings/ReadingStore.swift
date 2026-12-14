@@ -52,7 +52,7 @@ public struct ReadingStore: Sendable {
             try requireChangeable(labels: [label])
         } catch {
             // The writer's checks name what keeps the delete, with its fix.
-            let refusal = (error as? ToolError)?.message ?? error.localizedDescription
+            let refusal = ToolError.text(of: error)
             throw ToolError(lead + " " + refusal)
         }
         throw ToolError(lead)

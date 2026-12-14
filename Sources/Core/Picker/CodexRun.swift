@@ -2,19 +2,35 @@ import Foundation
 
 /// `run` for a Codex account: the recipe of `pick` for a person who names the account. Codex has
 /// no launch file and no settings, so the run takes a lease and starts the program with no
-/// argument and no environment beyond the person's own minus what `ChildEnvironment` strips.
+/// argument and no environment beyond the person's own minus what `ChildEnvironment` strips, and
+/// for a folder account `CODEX_HOME` set to its own folder.
 extension PickService {
     func codexRunner() -> CodexRunner {
         CodexRunner(context: context, candidates: codexCandidates)
     }
 
+    /// Starts the session `prepareRun` gave for a Codex account: a folder account in its own
+    /// folder and never without it, a login account in Codex's default folder. Returns the exit
+    /// status, or 128 plus the signal number.
+    public func launchCodex(_ launch: RunLaunch) throws -> Int32 {
+        guard launch.kind != Kind.folder else {
+            guard let home = launch.configDir else {
+                throw ToolError(
+                    "No folder was given for '\(Display.safe(launch.label, limit: 32))', so Codex was not started."
+                )
+            }
+            return try codexRunner().launchAttached(home: home)
+        }
+        return try codexRunner().launchAttached()
+    }
+
     func prepareCodexRun(account: Account, config: Config, printOnly: Bool) throws -> RunLaunch {
         let label = account.label
         guard let spec = registry.spec(for: Engine.codex),
-            let provider = registry.provider(for: Engine.codex)
+            let provider = registry.provider(for: Engine.codex)?.bound(to: context)
         else { throw ToolError("The engine of this account is not available.") }
-        guard account.kind == Kind.login else {
-            throw ToolError("A Codex account must be a login account in this version.")
+        guard account.kind == Kind.login || account.kind == Kind.folder else {
+            throw ToolError("A Codex account must be a login or folder account.")
         }
         // The person's shell holds what a typed line cannot remove.
         if printOnly,
@@ -29,6 +45,7 @@ extension PickService {
         _ = try codexRunner().locate()
         let recipe = try provider.recipe(for: account, caller: nil)
         try EnginePick.checkRecipe(recipe, spec: spec)
+        let assignment = printOnly ? try EnginePick.homeAssignment(recipe: recipe, spec: spec) : ""
 
         let writer = NoFollowWriter(root: context.dataRoot)
         let lock = try PickLock.take(
@@ -54,12 +71,19 @@ extension PickService {
 
         let line =
             printOnly
-            ? [spec.launchPrefix, recipe.program.rawValue, spec.launchArgs].filter { !$0.isEmpty }
+            ? assignment
+                + [spec.launchPrefix, recipe.program.rawValue, spec.launchArgs].filter {
+                    !$0.isEmpty
+                }
                 .joined(separator: " ")
             : ""
+        // The launch uses the folder the recipe set, and a login account none.
+        let home = spec.homeVariable.flatMap { recipe.environment[$0] }.map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+        }
         return RunLaunch(
             label: label, program: recipe.program, kind: account.kind, leaseId: id,
-            arguments: recipe.arguments, line: line, configDir: nil)
+            arguments: recipe.arguments, line: line, configDir: home)
     }
 
     /// After a Codex session ends: reads the account's usage again and, when the reading says

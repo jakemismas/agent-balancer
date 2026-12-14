@@ -29,6 +29,7 @@ numbered section wins.
 | An account kind, or the checks a kind makes at pick time | 4A.1, 4A.5 | `Sources/Core/Accounts/AccountKind.swift` | `Tests/CoreTests/KindFamiliesTests.swift` |
 | A token account, `login` or the token file | 4A.4, 13 | `Sources/Core/Tokens/TokenAccounts.swift` | `Tests/CLITests/TokenAccountsCLITests.swift` |
 | A folder account | 5.1, 5.7, 4A.5 | `Sources/Core/Accounts/FolderKind.swift` | `Tests/CoreTests/FolderAccountsTests.swift` |
+| A Codex folder account, its `login`, `logout` or `remove` | Providers (Codex), 13 | `Sources/Core/Accounts/CodexFolder.swift` | `Tests/CLITests/CodexFolderCLITests.swift` |
 | A child process or the environment it gets | 6.2, rules 7 and 8 | `Sources/Core/Runner/ChildEnvironment.swift` | `Tests/CoreTests/ChildEnvironmentTests.swift` |
 | The probe or how a usage reading is read | 6.1, 6.2, 6.3 | `Sources/Core/Readers/ProbeReader.swift` | `Tests/CoreTests/ProbeReaderTests.swift` |
 | Refresh timing or the daily cost | 6.4 | `Sources/Core/Readings/Refresher.swift` | `Tests/CLITests/RefreshCLITests.swift` |
@@ -104,6 +105,7 @@ Core, in `Sources/Core/`:
 - **Accounts**, `Sources/Core/Accounts/`: the checks that differ per account kind. `AccountKinds`
   serves a handler for a login or folder account (`LoginKind`, `FolderKind`); a token account has
   no handler there and is served by `TokenKind` and the Tokens folder, so a new kind needs both.
+  A Codex folder account has its own folder and steps instead (`CodexFolder`, `CodexSignIn`).
   Also the sign-in state (`SignIn.swift`), the `signin-check` report and the sign-in notice
   record. Depends on: `Config`, `History`, `Links`, `Readers`, `Runner`, `Status`, `Tokens`, and
   `ViewModels` for `SnapshotDates`. Used
@@ -251,8 +253,9 @@ appears in a provider file, and `ProviderScanTests` plants one to show it.
 `CodexProvider` reads the login account of Codex in the vendor's default folder. That folder is the
 vendor's: the tool never writes it, opens no sign-in file in it, reads no session, rollout or log
 file there and never asks the program to refresh a sign-in. `add <label> --engine codex` makes the
-one account, kind `login`, role `pool`; a second one is refused, since the default folder holds one
-sign-in. The program is found only in `~/.local/bin` (the install script), `/opt/homebrew/bin` and
+one login account, kind `login`, role `pool`; a second login account is refused, since the default
+folder holds one sign-in, while a folder account (below) has a folder of its own. The program is
+found only in `~/.local/bin` (the install script), `/opt/homebrew/bin` and
 `/usr/local/bin` (the Homebrew cask), after the tests of a binary `claude` gets; a copy from npm or
 a loose download lies elsewhere and is refused with an install hint.
 
@@ -282,11 +285,12 @@ A reading keeps the program version from `codex --version`; one outside the test
 (`0.177.0` to `0.177.999`, the minor line of the release whose schema the fixtures record) is kept
 and never picked.
 
-The Codex recipe is the program `codex` with no argument, an empty environment and `unsetNames` of
-the Codex row of `ChildEnvironment` (6.2): `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENAI_API_KEY` and
-`CODEX_API_KEY`; `EnginePick.checkRecipe` refuses a `--settings`, a credential or a home
-variable that is not the engine's own. A pick offers no Codex account while `codex` is missing from
-or refused in its fixed folders (`PickService.programRefusal`, which only looks the program up).
+The Codex recipe of the login account is the program `codex` with no argument, an empty environment
+and `unsetNames` of the Codex row of `ChildEnvironment` (6.2): `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
+`OPENAI_API_KEY` and `CODEX_API_KEY`; `EnginePick.checkRecipe` refuses a `--settings`, a
+credential or a home variable that is not the engine's own. A pick offers no Codex account while
+`codex` is missing from or refused in its fixed folders (`PickService.programRefusal`, which only
+looks the program up).
 `run` on a Codex account (`prepareCodexRun`) takes a lease and logs the run, writes no launch file,
 and refuses any argument after the double dash; `CodexRunner.launchAttached` starts the program in
 the person's terminal with `ChildEnvironment.person`, which drops Claude Code's protected group,
@@ -300,6 +304,48 @@ for `picker.maxReadingAgeMinutes`, the same rule Claude's reading follows.
 When a scoped pick lists `claude` and another engine and only Claude is refused (hooks off, a stored
 login name, a refused binary), `pickOtherEngines` judges the other engines with each Claude account
 a skipped candidate; a Claude-only scope still throws.
+
+A Codex folder account (`add <label> --engine codex --kind folder`, kind `folder`) has a home of its
+own. `CodexFolder` (in `Accounts/`) names it `engines/codex/<label>/` under the data folder, and
+`CODEX_HOME` names that folder for every child of the account (its read, its launch, `login` and
+`logout`), never Codex's default folder and never left unset. Before each start,
+`CodexFolder.usableHome` opens the folder through the folder checks from the data folder down (a
+link at any level, another user's folder or one wider than 0700 is refused) and checks by `lstat`
+alone that the tool's `config.toml` there is a regular file of the user's, and
+`CodexRunner.requireOwnHome` refuses a folder whose `CODEX_HOME` would resolve to Codex's default
+folder, such as one that `~/.codex` links to. Either refusal starts nothing. `add` makes the folder
+at 0700 and writes `config.toml` at 0600 through the no-follow writer, holding only
+`cli_auth_credentials_store = "file"`, so Codex keeps the account's sign-in in that folder. It
+refuses a folder that is already there and holds anything, which may be an earlier account's
+sign-in, and a refused registry save takes back what it made, under the same pick lock. Every other
+file in the folder is Codex's own: the tool never opens, reads, copies or deletes one, its sign-in
+included. `CodexSignIn.login` starts `codex login` with the terminal attached, and
+`CodexSignIn.logout` runs `codex logout` with its output dropped, each with the table's arguments and
+`ChildEnvironment.person` (the Codex row of 6.2, with `CODEX_HOME` set to the folder). Each then
+deletes the account's stored reading under its probe lock, so a reading of the sign-in before never
+stands, and neither starts in a chat shell. `remove` first runs `TokenAccounts.requireRemovable`,
+every check `removeFiles` runs before it writes or deletes anything, under the pick lock and with
+no step of the remove after them, so a remove those checks refuse never signs the account out. Then
+`CodexSignIn.signOutForRemove` runs `codex logout`, while the registry still holds the account, and
+deletes the stored reading whatever Codex answered, as `logout` does. When Codex does not sign it
+out, `remove` keeps the registry entry and the whole folder and exits 1 with the way to run it
+again; a stop after the sign-out says that Codex signed it out. Once Codex has signed it out,
+`CodexFolder.removeOwnFiles` deletes `config.toml` through `NoFollowWriter.removeOwnFile`, on one
+folder handle: only a regular file of the user's whose `lstat` size is that of `configText`, opened
+with `O_NOFOLLOW`, read through the reader with a limit one byte over it and holding exactly
+`configText`, and whose name still shows that file, with the same size and change time, right
+before the `unlinkat`. Then the folder and each folder above it up to `engines/` go while empty,
+under the pick lock before the registry save; `add`'s rollback leaves the folders that were there
+before it. Codex's own files or a `config.toml` that is not the tool's keep the folder, and `remove`
+prints its path, and that file's. When the folder is refused or lacks `config.toml`, Codex is not
+started, the whole folder stays as it was and `remove` says so. `pick` leaves out a folder account
+whose folder a recipe would refuse (`CodexFolder.unusableReason`, judged in
+`EnginePick.skipReason`), as it leaves out a Claude Code folder that fails its checks. The recipe
+of such an account sets `CODEX_HOME` in `env`, so `unsetNames` leaves it out, and its typed
+`launchPrefix` and `run --print-command` start with `CODEX_HOME='<folder>' `
+(`EnginePick.homeAssignment`, which holds the folder to the pattern of 5.2). `link`, `unlink`,
+`verify` and `config set <label> email` treat it as no Claude Code folder: the first three refuse
+it, and no Claude Code sign-in check runs for it.
 
 ## Build settings
 
@@ -416,7 +462,9 @@ agent-balancer/
                    included, without its folder tests, the probe environment, never `claude`.
                    `ChildProcess` is the one capture-and-timeout loop both runners share, with
                    `RunOutput`, the result it returns. `ChildExchange` is the one-shot exchange
-                   with a child over its standard input and output, which `CodexRunner` uses
+                   with a child over its standard input and output, which `CodexRunner` uses;
+                   `CodexRunner` also starts `codex login` and `codex logout` for a Codex folder
+                   account, with `CODEX_HOME` set to its folder
       Readers/     auth status reader, probe reader (stream-json parser), sessions reader
                    (`SessionsReader`: the default folder's `sessions/` and `jobs/` records, section 8)
       Readings/    reading cache (state/readings/<label>.json), the merge rule of 6.3, and the
@@ -426,7 +474,9 @@ agent-balancer/
                    the result `PickService.pick` returns; `RunService.swift` adds
                    `PickService.prepareRun`, the checks, lease and launch file of `run`
       Accounts/    AccountKind (login, token, folder): each kind's checks, probe context and
-                   recipe parts. Other modules branch on kind too, by `Kind` and its families
+                   recipe parts. Other modules branch on kind too, by `Kind` and its families.
+                   `CodexFolder` is a Codex folder account's folder and its one config file, and
+                   `CodexSignIn` its `login` and `logout` through `codex`
       Launch/      launch files: caller settings allowlist, merge, lease, upkeep (`Upkeep`, 4A.6)
       Status/      `StatusBuilder`: merges readings, sign-in checks and in-use sessions into the
                    status document and rebuilds `state/status.json` (sections 10.1 and 13);
@@ -462,7 +512,7 @@ agent-balancer/
                    (launch refresh, the refresh timer, the `status --cached` poll, Refresh now)
     agent-balancer/          CLI (swift-argument-parser)
       Commands/    one file per command: Init, Doctor, Config, Link, Refresh, Pick, Status, Events,
-                   SignInCheck, History, Add, Login, Remove, Run, Uninstall, MCP, and the `Shared` helper that ends a writing command with the status
+                   SignInCheck, History, Add, Login, Logout, Remove, Run, Uninstall, MCP, and the `Shared` helper that ends a writing command with the status
                    rebuild
     AgentBalancerBar/        SwiftUI menu bar app (LSUIElement): its menu bar item and borderless
                              menu panel (`StatusMenu.swift`), the views, the change animations'
@@ -1602,7 +1652,8 @@ registry save removed the account names the folder that stays instead (4A.4, Rem
 Consent commands (`link`, `unlink`, `link --repair`, `link --accept-source-change`, `uninstall`,
 `config set-main`, `config clear-main`, `config set`, `remove`) refuse to run in a chat
 shell, so a chat cannot type the label through a pseudo terminal. `run` and `login` never start
-`claude` in a chat shell either. `run` there prints the command to type in your own terminal,
+`claude` in a chat shell either, and `login` and `logout` never start `codex` there for a Codex
+folder account. `run` there prints the command to type in your own terminal,
 `agent-balancer run <label> -- <arguments>`, and writes nothing. The Manage accounts window
 (section 11) runs `add`, `remove` (of a pool account), `config set <label> ends|ending-soon`,
 `config set-main <label>` (Add main role) and `login` for a person who clicks, and App Settings
@@ -1687,7 +1738,7 @@ value fails everywhere (for a folder account it also rejects, at every save, a f
 link, is wider than 0700, has an access list that lets another user or group in (section 13) or
 is not owned by the user, and a data folder path that is not
 absolute, has a `.` or `..` segment or fails the folder pattern; a folder that does not exist
-yet passes; the save is the only place the validator runs this rule, and every use of the folder (`link`, `verify`, `pick`, `run`, `login`, `refresh`, the status row and `doctor`) opens it without following a link and refuses a folder that is a link, not owned by the user, wider than 0700 or with such an access list, with the same text). A save that finds such a folder refuses for every account until it is fixed, and its error names the account, the first folder from `accounts/` down that fails, and the fix for what is there: `chmod 700` for a mode, `chmod -N` for an access list, a move for a link (never a `chmod`, which would act on what it points to), a file or another user's folder, or `agent-balancer remove <label>` to drop the account. Every printed command goes through one renderer. `--model` only
+yet passes; the save is the only place the validator runs this rule, and every use of the folder (`link`, `verify`, `pick`, `run`, `login`, `refresh`, the status row and `doctor`) opens it without following a link and refuses a folder that is a link, not owned by the user, wider than 0700 or with such an access list, with the same text). A save that finds such a folder refuses for every account until it is fixed, and its error names the account, the first folder from `accounts/` down that fails (from `engines/` down for a Codex folder account, whose own folder the save checks instead), and the fix for what is there: `chmod 700` for a mode, `chmod -N` for an access list, a move for a link (never a `chmod`, which would act on what it points to), a file or another user's folder, or `agent-balancer remove <label>` to drop the account. Every printed command goes through one renderer. `--model` only
 chooses the Fable rules (7.2 rule 4) and must match `\A[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}\z`.
 It is never printed into a command. A literal path in the prefix is required, never a
 substitution, so the account stays visible to a reader.
@@ -2015,8 +2066,11 @@ claude -p "Reply with the single word OK." --model haiku --tools "" --disallowed
   cannot remove a variable, so it is not given while the shell holds that engine's own home
   variable or keys (for `codex`: `CODEX_HOME`, `OPENAI_API_KEY` and `CODEX_API_KEY`). One table in
   code (`ChildEnvironment`) holds these lists, and one switch makes each of them all seven names (a
-  typed line all but `CLAUDE_CONFIG_DIR`) for every child. `doctor` warns, by name only and never
-  by value, when protected variables exist in the user's shell.
+  typed line all but `CLAUDE_CONFIG_DIR`) for every child. Every child of a Codex folder account
+  (its read, its launch, `login` and `logout`) gets `CODEX_HOME` set to the account's own folder,
+  `engines/codex/<label>/`, which is never Codex's default folder; `logout` gets the person launch's
+  environment with no terminal input. `doctor` warns, by name only and never by value, when
+  protected variables exist in the user's shell.
 - `--tools` does not cover MCP tools, so the probe also denies `mcp__*` tools and passes
   `--strict-mcp-config` with no `--mcp-config`.
 - The runner finds `claude` only in a fixed list (`~/.local/bin`, `/opt/homebrew/bin`,
@@ -4126,7 +4180,9 @@ empty lists, and the events record keeps only each label's newest line.
   8. The data folder goes when nothing is left in it, through one `rmdir` that never follows a
      link and never removes a folder that holds anything. `accounts/`, a kept tombstone or any
      entry the tool did not make keeps it, and each entry directly in it whose name the tool
-     never writes there is counted. One the volume takes for one of the tool's names, such as a
+     never writes there is counted. `engines/`, which holds the Codex folder accounts' folders,
+     is one such entry: it is never opened, so each folder stays as it is, with the account's
+     sign-in and the tool's `config.toml`, as a Claude Code account folder does. One the volume takes for one of the tool's names, such as a
      file `Logs` where `logs/` belongs on a volume that ignores case, is counted once, by the
      step for that name.
 
@@ -4171,6 +4227,12 @@ empty lists, and the events record keeps only each label's newest line.
                                           upkeep rule in 4A.6
   accounts/<label>/.claude/        0700   folder accounts only (section 5.1); the tool writes only
                                           the links listed in links.json
+  engines/codex/<label>/           0700   Codex folder accounts only (Providers, Codex): the
+                                          account's CODEX_HOME. Codex keeps its own files here,
+                                          its sign-in included, which the tool never opens,
+                                          reads, copies or deletes
+  engines/codex/<label>/config.toml 0600  the one file the tool writes there, holding only
+                                          cli_auth_credentials_store = "file"; never a credential
   links.json                       0600   link manifest: `links` (each a `path` and the `target` it
                                           points to), `linkedLabels` (the folder accounts a `link`
                                           run finished for, an empty list of links included) and

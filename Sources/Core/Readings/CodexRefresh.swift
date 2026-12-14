@@ -13,6 +13,8 @@ public enum CodexStatus: Equatable, Sendable {
 public struct CodexRefresh: Equatable, Sendable {
     public var label: String
     public var status: CodexStatus
+    /// The account's kind, which says how it signs in again.
+    public var kind: String = Kind.login
 
     public var failed: Bool {
         if case .unavailable = status { return true }
@@ -25,6 +27,11 @@ public struct CodexRefresh: Equatable, Sendable {
         switch status {
         case .read(let reading): return Self.summary(reading, prefix: "read")
         case .fresh(let reading): return Self.summary(reading, prefix: "fresh")
+        case .unavailable(.signedOut, let note) where kind == Kind.folder:
+            // `codex login` would sign in Codex's own folder, not the account's.
+            return
+                "unavailable (signed out: sign in with agent-balancer login \(Display.safe(label, limit: 32)))"
+                + (note.map { " " + $0 } ?? "")
         case .unavailable(let reason, let note):
             return "unavailable (\(Self.text(reason)))" + (note.map { " " + $0 } ?? "")
         }
@@ -53,15 +60,16 @@ public struct CodexRefresh: Equatable, Sendable {
     }
 }
 
-/// Reads the Codex login account's usage through `codex app-server` and stores the reading. The
-/// vendor's folder is never written and no sign-in file is opened: the program does its own.
+/// Reads a Codex account's usage through `codex app-server` and stores the reading: the login
+/// account's in the vendor's default folder, a folder account's in its own folder. No folder of
+/// the vendor's is written and no sign-in file is opened: the program does its own.
 public struct CodexReader: Sendable {
     public let context: ToolContext
     public let config: Config
     public var store: ReadingStore
     public var clock: @Sendable () -> Date = { Date() }
     private let runner: CodexRunner
-    private let provider = CodexProvider()
+    private let provider: CodexProvider
     private let writer: NoFollowWriter
 
     /// Seconds to wait for another read of the same account.
@@ -77,6 +85,7 @@ public struct CodexReader: Sendable {
         self.config = config
         self.store = store ?? ReadingStore(context: context)
         self.runner = CodexRunner(context: context, candidates: candidates)
+        self.provider = CodexProvider(context: context)
         self.writer = NoFollowWriter(root: context.dataRoot)
     }
 
@@ -89,8 +98,12 @@ public struct CodexReader: Sendable {
 
     public func refresh(account: Account, force: Bool) -> CodexRefresh {
         func result(_ status: CodexStatus) -> CodexRefresh {
-            CodexRefresh(label: account.label, status: status)
+            CodexRefresh(label: account.label, status: status, kind: account.kind)
         }
+        // A folder account's read also opens its own folder, through the folder checks.
+        let own: [NoFollowWriter.Target] =
+            account.kind == Kind.folder
+            ? [.folder(CodexFolder.folders(label: account.label), [.open])] : []
         let plan = NoFollowWriter.Plan(
             step: "check",
             targets: [
@@ -99,7 +112,7 @@ public struct CodexReader: Sendable {
                 .file(
                     Layout.readingsFolders, Layout.readingName(account.label),
                     [.read, .replace, .delete]),
-            ])
+            ] + own)
         return NoFollowWriter.run(context.dataRoot, plan) {
             do {
                 let maxAge = config.picker.maxReadingAgeMinutes
@@ -133,16 +146,29 @@ public struct CodexReader: Sendable {
         guard let command = provider.readCommand(for: account) else {
             return try fail(account, .vendorChanged(field: "kind"), note: nil)
         }
+        // A folder account is read only in its own folder, never with the variable unset.
+        var home: URL?
+        if account.kind == Kind.folder {
+            do {
+                let folder = try CodexFolder.usableHome(context: context, label: account.label)
+                try CodexRunner.requireOwnHome(folder, context: context)
+                home = folder
+            } catch let error as ToolError {
+                return try fail(
+                    account, .vendorChanged(field: "folder"),
+                    note: Display.safe(error.message, limit: 400))
+            }
+        }
         let version: String?
         do {
-            version = Self.version(of: try runner.version())
+            version = Self.version(of: try runner.version(home: home))
         } catch let error as ToolError {
             return try fail(account, .notInstalled, note: Display.safe(error.message, limit: 400))
         }
         let output: RunOutput
         do {
             output = try runner.exchange(
-                command, passProxyEnv: config.probe.passProxyEnv,
+                command, home: home, passProxyEnv: config.probe.passProxyEnv,
                 timeout: Double(config.probe.timeoutSeconds))
         } catch let error as ToolError {
             return try fail(account, .notInstalled, note: Display.safe(error.message, limit: 400))

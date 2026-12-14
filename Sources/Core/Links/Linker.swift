@@ -64,6 +64,12 @@ public enum Linker {
         guard account.kind == Kind.folder else {
             throw ToolError("'\(Display.safe(label, limit: 32))' is not a folder account.")
         }
+        // Links share Claude Code's settings, so another engine's folder never gets one.
+        guard account.resolvedEngine == Engine.claude else {
+            throw ToolError(
+                "'\(Display.safe(label, limit: 32))' is a Codex account. Only a Claude Code folder account takes links."
+            )
+        }
         let folder = try FolderPaths.configDir(context: context, label: label)
         switch FolderPaths.state(context: context, label: label) {
         case .ready: break

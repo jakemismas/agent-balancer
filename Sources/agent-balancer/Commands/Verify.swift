@@ -23,6 +23,9 @@ struct VerifyCommand: ParsableCommand {
         else {
             throw ToolError("No folder account is labelled '\(Display.safe(label, limit: 32))'.")
         }
+        guard account.resolvedEngine == Engine.claude else {
+            throw ToolError(Shared.claudeFolderOnly(label))
+        }
         let hooks = HookRecord(context: context)
         let state = hooks.currentState()
         let now = Date()

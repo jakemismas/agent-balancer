@@ -1,16 +1,26 @@
 import Foundation
 
 /// Codex on the provider layer: usage comes from `codex app-server` over standard input and output,
-/// for the login account in the vendor's default home. The tool never writes that home and never
-/// asks the program to refresh a sign-in.
+/// for the login account in the vendor's default home and for a folder account in the folder the
+/// tool made for it. The tool never writes the vendor's home and never asks the program to refresh
+/// a sign-in.
 public struct CodexProvider: Provider {
-    public init() {}
+    /// The data folder that holds a folder account's own folder; nil for a provider that only
+    /// reads, which can make a recipe for the login account alone.
+    public let context: ToolContext?
+
+    public init(context: ToolContext? = nil) {
+        self.context = context
+    }
 
     public var spec: EngineSpec { EngineTable.codex }
 
-    /// One exchange with the app server. A kind other than a login has no read in this version.
+    public func bound(to context: ToolContext) -> any Provider { CodexProvider(context: context) }
+
+    /// One exchange with the app server, for a login or a folder account; the runner sets a folder
+    /// account's own folder as `CODEX_HOME`. A token account has no read.
     public func readCommand(for account: Account) -> ChildCommand? {
-        guard account.kind == Kind.login else { return nil }
+        guard account.kind == Kind.login || account.kind == Kind.folder else { return nil }
         return .exchange(
             spec.program, arguments: EngineTable.CodexCommands.appServer,
             requests: CodexWire.requests, responseID: CodexWire.rateLimitsID)
@@ -28,14 +38,28 @@ public struct CodexProvider: Provider {
         }
     }
 
-    /// The program with no arguments and no environment of its own: a login account uses the
-    /// vendor's default home, so no home variable is set, and no credential travels.
+    /// The program with no arguments and no credential. A login account uses the vendor's default
+    /// home, so no home variable is set. A folder account gets `CODEX_HOME` set to its own folder,
+    /// which must be usable now; a recipe for it never leaves the variable out, since the program
+    /// would then use the default home.
     public func recipe(for account: Account, caller: CallerSettings?) throws -> LaunchRecipe {
-        guard account.kind == Kind.login else {
-            throw ToolError("A Codex account must be a login account in this version.")
+        var environment: [String: String] = [:]
+        switch account.kind {
+        case Kind.login:
+            break
+        case Kind.folder:
+            guard let context else {
+                throw ToolError("A recipe for a Codex folder account needs its data folder.")
+            }
+            let folder = try CodexFolder.usableHome(context: context, label: account.label)
+            guard let home = ChildEnvironment.home(of: spec, folder: folder, context: context)
+            else { throw ToolError(CodexRunner.defaultHomeRefusal, code: .checkFailed) }
+            environment[home.name] = home.path
+        default:
+            throw ToolError("A Codex account must be a login or folder account.")
         }
         return LaunchRecipe(
-            program: spec.program, arguments: [], environment: [:],
-            unsetNames: EnginePick.unsetNames(spec: spec, environment: [:]))
+            program: spec.program, arguments: [], environment: environment,
+            unsetNames: EnginePick.unsetNames(spec: spec, environment: environment))
     }
 }

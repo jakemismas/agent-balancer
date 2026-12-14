@@ -66,7 +66,13 @@ if [ "$#" -eq 0 ]; then
   if [ -f "$dir/codex-exit" ]; then exit "$(cat "$dir/codex-exit")"; fi
   exit 0
 fi
-# Any other start answers with the reply the test staged: a login or a version.
+# A login runs with the terminal attached, so what it shows is the person's own, as a launch's is:
+# it prints nothing and ends with the status a test chose.
+if [ "$1" = "login" ]; then
+  if [ -f "$dir/codex-exit" ]; then exit "$(cat "$dir/codex-exit")"; fi
+  exit 0
+fi
+# Any other start answers with the reply the test staged, such as a logout.
 if [ -f "$dir/codex-stdout.txt" ]; then cat "$dir/codex-stdout.txt"; fi
 if [ -f "$dir/codex-exit" ]; then exit "$(cat "$dir/codex-exit")"; fi
 exit 0

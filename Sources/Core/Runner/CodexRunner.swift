@@ -1,8 +1,9 @@
 import Foundation
 
-/// Starts `codex` for a read (`--version` and one `app-server` exchange, each with arguments from
-/// the engine table) and for a person's launch, which takes no argument. The program is found only
-/// in its fixed folders, after the tests of a binary that `claude` gets.
+/// Starts `codex` for a read (`--version` and one `app-server` exchange), for a folder account's
+/// `login` and `logout`, each with arguments from the engine table, and for a person's launch,
+/// which takes no argument. The program is found only in its fixed folders, after the tests of a
+/// binary that `claude` gets.
 public struct CodexRunner: Sendable {
     public let context: ToolContext
     private let locator: ClaudeRunner
@@ -37,41 +38,79 @@ public struct CodexRunner: Sendable {
         }
     }
 
-    /// Starts `codex` for a person with the terminal attached: no argument, the person's
-    /// environment minus what `ChildEnvironment.person` strips for Codex, and no home variable, so
-    /// Codex uses its own default folder. Returns the exit status, or 128 plus the signal number.
-    public func launchAttached() throws -> Int32 {
-        try locator.launchAttached(spec: EngineTable.codex, arguments: [], configDir: nil)
+    /// Why no child starts for a folder whose `CODEX_HOME` would be left unset or name the
+    /// vendor's default folder: either sends the program to the default sign-in.
+    static let defaultHomeRefusal =
+        "The folder of this account is Codex's own default folder, so Codex was not started: this tool never points CODEX_HOME there."
+
+    /// Refuses `home` unless `CODEX_HOME` set to it names that folder and not the default one.
+    static func requireOwnHome(_ home: URL, context: ToolContext) throws {
+        guard ChildEnvironment.home(of: EngineTable.codex, folder: home, context: context) != nil
+        else { throw ToolError(defaultHomeRefusal, code: .checkFailed) }
     }
 
-    private func environment(for exe: URL, passProxyEnv: Bool) -> [String: String] {
-        ChildEnvironment.probe(
-            spec: EngineTable.codex, context: context,
-            programFolder: exe.deletingLastPathComponent(), configDir: nil,
-            passProxyEnv: passProxyEnv)
+    /// Starts `codex` for a person with the terminal attached: no argument and the person's
+    /// environment minus what `ChildEnvironment.person` strips for Codex. A folder account's
+    /// folder goes in as `CODEX_HOME`; with no folder, Codex uses its own default folder. Returns
+    /// the exit status, or 128 plus the signal number.
+    public func launchAttached(home: URL? = nil) throws -> Int32 {
+        if let home { try Self.requireOwnHome(home, context: context) }
+        return try locator.launchAttached(spec: EngineTable.codex, arguments: [], configDir: home)
     }
 
-    /// `codex --version`.
-    func version(timeout: TimeInterval = 20) throws -> RunOutput {
+    /// `codex login` for a folder account, with the terminal attached and `CODEX_HOME` set to the
+    /// account's folder. Returns the exit status, or 128 plus the signal number.
+    public func loginAttached(home: URL) throws -> Int32 {
+        try Self.requireOwnHome(home, context: context)
+        return try locator.launchAttached(
+            spec: EngineTable.codex, arguments: EngineTable.CodexCommands.login, configDir: home)
+    }
+
+    /// `codex logout` for a folder account, with `CODEX_HOME` set to the account's folder and no
+    /// terminal input. Its output is captured for the exit status alone.
+    public func logout(home: URL, timeout: TimeInterval = 30) throws -> RunOutput {
+        try Self.requireOwnHome(home, context: context)
         let exe = try locate()
         return try ChildProcess.run(
-            executable: exe, program: "codex", arguments: EngineTable.CodexCommands.version,
-            environment: environment(for: exe, passProxyEnv: false),
+            executable: exe, program: "codex", arguments: EngineTable.CodexCommands.logout,
+            environment: ChildEnvironment.person(
+                spec: EngineTable.codex, context: context, configDir: home),
             workingDirectory: context.home, timeout: timeout, outputCap: 65_536,
             inheritInput: false, rawOutput: nil)
     }
 
-    /// One exchange with `codex app-server`, as `command` names it. Any other command is refused.
-    func exchange(_ command: ChildCommand, passProxyEnv: Bool, timeout: TimeInterval) throws
-        -> RunOutput
+    private func environment(for exe: URL, home: URL?, passProxyEnv: Bool) throws
+        -> [String: String]
     {
+        if let home { try Self.requireOwnHome(home, context: context) }
+        return ChildEnvironment.probe(
+            spec: EngineTable.codex, context: context,
+            programFolder: exe.deletingLastPathComponent(), configDir: home,
+            passProxyEnv: passProxyEnv)
+    }
+
+    /// `codex --version`, in a folder account's own folder when `home` names one.
+    func version(home: URL? = nil, timeout: TimeInterval = 20) throws -> RunOutput {
+        let exe = try locate()
+        return try ChildProcess.run(
+            executable: exe, program: "codex", arguments: EngineTable.CodexCommands.version,
+            environment: environment(for: exe, home: home, passProxyEnv: false),
+            workingDirectory: context.home, timeout: timeout, outputCap: 65_536,
+            inheritInput: false, rawOutput: nil)
+    }
+
+    /// One exchange with `codex app-server`, as `command` names it, in a folder account's own
+    /// folder when `home` names one. Any other command is refused.
+    func exchange(
+        _ command: ChildCommand, home: URL? = nil, passProxyEnv: Bool, timeout: TimeInterval
+    ) throws -> RunOutput {
         guard case .exchange(let program, let arguments, let requests, let responseID) = command,
             program == .codex
         else { throw ToolError("This command is not a Codex exchange.", code: .checkFailed) }
         let exe = try locate()
         return try ChildExchange.run(
             executable: exe, program: "codex", arguments: arguments,
-            environment: environment(for: exe, passProxyEnv: passProxyEnv),
+            environment: environment(for: exe, home: home, passProxyEnv: passProxyEnv),
             workingDirectory: context.home, requests: requests, responseID: responseID,
             timeout: timeout, outputCap: 1_048_576)
     }

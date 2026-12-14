@@ -7,7 +7,7 @@ struct LoginCommand: ParsableCommand {
         commandName: "login",
         abstract: "Sign a token or folder account in. A token is never shown.",
         discussion:
-            "A token account runs `claude setup-token`: the browser opens and you approve there. With --paste, you run it yourself and paste the token at a hidden prompt. A folder account starts `claude` in its own folder, or with --browser runs `claude auth login` there."
+            "A token account runs `claude setup-token`: the browser opens and you approve there. With --paste, you run it yourself and paste the token at a hidden prompt. A folder account starts `claude` in its own folder, or with --browser runs `claude auth login` there. A Codex folder account runs `codex login` in its own folder, which signs in the way Codex's own login does."
     )
 
     @Argument(help: "The label of a token or folder account.") var label: String
@@ -28,9 +28,18 @@ struct LoginCommand: ParsableCommand {
             throw ToolError("No account is labelled '\(Display.safe(label))'.")
         }
         guard account.resolvedEngine == Engine.claude else {
-            throw ToolError(
-                "'\(Display.safe(label))' is a Codex account. Sign in with `codex login` in Terminal, then run `agent-balancer refresh`."
-            )
+            guard account.resolvedEngine == Engine.codex, account.kind == Kind.folder else {
+                throw ToolError(
+                    "'\(Display.safe(label))' is a Codex account. Sign in with `codex login` in Terminal, then run `agent-balancer refresh`."
+                )
+            }
+            guard !paste, !browser else {
+                throw ToolError(
+                    "--paste and --browser are for Claude Code accounts. A Codex folder account signs in through Codex's own login."
+                )
+            }
+            try loginCodexFolder(context, account: account)
+            return
         }
         if account.kind == Kind.folder {
             guard !paste else {
@@ -97,6 +106,32 @@ struct LoginCommand: ParsableCommand {
             if !rejected { print(Messages.tokenSavedNoSignIn(label)) }
             throw ExitCode.failure
         }
+    }
+
+    // MARK: Codex folder accounts
+
+    /// `codex login` in the account's own folder. The sign-in is Codex's, so the tool reads
+    /// nothing of it; the next refresh reads the account's usage.
+    private func loginCodexFolder(_ context: ToolContext, account: Account) throws {
+        let safe = Display.safe(label, limit: 32)
+        // The folder is checked before the message, so a refusal starts nothing.
+        _ = try CodexFolder.usableHome(context: context, label: label)
+        print("Starting Codex's own login in the folder of '\(safe)'. Finish the sign-in there.")
+        fflush(stdout)
+        let done = try CodexSignIn.login(
+            context: context, account: account, runner: CodexRunner(context: context))
+        Shared.rebuildStatus(context)
+        if let left = done.readingLeft {
+            print("Error: The stored reading of '\(safe)' could not be deleted. " + left)
+        }
+        guard done.status == 0 else {
+            print(
+                "Codex's login ended with status \(done.status), so '\(safe)' may not be signed in."
+            )
+            throw ExitCode.failure
+        }
+        if done.readingLeft != nil { throw ExitCode.failure }
+        print("Codex's login finished. Next, run `agent-balancer refresh` to read its usage.")
     }
 
     // MARK: Folder accounts

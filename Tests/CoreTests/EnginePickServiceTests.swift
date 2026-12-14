@@ -27,6 +27,10 @@ import Testing
 
     // MARK: Schema 2
 
+    /// The test engine's recipe sets its home variable, so the typed line sets it too, before the
+    /// engine's own literal: a line that left out what `env` sets would start another account.
+    static let typedHome = "CODEX_HOME='/fake/\(alpha)/a1' "
+
     @Test func aTypedPickOfAnotherEngineCarriesItsOwnLiterals() throws {
         let w = try world(prefix: "FAKE_PREFIX=1 ", args: "--fake-args")
         let result = try w.service.pick(PickRequest(engine: Self.alpha))
@@ -36,7 +40,7 @@ import Testing
         #expect(result.program == "codex")
         #expect(result.args == [])
         #expect(result.env == ["CODEX_HOME": "/fake/\(Self.alpha)/a1"])
-        #expect(result.launchPrefix == "FAKE_PREFIX=1 ")
+        #expect(result.launchPrefix == Self.typedHome + "FAKE_PREFIX=1 ")
         #expect(result.launchArgs == "--fake-args")
         #expect(!result.backgroundOnly)
         #expect(result.unsetEnv == nil)
@@ -44,7 +48,7 @@ import Testing
         #expect(json["schemaVersion"] as? Int == 2)
         #expect(json["engine"] as? String == Self.alpha)
         #expect(json["program"] as? String == "codex")
-        #expect(json["launchPrefix"] as? String == "FAKE_PREFIX=1 ")
+        #expect(json["launchPrefix"] as? String == Self.typedHome + "FAKE_PREFIX=1 ")
         #expect(json["backgroundOnly"] as? Bool == false)
         let candidates = try #require(json["candidates"] as? [[String: Any]])
         #expect(candidates.first?["engine"] as? String == Self.alpha)
@@ -53,7 +57,8 @@ import Testing
     @Test func anEmptyTablePrefixGivesAnEmptyLiteralNotNull() throws {
         let w = try world(prefix: "")
         let json = try object(try w.service.pick(PickRequest(engine: Self.alpha)))
-        #expect(json["launchPrefix"] as? String == "")
+        // The engine's literal is empty, so the line holds only the home variable; never null.
+        #expect(json["launchPrefix"] as? String == Self.typedHome)
     }
 
     @Test func underACallerThatLaunchesTheTypedFieldsStayNull() throws {

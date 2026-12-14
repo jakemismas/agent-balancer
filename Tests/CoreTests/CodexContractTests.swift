@@ -126,10 +126,17 @@ enum CodexReplies {
                     responseID: CodexWire.rateLimitsID))
     }
 
-    @Test func aKindOtherThanLoginHasNoReadAndNoRecipe() {
+    @Test func aTokenAccountHasNoReadAndNoRecipeAndAFolderAccountReadsTheSameExchange() {
+        var token = Self.account
+        token.kind = Kind.token
+        #expect(Self.provider.readCommand(for: token) == nil)
+        #expect(throws: ToolError.self) { try Self.provider.recipe(for: token, caller: nil) }
         var folder = Self.account
         folder.kind = Kind.folder
-        #expect(Self.provider.readCommand(for: folder) == nil)
+        // The same constant exchange: only the folder the runner sets differs.
+        #expect(
+            Self.provider.readCommand(for: folder) == Self.provider.readCommand(for: Self.account))
+        // A provider with no data folder cannot name the account's folder, so it gives no recipe.
         #expect(throws: ToolError.self) { try Self.provider.recipe(for: folder, caller: nil) }
     }
 

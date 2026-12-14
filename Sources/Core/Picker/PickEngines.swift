@@ -66,12 +66,24 @@ extension PickService {
                 spec: spec, accounts: accounts, readings: readings, config: config,
                 exclude: request.exclude, ambient: context.ambient, caller: request.caller,
                 hasProvider: provider != nil, programRefusal: programRefusal(of: spec),
+                folderRefusals: folderRefusals(accounts),
                 health: { account, reading in
                     provider?.health(from: reading.map { .reading($0) } ?? .unavailable(.signedOut))
                         ?? .unknown
                 }, openLeases: counts, now: now)
             out.candidates[engine] = evaluation.candidates
             if let contender = evaluation.contender { out.contenders.append(contender) }
+        }
+        return out
+    }
+
+    /// Why each Codex folder account of `accounts` cannot start in its folder now, by label, as
+    /// its recipe would refuse. No program is started.
+    func folderRefusals(_ accounts: [Account]) -> [String: String] {
+        var out: [String: String] = [:]
+        for account in accounts
+        where account.resolvedEngine == Engine.codex && account.kind == Kind.folder {
+            out[account.label] = CodexFolder.unusableReason(context: context, label: account.label)
         }
         return out
     }
@@ -160,14 +172,15 @@ extension PickService {
             reason: winner.reason, candidates: [], dryRun: request.dryRun)
         var leaseId: String?
         if !request.dryRun {
-            let recipe = try provider.recipe(for: account, caller: caller)
+            let recipe = try provider.bound(to: context).recipe(for: account, caller: caller)
             try EnginePick.checkRecipe(recipe, spec: spec)
             result.program = recipe.program.rawValue
             result.env = recipe.environment
             result.args = recipe.arguments
             switch request.caller {
             case .typed:
-                result.launchPrefix = spec.launchPrefix
+                result.launchPrefix =
+                    try EnginePick.homeAssignment(recipe: recipe, spec: spec) + spec.launchPrefix
                 result.launchArgs = spec.launchArgs
             case .launcher:
                 result.unsetEnv = EnginePick.unsetNames(

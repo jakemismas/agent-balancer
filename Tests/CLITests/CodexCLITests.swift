@@ -89,7 +89,6 @@ import Testing
         defer { cli.cleanup() }
         for args in [
             ["add", "cx", "--engine", "codex", "--kind", "token"],
-            ["add", "cx", "--engine", "codex", "--kind", "folder"],
             ["add", "cx", "--engine", "antigravity"], ["add", "cx", "--engine", "nope"],
         ] {
             let out = try cli.run(args)

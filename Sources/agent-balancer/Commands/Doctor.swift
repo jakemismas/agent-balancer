@@ -120,7 +120,10 @@ struct DoctorCommand: ParsableCommand {
                 print("  note: \(Messages.notCarriedOver)")
             }
         }
-        print("session folder: \(SessionFolder.describe(context: context, config: config))")
+        // Only a Claude Code folder account's folder can hold a Claude Code session.
+        print(
+            "session folder: \(SessionFolder.describe(context: context, config: config.claudeOnly))"
+        )
 
         for label in TokenAccounts.labelsWithoutAccount(context: context, config: config) {
             print(

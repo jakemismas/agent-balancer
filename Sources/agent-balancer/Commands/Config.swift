@@ -138,7 +138,9 @@ struct ConfigCommand: ParsableCommand {
             // A rename saved with a step left over says so and exits 1.
             if let unfinished = changed.unfinished { throw ToolError(unfinished) }
             // A new email is checked as `status` checks it, since no check of the old one counts.
+            // Another engine's sign-in is its own program's, so Claude Code never checks it.
             if words.count == 3, words[1] == "email", let account = config.account(words[0]),
+                account.resolvedEngine == Engine.claude,
                 let handler = AccountKinds.handler(for: account.kind)
             {
                 let check = handler.check(

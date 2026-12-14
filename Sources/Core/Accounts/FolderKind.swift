@@ -72,13 +72,12 @@ public enum FolderPaths {
         }
     }
 
-    /// The first folder from `accounts` down to the label's folder that is not a real folder of
-    /// the user's passing the folder checks, as the person types it, with what is there.
-    private static func refusedPlace(context: ToolContext, label: String) -> (
+    /// The first folder of `path`, from its top down to the label's folder, that is not a real
+    /// folder of the user's passing the folder checks, as the person types it, with what is there.
+    private static func refusedPlace(context: ToolContext, path: [String]) -> (
         place: String, entry: NoFollowWriter.PlaceEntry
     ) {
         let writer = NoFollowWriter(root: context.dataRoot)
-        let path = folders(label: label)
         var found = (depth: path.count, entry: NoFollowWriter.PlaceEntry.problem(.cannotCheck))
         for depth in 1...path.count {
             let entry = writer.placeEntryOpening(
@@ -124,8 +123,15 @@ public enum FolderPaths {
     public static func refusalText(context: ToolContext, label: String, orRemove: Bool = true)
         -> String
     {
+        refusalText(context: context, label: label, path: folders(label: label), orRemove: orRemove)
+    }
+
+    /// `refusalText` for the account folder at `path` below the data folder.
+    static func refusalText(context: ToolContext, label: String, path: [String], orRemove: Bool)
+        -> String
+    {
         let safe = Display.safe(label, limit: 32)
-        let (place, entry) = refusedPlace(context: context, label: label)
+        let (place, entry) = refusedPlace(context: context, path: path)
         let remove = orRemove ? "or run `agent-balancer remove \(safe)`" : "then add it again"
         let why: String
         switch entry {

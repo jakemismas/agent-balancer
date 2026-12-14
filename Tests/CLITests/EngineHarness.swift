@@ -82,10 +82,10 @@ enum TreeSnapshot {
 enum EngineHomes {
     static func token(_ prefix: String) -> String { prefix + Canary.randomTail(40) }
 
-    /// One sign-in file per name of the denylist, at the place its vendor keeps it. The homes the
-    /// tool would make for an engine account (`~/.agent-balancer/engines/<engine>/<label>/`) are
-    /// not planted: no command makes or removes one yet, so a plant there tests nothing. The change
-    /// that lets `add` make one plants it with its scenario.
+    /// One sign-in file per name of the denylist, at the place its vendor keeps it. The home the
+    /// tool makes for an engine account (`~/.agent-balancer/engines/<engine>/<label>/`) is not
+    /// planted here: `add` makes it, so the Codex folder scenario plants its sign-in once `add`
+    /// has run (`CodexFolderCLITests`).
     static func signIns() -> [PlantedSignIn] {
         let claude = "sk-" + "ant-" + "oat01-"
         func made(_ engine: String, _ file: String, _ path: String, _ prefix: String)

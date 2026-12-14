@@ -155,19 +155,24 @@ struct MatrixRun: Sendable {
                 MatrixRun(args: ["add", "pool2"]),
                 MatrixRun(args: ["add", "pool3", "--kind", "folder"]),
                 MatrixRun(args: ["add", "cx2", "--engine", "codex"]),
+                MatrixRun(args: ["add", "cfx2", "--engine", "codex", "--kind", "folder"]),
             ],
             "login": [
                 MatrixRun(args: ["login", "tok", "--paste"], typesCanary: "oauth-token"),
                 MatrixRun(args: ["login", "tok"]),
                 MatrixRun(args: ["login", "spare"]),
                 MatrixRun(args: ["login", "cx"]),
+                MatrixRun(args: ["login", "cfx"]),
             ],
+            "logout": [MatrixRun(args: ["logout", "cfx"]), MatrixRun(args: ["logout", "cx"])],
             "remove": [
                 MatrixRun(args: ["remove", "spare"]), MatrixRun(args: ["remove", "cx"]),
+                MatrixRun(args: ["remove", "cfx"]),
             ],
             "run": [
                 MatrixRun(args: ["run", "--print-command", "main"]),
                 MatrixRun(args: ["run", "main"]), MatrixRun(args: ["run", "cx"]),
+                MatrixRun(args: ["run", "cfx"]),
             ],
             "uninstall": [MatrixRun(args: ["uninstall"])],
             "signin-check": [MatrixRun(args: ["signin-check"])],
@@ -285,8 +290,9 @@ struct MatrixRun: Sendable {
     }
 
     /// A home with the fakes, a login account `main`, a token account `tok` signed in with the
-    /// planted token and a folder account `spare`, the default folder's settings file holding a
-    /// canary, and a vendor sign-in planted in every engine home.
+    /// planted token, a folder account `spare`, the Codex login account `cx` and the Codex folder
+    /// account `cfx`, the default folder's settings file holding a canary, and a vendor sign-in
+    /// planted in every engine home and in the folder the tool made for `cfx`.
     static func seed(_ canaries: [Canary]) throws -> CLIHome {
         let cli = try CLIHome()
         try cli.installVendorFakes()
@@ -309,13 +315,27 @@ struct MatrixRun: Sendable {
         _ = try cli.run(["login", "tok", "--paste"], env: env, stdin: token + "\n")
         _ = try cli.run(["add", "spare", "--kind", "folder"], env: env)
         _ = try cli.run(["add", "cx", "--engine", "codex"], env: env)
+        _ = try cli.run(["add", "cfx", "--engine", "codex", "--kind", "folder"], env: env)
+        try EngineHomes.plant([folderSignIn(canaries)], under: cli.home)
         return cli
+    }
+
+    static let folderSignInPath =
+        ".agent-balancer/engines/codex/cfx/" + CredentialDenylist.codexSignIn
+
+    /// Codex's own sign-in in the folder the tool made for `cfx`, holding the planted token.
+    static func folderSignIn(_ canaries: [Canary]) -> PlantedSignIn {
+        PlantedSignIn(
+            engine: Engine.codex, path: folderSignInPath,
+            canary: LeakMatrix.named(canaries, "oauth-token"))
     }
 
     /// Every place a run left something a scan reads.
     static func places(_ cli: CLIHome, _ out: Support.Output) -> [String: Data] {
         var found: [String: Data] = ["stdout": out.stdout, "stderr": out.stderr]
-        for (path, data) in Gathered.regularFiles(under: cli.dataRoot) {
+        // The sign-in planted in a folder the tool made is Codex's own, not the tool's output.
+        for (path, data) in Gathered.regularFiles(under: cli.dataRoot)
+        where ".agent-balancer/" + path != folderSignInPath {
             found["data/" + path] = data
         }
         // Outside the data folder, apart from what the test planted and the fakes' own records.
@@ -509,6 +529,8 @@ struct MatrixRun: Sendable {
         for needed in [
             ["refresh", "--force", "--label", "cx"], ["pick", "--json", "--engine", "codex"],
             ["add", "cx2", "--engine", "codex"], ["remove", "cx"], ["run", "cx"],
+            ["add", "cfx2", "--engine", "codex", "--kind", "folder"], ["login", "cfx"],
+            ["logout", "cfx"], ["remove", "cfx"], ["run", "cfx"],
         ] {
             #expect(runs.contains(needed), "\(needed)")
         }

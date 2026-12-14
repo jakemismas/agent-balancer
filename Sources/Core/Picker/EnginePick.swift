@@ -41,11 +41,13 @@ public enum EnginePick {
     /// account's stored reading; nothing here refreshes one. `health` is the engine's own word on
     /// an account's sign-in. A reading `config.picker` calls stale, one past a reset, one without
     /// a weekly window and one that came from a vendor version outside the tested window leave
-    /// the account out.
+    /// the account out. `folderRefusals` holds, by label, why a folder account's folder cannot be
+    /// used now, as its caller found it.
     public static func evaluate(
         spec: EngineSpec, accounts: [Account], readings: [String: Reading], config: Config,
         exclude: [String] = [], ambient: [String: String] = [:], caller: PickCaller = .typed,
         hasProvider: Bool = true, programRefusal: String? = nil,
+        folderRefusals: [String: String] = [:],
         health: (Account, Reading?) -> SignInHealth,
         openLeases: [String: Int], now: Date
     ) -> Evaluation {
@@ -54,7 +56,7 @@ public enum EnginePick {
             let skip = skipReason(
                 spec: spec, account: account, reading: reading, exclude: exclude,
                 ambient: ambient, caller: caller, hasProvider: hasProvider,
-                programRefusal: programRefusal,
+                programRefusal: programRefusal, folderRefusal: folderRefusals[account.label],
                 health: hasProvider ? health(account, reading) : .unknown, now: now)
             return PickInput(account: account, reading: reading, skip: skip)
         }
@@ -78,7 +80,8 @@ public enum EnginePick {
     static func skipReason(
         spec: EngineSpec, account: Account, reading: Reading?, exclude: [String],
         ambient: [String: String], caller: PickCaller, hasProvider: Bool,
-        programRefusal: String? = nil, health: SignInHealth, now: Date
+        programRefusal: String? = nil, folderRefusal: String? = nil, health: SignInHealth,
+        now: Date
     ) -> String? {
         if exclude.contains(account.label) { return "excluded by caller" }
         if account.role == Role.main {
@@ -90,6 +93,9 @@ public enum EnginePick {
         guard spec.kinds.contains(account.kind) else {
             return "this account kind is not available for this engine"
         }
+        // A folder that cannot be used now gives no recipe, as a Claude Code folder that fails
+        // its checks gives none, so the account is left out and another may win.
+        if let folderRefusal { return folderRefusal }
         if caller == .typed,
             let name = ChildEnvironment.typedRefusedNames(for: spec).first(where: {
                 ambient[$0] != nil
@@ -154,6 +160,18 @@ public enum EnginePick {
         ChildEnvironment.strippedNames(for: spec, stripAll: stripAll).filter {
             environment[$0] == nil
         }
+    }
+
+    /// What a typed line for a recipe of another engine sets before its program: the engine's
+    /// home variable, as a Claude Code folder account's line sets its own, or nothing when the
+    /// recipe sets none. A line without it would start the vendor's default account. The folder
+    /// must pass the pattern a typed line allows.
+    static func homeAssignment(recipe: LaunchRecipe, spec: EngineSpec) throws -> String {
+        guard let name = spec.homeVariable, let path = recipe.environment[name] else { return "" }
+        guard FolderPaths.isValidPath(path) else {
+            throw ToolError("The account folder path cannot be written safely into a command line.")
+        }
+        return "\(name)='\(path)' "
     }
 
     /// A recipe for another engine carries no `--settings`, no credential, and at most this

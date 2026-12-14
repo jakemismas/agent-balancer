@@ -288,7 +288,12 @@ A Codex account is added by the person with `agent-balancer add <label> --engine
 `agent-balancer refresh`. `pick --engine codex` offers it once a reading exists, and gives the program
 `codex`, with empty `args` and `env`, so there is no `--settings` and no credential, and an
 `unsetEnv` that names `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENAI_API_KEY` and `CODEX_API_KEY`;
-another vendor's key is not named. A failed read leaves no reading, so `pick` gives exit 2 for it
+another vendor's key is not named. A Codex folder account, which the person adds with
+`agent-balancer add <label> --engine codex --kind folder` and signs in with
+`agent-balancer login <label>`, differs in one way: `env` holds `CODEX_HOME`, set to the account's
+own folder, `unsetEnv` does not name it, and a typed `launchPrefix` sets it before `codex`. Apply
+the recipe the same way for both, without branching on the kind. A failed read leaves no reading,
+so `pick` gives exit 2 for it
 until a refresh succeeds, and it gives exit 2 while `codex` is missing from or refused in the
 folders this tool checks. `status --json` shows it under `engines.codex.accounts[]`. When a task
 lists `claude` and `codex` and only Claude is refused, `pick --task` skips Claude with its reason

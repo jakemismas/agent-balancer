@@ -54,4 +54,11 @@ public protocol Provider: Sendable {
     func parse(_ output: RunOutput, for account: Account, now: Date) -> ReadOutcome
     func health(from outcome: ReadOutcome) -> SignInHealth
     func recipe(for account: Account, caller: CallerSettings?) throws -> LaunchRecipe
+    /// The same provider for the data folder of `context`, which holds the folder of an account
+    /// kind that has its own. A provider that names no such folder returns itself.
+    func bound(to context: ToolContext) -> any Provider
+}
+
+extension Provider {
+    public func bound(to context: ToolContext) -> any Provider { self }
 }

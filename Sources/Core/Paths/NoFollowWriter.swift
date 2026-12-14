@@ -1136,6 +1136,73 @@ extension NoFollowWriter {
         NoFollowWriter.trace.note(root, .file(NoFollowWriter.joined(folders + [name]), .delete))
         return unlinkat(dir, name, 0) == 0
     }
+
+    /// What `removeOwnFile` did with the name.
+    public enum OwnFileRemoval: Equatable, Sendable {
+        case deleted
+        case missing
+        /// Something other than the file the tool wrote is there, so it stays as it is.
+        case kept
+        /// It was the tool's file, and the delete failed.
+        case failed
+    }
+
+    /// Runs after `removeOwnFile` read the file and before it checks the name again, so a test
+    /// can swap the file in that window.
+    static let beforeOwnFileDelete = WriteHook()
+
+    /// Deletes `<root>/<folders...>/<name>` only while it is the file the tool wrote: a regular
+    /// file of the user's whose `lstat` size is that of `expected`, opened with `O_NOFOLLOW` and
+    /// read through the reader with a limit one byte over it, holding exactly `expected`. Right
+    /// before the delete, the name must still be that file, with the same size and change time.
+    /// The check and the delete use one folder handle, so no folder can be swapped between them.
+    /// Anything else stays, and a file of another size or kind is never opened.
+    public func removeOwnFile(folders: [String], name: String, holding expected: Data) throws
+        -> OwnFileRemoval
+    {
+        try Paths.checkName(name)
+        let dir = try NoFollowWriter.openFolder(root: root, folders: folders, create: false)
+        if dir < 0 { return .missing }
+        defer { close(dir) }
+        var named = stat()
+        guard fstatat(dir, name, &named, AT_SYMLINK_NOFOLLOW) == 0 else {
+            return errno == ENOENT ? .missing : .kept
+        }
+        guard Self.isOwnFile(named, size: expected.count) else { return .kept }
+        Self.trace.note(root, .checked(Self.joined(folders + [name]), .readable))
+        let fd = Self.openFileNoFollow(in: dir, name: name)
+        guard fd >= 0 else { return .kept }
+        defer { close(fd) }
+        var opened = stat()
+        guard fstat(fd, &opened) == 0, Self.isSameFile(opened, named),
+            Self.isOwnFile(opened, size: expected.count),
+            let bytes = try? NoFollowReader.readAll(fd, name: name, limit: expected.count + 1),
+            bytes == expected
+        else { return .kept }
+        try Self.beforeOwnFileDelete.run(name)
+        var now = stat()
+        guard fstatat(dir, name, &now, AT_SYMLINK_NOFOLLOW) == 0, Self.isSameFile(now, opened)
+        else { return .kept }
+        Self.trace.note(root, .changed(Self.joined(folders)))
+        Self.trace.note(root, .file(Self.joined(folders + [name]), .delete))
+        return unlinkat(dir, name, 0) == 0 ? .deleted : .failed
+    }
+
+    /// Whether `st` is a regular file of the user's of `size` bytes.
+    private static func isOwnFile(_ st: stat, size: Int) -> Bool {
+        (st.st_mode & S_IFMT) == S_IFREG && st.st_uid == getuid() && st.st_size == size
+    }
+
+    /// Whether `a` and `b` are one file, unchanged between them: a write, a rename over it, a mode
+    /// or owner change and a new link each move its change time.
+    private static func isSameFile(_ a: stat, _ b: stat) -> Bool {
+        a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_mode == b.st_mode
+            && a.st_uid == b.st_uid && a.st_size == b.st_size
+            && a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec
+            && a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec
+            && a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec
+            && a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec
+    }
 }
 
 extension NoFollowWriter {

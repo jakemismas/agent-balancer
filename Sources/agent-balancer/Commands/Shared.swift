@@ -21,6 +21,12 @@ enum Shared {
         }
     }
 
+    /// What a command about a Claude Code folder account's links says of a Codex folder account,
+    /// which has none.
+    static func claudeFolderOnly(_ label: String) -> String {
+        "'\(Display.safe(label, limit: 32))' is a Codex account. This command is for a Claude Code folder account only."
+    }
+
     /// Consent commands refuse in a chat shell. The message never suggests unsetting a variable.
     static func requireOwnTerminal(_ context: ToolContext) throws {
         if context.inChatShell { throw ToolError(Messages.chatShellRefusal) }

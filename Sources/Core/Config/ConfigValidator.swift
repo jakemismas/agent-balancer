@@ -97,7 +97,12 @@ public enum ConfigValidator {
                 logins += 1
             }
             if account.kind == Kind.folder, let context {
-                try FolderPaths.requireUsable(context: context, label: account.label)
+                // A Codex folder account's folder is under `engines/codex`, not `accounts`.
+                if account.resolvedEngine == Engine.codex {
+                    try CodexFolder.requireValid(context: context, label: account.label)
+                } else {
+                    try FolderPaths.requireUsable(context: context, label: account.label)
+                }
             }
             if let ends = account.endsAt, !isValidDate(ends) {
                 throw ToolError("Account '\(label)': ends must be a date like 2026-12-31.")

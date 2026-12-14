@@ -193,7 +193,10 @@ It reads each tool's usage only through the source that tool documents:
 - Claude Code: a one-turn probe, read from the rate limits that `claude` reports in its reply.
 - Codex, which is being tested: the rate limits that codex app-server reports. After its opening
   handshake, the tool asks it only for the account and its rate limits. Sign in with Codex in your
-  own terminal, then add the account with `agent-balancer add <label> --engine codex`.
+  own terminal, then add the account with `agent-balancer add <label> --engine codex`. To give a
+  Codex sign-in a folder of its own, add it with
+  `agent-balancer add <label> --engine codex --kind folder` and sign it in with
+  `agent-balancer login <label>`, which runs Codex's own login in that folder.
 - Grok: not supported yet, because xAI documents no machine-readable quota command.
 - Antigravity: not supported yet. Its usage command is documented, but its output is not, so it
   waits on a real-account test.

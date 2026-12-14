@@ -74,7 +74,7 @@ public struct NoFollowReader: Sendable {
         return try readAll(fd, name: name, limit: limit)
     }
 
-    private static func readAll(_ fd: Int32, name: String, limit: Int) throws -> Data {
+    static func readAll(_ fd: Int32, name: String, limit: Int) throws -> Data {
         var st = stat()
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
             throw ToolError("Refused to read \(name): it is not a regular file.")

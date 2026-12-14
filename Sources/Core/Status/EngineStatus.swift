@@ -82,10 +82,17 @@ public enum EngineStatus {
         if reading == nil {
             unavailable = EngineUnavailable(code: "no_reading", command: "agent-balancer refresh")
         } else if health == .signedOut {
-            // Codex signs in with its own program; the others through this tool's `login`.
-            unavailable = EngineUnavailable(
-                code: "signed_out",
-                command: spec.engine == Engine.codex ? "codex login" : "agent-balancer login")
+            // Codex's login account signs in with its own program, a Codex folder account through
+            // this tool's `login` in its folder, and the others through this tool's `login`.
+            let command: String
+            if spec.engine != Engine.codex {
+                command = "agent-balancer login"
+            } else if account.kind == Kind.folder {
+                command = "agent-balancer login \(Display.safe(account.label, limit: 32))"
+            } else {
+                command = "codex login"
+            }
+            unavailable = EngineUnavailable(code: "signed_out", command: command)
         } else if health == .unknown {
             unavailable = EngineUnavailable(code: "unknown", command: "agent-balancer doctor")
         } else if let window = spec.testedVersions, let version,

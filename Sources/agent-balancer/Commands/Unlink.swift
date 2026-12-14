@@ -22,6 +22,9 @@ struct UnlinkCommand: ParsableCommand {
         else {
             throw ToolError("No folder account is labelled '\(Display.safe(label, limit: 32))'.")
         }
+        guard account.resolvedEngine == Engine.claude else {
+            throw ToolError(Shared.claudeFolderOnly(label))
+        }
         let hooks = HookRecord(context: context)
         let shown = hooks.linkState(for: label)
         let listed = shown.entries

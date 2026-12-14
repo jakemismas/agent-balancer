@@ -276,9 +276,7 @@ public enum TokenAccounts {
                     .file(TokenPaths.folders, name, [.replace]),
                     .file([], ConfigStore.fileName, [.read, .replace]),
                 ]
-                + folderAccounts.map {
-                    Target.folder(FolderPaths.folders(label: $0.label), [.open])
-                }
+                + folderAccounts.map { Target.folder($0.ownFolders, [.open]) }
                 + LaunchFiles.rewriteTargets(context: context, label: label))
     }
 
@@ -452,6 +450,22 @@ public enum TokenAccounts {
             tokenFile: token, launchFiles: launch.deleted, launchFilesKept: launch.tombstoned,
             otherPicksLeft: launch.othersKept, launchEntriesSkipped: launch.skipped,
             temporariesLeft: temporaries + launch.temporariesLeft)
+    }
+
+    /// Runs, under the pick lock, every check `removeFiles` runs before anything is written or
+    /// deleted, and no step after them, so a step that cannot be taken back, such as a Codex
+    /// sign-out, starts only once a remove would pass them.
+    public static func requireRemovable(context: ToolContext, label: String, leaseMinutes: Int)
+        throws
+    {
+        struct Checked: Error {}
+        do {
+            _ = try removeFiles(
+                context: context, label: label, leaseMinutes: leaseMinutes,
+                before: { throw Checked() })
+        } catch is Checked {
+            return
+        }
     }
 
     /// The stop of `remove` once the registry no longer holds the label: the lease save that drops

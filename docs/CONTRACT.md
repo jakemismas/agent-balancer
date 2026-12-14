@@ -111,7 +111,9 @@ Codex, `OPENAI_API_KEY` and `CODEX_API_KEY`. It never names another vendor's key
 `GEMINI_API_KEY`, `GOOGLE_API_KEY` or `XAI_API_KEY` for Codex, since that key cannot choose the
 account. A `claude` recipe keeps all five of those keys too, and its `unsetEnv` also names
 `CODEX_HOME` when your environment holds it. Typed form: `launchPrefix` is the engine's own literal,
-empty when it has none, `launchArgs` is the engine's own literal argument string, and
+empty when it has none, after the engine's home variable when the recipe sets one, as a Claude Code
+folder account's carries its own (for a Codex folder account `CODEX_HOME='<folder>' `, so the line
+never starts the default account), `launchArgs` is the engine's own literal argument string, and
 `backgroundOnly` is false, since no other engine has a `claude --bg` form. A typed line cannot
 remove a variable, so while your shell holds that engine's home variable or one of its own keys
 (for Codex `CODEX_HOME`, `OPENAI_API_KEY` or `CODEX_API_KEY`), a typed pick skips its accounts with
@@ -160,7 +162,8 @@ agent-balancer add <label> --engine codex
 ```
 
 adds your Codex account as a login account in Codex's own folder, which this tool never writes. Sign
-in with Codex in your own terminal first. One Codex account exists at a time. `refresh` reads its
+in with Codex in your own terminal first. One such login account exists at a time; folder accounts,
+below, can be added beside it. `refresh` reads its
 two usage windows through `codex app-server` and nothing else: no session or log file is opened,
 and Codex is never asked to refresh your sign-in. `status` shows one row for it after the rows of
 `claude`:
@@ -173,17 +176,55 @@ cx [codex, login] sign-in ok week 34.0% 5h 12.0% resets Mon 9:00 AM
 
 The second line shows only when Codex says ordinary use is closed, which counts as limited. The
 third shows when the account cannot be picked: `no_reading` (never read, or the last read failed;
-`refresh` prints why), `signed_out` (run `codex login`), `version_untested` (the program is
+`refresh` prints why), `signed_out` (run `codex login`; for a folder account, which signs in only
+in its own folder, `agent-balancer login <label>`), `version_untested` (the program is
 outside the tested versions) or `unknown`. A failed read is `unavailable`: its stored reading is
 removed and `pick` offers no recipe for it. The same fields are in `engines.codex.accounts[]` of
 `status --json`. No account id, email or plan name of Codex is stored anywhere.
+
+```
+agent-balancer add <label> --engine codex --kind folder
+agent-balancer login <label>
+agent-balancer logout <label>
+```
+
+gives a Codex account a folder of its own, `~/.agent-balancer/engines/codex/<label>`, private to you
+(0700). The tool writes one file there, `config.toml`, at 0600, holding
+`cli_auth_credentials_store = "file"` and nothing else, so Codex keeps that account's sign-in in
+that folder. Every other file there is Codex's own, and the tool never opens, reads, copies or
+deletes one, its sign-in included. `add` refuses a folder that is already there and holds anything,
+and one that is a link. Folder accounts can be added beside the login account and beside each other.
+`login <label>` runs `codex login` in the folder with your terminal attached; any browser or window
+it opens is Codex's own. `logout <label>` runs `codex logout` there and shows nothing it prints. Each
+deletes the account's stored reading, so `pick` offers no recipe for it until `refresh` reads it
+again, and neither starts anything in a chat shell. Every start of `codex` for the account (its read,
+its launch, `login` and `logout`) sets `CODEX_HOME` to the folder, never leaves it out and never
+points it at Codex's own folder; when the folder is missing, is a link or lacks the tool's
+`config.toml`, nothing starts, and `pick` leaves the account out and names why, so another account
+can still win. `status` shows the account as `<label> [codex, folder]`.
+
+`remove <label>` first runs every check of the remove that needs no sign-out, so one that refuses
+stops it before Codex starts. Then it runs `codex logout` in the folder and deletes the account's
+stored reading, whatever Codex answered, so `pick` never offers the account on the sign-in before.
+When Codex does not sign it out, `remove` keeps the account and its whole folder, exits 1 and says to
+run it again. Once Codex has signed it out, `remove` deletes `config.toml` only while it is exactly
+the file the tool wrote: a regular file of yours whose bytes are that one line and nothing else. It
+opens no file of another size, reads with a limit one byte over the line, and checks right before
+the delete that the name is still the file it read, unchanged. Then it deletes the folder once
+nothing else is in it. A `config.toml` that holds anything else stays with the folder, and `remove`
+names it; Codex's own files stay too, and `remove` names the folder that remains. A stop after the
+sign-out says that Codex signed it out. When the folder is a link or lacks `config.toml`, Codex is
+not started, the whole folder stays as it was, and `remove` says so. `uninstall` never opens such a
+folder and leaves it, as it leaves every account folder.
 
 The Codex recipe that `pick` gives is the program `codex` and nothing else. `args` is empty, so
 there is no `--settings`, and `env` is empty, since your account uses Codex's own default folder.
 No key or token travels with it. `unsetEnv` names `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
 `OPENAI_API_KEY` and `CODEX_API_KEY`, so a started program inherits no account home and no Codex
 key; another vendor's key, such as `GEMINI_API_KEY`, is not named and passes. No recipe is given
-while `codex` is missing from or refused in the folders this tool checks.
+while `codex` is missing from or refused in the folders this tool checks. A folder account's recipe
+differs in one way: `env` holds `CODEX_HOME`, set to the account's folder, so `unsetEnv` does not
+name it, and a typed pick's `launchPrefix` is `CODEX_HOME='<folder>' `.
 
 ```
 agent-balancer run <label>
@@ -191,13 +232,15 @@ agent-balancer run <label>
 
 starts Codex in your own terminal, with the terminal attached, no argument and your environment
 minus `OPENAI_API_KEY`, `CODEX_API_KEY`, every account home variable (`CLAUDE_CONFIG_DIR`,
-`CODEX_HOME`) and Claude Code's protected group. Other names, such as `GEMINI_API_KEY`, pass.
+`CODEX_HOME`) and Claude Code's protected group. Other names, such as `GEMINI_API_KEY`, pass. A
+folder account's run then sets `CODEX_HOME` to its folder.
 `run` takes no arguments for Codex, and a chat shell gets the line
 to type and exits 1, as for Claude Code. When the session ends, `run` reads the account's usage
 again, as `refresh` does, and records a `limited` event when the vendor says ordinary use is closed
 or a window has reached `picker.limitedAtPercent`, and a `limit_cleared` event when a later read
 shows it open. A failed read records nothing and does not change the exit status, which is the one
-Codex gave. `agent-balancer run --print-command <label>` prints `codex` and starts nothing. It
+Codex gave. `agent-balancer run --print-command <label>` prints `codex`, for a folder account
+`CODEX_HOME='<folder>' codex`, and starts nothing. It
 refuses and exits 1 while your shell holds `CODEX_HOME`, `OPENAI_API_KEY` or `CODEX_API_KEY`, which
 a typed line cannot remove; another vendor's key does not refuse it. A background read of a Codex
 account waits as long as one of Claude Code does: a reading younger than

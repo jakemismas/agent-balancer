@@ -37,10 +37,13 @@ import Testing
         try EnginePick.checkRecipe(recipe, spec: EngineTable.codex)
     }
 
-    @Test(arguments: [Kind.folder, Kind.token])
-    func onlyALoginAccountHasACodexRecipe(kind: String) {
+    @Test func aTokenAccountHasNoCodexRecipeAndAFolderAccountNeedsItsDataFolder() {
         #expect(throws: ToolError.self) {
-            try CodexProvider().recipe(for: account(kind: kind), caller: nil)
+            try CodexProvider().recipe(for: account(kind: Kind.token), caller: nil)
+        }
+        // Without the data folder the account's own folder cannot be named, so no recipe.
+        #expect(throws: ToolError.self) {
+            try CodexProvider().recipe(for: account(kind: Kind.folder), caller: nil)
         }
     }
 

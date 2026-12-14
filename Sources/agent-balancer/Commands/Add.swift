@@ -8,7 +8,7 @@ struct AddCommand: ParsableCommand {
         abstract:
             "Add an account to the pool. It writes the registry entry and deletes a reading another account left under the label.",
         discussion:
-            "A token account gets its token from `agent-balancer login <label>`. A folder account (--kind folder) gets its own config folder, which you link and sign in to yourself. With --engine codex the account is a login account in Codex's own folder: you sign in with Codex in your own terminal, and `agent-balancer refresh` reads its usage."
+            "A token account gets its token from `agent-balancer login <label>`. A folder account (--kind folder) gets its own config folder, which you link and sign in to yourself. With --engine codex the account is a login account in Codex's own folder: you sign in with Codex in your own terminal, and `agent-balancer refresh` reads its usage. With --engine codex --kind folder it gets a folder of its own instead, which `agent-balancer login <label>` signs in through Codex's own login."
     )
 
     @Argument(help: "The label for the account: lowercase letters, digits and hyphens.")
@@ -20,7 +20,7 @@ struct AddCommand: ParsableCommand {
     @Option(
         name: .long,
         help:
-            "The account kind: token (the default) or folder. A codex account is always a login account."
+            "The account kind: token (the default) or folder. A codex account is a login account, or a folder account with its own folder."
     )
     var kind: String?
 
@@ -43,8 +43,12 @@ struct AddCommand: ParsableCommand {
             throw ToolError("The engine must be claude or codex.")
         }
         let kind = try resolvedKind()
+        let codexFolder = engine == Engine.codex && kind == Kind.folder
         var probeLocks: [FileLock] = []
         defer { for lock in probeLocks { lock.release() } }
+        var madeFolder = false
+        // The folders that were there before, which taking back what `add` made leaves.
+        var foldersThere = 0
         // Checked and saved under the pick lock, so a concurrent remove cannot drop this entry.
         try TokenAccounts.updateConfig(context: context, backup: true) { config in
             guard ConfigValidator.isValidLabel(label) else {
@@ -61,11 +65,14 @@ struct AddCommand: ParsableCommand {
                         ? "A login account comes from `agent-balancer init`."
                         : "The kind must be token or folder.")
             }
-            if engine == Engine.codex,
-                config.accounts.contains(where: { $0.resolvedEngine == engine })
+            // Codex's own folder holds one sign-in; a folder account has a folder of its own.
+            if engine == Engine.codex, kind == Kind.login,
+                config.accounts.contains(where: {
+                    $0.resolvedEngine == engine && $0.kind == Kind.login
+                })
             {
                 throw ToolError(
-                    "A Codex account already exists: Codex keeps one sign-in in its own folder, so one account stands for it."
+                    "A Codex account already exists: Codex keeps one sign-in in its own folder, so one account stands for it. A folder account (--kind folder) gets a folder of its own."
                 )
             }
             // A token file left by an earlier account of this label is never taken over, and one
@@ -75,7 +82,10 @@ struct AddCommand: ParsableCommand {
                     "A token file from an earlier account '\(Display.safe(label))' is still saved. Run `agent-balancer remove \(label)` in Terminal first, then add it again."
                 )
             }
-            if kind == Kind.folder {
+            if codexFolder {
+                // A folder that holds anything may hold another account's sign-in.
+                try CodexFolder.requireMakeable(context: context, label: label)
+            } else if kind == Kind.folder {
                 // The path rules of section 5.2 are checked before anything is created.
                 _ = try FolderPaths.configDir(context: context, label: label)
                 if FolderPaths.state(context: context, label: label) == .refused {
@@ -97,7 +107,18 @@ struct AddCommand: ParsableCommand {
             probeLocks = try TokenAccounts.takeProbeLocks(
                 context: context, labels: [label], config: config)
             try ReadingStore(context: context).deleteBeforeChange(label: label)
-            if kind == Kind.folder {
+            if codexFolder {
+                // What a stopped write made goes again, still under the lock.
+                foldersThere = CodexFolder.foldersThere(context: context, label: label)
+                do {
+                    try CodexFolder.make(context: context, label: label)
+                } catch {
+                    CodexFolder.removeOwnFiles(
+                        context: context, label: label, keeping: foldersThere)
+                    throw error
+                }
+                madeFolder = true
+            } else if kind == Kind.folder {
                 // An empty folder, private to you. An older one with this name is kept as it is.
                 try NoFollowWriter(root: context.dataRoot).prepare(
                     folders: FolderPaths.folders(label: label))
@@ -107,9 +128,20 @@ struct AddCommand: ParsableCommand {
                 endingSoon: endingSoon ? true : nil)
             if engine != Engine.claude { added.engine = engine }
             config.accounts.append(added)
+        } notSaved: {
+            // A refused save keeps no folder it made for an account the registry does not hold.
+            if madeFolder {
+                CodexFolder.removeOwnFiles(context: context, label: label, keeping: foldersThere)
+            }
         }
         for lock in probeLocks { lock.release() }
-        if engine == Engine.codex {
+        if codexFolder {
+            let dir = try CodexFolder.home(context: context, label: label)
+            print("Added '\(Display.safe(label))' as a Codex folder account in the pool.")
+            print("Its folder is \(context.display(dir)). Next:")
+            print("  1. agent-balancer login \(label)")
+            print("  2. agent-balancer refresh")
+        } else if engine == Engine.codex {
             print("Added '\(Display.safe(label))' as a Codex account in the pool.")
             print(
                 "Next, sign in with Codex in your own terminal (`codex login`), then run `agent-balancer refresh` to read its usage."
@@ -135,14 +167,17 @@ struct AddCommand: ParsableCommand {
         [Engine.claude, Engine.codex].contains(name)
     }
 
-    /// The kind of the new account: a Codex account is a login account in Codex's own folder and
-    /// takes no other kind; a Claude Code account is a token account unless it says otherwise.
+    /// The kind of the new account: a Codex account is a login account in Codex's own folder
+    /// unless it asks for a folder of its own; a Claude Code account is a token account unless it
+    /// says otherwise.
     private func resolvedKind() throws -> String {
         if engine == Engine.codex {
-            guard kind == nil || kind == Kind.login else {
-                throw ToolError("A Codex account is a login account: leave out --kind.")
+            guard kind == nil || kind == Kind.login || kind == Kind.folder else {
+                throw ToolError(
+                    "A Codex account is a login account or a folder account: leave out --kind, or give --kind folder."
+                )
             }
-            return Kind.login
+            return kind ?? Kind.login
         }
         return kind ?? Kind.token
     }

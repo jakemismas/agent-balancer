@@ -37,7 +37,7 @@ struct RunCommand: ParsableCommand {
         let status: Int32
         do {
             if launch.program == .codex {
-                status = try CodexRunner(context: context).launchAttached()
+                status = try service.launchCodex(launch)
             } else {
                 status = try ProviderSeam.make(context: context).runner.launchAttached(
                     arguments: launch.arguments, configDir: launch.configDir)

@@ -698,6 +698,14 @@
   frees each pick's child processes once it answers, so a long session keeps finding accounts. `mcp
   --print-config` prints the setup line for Claude Code and the config block for Codex, and writes
   nothing.
+- `agent-balancer add <label> --engine codex --kind folder` makes a Codex account in a folder the
+  tool creates under its own data folder, and `agent-balancer login <label>` and `logout <label>`
+  run Codex's own login and logout there; a typed pick or `run --print-command` sets `CODEX_HOME` in
+  its line. `agent-balancer remove` signs the account out first, deletes `config.toml` only while it
+  holds exactly the line the tool wrote, keeps any other file and names the folder, and keeps the
+  account with exit 1 when Codex does not sign it out. `refresh` and `status` tell a signed-out
+  folder account to run `agent-balancer login <label>`, and `pick` leaves out a folder account whose
+  folder cannot be used.
 
 ## 1.2.0
 

@@ -8,7 +8,7 @@ The main commands, each a subcommand of `agent-balancer`:
 
 - `agent-balancer init`: register the default folder's login as an account.
 - `agent-balancer add` and `agent-balancer login`: add another account and sign it in.
-- `agent-balancer refresh`: read each account's usage with a one-turn probe.
+- `agent-balancer refresh`: read each account's usage through its tool's documented source. Codex is being tested.
 - `agent-balancer status --json --cached`: read every account's saved usage and sign-in state as JSON. It starts no child process.
 - `agent-balancer pick --json`: choose the account for the next launch and return the recipe to apply. The exit code is 0 for a recipe, 2 when nothing fits and 1 for an error. One pick is for one launch.
 - `agent-balancer events --json`: read what changed since the last look: limits, errors and recoveries.

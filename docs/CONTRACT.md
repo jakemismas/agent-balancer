@@ -143,6 +143,16 @@ alone keeps the bytes it has. `accounts[]` stays the accounts of `claude`.
 | `engines.<engine>.accounts[].unavailable` | object or null | Null, or a `code` and the `command` that mends it |
 | `tasks` | object | The engines each task lists, in order |
 
+### Engines and sources
+
+Accounts can be added for the engines `claude` and `codex`, and Codex is being tested. Each engine's
+usage is read only through its documented source: the one-turn probe for `claude`, and the rate
+limits that `codex app-server` reports (`account/rateLimits/read`) for `codex`. Grok: not supported
+yet, because xAI documents no machine-readable quota command. Antigravity: not supported yet. Its
+usage command is documented, but its output is not, so it waits on a real-account test. `add`
+refuses both. The accounts are the person's own: a pick chooses one account for one launch and never
+pools usage across accounts, and the tool never moves a running task to another account.
+
 ### Codex accounts
 
 ```

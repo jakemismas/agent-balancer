@@ -1,8 +1,8 @@
 # Using agent-balancer
 
 This guide holds what the [README](../README.md) leaves out: the first open of the app, the first
-run, how the pick works, what the tool does not do, privacy, where tokens live, its limits,
-where `claude` must be and uninstalling.
+run, how the pick works, the tools it reads, an optional handoff template, what the tool does not
+do, privacy, where tokens live, its limits, where `claude` must be and uninstalling.
 
 ## Install
 
@@ -157,11 +157,11 @@ in `agent-balancer status --json`, next to each account's usage windows and sign
 
 ## How it works
 
-- `agent-balancer refresh` reads each account's usage with a one-turn probe, skipping a reading
-  that is still fresh, but for the daily Fable probe, and stores the usage that `claude` reports
-  as a percent from 0 to 100. It also checks the sign-in of each login and folder account whose
-  probe did not fail, and probes again an account whose sign-in a probe found rejected, as the
-  status records it, even when its reading is fresh.
+- `agent-balancer refresh` reads each Claude Code account's usage with a one-turn probe, skipping
+  a reading that is still fresh, but for the daily Fable probe, and stores the usage that `claude`
+  reports as a percent from 0 to 100. It also checks the sign-in of each login and folder account
+  whose probe did not fail, and probes again an account whose sign-in a probe found rejected, as
+  the status records it, even when its reading is fresh.
   `agent-balancer pick` refreshes readings that are too old, then returns a recipe: the
   environment and arguments to launch `claude` with.
 - `agent-balancer run <label>` starts Claude Code on one account for you. Programs and skills
@@ -181,6 +181,37 @@ in `agent-balancer status --json`, next to each account's usage windows and sign
   What it adds is a reserve for a main account, a menu bar view and one launch recipe for every
   caller.
 - Design and threat model: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Tools and sources
+
+agent-balancer is for your own accounts only. It picks one account for each launch, never pools
+usage across accounts and never rolls a task over to another account: when an account reaches a
+limit, the task on it stays there, and the next launch picks again.
+
+It reads each tool's usage only through the source that tool documents:
+
+- Claude Code: a one-turn probe, read from the rate limits that `claude` reports in its reply.
+- Codex, which is being tested: the rate limits that codex app-server reports. After its opening
+  handshake, the tool asks it only for the account and its rate limits. Sign in with Codex in your
+  own terminal, then add the account with `agent-balancer add <label> --engine codex`.
+- Grok: not supported yet, because xAI documents no machine-readable quota command.
+- Antigravity: not supported yet. Its usage command is documented, but its output is not, so it
+  waits on a real-account test.
+
+It never opens, reads or copies a vendor's sign-in, and never asks Codex to refresh one.
+
+## Hand work to a new session
+
+This handoff template is optional and docs only: agent-balancer never writes a handoff file. When
+you stop a session and want to carry on in a new one, copy these headings into a file of your own,
+such as one your repository ignores, fill them in by hand, and ask the new session to read it:
+
+1. Intent and goal: what the work is for and what done looks like.
+2. State of play: what is done and what is not, checked with git status before you write it.
+3. Learnings and landmines: what you found out and what to avoid.
+4. Pointers: the files, branches and commands that matter.
+5. Next steps: what to do next, in order.
+6. Open questions: what is still undecided.
 
 ## What it does not do
 

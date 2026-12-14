@@ -14,9 +14,12 @@ agent-balancer is a macOS menu bar app and command line tool for people with sev
 
 ## How it works
 
-- `agent-balancer refresh` reads each account's usage with a one-turn probe.
-- `agent-balancer pick` chooses the account whose unused room resets soonest, with a reserve on your
-  main account.
+- `agent-balancer refresh` reads usage only from each tool's documented source: a one-turn probe for
+  Claude Code, and codex app-server rate limits for Codex (being tested). Grok: not supported yet,
+  because xAI documents no machine-readable quota command. Antigravity: not supported yet. Its usage
+  command is documented, but its output is not, so it waits on a real-account test.
+- `agent-balancer pick` chooses the account whose unused room resets soonest. It is for your own
+  accounts only, with no pooling of usage and no rollover: a running task stays on its account.
 - The menu bar app shows the same state.
 
 ## Quick start
@@ -105,8 +108,8 @@ Upgrade with `brew upgrade agent-balancer` and the new zip. To uninstall, run
 
 ## FAQ
 
-**How do I use several Claude Code subscriptions on one Mac?** Add each account once, then launch
-the account on the next line of `agent-balancer status`, for example `agent-balancer run personal`.
+**How do I use several Claude Code subscriptions on one Mac?** Add each account, then launch
+the one `agent-balancer status` names next.
 
 **What happens at a five-hour or weekly usage limit?** The pick skips the account until its window
 resets.
@@ -114,7 +117,7 @@ resets.
 **How does it switch accounts?** A token account uses a setup-token from `claude setup-token`; a
 folder account, its own CLAUDE_CONFIG_DIR.
 
-**Does it read my Claude login?** No, nor the Keychain or the credential files.
+**Does it read my sign-ins?** No, nor the Keychain or any vendor's credential files.
 
 **Can a script or an orchestrator pick the account?** Yes: run `agent-balancer pick --json` before
 each launch, and see [docs/ORCHESTRATORS.md](docs/ORCHESTRATORS.md).

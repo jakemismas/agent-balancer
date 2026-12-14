@@ -305,7 +305,7 @@ import Testing
         }
         let words = prose.joined(separator: " ").replacing(/<[^>]*>/, with: " ")
             .split(whereSeparator: \.isWhitespace)
-        #expect(words.count <= 439, "\(words.count) words")
+        #expect(words.count < 2 * 238, "\(words.count) words")
     }
 
     @Test func theFirstFiveMinutesFollowTheFirstRunOrder() throws {

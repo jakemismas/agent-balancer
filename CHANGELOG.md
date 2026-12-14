@@ -683,6 +683,10 @@
   its recipe, and `run <label>` starts Codex in your terminal and reads its usage again when the
   session ends. A Claude run and a Claude recipe no longer pass along an ambient `CODEX_HOME`, and a
   task that lists claude and codex skips Claude, with its reason, when only Claude is refused.
+- The README, guide, contract, orchestrator page and `llms.txt` say the tool is for your own
+  accounts with no pooling and no rollover, and name each engine's documented source. They say Grok
+  and Antigravity are not supported yet, and why. The guide adds an optional handoff template that
+  you fill in by hand.
 
 ## 1.2.0
 

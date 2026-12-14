@@ -296,6 +296,14 @@ in `candidates` and offers the Codex account. A person starts it with
 `agent-balancer run <label>`, which takes no arguments for Codex and reads its usage again when the
 session ends.
 
+The accounts are the person's own. A pick chooses one account for one launch and never pools usage
+across accounts, and the tool never moves a running task to another account: a worker that hits a
+limit stays on its account, and your next launch picks again. Each engine is read only through its
+documented source: the probe for `claude`, and the rate limits that `codex app-server` reports for
+`codex`, which is being tested. Grok: not supported yet, because xAI documents no machine-readable
+quota command. Antigravity: not supported yet. Its usage command is documented, but its output is
+not, so it waits on a real-account test.
+
 ## Read state between launches
 
 `agent-balancer status --json --cached` reads saved readings only. It starts no child process and

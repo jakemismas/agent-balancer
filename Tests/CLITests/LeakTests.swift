@@ -213,50 +213,6 @@ struct Collected {
             #expect(planted.contains(canary.value), "\(canary.name) not planted in \(channel)")
         }
     }
-
-    @Test func versionRunLeaksNoCanaryFromAnyPlantedInput() throws {
-        let exe = try #require(Support.builtBinary(), "build the package before running tests")
-        // One set of canaries, so the scan looks for exactly the values that were planted.
-        let canaries = Canary.all()
-        for (_, channel, inputs) in PlantedInputs.everyCombination(canaries: canaries) {
-            let home = try Support.makeTempDir()
-            defer { try? FileManager.default.removeItem(at: home) }
-            let env = try inputs.materialize(
-                home: home, base: ["HOME": home.path, "PATH": "/usr/bin:/bin"])
-            let result = try Support.run(exe, ["--version"], env: env)
-            var collected = Collected()
-            collected.streams["stdout"] = result.stdout
-            collected.streams["stderr"] = result.stderr
-            try collected.addFiles(under: home)
-            // Planted files are inputs; the run must not copy a canary anywhere else.
-            let allowed = Array(inputs.files.keys)
-            #expect(result.status == 0, "channel \(channel)")
-            #expect(
-                collected.leaks(of: canaries, allowedPathFragments: allowed).isEmpty,
-                "leak with \(channel)")
-        }
-    }
-
-    @Test func versionRunLeaksNoCanary() throws {
-        let exe = try #require(Support.builtBinary(), "build the package before running tests")
-        let home = try Support.makeTempDir()
-        defer { try? FileManager.default.removeItem(at: home) }
-        let canaries = Canary.all()
-
-        // The parent environment is the one channel that exists in slice 0: plant every canary.
-        var env = ["HOME": home.path, "PATH": "/usr/bin:/bin"]
-        for (index, canary) in canaries.enumerated() { env["AB_CANARY_\(index)"] = canary.value }
-
-        let result = try Support.run(exe, ["--version"], env: env)
-        var collected = Collected()
-        collected.streams["stdout"] = result.stdout
-        collected.streams["stderr"] = result.stderr
-        try collected.addFiles(under: home)
-
-        #expect(result.status == 0)
-        #expect(String(decoding: result.stdout, as: UTF8.self).contains(ReleaseScriptTests.release))
-        #expect(collected.leaks(of: canaries).isEmpty)
-    }
 }
 
 struct LeakShapeError: Error, CustomStringConvertible {

@@ -1,0 +1,264 @@
+import Foundation
+import Testing
+
+@testable import Core
+
+/// Every engine source the table lists has a documentation URL, a recorded fixture and a version
+/// window that holds the fixture's captured version. An engine whose read source is not built yet
+/// is `pending` and needs only its documentation URL; the change that gives it a window removes it
+/// from `pending`, and from then on it needs the fixture too.
+enum SourceRegistry {
+    /// The recorded fixture of each engine's source, under `Tests/Fixtures`. The captured version is
+    /// the one in the fixture's file name, as in `signin_json_2_1_341.json`.
+    static let fixtures: [String: String] = [
+        Engine.claude: "auth/signin_json_2_1_341.json"
+    ]
+
+    /// Engines whose source arrives with its own change.
+    static let pending: Set<String> = [Engine.codex, Engine.antigravity]
+
+    /// The version in `fixture`'s file name: three numbers joined by underscores before the
+    /// extension.
+    static func capturedVersion(of fixture: String) -> VendorVersion? {
+        let name = (fixture as NSString).lastPathComponent
+        guard
+            let range = name.range(of: #"[0-9]+_[0-9]+_[0-9]+"#, options: .regularExpression)
+        else { return nil }
+        return VendorVersion(String(name[range]).replacingOccurrences(of: "_", with: "."))
+    }
+
+    /// What is wrong with the registry of `specs`, one line each, naming the engine and never a
+    /// fixture's content.
+    static func problems(
+        specs: [EngineSpec], fixtures: [String: String], pending: Set<String>,
+        fixtureExists: (String) -> Bool
+    ) -> [String] {
+        var found: [String] = []
+        for spec in specs {
+            let engine = spec.engine
+            let doc = spec.sourceDoc
+            let hasHost = doc.split(separator: "/").first.map { $0.contains(".") } ?? false
+            if doc.isEmpty || doc.contains(":") || !doc.contains("/") || !hasHost {
+                found.append("\(engine): no documentation URL")
+            }
+            if pending.contains(engine) {
+                if spec.testedVersions != nil {
+                    found.append("\(engine): has a window but is still listed as pending")
+                }
+                continue
+            }
+            guard let window = spec.testedVersions else {
+                found.append("\(engine): no version window")
+                continue
+            }
+            guard let fixture = fixtures[engine], fixtureExists(fixture) else {
+                found.append("\(engine): no recorded fixture")
+                continue
+            }
+            guard let captured = capturedVersion(of: fixture) else {
+                found.append("\(engine): the fixture names no captured version")
+                continue
+            }
+            if !window.contains(captured) {
+                found.append("\(engine): the fixture's version is outside the window")
+            }
+        }
+        return found
+    }
+}
+
+/// The engine providers in `Sources/`, found as text, so the pending set cannot outlive the
+/// reader that ends it.
+enum ProviderScan {
+    static let sources = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Sources")
+
+    /// The names of the types that conform to `Provider`, in any file of `files`.
+    static func conformers(in files: [String]) -> Set<String> {
+        let pattern = #"(?:struct|class|enum|actor)\s+(\w+)\s*:[^{]*\bProvider\b"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        var found: Set<String> = []
+        for text in files {
+            let range = NSRange(text.startIndex..., in: text)
+            for match in regex.matches(in: text, range: range) {
+                if let name = Range(match.range(at: 1), in: text) {
+                    found.insert(String(text[name]))
+                }
+            }
+        }
+        return found
+    }
+
+    static func sourceTexts() -> [String] {
+        var out: [String] = []
+        let walker = FileManager.default.enumerator(
+            at: sources, includingPropertiesForKeys: nil)
+        while let url = walker?.nextObject() as? URL {
+            guard url.pathExtension == "swift",
+                let text = try? String(contentsOf: url, encoding: .utf8)
+            else { continue }
+            out.append(text)
+        }
+        return out
+    }
+
+    /// The type a provider of `engine` is named: `ClaudeProvider`, `CodexProvider`.
+    static func providerName(_ engine: String) -> String { engine.capitalized + "Provider" }
+
+    /// What is wrong with `pending` given the providers found: an engine with a provider that is
+    /// still pending, a provider for no engine of the table, and an engine with neither a
+    /// provider nor a pending entry.
+    static func problems(pending: Set<String>, conformers: Set<String>) -> [String] {
+        var found: [String] = []
+        let known = Set(Engine.all.map(providerName))
+        for name in conformers.subtracting(known).sorted() {
+            found.append("\(name): a provider for no engine of the table")
+        }
+        for engine in Engine.all {
+            let has = conformers.contains(providerName(engine))
+            if has && pending.contains(engine) {
+                found.append("\(engine): has a provider but is still listed as pending")
+            }
+            if !has && !pending.contains(engine) {
+                found.append("\(engine): no provider and not pending")
+            }
+        }
+        return found
+    }
+}
+
+@Suite struct EngineSourceRegistryTests {
+    static let fixtureRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Fixtures")
+
+    static func exists(_ fixture: String) -> Bool {
+        FileManager.default.fileExists(
+            atPath: fixtureRoot.appendingPathComponent(fixture).path)
+    }
+
+    static func window(_ low: String, _ high: String) -> ClosedRange<VendorVersion>? {
+        guard let a = VendorVersion(low), let b = VendorVersion(high) else { return nil }
+        return a...b
+    }
+
+    static func spec(
+        doc: String = "example.com/docs/cli",
+        window: ClosedRange<VendorVersion>? = window(
+            "2.1.0", "2.1.999")
+    ) -> EngineSpec {
+        EngineSpec(
+            engine: "claude", program: .claude, homeVariable: nil, kinds: [],
+            readPolicy: .personOnly, testedVersions: window, sourceDoc: doc)
+    }
+
+    static func problems(_ spec: EngineSpec, fixtures: [String: String]? = nil) -> [String] {
+        SourceRegistry.problems(
+            specs: [spec], fixtures: fixtures ?? SourceRegistry.fixtures, pending: [],
+            fixtureExists: exists)
+    }
+
+    @Test func everySourceTheTableListsIsRegistered() {
+        let found = SourceRegistry.problems(
+            specs: EngineTable.specs, fixtures: SourceRegistry.fixtures,
+            pending: SourceRegistry.pending, fixtureExists: Self.exists)
+        #expect(found.isEmpty, "\(found)")
+    }
+
+    @Test func theRegistryNamesEveryEngineOfTheTableOnceAsRecordedOrPending() {
+        let recorded = Set(SourceRegistry.fixtures.keys)
+        #expect(recorded.isDisjoint(with: SourceRegistry.pending))
+        #expect(recorded.union(SourceRegistry.pending) == Set(Engine.all))
+    }
+
+    @Test func theClaudeWindowHoldsTheCapturedVersionOfItsRecordedFixture() throws {
+        let window = try #require(EngineTable.spec(for: Engine.claude)?.testedVersions)
+        let fixture = try #require(SourceRegistry.fixtures[Engine.claude])
+        #expect(Self.exists(fixture))
+        let captured = try #require(SourceRegistry.capturedVersion(of: fixture))
+        #expect(captured == VendorVersion("2.1.341"))
+        #expect(window.contains(captured))
+    }
+
+    @Test func aPendingEngineHasNoWindowYet() {
+        for engine in SourceRegistry.pending {
+            #expect(EngineTable.spec(for: engine)?.testedVersions == nil, "\(engine)")
+        }
+    }
+
+    @Test func everySourceDocumentIsAHostAndAPathWithNoScheme() {
+        for spec in EngineTable.specs {
+            let host = spec.sourceDoc.split(separator: "/").first.map(String.init) ?? ""
+            #expect(host.contains(".") && spec.sourceDoc.contains("/"), "\(spec.engine)")
+            #expect(!spec.sourceDoc.contains(":"), "\(spec.engine)")
+        }
+    }
+
+    @Test func anEngineStaysPendingOnlyWhileNoProviderOfItsNameExists() {
+        let found = ProviderScan.problems(
+            pending: SourceRegistry.pending,
+            conformers: ProviderScan.conformers(
+                in: ProviderScan.sourceTexts()))
+        #expect(found.isEmpty, "\(found)")
+        #expect(ProviderScan.conformers(in: ProviderScan.sourceTexts()).contains("ClaudeProvider"))
+    }
+
+    @Test func thePendingSetIsTheTwoEnginesWithNoReaderYet() {
+        // Fixed by the table: a reader slice removes its engine here, which the check above and
+        // `everySourceTheTableListsIsRegistered` then hold to a window and a recorded fixture.
+        #expect(SourceRegistry.pending == [Engine.codex, Engine.antigravity])
+    }
+
+    @Test func aProviderPlantedForAPendingEngineFailsTheCheck() {
+        let planted = "public struct CodexProvider: Provider {\n}\n"
+        let names = ProviderScan.conformers(in: [planted, "struct ClaudeProvider: Provider {}"])
+        #expect(names == ["CodexProvider", "ClaudeProvider"])
+        let found = ProviderScan.problems(pending: SourceRegistry.pending, conformers: names)
+        #expect(found == ["codex: has a provider but is still listed as pending"])
+        let stray = ProviderScan.problems(
+            pending: SourceRegistry.pending, conformers: ["ClaudeProvider", "GrokProvider"])
+        #expect(stray == ["GrokProvider: a provider for no engine of the table"])
+        let lost = ProviderScan.problems(pending: [Engine.codex], conformers: ["ClaudeProvider"])
+        #expect(lost == ["antigravity: no provider and not pending"])
+    }
+
+    // One planted violation per rule.
+
+    @Test func aSourceWithoutADocumentationURLFails() {
+        for doc in ["", "code", "https://example.com/x", "nodot/path", "example.com"] {
+            let found = Self.problems(Self.spec(doc: doc))
+            #expect(found == ["claude: no documentation URL"], "\(doc): \(found)")
+        }
+    }
+
+    @Test func aSourceWithoutAFixtureFails() {
+        #expect(Self.problems(Self.spec(), fixtures: [:]) == ["claude: no recorded fixture"])
+        let missing = ["claude": "auth/not_recorded_2_1_341.json"]
+        #expect(
+            Self.problems(Self.spec(), fixtures: missing) == ["claude: no recorded fixture"])
+    }
+
+    @Test func aSourceWithoutAVersionWindowFails() {
+        #expect(Self.problems(Self.spec(window: nil)) == ["claude: no version window"])
+    }
+
+    @Test func aFixtureOutsideTheWindowFails() {
+        let found = Self.problems(Self.spec(window: Self.window("2.2.0", "2.2.9")))
+        #expect(found == ["claude: the fixture's version is outside the window"])
+        let edge = Self.problems(Self.spec(window: Self.window("2.1.342", "2.1.999")))
+        #expect(edge == ["claude: the fixture's version is outside the window"])
+        #expect(Self.problems(Self.spec(window: Self.window("2.1.341", "2.1.341"))).isEmpty)
+    }
+
+    @Test func aFixtureNamingNoVersionFails() {
+        let found = Self.problems(Self.spec(), fixtures: ["claude": "auth/logged_in.json"])
+        #expect(found == ["claude: the fixture names no captured version"])
+    }
+
+    @Test func aPendingEngineThatGainedAWindowMustLeaveThePendingList() {
+        let found = SourceRegistry.problems(
+            specs: [Self.spec()], fixtures: [:], pending: ["claude"], fixtureExists: Self.exists)
+        #expect(found == ["claude: has a window but is still listed as pending"])
+    }
+}

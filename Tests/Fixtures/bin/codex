@@ -1,0 +1,20 @@
+#!/bin/sh
+# Fake codex for tests. Its answers come from files under $HOME/.ab-fake, written by the test. It
+# records what it was started with and never reads any sign-in file.
+dir="$HOME/.ab-fake"
+mkdir -p "$dir"
+printf '%s\n' "$*" >> "$dir/codex-args.log"
+printf '%s\n' "$0" >> "$dir/codex-identity.log"
+env | cut -d= -f1 | sort > "$dir/codex-env-names.txt"
+printf '%s\n' "${CODEX_HOME-unset}" > "$dir/codex-home.txt"
+if [ -f "$dir/codex-stderr.txt" ]; then cat "$dir/codex-stderr.txt" >&2; fi
+case "$1" in
+  --version)
+    if [ -f "$dir/codex-version.txt" ]; then cat "$dir/codex-version.txt"; else echo "codex-cli 0.0.0-fake"; fi
+    exit 0
+    ;;
+esac
+# Any other start answers with the reply the test staged: a read, a login or a launch.
+if [ -f "$dir/codex-stdout.txt" ]; then cat "$dir/codex-stdout.txt"; fi
+if [ -f "$dir/codex-exit" ]; then exit "$(cat "$dir/codex-exit")"; fi
+exit 0

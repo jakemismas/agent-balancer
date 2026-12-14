@@ -285,6 +285,28 @@ the readers rule 3 names open the settings file, and scans `Sources/`, `Tests/`,
 and `scripts/` for emails and organization ids. Rules 3, 5, 6, 8, 11 and 12 are behavior, and tests
 cover them.
 
+Two more text scans guard what a vendor keeps. The credential-file scan fails on the name of any
+vendor sign-in file in `Sources/`: the names of `Sources/Core/Paths/CredentialDenylist.swift`, which
+is the one file it exempts and which joins each name from halves. The documented-source scan fails
+on `rollout-`, `unified.jsonl`, `transcript`, `cloudcode-pa`, `cli-chat-proxy`, `wham/` and
+`oauth_creds` in `Sources/`; the bare `sessions/` fragment is not scanned, since the session reader
+uses it. Each scan has a planted-violation test built at run time. Behavior has its own checks: a
+canary test plants a sign-in file in the home of each engine, runs add, refresh, pick, run and
+remove with all of them in place, and fails on any canary byte in an output or a file the tool
+wrote, on any change outside `~/.agent-balancer/` and on a followed link. `add` makes Claude Code
+accounts only, so the five steps run on a Claude Code account; the test fails when `add` gains an
+engine option without a five-step scenario for that engine. The leak matrix runs every command of
+the CLI's own list against four fake vendor replies: one that matches the registry, one where only
+the plan differs, one where the email, plan and probe differ, and one that adds noise to every call
+but a probe. Each reply carries a token, an email, an organization id, an account id, a plan name
+and a prompt, and every input channel of the leak test is planted. It fails when a command has no
+matrix entry, and when a vendor plan name reaches any output or file other than `config.json`, the
+status document and the output of `status`. A registry test needs each engine source in the table
+to have a documentation URL, a recorded fixture and a version window, and keeps an engine pending
+only while no provider of its name exists. The runner resolves a program only in its fixed folders;
+a program with none resolves nothing, and a test with a fake planted in the temporary home and a
+decoy outside it holds that.
+
 ## 4. Architecture and module map
 
 One Swift package with three products and no network code of its own:
@@ -296,7 +318,7 @@ agent-balancer/
     Core/                    library, no UI
       Models/      Account, Window, Reading, AccountStatus, StatusFile, Config
       Config/      load, validate, migrate (schemaVersion), defaults
-      Paths/       data folder, account folders, 0700 and 0600 enforcement with the access list check (`AccessList`, libc's access list calls only), no-follow writer (NoFollowWriter.swift, the only file the safety scan lets write or delete), the plans of the steps after a `login` sign-in and their checks before it (WritePlan.swift, 4A.4), `FileStamp` (a stat of a path: device, inode, size, modification and change time, never an open)
+      Paths/       data folder, account folders, 0700 and 0600 enforcement with the access list check (`AccessList`, libc's access list calls only), no-follow writer (NoFollowWriter.swift, the only file the safety scan lets write or delete), the vendor sign-in file names (CredentialDenylist.swift, the only file the credential-file scan exempts), the plans of the steps after a `login` sign-in and their checks before it (WritePlan.swift, 4A.4), `FileStamp` (a stat of a path: device, inode, size, modification and change time, never an open)
       Runner/      Process with an argument array (never a shell), timeout, output size cap,
                    scrubber on every captured byte. `ClaudeRunner.runSetupToken` runs
                    `claude setup-token` with the person's environment and hands the raw output
@@ -2359,6 +2381,9 @@ folder `login` does, so the first check that places the new sign-in reports no `
 ends no account marked `endingSoon` by plan. An ending-soon plan drop that a check of the old email
 marked (10.1) ends with that email: the first status rebuild after the email changes, the email
 change's own included, clears it, so `status` and `pick` agree on such an account.
+A plan name is vendor data, shown where an email may be: `config show` prints `expectedPlanTier` only
+with `--emails`, `status` shows the plan in its own field, and `doctor`, `pick`, the event log and
+an issue text name no plan; `plan_changed` says only that the plan differs from the expected tier.
 `accountKey` is a random id that `init` and `add` make. It is no secret, and it goes on every
 history and events line and into `status`, so a label removed and added again for another account
 is never mixed with the old one. `config set` finds the account it changed again by that key, so on
@@ -2656,7 +2681,7 @@ short scrubbed text the menu shows as is.
 | `wrong_account` | `auth status` email differs from config | error | "Folder is logged in as another account." |
 | `duplicate_login` | two configured accounts report one email | error | "Logged in as the same account as pool-a. Log one folder into its own account." |
 | `settings_changed` | a link of a folder account is broken or points to an older target than the default folder's item, or that item no longer resolves (5.7), or a hook entry recorded at link time is gone or changed (5.7); or, after `init`, the hook record is missing or unreadable (4A.5); or, for `run`, the saved verdict is missing or older than the file, or the settings path is a link that goes nowhere or is not a file | error on every affected account, shown as one banner | "Settings changed. Run `agent-balancer link --accept-source-change` in Terminal." While hooks are off, the text of 4A.5 that names the setting to remove, such as "Hooks are off: `disableAllHooks` is set in `~/.claude/settings.json`. Remove it from that file." For `run`, with no verdict that matches the file's stamp: "Settings changed since the last check. Run `agent-balancer doctor` in Terminal." For a settings path that no reader can fix, the texts of 4A.5 that name the repair |
-| `plan_changed` | `planTier` differs from `expectedPlanTier` | error | "Plan is max_5x, expected max_20x." |
+| `plan_changed` | `planTier` differs from `expectedPlanTier` | error | "Plan differs from the expected tier." |
 | `account_ended` | `endsAt` passed; or, for an account marked `endingSoon`, the first sign-in check that placed the expected account's sign-in, for its current email (10.1), where `planTier` differs from `expectedPlanTier` or is missing. Once ended that way it stays ended until the flag is cleared (`config set <label> ending-soon false`, `ends <date>` or `ends none`) or the account's email changes (7.1) | ended | "Account ended." |
 | `check_failed` | a sign-in that reports no email for an account with an expected email (5.7), a default folder item of a folder account's link that cannot be checked (5.7), probe timeout, no `rate_limit_event`, unparsable output, `claude` missing, a reply with no weekly use (or no 5-hour use when one is named or stored), a bad value in any window with a valid name | error | "Check failed: probe timed out after 60 s." |
 | `limited` | probe status not `allowed`, or weekly or 5-hour use at or above `limitedAtPercent`; a full Fable sub-cap alone is the warning below | limited | "Limited until Wed 4:00 PM." |

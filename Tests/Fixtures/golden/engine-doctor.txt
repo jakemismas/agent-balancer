@@ -4,7 +4,6 @@ claude: ~/.local/bin/claude
 version: 2.1.0 (Claude Code)
 account main (login, pool)
   sign-in: signed in
-  plan: max_20x
   login expires: Jan 1
 account pool-a (token, pool)
   sign-in: not checked in this version

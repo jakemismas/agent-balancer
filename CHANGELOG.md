@@ -666,6 +666,9 @@
   change.
 - Claude Code runs through the provider layer, and one function builds the runner that every command
   uses. Output does not change.
+- `doctor` no longer prints the plan tier, `config show` prints it only with `--emails`, and a plan
+  change's issue text names no plan. The safety scan now fails on the file names of vendor sign-ins
+  and on vendor log, transcript and endpoint names in the sources.
 
 ## 1.2.0
 

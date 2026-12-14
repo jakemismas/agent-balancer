@@ -59,7 +59,6 @@ struct DoctorCommand: ParsableCommand {
             let check = handler.check(account: account, runner: runner, now: now)
             if check.signedIn {
                 print("  sign-in: signed in")
-                print("  plan: \(Display.safe(check.planTier ?? "unknown"))")
                 if let expires = check.loginExpiresAt {
                     print("  login expires: \(LoginKind.shortDate(expires))")
                 }

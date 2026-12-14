@@ -116,7 +116,9 @@ import Testing
         }
         let issues = LoginKind.evaluate(b, account: account, now: Date()).issues
         #expect(issues.map(\.code) == [.planChanged])
-        #expect(issues.first?.text == "Plan is max_5x, expected max_20x.")
+        #expect(issues.first?.text == "Plan differs from the expected tier.")
+        let text = issues.first?.text ?? ""
+        #expect(!text.contains("max_5x") && !text.contains("max_20x"), "the issue names a plan")
     }
 
     @Test func loginExpiringWithinFourteenDays() {

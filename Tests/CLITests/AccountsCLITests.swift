@@ -214,7 +214,7 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
                 == "Setup has not run. Run `agent-balancer init`.")
     }
 
-    @Test func doctorShowsPathVersionPlanAndNoEmail() throws {
+    @Test func doctorShowsPathAndVersionButNoPlanOrEmail() throws {
         let h = try ready()
         defer { h.cleanup() }
         let out = try h.run(["doctor"])
@@ -224,7 +224,7 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
         #expect(s.contains("version: 2.1.0"))
         #expect(s.contains("account main (login, pool)"))
         #expect(s.contains("sign-in: signed in"))
-        #expect(s.contains("plan: max_20x"))
+        #expect(!s.contains("plan:") && !s.contains("max_20x"), "doctor printed a plan name")
         #expect(s.contains("login expires:"))
         #expect(s.contains("hooks: match the record"))
         #expect(!s.contains("example.com"))
@@ -353,10 +353,12 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
         let h = try ready()
         defer { h.cleanup() }
         let plain = text(try h.run(["config", "show"]).stdout)
-        #expect(plain.contains("account main") && plain.contains("plan: max_20x"))
+        #expect(plain.contains("account main"))
         #expect(!plain.contains("main@example.com"))
+        #expect(!plain.contains("plan:") && !plain.contains("max_20x"), "the plan tier printed")
         let withEmails = text(try h.run(["config", "show", "--emails"]).stdout)
         #expect(withEmails.contains("main@example.com"))
+        #expect(withEmails.contains("plan: max_20x"))
     }
 
     @Test func configValidateAcceptsAndRejects() throws {

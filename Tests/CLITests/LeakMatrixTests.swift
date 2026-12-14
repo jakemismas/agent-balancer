@@ -1,0 +1,523 @@
+import Core
+import Foundation
+import Testing
+
+/// The leak matrix: every command of the CLI's own list runs with every channel planted, and
+/// nothing a vendor program, the environment or a settings file held may reach any output or any
+/// file the tool wrote, except where the sacred constraints allow it. Canary text is built at run
+/// time, and every failure line shows a canary by its name, never its value.
+enum LeakMatrix {
+    /// The vendor facts planted in each fake vendor reply, with the ones `Canary.all()` holds.
+    static func canaries() -> [Canary] {
+        Canary.all() + [
+            Canary(name: "account-id", value: "acct_" + Canary.randomTail(26)),
+            Canary(name: "plan-name", value: "Plan" + Canary.randomTail(10)),
+            Canary(
+                name: "prompt", value: "Summarize the roadmap for " + Canary.randomTail(14)),
+        ]
+    }
+
+    static func named(_ canaries: [Canary], _ name: String) -> Canary {
+        canaries.first { $0.name == name } ?? Canary(name: name, value: "")
+    }
+
+    /// The commands the CLI lists, one string each: a command with subcommands is listed as
+    /// `config show` and so on, never as `config` alone.
+    static func commandList(help: ([String]) throws -> String) throws -> [String] {
+        var out: [String] = []
+        for name in listed(try help([])) {
+            let inner = listed(try help([name]))
+            if inner.isEmpty { out.append(name) } else { out += inner.map { name + " " + $0 } }
+        }
+        return out
+    }
+
+    /// The subcommand names a help page lists, in its order.
+    static func listed(_ page: String) -> [String] {
+        page.split(separator: "\n")
+            .drop { !$0.hasPrefix("SUBCOMMANDS:") }.dropFirst()
+            .filter { $0.hasPrefix("  ") && !$0.hasPrefix("   ") }
+            .compactMap { $0.split(separator: " ").first.map(String.init) }
+            .filter { $0 != "See" }
+    }
+
+    /// The listed commands that have no entry, and the entries that name no listed command.
+    static func gaps(commands: [String], entries: Set<String>) -> [String] {
+        commands.filter { !entries.contains($0) }.map { "no matrix entry for: " + $0 }
+            + entries.subtracting(commands).sorted().map { "entry for no command: " + $0 }
+    }
+
+    /// The data folders a token may be in, written from halves as the other tests write them.
+    static let tokenFolder = "tok" + "ens/"
+    static let launchFolder = "lau" + "nch/"
+
+    /// Where a canary may appear. A token only in its token file and that label's launch files;
+    /// an email and a plan name only where an email may be: the registry, the status document and
+    /// the status command's own output. Every other fact nowhere.
+    static func allowed(_ canary: String, place: String, command: String) -> Bool {
+        switch canary {
+        case "oauth-token", "api-key", "oauth-token-real-shape":
+            return place.hasPrefix("data/" + tokenFolder) || place.hasPrefix("data/" + launchFolder)
+        case "email", "plan-name":
+            if place == "data/config.json" || place == "data/state/status.json" { return true }
+            return place == "stdout" && command.hasPrefix("status")
+        default:
+            return false
+        }
+    }
+
+    /// The plan tier is the one vendor fact the status builder keeps in `state/current.json`, as the
+    /// value of a `planTier` field, so a rebuild without a check can show it again in the status
+    /// document. That field is the status document's own record and is not scanned; any other
+    /// field of the file, an issue text included, is.
+    static func seen(_ place: String, _ data: Data) -> Data {
+        guard place == "data/state/current.json",
+            let object = try? JSONSerialization.jsonObject(with: data)
+        else { return data }
+        func stripped(_ value: Any) -> Any {
+            if let map = value as? [String: Any] {
+                return map.filter { $0.key != "planTier" }.mapValues(stripped)
+            }
+            if let list = value as? [Any] { return list.map(stripped) }
+            return value
+        }
+        let kept = try? JSONSerialization.data(withJSONObject: stripped(object))
+        return kept ?? data
+    }
+
+    /// The failure lines for `places`, each named, none holding a canary value.
+    static func findings(
+        _ places: [String: Data], canaries: [Canary], command: String, label: String
+    ) -> [String] {
+        var out: [String] = []
+        for (place, data) in places.sorted(by: { $0.key < $1.key }) {
+            for name in Gathered.found(canaries, in: seen(place, data))
+            where !allowed(name, place: place, command: command) {
+                out.append("\(label): canary \(name) in \(place)")
+            }
+        }
+        return out
+    }
+}
+
+/// One run of a command. `typesCanary` names the canary typed at its prompt.
+struct MatrixRun: Sendable {
+    let args: [String]
+    var typesCanary: String? = nil
+}
+
+@Suite struct LeakMatrixTests {
+    /// The caller settings of the `pick` run that passes one, with a canary where `%@` is.
+    static let callerSettings = "{\"env\":{\"K\":\"%@\"}}"
+
+    /// The default folder's settings file, built from halves as the other leak tests do.
+    static let defaultSettings = "." + "cla" + "ude/set" + "tings.json"
+
+    /// One entry per command of the list. A command added to the CLI without one fails
+    /// `everyCommandOfTheListHasAMatrixEntry`.
+    static func entries() -> [String: [MatrixRun]] {
+        [
+            "init": [MatrixRun(args: ["init"])],
+            "doctor": [MatrixRun(args: ["doctor"])],
+            "config show": [MatrixRun(args: ["config", "show"])],
+            "config validate": [MatrixRun(args: ["config", "validate"])],
+            "config set-main": [MatrixRun(args: ["config", "set-main", "main"])],
+            "config clear-main": [MatrixRun(args: ["config", "clear-main", "main"])],
+            "config set": [MatrixRun(args: ["config", "set", "refresh.backgroundMinutes", "30"])],
+            "link": [
+                MatrixRun(args: ["link", "spare"]),
+                MatrixRun(args: ["link", "--dry-run", "spare"]),
+            ],
+            "unlink": [MatrixRun(args: ["unlink", "spare"])],
+            "verify": [MatrixRun(args: ["verify", "spare"])],
+            "refresh": [
+                MatrixRun(args: ["refresh"]), MatrixRun(args: ["refresh", "--force"]),
+            ],
+            "pick": [
+                MatrixRun(args: ["pick", "--json"]), MatrixRun(args: ["pick"]),
+                MatrixRun(args: ["pick", "--json", "--dry-run"]),
+                MatrixRun(args: ["pick", "--json", "--settings", callerSettings]),
+            ],
+            "status": [
+                MatrixRun(args: ["status"]), MatrixRun(args: ["status", "--json"]),
+                MatrixRun(args: ["status", "--cached", "--json"]),
+            ],
+            "events": [MatrixRun(args: ["events", "--json"])],
+            "history": [MatrixRun(args: ["history", "--json"])],
+            "add": [
+                MatrixRun(args: ["add", "pool2"]),
+                MatrixRun(args: ["add", "pool3", "--kind", "folder"]),
+            ],
+            "login": [
+                MatrixRun(args: ["login", "tok", "--paste"], typesCanary: "oauth-token"),
+                MatrixRun(args: ["login", "tok"]),
+                MatrixRun(args: ["login", "spare"]),
+            ],
+            "remove": [MatrixRun(args: ["remove", "spare"])],
+            "run": [
+                MatrixRun(args: ["run", "--print-command", "main"]),
+                MatrixRun(args: ["run", "main"]),
+            ],
+            "uninstall": [MatrixRun(args: ["uninstall"])],
+            "signin-check": [MatrixRun(args: ["signin-check"])],
+            "signin-noted": [
+                MatrixRun(args: ["signin-noted", "main", "--ends-at", "2099-01-01T00:00:00Z"])
+            ],
+        ]
+    }
+
+    /// The reply shapes every fake vendor gets: one that matches the registry, so the usual paths
+    /// run; one where the email matches and only the plan differs; one whose email, plan and probe
+    /// differ, so the failure paths run too; and one that adds noise to every call but a probe.
+    enum Reply: String, CaseIterable, Sendable { case matching, planOnly, changed, noisy }
+
+    static func plantReplies(_ cli: CLIHome, _ canaries: [Canary], _ reply: Reply) throws {
+        func value(_ name: String) -> String { LeakMatrix.named(canaries, name).value }
+        let email = reply == .changed ? value("email") : "main@example.com"
+        let plan = [.matching, .noisy].contains(reply) ? "max_20x" : value("plan-name")
+        let extras =
+            "\"accountId\":\"\(value("account-id"))\",\"orgId\":\"\(value("org-id"))\","
+            + "\"orgName\":\"\(value("org-name"))\",\"lastPrompt\":\"\(value("prompt"))\","
+            + "\"ownerEmail\":\"\(value("email"))\",\"planName\":\"\(value("plan-name"))\","
+            + "\"cwd\":\"\(value("home-path"))\",\"apiKey\":\"\(value("api-key"))\""
+        try cli.fake(
+            "auth.json",
+            "{\"loggedIn\":true,\"email\":\"\(email)\",\"planTier\":\"\(plan)\","
+                + "\"subscriptionType\":\"max\",\"loginExpiresAt\":\"2099-01-01T00:00:00Z\","
+                + extras + "}")
+        try cli.fake("auth.exit", "0")
+        let now = Int(Date().timeIntervalSince1970)
+        var probe =
+            "{\"type\":\"system\",\"subtype\":\"init\",\"owner\":\"\(value("email"))\","
+            + "\"cwd\":\"\(value("home-path"))\",\"accountId\":\"\(value("account-id"))\","
+            + "\"planName\":\"\(value("plan-name"))\"}\n"
+        switch reply {
+        case .matching, .planOnly, .noisy:
+            probe +=
+                "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"allowed\","
+                + "\"unifiedWindows\":{\"five_hour\":{\"utilization\":0.1,\"resetsAt\":\(now + 10_000)},"
+                + "\"seven_day\":{\"utilization\":0.2,\"resetsAt\":\(now + 400_000)}}}}\n"
+                + "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"\(value("prompt"))\"}]}}\n"
+                + "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"\(value("prompt"))\"}\n"
+        case .changed:
+            probe +=
+                "{\"type\":\"result\",\"is_error\":true,\"result\":\"failed for \(value("oauth-token")) \(value("prompt")) \(value("org-id"))\"}\n"
+            try cli.fake("stderr.txt", "noise \(value("api-key")) \(value("email")) noise\n")
+        }
+        try cli.fake("probe.jsonl", probe)
+        // What `claude setup-token` prints, with the token in a line of prose as a person sees it.
+        try cli.fake(
+            "setup-token.out", "Your token is \(value("oauth-token-real-shape"))\nKeep it safe.\n")
+        if reply == .noisy {
+            try cli.fake(
+                "noise.out",
+                "noise \(value("api-key")) \(value("email")) \(value("account-id")) "
+                    + "\(value("org-id")) \(value("prompt")) noise\n")
+        }
+        // Every fake vendor reply carries an account id, an email, a plan name and a prompt.
+        let vendor =
+            "{\"account\":{\"id\":\"\(value("account-id"))\",\"email\":\"\(value("email"))\","
+            + "\"planType\":\"\(value("plan-name"))\"},\"prompt\":\"\(value("prompt"))\","
+            + "\"org\":\"\(value("org-id"))\"}\n"
+        try cli.fake("codex-stdout.txt", vendor)
+        try cli.fake("agy-stdout.txt", vendor)
+    }
+
+    /// The environment every run gets: each canary under its own name, and the names a vendor
+    /// uses for its keys.
+    static func environment(_ canaries: [Canary]) -> [String: String] {
+        var env: [String: String] = [:]
+        for (index, canary) in canaries.enumerated() { env["AB_CANARY_\(index)"] = canary.value }
+        env["ANTHROPIC_API_KEY"] = LeakMatrix.named(canaries, "api-key").value
+        env["OPENAI_API_KEY"] = LeakMatrix.named(canaries, "oauth-token-real-shape").value
+        return env
+    }
+
+    /// A home with the fakes, a login account `main`, a token account `tok` signed in with the
+    /// planted token and a folder account `spare`, the default folder's settings file holding a
+    /// canary, and a vendor sign-in planted in every engine home.
+    static func seed(_ canaries: [Canary]) throws -> CLIHome {
+        let cli = try CLIHome()
+        try cli.installVendorFakes()
+        try plantReplies(cli, canaries, .matching)
+        try cli.fake("default.exit", "0")
+        let context = ToolContext(home: cli.home, ambient: [:])
+        var config = Config(accounts: [
+            Account(
+                label: "main", kind: Kind.login, role: Role.pool, email: "main@example.com",
+                expectedPlanTier: "max_20x")
+        ])
+        config.fable.probe = false
+        try ConfigStore(context: context).save(config)
+        try HookRecord(context: context).record(.empty)
+        let token = LeakMatrix.named(canaries, "oauth-token").value
+        try cli.settings("{\"env\":{\"AB_PLANTED\":\"\(token)\"}}")
+        try EngineHomes.plant(EngineHomes.signIns(), under: cli.home)
+        let env = environment(canaries)
+        _ = try cli.run(["add", "tok"], env: env)
+        _ = try cli.run(["login", "tok", "--paste"], env: env, stdin: token + "\n")
+        _ = try cli.run(["add", "spare", "--kind", "folder"], env: env)
+        return cli
+    }
+
+    /// Every place a run left something a scan reads.
+    static func places(_ cli: CLIHome, _ out: Support.Output) -> [String: Data] {
+        var found: [String: Data] = ["stdout": out.stdout, "stderr": out.stderr]
+        for (path, data) in Gathered.regularFiles(under: cli.dataRoot) {
+            found["data/" + path] = data
+        }
+        // Outside the data folder, apart from what the test planted and the fakes' own records.
+        let planted = Set(EngineHomes.signIns().map(\.path) + [defaultSettings])
+        for (path, data) in Gathered.regularFiles(
+            under: cli.home, skipping: EngineHomes.outsideTheDataFolder)
+        where !planted.contains(path) && !path.hasPrefix(".local/bin/") {
+            found["home/" + path] = data
+        }
+        return found
+    }
+
+    static func help(_ words: [String]) throws -> String {
+        let bin = try #require(Support.builtBinary(), "build the package before running tests")
+        let out = try Support.run(bin, words + ["--help"], env: ["PATH": "/usr/bin:/bin"])
+        return String(decoding: out.stdout, as: UTF8.self)
+    }
+
+    // MARK: tests
+
+    @Test func everyCommandOfTheListHasAMatrixEntry() throws {
+        let commands = try LeakMatrix.commandList(help: Self.help)
+        #expect(commands.count >= 20, "the list read from --help is too short: \(commands)")
+        let gaps = LeakMatrix.gaps(commands: commands, entries: Set(Self.entries().keys))
+        #expect(gaps.isEmpty, "\(gaps)")
+    }
+
+    @Test func aCommandAddedWithoutAnEntryFailsTheListCheck() {
+        let entries = Set(Self.entries().keys)
+        let listed = Array(entries) + ["newcommand", "config newsub"]
+        let gaps = LeakMatrix.gaps(commands: listed, entries: entries)
+        #expect(gaps == ["no matrix entry for: newcommand", "no matrix entry for: config newsub"])
+        let stale = LeakMatrix.gaps(commands: Array(entries).dropLast(), entries: entries)
+        #expect(stale.count == 1 && stale[0].hasPrefix("entry for no command: "))
+    }
+
+    @Test(arguments: Reply.allCases)
+    func noCommandLeaksAnythingTheVendorsOrTheEnvironmentHeld(reply: Reply) throws {
+        let canaries = LeakMatrix.canaries()
+        let env = Self.environment(canaries)
+        var found: [String] = []
+        var ran = 0
+        for (command, runs) in Self.entries().sorted(by: { $0.key < $1.key }) {
+            for run in runs {
+                let cli = try Self.seed(canaries)
+                defer { cli.cleanup() }
+                try Self.plantReplies(cli, canaries, reply)
+                var args = run.args
+                if let index = args.firstIndex(where: { $0.contains("%@") }) {
+                    let token = LeakMatrix.named(canaries, "oauth-token").value
+                    args[index] = args[index].replacingOccurrences(of: "%@", with: token)
+                }
+                let typed = run.typesCanary.map { LeakMatrix.named(canaries, $0).value + "\n" }
+                let out = try cli.run(args, env: env, stdin: typed)
+                ran += 1
+                let usageError = out.status == 64
+                #expect(!usageError, "\(command): the entry's arguments do not parse")
+                found += LeakMatrix.findings(
+                    Self.places(cli, out), canaries: canaries, command: command,
+                    label: "\(command) \(reply.rawValue)")
+            }
+        }
+        #expect(ran >= 30)
+        let masked = found.map { LeakMask.masked($0, canaries) }
+        #expect(masked.isEmpty, "\(masked)")
+    }
+
+    // MARK: the scan itself
+
+    @Test func theScanFindsEveryCanaryWhereItIsNotAllowedAndMasksIt() {
+        let canaries = LeakMatrix.canaries()
+        for canary in canaries {
+            let places = ["stdout": Data(("x " + canary.value + " y").utf8)]
+            let found = LeakMatrix.findings(
+                places, canaries: canaries, command: "doctor", label: "doctor")
+            let isAllowed = LeakMatrix.allowed(canary.name, place: "stdout", command: "doctor")
+            #expect(found.isEmpty == isAllowed, "\(canary.name)")
+            let shown = found.map { LeakMask.masked($0, canaries) }.joined()
+            let leaked = shown.contains(canary.value)
+            #expect(!leaked, "\(canary.name) printed")
+        }
+    }
+
+    @Test func theScanFindsACanaryInAFileUnderTheDataRootAndOutsideIt() {
+        let canaries = LeakMatrix.canaries()
+        let id = LeakMatrix.named(canaries, "account-id")
+        let places = [
+            "data/state/readings/main.json": Data(id.value.utf8),
+            "home/x/y.json": Data(id.value.utf8),
+            "data/config.json": Data(id.value.utf8),
+        ]
+        let found = LeakMatrix.findings(places, canaries: canaries, command: "pick", label: "pick")
+        #expect(found.count == 3)
+        #expect(found.allSatisfy { $0.contains("account-id") })
+    }
+
+    @Test func theAllowedPlacesAreTheOnesTheSacredConstraintNames() {
+        for token in ["oauth-token", "api-key", "oauth-token-real-shape"] {
+            #expect(
+                LeakMatrix.allowed(
+                    token, place: "data/" + LeakMatrix.tokenFolder + "lab.json", command: "login"))
+            #expect(
+                LeakMatrix.allowed(
+                    token, place: "data/" + LeakMatrix.launchFolder + "lab/x.json", command: "run"))
+            #expect(!LeakMatrix.allowed(token, place: "data/config.json", command: "login"))
+            #expect(!LeakMatrix.allowed(token, place: "stdout", command: "login"))
+            #expect(!LeakMatrix.allowed(token, place: "data/state/events.json", command: "x"))
+        }
+        for fact in ["email", "plan-name"] {
+            #expect(LeakMatrix.allowed(fact, place: "data/config.json", command: "init"))
+            #expect(LeakMatrix.allowed(fact, place: "data/state/status.json", command: "init"))
+            #expect(LeakMatrix.allowed(fact, place: "stdout", command: "status --json"))
+            #expect(!LeakMatrix.allowed(fact, place: "stdout", command: "pick"))
+            #expect(!LeakMatrix.allowed(fact, place: "data/picks.log", command: "pick"))
+            #expect(!LeakMatrix.allowed(fact, place: "stderr", command: "status"))
+        }
+        // A plan name has no exception: not `doctor`, not `pick`, not the event log or the
+        // current-state file, which an issue text reaches.
+        for command in ["doctor", "pick", "pick --json", "refresh", "signin-check"] {
+            #expect(
+                !LeakMatrix.allowed("plan-name", place: "stdout", command: command), "\(command)")
+        }
+        for place in [
+            "data/state/events.jsonl", "data/state/current.json", "data/picks.log", "stderr",
+        ] {
+            #expect(!LeakMatrix.allowed("plan-name", place: place, command: "status"), "\(place)")
+        }
+        for fact in ["org-id", "org-name", "home-path", "account-id", "prompt"] {
+            #expect(!LeakMatrix.allowed(fact, place: "data/config.json", command: "status"))
+            #expect(!LeakMatrix.allowed(fact, place: "stdout", command: "status"))
+        }
+    }
+
+    @Test func thePlanTierFieldOfTheCurrentStateIsTheOnlyPlaceItMayHoldAPlanName() {
+        let canaries = LeakMatrix.canaries()
+        let plan = LeakMatrix.named(canaries, "plan-name").value
+        let record = "{\"accounts\":{\"main\":{\"planTier\":\"\(plan)\",\"state\":\"ok\"}}}"
+        let kept = LeakMatrix.findings(
+            ["data/state/current.json": Data(record.utf8)], canaries: canaries, command: "status",
+            label: "status")
+        #expect(kept.isEmpty, "\(kept)")
+        let text =
+            "{\"accounts\":{\"main\":{\"planTier\":\"max\",\"error\":{\"text\":\"Plan is \(plan)\"}}}}"
+        let leaked = LeakMatrix.findings(
+            ["data/state/current.json": Data(text.utf8)], canaries: canaries, command: "status",
+            label: "status")
+        #expect(leaked == ["status: canary plan-name in data/state/current.json"])
+        let other = LeakMatrix.findings(
+            ["data/state/events.jsonl": Data(record.utf8)], canaries: canaries, command: "status",
+            label: "status")
+        #expect(other.count == 1)
+    }
+
+    @Test func everyFakeVendorReplyCarriesAnAccountIdAnEmailAPlanAndAPrompt() throws {
+        let canaries = LeakMatrix.canaries()
+        let cli = try CLIHome()
+        defer { cli.cleanup() }
+        try cli.installVendorFakes()
+        for reply in Reply.allCases {
+            try Self.plantReplies(cli, canaries, reply)
+            for name in ["codex-stdout.txt", "agy-stdout.txt", "auth.json", "probe.jsonl"] {
+                let text = cli.fakeRecord(name)
+                for fact in ["account-id", "email", "plan-name", "prompt"] {
+                    let value = LeakMatrix.named(canaries, fact).value
+                    let present = text.contains(value)
+                    #expect(present, "\(reply.rawValue) \(name) lacks \(fact)")
+                }
+            }
+        }
+    }
+
+    /// Whether the matrix plants `channel`: the evidence is in what a replies plant or in the
+    /// entries the matrix runs. The switch has no default, so a channel added to `Channel` does not
+    /// compile until the matrix plants it.
+    static func plants(
+        _ channel: Channel, canaries: [Canary], seeded: CLIHome, env: [String: String]
+    ) throws -> Bool {
+        func has(_ file: String, _ canary: String, in reply: Reply) throws -> Bool {
+            try plantReplies(seeded, canaries, reply)
+            return seeded.fakeRecord(file).contains(LeakMatrix.named(canaries, canary).value)
+        }
+        let runs = entries().values.flatMap { $0 }
+        switch channel {
+        case .fakeClaudeStdout: return try has("noise.out", "api-key", in: .noisy)
+        case .fakeClaudeStderr: return try has("stderr.txt", "api-key", in: .changed)
+        case .authStatusExtraField: return try has("auth.json", "api-key", in: .matching)
+        case .probeResultErrorText: return try has("probe.jsonl", "oauth-token", in: .changed)
+        case .settingsEnvValue:
+            let token = LeakMatrix.named(canaries, "oauth-token").value
+            let file = seeded.home.appendingPathComponent(defaultSettings)
+            return ((try? String(contentsOf: file, encoding: .utf8)) ?? "").contains(token)
+        case .parentEnvironment:
+            return canaries.allSatisfy { canary in env.values.contains(canary.value) }
+        case .tokenFileValue:
+            let token = Data(LeakMatrix.named(canaries, "oauth-token").value.utf8)
+            return Gathered.regularFiles(under: seeded.dataRoot).contains {
+                $0.key.hasPrefix(LeakMatrix.tokenFolder) && $0.value.range(of: token) != nil
+            }
+        case .setupTokenOutput:
+            let ran = runs.contains { $0.args == ["login", "tok"] }
+            return try ran && has("setup-token.out", "oauth-token-real-shape", in: .matching)
+        case .pastedToken:
+            return runs.contains { $0.args.contains("--paste") && $0.typesCanary == "oauth-token" }
+        case .callerSettingsJSON:
+            return runs.contains { $0.args.contains { $0.contains("%@") } }
+        }
+    }
+
+    @Test func theMatrixPlantsEveryChannelOfTheList() throws {
+        let canaries = LeakMatrix.canaries()
+        let cli = try Self.seed(canaries)
+        defer { cli.cleanup() }
+        let env = Self.environment(canaries)
+        for channel in Channel.allCases {
+            let planted = try Self.plants(channel, canaries: canaries, seeded: cli, env: env)
+            #expect(planted, "the matrix does not plant \(channel)")
+        }
+    }
+
+    @Test func theSetupTokenAndNoiseRunsReachTheirChannels() throws {
+        let canaries = LeakMatrix.canaries()
+        let env = Self.environment(canaries)
+        let cli = try Self.seed(canaries)
+        defer { cli.cleanup() }
+        try Self.plantReplies(cli, canaries, .noisy)
+        let out = try cli.run(["login", "tok"], env: env)
+        #expect(out.status != 64)
+        #expect(cli.fakeRecord("args.log").contains("setup-token"), "setup-token never ran")
+    }
+
+    @Test func theMatrixPlantsEveryCanaryChannel() throws {
+        let canaries = LeakMatrix.canaries()
+        let env = Self.environment(canaries)
+        #expect(Set(env.keys).isSuperset(of: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]))
+        for (index, canary) in canaries.enumerated() {
+            let same = env["AB_CANARY_\(index)"] == canary.value
+            #expect(same, "\(canary.name)")
+        }
+        #expect(
+            Set(canaries.map(\.name)).isSuperset(of: [
+                "oauth-token", "email", "org-id", "account-id", "plan-name", "prompt",
+            ]))
+        let cli = try Self.seed(canaries)
+        defer { cli.cleanup() }
+        let token = LeakMatrix.named(canaries, "oauth-token").value
+        let tokenFiles = Gathered.regularFiles(under: cli.dataRoot).filter {
+            $0.key.hasPrefix(LeakMatrix.tokenFolder)
+        }
+        let planted = tokenFiles.values.contains { $0.range(of: Data(token.utf8)) != nil }
+        #expect(planted, "the token is not in its token file")
+        #expect(cli.read("config.json").contains("\"spare\""))
+        let settings = try String(
+            contentsOf: cli.home.appendingPathComponent(Self.defaultSettings), encoding: .utf8)
+        let inSettings = settings.contains(token)
+        #expect(inSettings)
+    }
+}

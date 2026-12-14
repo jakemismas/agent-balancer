@@ -46,12 +46,7 @@ public struct LoginKind: AccountKindHandler {
             }
         }
         if let expected = account.expectedPlanTier, status.planTier != expected {
-            let actual = status.planTier ?? "unknown"
-            check.issues.append(
-                Issue(
-                    .planChanged, .error,
-                    "Plan is \(Display.safe(actual, limit: 40)), expected \(Display.safe(expected, limit: 40))."
-                ))
+            check.issues.append(Issue(.planChanged, .error, Messages.planChanged))
         }
         if let sign = SignIn.status(
             kind: account.kind, label: account.label, tokenEnds: nil,

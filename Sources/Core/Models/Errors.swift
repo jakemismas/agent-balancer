@@ -188,6 +188,8 @@ public enum Messages {
         "The expected email of '\(Display.safe(label, limit: 32))' cannot be passed to claude safely. Fix it with `agent-balancer config set`."
     }
 
+    /// The `plan_changed` text; the plan names stay in the registry and the status fields.
+    public static let planChanged = "Plan differs from the expected tier."
     /// The `wrong_account` text, and the one step that fixes it.
     public static let wrongAccount = "Folder is logged in as another account."
     /// A sign-in that reports no email cannot be matched to the account's expected email.

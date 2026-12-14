@@ -9,9 +9,10 @@ struct ConfigCommand: ParsableCommand {
 
     struct Show: ParsableCommand {
         static let configuration = CommandConfiguration(
-            commandName: "show", abstract: "Print the registry. Emails stay hidden by default.")
+            commandName: "show",
+            abstract: "Print the registry. Emails and plan tiers stay hidden by default.")
 
-        @Flag(help: "Show email addresses.") var emails = false
+        @Flag(help: "Show email addresses and plan tiers.") var emails = false
 
         func run() throws {
             let context = try ToolContext.current()
@@ -25,7 +26,7 @@ struct ConfigCommand: ParsableCommand {
                 print("account \(Display.safe(a.label))")
                 print("  kind: \(Display.safe(a.kind))")
                 print("  role: \(Display.safe(a.role))")
-                if let tier = a.expectedPlanTier { print("  plan: \(Display.safe(tier))") }
+                if emails, let tier = a.expectedPlanTier { print("  plan: \(Display.safe(tier))") }
                 if emails, let email = a.email { print("  email: \(Display.safe(email))") }
                 if let ends = a.endsAt {
                     print("  ends: \(Display.safe(String(describing: ends)))")

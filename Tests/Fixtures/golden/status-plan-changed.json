@@ -8,7 +8,7 @@
       "endsAt" : null,
       "error" : {
         "code" : "plan_changed",
-        "text" : "Plan is max_5x, expected max_20x."
+        "text" : "Plan differs from the expected tier."
       },
       "fable" : {
         "guaranteedLeftPercentOfCap" : 56,
@@ -76,11 +76,11 @@
   "next" : {
     "all" : {
       "label" : null,
-      "reason" : "No account has room. main: Plan is max_5x, expected max_20x."
+      "reason" : "No account has room. main: Plan differs from the expected tier."
     },
     "fable" : {
       "label" : null,
-      "reason" : "No account has room. main: Plan is max_5x, expected max_20x."
+      "reason" : "No account has room. main: Plan differs from the expected tier."
     }
   },
   "schemaVersion" : 1,

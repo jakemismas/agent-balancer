@@ -3,6 +3,7 @@
 dir="$HOME/.ab-fake"
 mkdir -p "$dir"
 printf '%s\n' "$*" >> "$dir/args.log"
+printf '%s\n' "$0" >> "$dir/claude-identity.log"
 env | cut -d= -f1 | sort > "$dir/env-names.txt"
 env | sort >> "$dir/env-full.txt"
 printf '%s\n' "${CLAUDE_CONFIG_DIR-unset}" > "$dir/config-dir.txt"
@@ -31,6 +32,10 @@ fi
 
 if [ -f "$dir/delay" ]; then sleep "$(cat "$dir/delay")"; fi
 if [ -f "$dir/stderr.txt" ]; then cat "$dir/stderr.txt" >&2; fi
+# Noise a test staged for every call but a probe, printed after the call's own answer.
+if [ "$1" != "-p" ] && [ -f "$dir/noise.out" ]; then
+  trap 'cat "$dir/noise.out"' EXIT
+fi
 
 case "$1" in
   --version)

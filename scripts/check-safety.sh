@@ -50,7 +50,15 @@ SCAN="Sources Plugins Package.swift"
 
 scan keychain 'import[[:space:]]+((typealias|struct|class|enum|protocol|let|var|func)[[:space:]]+)?Security\b|SecItem[A-Z]|SecKeychain|Keychain|kSec[A-Z]|LocalAuthentication' '' $SCAN
 scan network 'URLSession|URLRequest|NSURLConnection|import[[:space:]]+((typealias|struct|class|enum|protocol|let|var|func)[[:space:]]+)?(Network|WebKit)\b|NWConnection|NWListener|CFSocket|CFNetwork|CFStream|getStreamsToHost|getBoundStreams|\bHost\(name:|getaddrinfo|\bsocket\(|\bconnect\(|\bbind\(|\blisten\(|\bsendto\(|\b(wss?|ftp)://' '' $SCAN
-scan credfile 'credentials\.json|\.claude\.json' '' $SCAN
+# A vendor sign-in file by name. The names are those of Paths/CredentialDenylist.swift, the one
+# file exempt from this scan, and are joined from halves here too.
+CRED_RE="creden""tials\.json|\.clau""de\.json|au""th\.json|oauth_""creds\.json|google_""accounts\.json"
+scan credfile "$CRED_RE" 'Sources/Core/Paths/CredentialDenylist\.swift:' $SCAN
+# Documented sources only: no vendor conversation, log, transcript or credential store and no vendor
+# endpoint is named in Sources. The bare sessions/ fragment is not scanned, since SessionsReader.swift
+# and NoFollowReader.swift already use it.
+SRC_RE="rollo""ut-|unifi""ed\.jsonl|transcr""ipt|cloudcode""-pa|cli-chat""-proxy|wh""am/|oauth""_creds"
+scan vendorsource "$SRC_RE" '' $SCAN
 # Only the two files that build the child process may name Process.
 scan process '\bProcess\b|NSTask|posix_spawn|\bsystem\(|\bpopen\(|\bexecv[a-z]*\(|\bexecl[a-z]*\(|\b(v?fork|forkpty)\(|NSAppleScript|\bdlopen\(' 'Sources/Core/Runner/(ChildProcess|ClaudeRunner)\.swift:' $SCAN
 # In the two files that may build a child, every Process (also Foundation.Process and Process.init) is

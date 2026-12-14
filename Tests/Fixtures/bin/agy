@@ -1,0 +1,19 @@
+#!/bin/sh
+# Fake agy for tests. Its answers come from files under $HOME/.ab-fake, written by the test. It
+# records what it was started with and never reads any sign-in file.
+dir="$HOME/.ab-fake"
+mkdir -p "$dir"
+printf '%s\n' "$*" >> "$dir/agy-args.log"
+printf '%s\n' "$0" >> "$dir/agy-identity.log"
+env | cut -d= -f1 | sort > "$dir/agy-env-names.txt"
+if [ -f "$dir/agy-stderr.txt" ]; then cat "$dir/agy-stderr.txt" >&2; fi
+case "$1" in
+  --version)
+    if [ -f "$dir/agy-version.txt" ]; then cat "$dir/agy-version.txt"; else echo "agy 0.0.0-fake"; fi
+    exit 0
+    ;;
+esac
+# Any other start answers with the reply the test staged: a usage read or a launch.
+if [ -f "$dir/agy-stdout.txt" ]; then cat "$dir/agy-stdout.txt"; fi
+if [ -f "$dir/agy-exit" ]; then exit "$(cat "$dir/agy-exit")"; fi
+exit 0

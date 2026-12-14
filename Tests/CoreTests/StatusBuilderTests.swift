@@ -172,7 +172,7 @@ import Testing
     @Test func planChanged() throws {
         let built = build(
             [account()], readings: ["main": reading()],
-            observations: authError(.planChanged, "Plan is max_5x, expected max_20x."))
+            observations: authError(.planChanged, "Plan differs from the expected tier."))
         #expect(row(built).error?.code == "plan_changed")
         try golden("plan-changed", built.document)
     }
@@ -302,7 +302,7 @@ import Testing
         let a = account(endingSoon: true)
         let obs = StatusObservations(auth: [
             "main": AuthObservation(
-                error: Issue(.planChanged, .error, "Plan is pro, expected max_20x."),
+                error: Issue(.planChanged, .error, "Plan differs from the expected tier."),
                 planTier: "pro", loginExpiresAt: nil, signedIn: true)
         ])
         let built = build([a], readings: ["main": reading()], observations: obs)
@@ -320,7 +320,7 @@ import Testing
     @Test func aMissingPlanTierEndsAnEndingSoonAccount() throws {
         let obs = StatusObservations(auth: [
             "main": AuthObservation(
-                error: Issue(.planChanged, .error, "Plan is unknown, expected max_20x."),
+                error: Issue(.planChanged, .error, "Plan differs from the expected tier."),
                 planTier: nil, loginExpiresAt: nil, signedIn: true)
         ])
         let built = build(

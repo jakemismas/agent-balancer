@@ -9,6 +9,17 @@ public enum Display {
         String(format: "%.1f%%", value)
     }
 
+    /// The first line of `text` that is not empty, with tokens cut, through `safe` and cut at 240
+    /// characters unless `whole`: the line the menu's refresh error and the Manage accounts bar
+    /// show.
+    static func firstLine(_ text: String, whole: Bool = false) -> String {
+        let line =
+            text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty } ?? ""
+        // ChildProcess.run cuts tokens from a run's output; a thrown error's text is cut only here.
+        return safe(Scrubber.tokenPass(line), limit: whole ? Int.max : 240)
+    }
+
     /// Replaces every control, format, line and paragraph separator scalar with a visible
     /// `\u{XX}` escape, then caps the length.
     public static func safe(_ text: String, limit: Int = defaultLimit) -> String {

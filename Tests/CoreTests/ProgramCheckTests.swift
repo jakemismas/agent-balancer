@@ -62,4 +62,45 @@ import Testing
         #expect(runner.typed(path) == check.typed(path))
         #expect(runner.typed(path) == "~/bin/tool")
     }
+
+    /// Each program of the engine table, `agy` included, is looked for only in its three fixed
+    /// folders, in order: the install script's and the Homebrew cask's.
+    @Test(arguments: Program.allCases)
+    func eachProgramIsLookedForOnlyInItsFixedFolders(program: Program) throws {
+        let t = try TestHome()
+        let name = program.rawValue
+        #expect(
+            ProgramCheck(context: t.context, program: program).searchPaths.map(\.path) == [
+                t.home.path + "/.local/bin/\(name)", "/opt/homebrew/bin/\(name)",
+                "/usr/local/bin/\(name)",
+            ])
+    }
+
+    /// A table of places an `agy` may sit: only a fixed folder is one the lookup tries, and a copy
+    /// anywhere else is never found, whatever the path says. The lookup here walks the home's own
+    /// fixed folder alone, so it reaches no host folder.
+    @Test(
+        arguments: [
+            (".local/bin/agy", true), ("bin/agy", false), (".npm-global/bin/agy", false),
+            ("Downloads/agy", false), ("Applications/Antigravity.app/Contents/MacOS/agy", false),
+            (".local/bin/sub/agy", false), (".gemini/antigravity-cli/agy", false),
+        ] as [(String, Bool)])
+    func agyIsFoundOnlyInAFixedFolder(place: String, fixed: Bool) throws {
+        let t = try TestHome()
+        let copy = t.home.appendingPathComponent(place)
+        try FileManager.default.createDirectory(
+            at: copy.deletingLastPathComponent(), withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.copyItem(
+            at: t.fixtures.appendingPathComponent("bin/agy"), to: copy)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: copy.path)
+        let context = t.context(ambient: ["PATH": copy.deletingLastPathComponent().path])
+        let searched = ProgramCheck(context: context, program: .agy).searchPaths.map(\.path)
+        #expect(searched.contains(copy.path) == fixed, "\(place)")
+        let own = [t.home.appendingPathComponent(".local/bin/agy")]
+        let found = try? AgyRunner(context: context, candidates: own).locate()
+        #expect((found?.path == copy.path) == fixed, "\(place)")
+        // A lookup starts nothing.
+        #expect(t.fakeLines("agy-args.log").isEmpty)
+    }
 }

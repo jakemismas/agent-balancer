@@ -70,6 +70,13 @@ struct StatusCommand: ParsableCommand {
                     "\(Display.safe(a.label)) [\(Display.safe(engine)), \(Display.safe(a.kind))] "
                         + "sign-in \(Display.safe(a.signIn)) week \(use(WindowName.sevenDay)) "
                         + "5h \(use(WindowName.fiveHour)) resets \(time(reset))")
+                // An engine that reports per model group shows the group its row judges.
+                if a.modelGroups != nil {
+                    let group =
+                        a.modelGroup.map { Display.safe($0, limit: 64) }
+                        ?? "the one named is not in the last reading"
+                    print("  model group: \(group)")
+                }
                 if a.allowed == false {
                     print("  limited: the vendor says ordinary use is closed")
                 }

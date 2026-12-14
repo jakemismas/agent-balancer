@@ -488,8 +488,54 @@ extension ContractAndArchitectureTextTests {
         }
         #expect(
             found.sorted() == [
-                "AGENT_BALANCER_TEST_DEADLINE_SECONDS", "AGENT_BALANCER_TEST_FAIL_LEASE_DROP",
-                "AGENT_BALANCER_TEST_STATUS_LOCK_SECONDS",
+                "AGENT_BALANCER_TEST_AGY_WINDOW", "AGENT_BALANCER_TEST_DEADLINE_SECONDS",
+                "AGENT_BALANCER_TEST_FAIL_LEASE_DROP", "AGENT_BALANCER_TEST_STATUS_LOCK_SECONDS",
             ])
+    }
+}
+
+extension ContractAndArchitectureTextTests {
+    /// The data folder upkeep of 4A.6 names the folders it sweeps, the lock and the age that tell
+    /// a write in progress and the count of copies it keeps as the code has them, and 10.3 and
+    /// section 13 give the same count. The Codex folder texts name the one file upkeep deletes
+    /// there.
+    @Test func sectionFourA6StatesWhatTheDataFolderUpkeepDeletes() throws {
+        let upkeep = try Self.section("### 4A.6 Readings and in-use under each kind", level: "###")
+        let seconds = Int(Upkeep.temporaryInUseSeconds)
+        let kept = Upkeep.copiesKept
+        for phrase in [
+            "the pass deletes a file only when it takes that lock without waiting",
+            "A held lock keeps the file at any age",
+            "A volume that refuses locks keeps every such file",
+            "at least \(seconds) seconds before the time the pass judges ages at",
+            "to the full precision of the file's time",
+            "stays until that time is \(seconds) seconds past it",
+            "keeps the newest \(kept) damaged-event copies", "the newest \(kept) config backups",
+            "are the start of the `config.toml` text the tool writes there",
+            "and each folder in `engines/codex/` whose name can be a label",
+            "a Codex folder account's folder, and also one no account uses, where the pass takes such a file of the tool's and nothing else",
+            "for damaged-event copies follows their random tag",
+            "or a file with another hard link, is neither followed, counted nor deleted",
+            "a folder of the pass that is a link is not opened",
+        ] {
+            #expect(upkeep.contains(phrase), "\(phrase)")
+        }
+        let exception =
+            "The one exception is a temporary file that a stopped write of `config.toml` left"
+        let codex = try Self.section("### Codex", level: "###")
+        #expect(codex.contains(exception))
+        #expect(try Self.prose("docs/CONTRACT.md").contains(exception))
+        for folders in Upkeep.temporaryFolders where !folders.isEmpty {
+            #expect(upkeep.contains("`\(folders.joined(separator: "/"))/`"), "\(folders)")
+        }
+        let events = try Self.section("### 10.3 `agent-balancer events --json`", level: "###")
+        #expect(events.contains("Upkeep keeps the newest \(kept) such copies"))
+        let layout = try Self.section("## 13. Data folder layout and permissions", level: "##")
+        #expect(layout.contains("upkeep keeps the newest \(kept) (4A.6)"))
+        #expect(layout.contains("past the newest \(kept), each by its writer's name shape"))
+        #expect(
+            layout.contains(
+                "each folder in `engines/codex/` whose name can be a label, one no account uses included"
+            ))
     }
 }

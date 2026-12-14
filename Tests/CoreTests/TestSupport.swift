@@ -307,3 +307,10 @@ extension FileFacts {
         return facts
     }
 }
+
+extension ManageViewModel {
+    /// The bar's first line, read through the one helper the menu's refresh line shares.
+    static func firstLine(_ text: String, whole: Bool = false) -> String {
+        Display.firstLine(text, whole: whole)
+    }
+}

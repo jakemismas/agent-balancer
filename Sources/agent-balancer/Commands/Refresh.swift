@@ -7,7 +7,7 @@ struct RefreshCommand: ParsableCommand {
         commandName: "refresh",
         abstract: "Read each account's usage with a one-turn probe and store the reading.",
         discussion:
-            "A reading younger than picker.maxReadingAgeMinutes is kept without a plain probe, except for an account whose sign-in a probe found rejected, as the status records it, which is probed again; while fable.probe is on, its default, the daily Fable probe still runs on a fresh reading. It also checks the sign-in of each login and folder account whose probe did not fail, with `claude auth status`, which spends no usage."
+            "A reading younger than picker.maxReadingAgeMinutes is kept without a plain probe, except for an account whose sign-in a probe found rejected, as the status records it, which is probed again; while fable.probe is on, its default, the daily Fable probe still runs on a fresh reading. It also checks the sign-in of each login and folder account whose probe did not fail, with `claude auth status`, which spends no usage. An Antigravity account, not verified with a real account yet and off unless you turn it on, waits for a tested agy version; once one is recorded, it is read only with --engine antigravity, in your own terminal or from the menu's refresh button beside Antigravity. A refresh without it never starts agy."
     )
 
     @Option(name: .long, help: "Refresh only this account.")
@@ -16,10 +16,32 @@ struct RefreshCommand: ParsableCommand {
     @Flag(name: .long, help: "Probe even when the stored reading is still fresh.")
     var force = false
 
+    @Option(
+        name: .long,
+        help:
+            "Refresh only the accounts of this engine: claude, codex or antigravity. Antigravity is read only this way."
+    )
+    var engine: String?
+
     func run() throws {
         let started = Date()
         let context = try ToolContext.current()
-        let config = try ConfigStore(context: context).loadRequired()
+        let full = try ConfigStore(context: context).loadRequired()
+        if let engine {
+            guard EngineTable.spec(for: engine) != nil else {
+                let names = EngineTable.specs.map(\.engine).joined(separator: ", ")
+                throw ToolError("--engine must be one of: \(names).")
+            }
+            // While Antigravity is off, nothing reads it and agy never starts.
+            if engine == Engine.antigravity, !full.antigravity.enabled {
+                throw ToolError(Messages.antigravityOff)
+            }
+            // Only a person reads Antigravity, so an agent's shell is refused as a consent
+            // command is; the menu's own call comes from no chat shell.
+            if engine == Engine.antigravity { try Shared.requireOwnTerminal(context) }
+        }
+        // While Antigravity is off, its account is left out as if it were not there.
+        let config = full.active
         // Read before this run's probes record anything, so a clock that moved forward ages
         // nothing by itself.
         let recorded = Upkeep.newestRecorded(
@@ -29,16 +51,22 @@ struct RefreshCommand: ParsableCommand {
             guard let one = config.account(label) else {
                 throw ToolError("No account is labelled '\(Display.safe(label))'.")
             }
+            if let engine, one.resolvedEngine != engine {
+                throw ToolError("'\(Display.safe(label))' is not an account of \(engine).")
+            }
             accounts = [one]
         }
+        if let engine { accounts = accounts.filter { $0.resolvedEngine == engine } }
         guard !accounts.isEmpty else {
             // `doctor` sends people here to delete a write's leftovers, with or without accounts.
             Self.upkeep(context, config, recorded)
             print("No accounts to refresh.")
             return
         }
-        // Another engine's accounts are read by that engine's own reader, further down.
+        // Another engine's accounts are read by that engine's own reader, further down. An
+        // Antigravity account is read only when this run names its engine.
         let codexAccounts = accounts.filter { $0.resolvedEngine == Engine.codex }
+        let agyAccounts = accounts.filter { $0.resolvedEngine == Engine.antigravity }
         accounts = accounts.filter { $0.resolvedEngine == Engine.claude }
 
         // A sign-in check that sees the old sign-in leaves a probe's rejection standing, so such
@@ -91,6 +119,20 @@ struct RefreshCommand: ParsableCommand {
             print("\(Display.safe(result.label)): " + result.line)
             if result.failed { failed = true }
         }
+        if engine == Engine.antigravity {
+            let reader = try AntigravityReader(context: context, config: config)
+            let agyResults = ChildDeadline.within(until: end) {
+                reader.refresh(accounts: agyAccounts)
+            }
+            for result in agyResults {
+                print("\(Display.safe(result.label)): " + result.line)
+                if result.failed { failed = true }
+            }
+        } else {
+            for account in agyAccounts {
+                print("\(Display.safe(account.label)): \(Self.agyNotRead)")
+            }
+        }
         Self.upkeep(context, config, recorded)
         var observations = StatusObservations()
         observations.add(recorder.unrecorded(results))
@@ -127,6 +169,13 @@ struct RefreshCommand: ParsableCommand {
         if !cutOff.isEmpty { print("Warning: " + Messages.signInChecksCutOff(cutOff)) }
         try Shared.recordExpectedTiers(context: context, tiers: tiers)
         if failed { throw ExitCode.failure }
+    }
+
+    /// What a refresh that does not name Antigravity says of its account, which it never reads.
+    static var agyNotRead: String {
+        EngineTable.antigravity.testedVersions == nil
+            ? "not read: " + Messages.antigravityWaits
+            : "not read: Antigravity is read only when you ask, with the refresh button beside it in the menu or `agent-balancer refresh --engine antigravity`"
     }
 
     /// Runs the launch file upkeep and says which of the writer's temporary files that may hold a

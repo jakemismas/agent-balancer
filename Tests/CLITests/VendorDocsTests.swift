@@ -4,7 +4,9 @@ import Testing
 
 /// The README, the guide, the contract and the orchestrator page say which engines the tool reads
 /// and through which documented source, that it is for your own accounts with no pooling and no
-/// rollover, that Grok and Antigravity are not supported yet and why, and that the handoff
+/// rollover, that Grok is not supported yet and why, that Antigravity is not verified with a real
+/// account yet, is off unless you turn it on and waits for a tested agy version before your click
+/// reads it, and that the handoff
 /// template is docs only; and the tool keeps to what they say.
 @Suite struct VendorDocsTests {
     static let readme = "README.md"
@@ -14,8 +16,10 @@ import Testing
     static let grok =
         "Grok: not supported yet, because xAI documents no machine-readable quota command."
     static let antigravity =
-        "Antigravity: not supported yet. Its usage command is documented, but its output is not, "
-        + "so it waits on a real-account test."
+        "Antigravity: not verified with a real account yet, off unless you turn it on, and waits "
+        + "for a tested agy version."
+    /// What the pages without the README's word cap add: the click reads it only after that.
+    static let antigravityClick = "Once one is recorded, it is read only on your click."
 
     /// Each engine with a reader, and the source the README names for it.
     static let readmeSources = [
@@ -60,13 +64,16 @@ import Testing
         }
     }
 
-    @Test func theReadmeSaysGrokAndAntigravityAreNotSupportedYetAndWhy() throws {
+    @Test func theReadmeSaysGrokIsNotSupportedAndAntigravityIsNotVerifiedAndOff() throws {
         let text = try Self.howItWorks()
         #expect(text.contains(Self.grok))
         #expect(text.contains(Self.antigravity))
-        // Neither has a reader: Grok has no table entry and Antigravity no tested window.
+        // Grok has no table entry, Antigravity no tested window, and Antigravity is off by default
+        // and read only on a person's click.
         #expect(EngineTable.spec(for: "grok") == nil)
         #expect(EngineTable.spec(for: Engine.antigravity)?.testedVersions == nil)
+        #expect(EngineTable.spec(for: Engine.antigravity)?.readPolicy == .personOnly)
+        #expect(Config().antigravity.enabled == false)
     }
 
     // MARK: The other pages
@@ -89,7 +96,8 @@ import Testing
                 [
                     "and Codex is being tested.",
                     "the one-turn probe for `claude`, and the rate limits that `codex app-server` reports (`account/rateLimits/read`) for `codex`.",
-                    "`add` refuses both.", "The accounts are the person's own:",
+                    "`add` refuses Grok, and Antigravity while it is off",
+                    "The accounts are the person's own:",
                     "never pools usage across accounts, and the tool never moves a running task to another account.",
                 ]
             ),
@@ -104,7 +112,7 @@ import Testing
         ]
         for (page, phrases) in points {
             let text = try Self.flat(page)
-            for phrase in phrases + [Self.grok, Self.antigravity] {
+            for phrase in phrases + [Self.grok, Self.antigravity, Self.antigravityClick] {
                 #expect(text.contains(phrase), "\(page): \(phrase)")
             }
         }
@@ -128,6 +136,50 @@ import Testing
         let text = ReadmeTests.flat(paragraph).lowercased()
         guard text.contains("codex") else { return false }
         return text.replacing("not supported yet", with: "").contains("supported")
+    }
+
+    /// Until a reply from a real account is recorded, no sentence of a public doc that names
+    /// Antigravity, and no sentence right after one, calls it supported or verified, except
+    /// inside "not supported yet" or "not verified with a real account yet", in any letter case.
+    @Test func noPublicDocCallsAntigravitySupportedOrVerified() throws {
+        let pages = [
+            Self.readme, Self.guide, Self.contract, Self.orchestrators, "docs/ARCHITECTURE.md",
+            "llms.txt", "skill/agent-balancer/SKILL.md",
+        ]
+        var named = 0
+        for page in pages {
+            let text = try ReadmeTests.read(page)
+            named += Self.sentences(text).filter { $0.contains("antigravity") }.count
+            #expect(!Self.callsAntigravityVerified(text), "\(page)")
+        }
+        #expect(named >= 10)
+    }
+
+    /// The sentences of `text`, flattened and in lower case.
+    static func sentences(_ text: String) -> [String] {
+        ReadmeTests.flat(text).lowercased().components(separatedBy: ". ")
+    }
+
+    static func callsAntigravityVerified(_ text: String) -> Bool {
+        let all = sentences(text)
+        for (index, sentence) in all.enumerated() where sentence.contains("antigravity") {
+            for near in all[index..<min(all.count, index + 2)] {
+                let kept = near.replacing("not supported yet", with: "")
+                    .replacing("not verified with a real account yet", with: "")
+                if kept.contains("supported") || kept.contains("verified") { return true }
+            }
+        }
+        return false
+    }
+
+    @Test func theAntigravityCheckCatchesASupportedOrVerifiedClaim() {
+        #expect(Self.callsAntigravityVerified("Antigravity is supported."))
+        #expect(Self.callsAntigravityVerified("Antigravity: verified with a real account."))
+        #expect(
+            Self.callsAntigravityVerified(
+                "Antigravity: not verified with a real account yet.\nIt is Verified now."))
+        #expect(!Self.callsAntigravityVerified(Self.antigravity))
+        #expect(!Self.callsAntigravityVerified("Codex is verified and supported."))
     }
 
     @Test func theCodexSupportedCheckCatchesALaterSentenceAndACapital() {
@@ -209,17 +261,22 @@ import Testing
         return cli
     }
 
-    @Test func anEngineTheDocsCallNotSupportedCannotBeAdded() throws {
+    /// Grok cannot be added at all, and Antigravity, off by default, not until it is turned on.
+    @Test func grokCannotBeAddedAndAntigravityNotWhileItIsOff() throws {
         let cli = try codexHome()
         defer { cli.cleanup() }
         let before = cli.read("config.json")
-        for engine in ["grok", Engine.antigravity] {
-            let out = try cli.run(["add", "new", "--engine", engine])
-            #expect(out.status == 1, "\(engine)")
-            let said = String(decoding: out.stderr, as: UTF8.self)
-            #expect(said.contains("The engine must be claude or codex."), "\(engine)")
-        }
+        let grok = try cli.run(["add", "new", "--engine", "grok"])
+        #expect(grok.status == 1)
+        let said = String(decoding: grok.stderr, as: UTF8.self)
+        #expect(said.contains("The engine must be claude, codex or antigravity."))
+        let agy = try cli.run(["add", "new", "--engine", Engine.antigravity, "--free-personal"])
+        #expect(agy.status == 1)
+        let off = String(decoding: agy.stderr, as: UTF8.self)
+        #expect(off.contains(Messages.antigravityOff))
+        #expect(off.split(separator: "\n").count == 1, "\(off)")
         #expect(cli.read("config.json") == before)
+        #expect(cli.agyStarts.isEmpty)
     }
 
     /// No rollover: a Codex session that ends at a limit is recorded, and nothing else starts.

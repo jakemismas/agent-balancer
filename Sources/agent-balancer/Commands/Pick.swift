@@ -35,7 +35,7 @@ struct PickCommand: ParsableCommand {
     @Option(
         name: .long,
         help:
-            "Judge only the accounts of this engine: claude, codex or antigravity. Answers in schema 2."
+            "Judge only the accounts of this engine: claude or codex. Answers in schema 2. Antigravity is judged only for a task that lists it."
     )
     var engine: String?
 

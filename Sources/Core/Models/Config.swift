@@ -161,6 +161,23 @@ public struct MenuSettings: Codable, Equatable, Sendable {
     }
 }
 
+/// Antigravity, which is off until the person turns it on (`config set antigravity.enabled true`).
+/// While it is off, no account of it is added, read, shown or picked, and `agy` never starts.
+public struct AntigravitySettings: Codable, Equatable, Sendable {
+    public static let enabledKey = "antigravity.enabled"
+    public var enabled: Bool
+
+    public init(enabled: Bool = false) {
+        self.enabled = enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled =
+            try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? AntigravitySettings().enabled
+    }
+}
+
 /// `config.json`: labels, kinds, emails and rules. It holds no token, no launch template and no
 /// executable path.
 public struct Config: Codable, Equatable, Sendable {
@@ -181,6 +198,8 @@ public struct Config: Codable, Equatable, Sendable {
     /// The engines a task may use, in the person's order, by task name (`config set task.<name>`).
     /// Absent from the file while empty.
     public var tasks: [String: [String]]
+    /// Absent from the file while Antigravity is off.
+    public var antigravity: AntigravitySettings
 
     /// Whether account rows show the Fable meter. The app and status read this.
     public var showFable: Bool { menu.showFable }
@@ -192,7 +211,7 @@ public struct Config: Codable, Equatable, Sendable {
         refresh: RefreshSettings = RefreshSettings(), fable: FableSettings = FableSettings(),
         picker: PickerSettings = PickerSettings(), launch: LaunchSettings = LaunchSettings(),
         history: HistorySettings = HistorySettings(), menu: MenuSettings = MenuSettings(),
-        tasks: [String: [String]] = [:]
+        tasks: [String: [String]] = [:], antigravity: AntigravitySettings = AntigravitySettings()
     ) {
         self.schemaVersion = schemaVersion
         self.sharedSource = sharedSource
@@ -205,11 +224,12 @@ public struct Config: Codable, Equatable, Sendable {
         self.history = history
         self.menu = menu
         self.tasks = tasks
+        self.antigravity = antigravity
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, sharedSource, accounts, probe, refresh, fable, picker, launch, history,
-            menu, tasks
+            menu, tasks, antigravity
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -226,6 +246,8 @@ public struct Config: Codable, Equatable, Sendable {
         try c.encode(menu, forKey: .menu)
         // Left out while empty, so a registry that names no task keeps the bytes it always had.
         if !tasks.isEmpty { try c.encode(tasks, forKey: .tasks) }
+        // Left out while off, for the same reason.
+        if antigravity.enabled { try c.encode(antigravity, forKey: .antigravity) }
     }
 
     public init(from decoder: Decoder) throws {
@@ -242,6 +264,9 @@ public struct Config: Codable, Equatable, Sendable {
         history = try c.decodeIfPresent(HistorySettings.self, forKey: .history) ?? HistorySettings()
         menu = try c.decodeIfPresent(MenuSettings.self, forKey: .menu) ?? MenuSettings()
         tasks = try c.decodeIfPresent([String: [String]].self, forKey: .tasks) ?? [:]
+        antigravity =
+            try c.decodeIfPresent(AntigravitySettings.self, forKey: .antigravity)
+            ?? AntigravitySettings()
     }
 
     public func account(_ label: String) -> Account? {
@@ -258,6 +283,17 @@ public struct Config: Codable, Equatable, Sendable {
 
     /// True when an account of an engine other than `claude` was added.
     public var hasOtherEngine: Bool { accounts.contains { $0.resolvedEngine != Engine.claude } }
+
+    /// The registry as `status`, `pick` and every reader of them see it: while Antigravity is
+    /// off, its accounts and its place in each task are left out, so nothing of it shows and no
+    /// pick can choose it. A task that listed it alone then lists no engine.
+    public var active: Config {
+        guard !antigravity.enabled else { return self }
+        var copy = self
+        copy.accounts = accounts.filter { $0.resolvedEngine != Engine.antigravity }
+        copy.tasks = tasks.mapValues { $0.filter { $0 != Engine.antigravity } }
+        return copy
+    }
 
     /// The registry as the Claude flow sees it: the accounts of `claude` only.
     public var claudeOnly: Config {

@@ -3,6 +3,8 @@ import SwiftUI
 
 struct PanelActions {
     var refresh: () -> Void = {}
+    /// A click on the refresh button of an engine read only on a click, with that engine.
+    var refreshEngine: (String) -> Void = { _ in }
     var quit: () -> Void = {}
     var copy: (String) -> Void = { _ in }
     /// Called before the Manage accounts window opens, with the account to show or nil.
@@ -225,7 +227,11 @@ struct PanelView: View {
     /// is a row and the last line is an account's text, so each edge takes the room of its kind.
     private func engineSection(_ section: EngineSectionModel) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            EngineHeader(title: section.title, age: section.ageText, palette: palette)
+            EngineHeader(
+                title: section.title, age: section.ageText, palette: palette,
+                refresh: section.refreshesOnClick
+                    ? { actions.refreshEngine(section.engine) } : nil,
+                refreshState: refreshState)
             VStack(alignment: .leading, spacing: MenuMetrics.accountGap) {
                 ForEach(section.rows) { row in
                     RowView(
@@ -390,11 +396,14 @@ struct NextSection: View {
 }
 
 /// An engine's section header: its name in the header look, and how old its readings are at the
-/// trailing edge, in the title line's small secondary text.
+/// trailing edge, in the title line's small secondary text. An engine read only on a click also
+/// gets its own refresh button there, the one thing that reads it.
 struct EngineHeader: View {
     let title: String
     let age: String?
     let palette: Palette
+    var refresh: (() -> Void)? = nil
+    var refreshState: RefreshState = .idle
 
     var body: some View {
         HStack(spacing: 8) {
@@ -402,6 +411,13 @@ struct EngineHeader: View {
             Spacer(minLength: 0)
             if let age {
                 Text(age).font(.ui(11)).foregroundStyle(palette.text2)
+            }
+            if let refresh {
+                Button(action: refresh) {
+                    RefreshSymbol(state: refreshState, color: palette.text2)
+                }
+                .buttonStyle(.plain).help("Refresh \(title)")
+                .accessibilityLabel("Refresh \(title)")
             }
         }
         .frame(height: MenuMetrics.row)

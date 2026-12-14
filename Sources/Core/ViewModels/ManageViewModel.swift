@@ -258,7 +258,7 @@ public final class ManageViewModel {
         var rejection: ToolRejection?
         switch result {
         case .failure(let error):
-            text = ManageViewModel.firstLine(error.localizedDescription)
+            text = Display.firstLine(error.localizedDescription)
             lastRunMismatch = error is ToolMismatch
             rejection = error as? ToolRejection
         case .success(let output):
@@ -269,11 +269,11 @@ public final class ManageViewModel {
                 var whole = false
                 // A remove stop names each command its rerun needs, so the bar keeps all of it.
                 if case .removeAccount = command { whole = true }
-                let line = ManageViewModel.firstLine(raw, whole: whole)
+                let line = Display.firstLine(raw, whole: whole)
                 text = line.isEmpty ? "Failed (exit \(output.status))." : line
             } else {
                 ok = true
-                let line = ManageViewModel.firstLine(output.stdout)
+                let line = Display.firstLine(output.stdout)
                 text = line.isEmpty ? "Done." : line
             }
             // A sign-in prints its advice or its opening line first, so the bar picks the line
@@ -324,15 +324,6 @@ public final class ManageViewModel {
         fableFailedOnMismatch = false
     }
 
-    /// The first line of `text` that is not empty, cut at 240 characters unless `whole`.
-    static func firstLine(_ text: String, whole: Bool = false) -> String {
-        let line =
-            text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty } ?? ""
-        // A second guard: ChildProcess.run already cuts tokens, so no run's text reaches it whole.
-        return Display.safe(Scrubber.tokenPass(line), limit: whole ? Int.max : 240)
-    }
-
     /// For `login <label> --browser`: on failure the first line, stdout then stderr, that starts
     /// with "Error " (the tool's error line); on success the "Signed in." line. Nil when there is
     /// none, so the bar keeps the first line.
@@ -342,7 +333,7 @@ public final class ManageViewModel {
             let lines = text.split(whereSeparator: \.isNewline)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
             if let line = lines.first(where: { $0.hasPrefix(prefix) }) {
-                return firstLine(line)
+                return Display.firstLine(line)
             }
         }
         return nil
@@ -360,11 +351,11 @@ public final class ManageViewModel {
             printed.first { $0.hasPrefix("Saved the token") },
             printed.last { $0.hasPrefix("First check") },
         ].compactMap { $0 }
-        if !ending.isEmpty { return firstLine(ending.joined(separator: " ")) }
+        if !ending.isEmpty { return Display.firstLine(ending.joined(separator: " ")) }
         guard !ok else { return nil }
         for text in [output.stderr, output.stdout] {
             if let line = lines(text).first(where: { $0.hasPrefix("Error") }) {
-                return firstLine(line)
+                return Display.firstLine(line)
             }
         }
         return nil

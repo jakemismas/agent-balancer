@@ -53,6 +53,19 @@ extension Messages {
         }
     }
 
+    /// What `doctor` says about a folder of the user's where a Codex folder account's folder
+    /// belongs that no account uses. It may still hold a sign-in, which only Codex signs out, and
+    /// Codex keeps one there only while the folder's config file says so.
+    public static func doctorFolderWithoutAccount(_ place: String) -> String {
+        "`\(place)` belongs to no account and may still hold a Codex sign-in, which this tool never opens or deletes. To sign it out, run `CODEX_HOME=\(place) codex logout` in Terminal, but only while that folder's `config.toml` holds `cli_auth_credentials_store = \"file\"`: without it, Codex may sign out a sign-in kept elsewhere. Or delete the folder yourself."
+    }
+
+    /// What `doctor` says about a link, a file, another user's folder or an entry `lstat` cannot
+    /// check where such a folder belongs, which the tool never opens or follows.
+    public static func doctorEntryWithoutAccount(_ place: String) -> String {
+        "`\(place)` belongs to no account and is not a folder this tool can check, so it never opens or follows it. Delete it yourself once you no longer need it; deleting a link leaves what it points to as it is."
+    }
+
     /// What `doctor` says about the probe folder when it holds something that is not a probe's
     /// folder, which every probe refuses.
     public static func doctorHoldsForeignEntry(_ place: String) -> String {

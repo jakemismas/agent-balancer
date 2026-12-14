@@ -86,6 +86,12 @@ public struct Account: Codable, Equatable, Sendable {
     public var noLimit: [String]?
     /// The engine of the account; absent means `claude`.
     public var engine: String? = nil
+    /// True once the person confirmed at `add` that an Antigravity account is their own free
+    /// personal Google account. The tool cannot check it; it only keeps what was confirmed.
+    public var freePersonal: Bool? = nil
+    /// The model group of an Antigravity account whose windows a pick judges; nil judges the most
+    /// used group.
+    public var modelGroup: String? = nil
 
     public var resolvedEngine: String { Engine.resolved(engine) }
 

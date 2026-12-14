@@ -267,7 +267,7 @@ import Testing
     /// The menu's own calls, as MenuController runs them.
     static let menuCalls: [[String]] = [
         ["status", "--cached"], ["refresh"], ["signin-check"],
-        ["signin-noted", "lab", "--ends-at", endsAt],
+        ["signin-noted", "lab", "--ends-at", endsAt], ["refresh", "--engine", Engine.antigravity],
     ]
 
     /// Every call the app makes.
@@ -281,16 +281,30 @@ import Testing
             || call.starts(with: ["config", "set", "menu.showFable"])
     }
 
+    /// The app's one call that interface 3 added: the refresh of an engine read only on a click.
+    static func cameWithInterface3(_ call: [String]) -> Bool {
+        call.starts(with: ["refresh", "--engine"])
+    }
+
+    /// The interface a call came with, worked out apart from the rule under test.
+    static func cameWith(_ call: [String]) -> Int {
+        cameWithInterface3(call) ? 3 : cameWithInterface2(call) ? 2 : 1
+    }
+
     @Test func everyCallTheAppMakesNeedsTheInterfaceItCameWith() {
         let calls = Self.appCalls()
         #expect(calls.count == Self.manageCommands(now: Date()).count + Self.menuCalls.count)
         for call in calls {
-            let expected = Self.cameWithInterface2(call) ? 2 : 1
-            #expect(ToolInterface.needed(call) == expected, "\(call)")
+            #expect(ToolInterface.needed(call) == Self.cameWith(call), "\(call)")
             #expect(ToolInterface.needed(call) <= ToolInterface.current, "\(call)")
         }
         // Each of the three calls that came with interface 2 is among the app's calls.
         #expect(calls.filter { Self.cameWithInterface2($0) }.count == 4)
+        #expect(calls.filter { Self.cameWithInterface3($0) }.count == 1)
+        // A plain refresh, the timer's and Refresh now's, still needs only interface 1.
+        #expect(ToolInterface.needed(["refresh"]) == 1)
+        #expect(ToolInterface.needed(["refresh", "--force"]) == 1)
+        #expect(ToolInterface.needed(["refresh", "--engine=antigravity"]) == 3)
         // Shapes next to them still need only interface 1.
         for call in [
             ["config", "set", "lab", "ends", "none"],
@@ -322,7 +336,7 @@ import Testing
         }
         #expect(
             literal.sorted() == [
-                #"["refresh"]"#, #"["signin-check"]"#,
+                #"["refresh", "--engine", engine]"#, #"["refresh"]"#, #"["signin-check"]"#,
                 #"["signin-noted", label, "--ends-at", instant]"#, #"["status", "--cached"]"#,
             ])
         // The one call that takes its arguments from a Manage command.
@@ -339,7 +353,7 @@ import Testing
         let speaks = interface ?? 1
         for call in Self.appCalls() {
             let before = tool.calls().count
-            let needed = Self.cameWithInterface2(call) ? 2 : 1
+            let needed = Self.cameWith(call)
             if needed > speaks {
                 do {
                     _ = try runner.run(call, timeout: 30)
@@ -347,7 +361,10 @@ import Testing
                 } catch let error as ToolMismatch {
                     #expect(error.tool == ToolVersion(release: "1.3.0", interface: interface))
                     #expect(error.localizedDescription == Self.mismatchText, "\(call)")
-                    #expect(error.detail == Self.olderDetail, "\(call)")
+                    // The line names the interface the tool speaks, as `olderDetail` does for 1.
+                    let detail = Self.olderDetail.replacingOccurrences(
+                        of: "(interface 1)", with: "(interface \(speaks))")
+                    #expect(error.detail == detail, "\(call)")
                 }
                 // Asked its version, and nothing else.
                 #expect(Array(tool.calls().dropFirst(before)) == ["--version"], "\(call)")

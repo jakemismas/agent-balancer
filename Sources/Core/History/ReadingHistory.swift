@@ -97,7 +97,8 @@ public struct ReadingHistory: Sendable {
         var unreadable = 0
         let decoder = EventLog.decoder()
         for (index, part) in parts.enumerated() where !part.isEmpty {
-            if let line = try? decoder.decode(HistoryLine.self, from: Data(part.utf8)),
+            if let line = try? BoundedJSON.decode(
+                HistoryLine.self, from: Data(part.utf8), using: decoder),
                 line.isSound
             {
                 lines.append(line)

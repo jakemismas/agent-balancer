@@ -12,6 +12,15 @@ case "$1" in
     if [ -f "$dir/agy-version.txt" ]; then cat "$dir/agy-version.txt"; else echo "agy 0.0.0-fake"; fi
     exit 0
     ;;
+  usage)
+    # agy-hang-usage keeps the read from ever answering, until the tool ends it.
+    printf '%s\n' "$$" >> "$dir/agy-pids.log"
+    printf 'start %s\n' "$(date +%s)" >> "$dir/agy-life.log"
+    trap 'printf "term %s\n" "$(date +%s)" >> "$dir/agy-life.log"; exit 143' TERM
+    if [ -f "$dir/agy-hang-usage" ]; then
+      while :; do sleep 1; done
+    fi
+    ;;
 esac
 # Any other start answers with the reply the test staged: a usage read or a launch.
 if [ -f "$dir/agy-stdout.txt" ]; then cat "$dir/agy-stdout.txt"; fi

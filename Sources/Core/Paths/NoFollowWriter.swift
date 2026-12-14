@@ -55,7 +55,7 @@ public struct NoFollowWriter: Sendable {
                 Messages.temporaryLeft(place: place, name: temp, holding: holding), to: error)
         }
         let (fd, temp): (Int32, String)
-        switch makeTemporary(in: dir) {
+        switch makeTemporary(in: dir, for: name) {
         case .made(let handle, let made): (fd, temp) = (handle, made)
         case .notMade: throw ToolError("Could not write \(name).")
         case .left(let made):
@@ -63,12 +63,13 @@ public struct NoFollowWriter: Sendable {
                 Messages.emptyTemporaryLeft(place: place, name: made, holding: holding),
                 to: ToolError("Could not write \(name)."))
         }
+        // The handle holds the file's lock, which keeps upkeep off it, until after the rename.
+        defer { close(fd) }
         if let (root, folders) = traced {
             trace.note(root, .file(joined(folders + [temp]), .create))
         }
         var ok = writeAll(data, to: fd, name: name)
         if ok { ok = fsync(fd) == 0 && fchmod(fd, 0o600) == 0 }
-        close(fd)
         // Each stop after the file was made takes this one path, so its file is named alike.
         func stop(_ error: Error) -> Error {
             discardTemporary(temp, in: dir) ? error : stopped(error, leaving: temp)
@@ -125,11 +126,20 @@ public struct NoFollowWriter: Sendable {
     }
 
     /// Makes a new file of the writer's temporary shape in `dir` at 0600, with the inheritable
-    /// entries of its folder that let anyone but the user in cleared. One that cannot be cleared
-    /// is deleted, and is `left` when the delete fails too.
-    static func makeTemporary(in dir: Int32) -> Temporary {
+    /// entries of its folder that let anyone but the user in cleared, and returns it with its
+    /// exclusive lock held, taken in the call that makes it. On a volume that refuses locks, the
+    /// file is made again without one. One that cannot be cleared is deleted, and is `left` when
+    /// the delete fails too. `name` is the file a write puts, for the test seam.
+    static func makeTemporary(in dir: Int32, for name: String? = nil) -> Temporary {
         let temp = temporaryPrefix + Paths.randomHex(8)
-        let fd = openat(dir, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let create = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
+        // Upkeep deletes only a temporary file whose lock it can take, so a live write holds it.
+        var fd = lockedCreate.call(name, dir, temp, create | O_EXLOCK)
+        if fd < 0 && (errno == ENOTSUP || errno == EOPNOTSUPP) {
+            // Such a volume makes the file, then refuses the lock; upkeep keeps every one there.
+            guard discardTemporary(temp, in: dir) else { return .left(temp) }
+            fd = openat(dir, temp, create, 0o600)
+        }
         guard fd >= 0 else { return .notMade }
         // A new file takes its folder's inheritable entries, so they go before the first byte.
         guard shutOthersOut(fd) else {
@@ -459,6 +469,23 @@ public struct NoFollowWriter: Sendable {
     }
 
     static let writeCall = WriteCallSeam()
+
+    typealias CreateCall = @Sendable (Int32, String, Int32) -> Int32
+
+    /// Test seam: stands in for the locked make of the temporary file of a write of `name`, as a
+    /// volume that refuses locks fails it.
+    final class CreateCallSeam: @unchecked Sendable {
+        let seam = NameSeam<CreateCall>()
+
+        func call(_ name: String?, _ dir: Int32, _ temp: String, _ flags: Int32) -> Int32 {
+            guard let name, let stand = seam.value(name) else {
+                return openat(dir, temp, flags, 0o600)
+            }
+            return stand(dir, temp, flags)
+        }
+    }
+
+    static let lockedCreate = CreateCallSeam()
 
     typealias FolderSyncCall = @Sendable (Int32) -> Int32
 
@@ -1019,6 +1046,8 @@ public struct OwnFileInfo: Equatable, Sendable {
     public var modified: Date
     /// Bytes, as `lstat` reports them.
     public var size: Int64 = 0
+    /// Names that link to the file, this one included.
+    public var links: Int = 1
 }
 
 extension NoFollowWriter {
@@ -1092,7 +1121,7 @@ extension NoFollowWriter {
             isRegularFile: (st.st_mode & S_IFMT) == S_IFREG, ownedByUser: st.st_uid == getuid(),
             mode: Int(st.st_mode & 0o777),
             modified: Date(timeIntervalSince1970: Double(st.st_mtimespec.tv_sec)),
-            size: Int64(st.st_size))
+            size: Int64(st.st_size), links: Int(st.st_nlink))
     }
 
     /// The names directly in `<root>/<folders...>` that `shape` takes and `lstat` cannot check.
@@ -1121,16 +1150,19 @@ extension NoFollowWriter {
     }
 
     /// Deletes `<root>/<folders...>/<name>` only when `lstat` shows a regular file owned by the
-    /// user. Anything else, a link included, is left alone. Returns whether a file was removed.
+    /// user, and with `soleName` only when no other name links to it. Anything else, a link
+    /// included, is left alone. Returns whether a file was removed.
     @discardableResult
-    public func removeOwnRegularFile(folders: [String], name: String) throws -> Bool {
+    public func removeOwnRegularFile(folders: [String], name: String, soleName: Bool = false) throws
+        -> Bool
+    {
         try Paths.checkName(name)
         let dir = try NoFollowWriter.openFolder(root: root, folders: folders, create: false)
         if dir < 0 { return false }
         defer { close(dir) }
         var st = stat()
         guard fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0,
-            (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid()
+            (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid(), !soleName || st.st_nlink == 1
         else { return false }
         NoFollowWriter.trace.note(root, .changed(NoFollowWriter.joined(folders)))
         NoFollowWriter.trace.note(root, .file(NoFollowWriter.joined(folders + [name]), .delete))
@@ -1145,18 +1177,45 @@ extension NoFollowWriter {
         case kept
         /// It was the tool's file, and the delete failed.
         case failed
+        /// What was moved aside to be checked stays under this name in the same folder: it was
+        /// not the tool's file, or its delete failed, and another entry took its name meanwhile.
+        case keptAs(String)
+        /// What was moved aside to be checked stays under this name in the same folder: it was
+        /// not deleted, and the move back failed with no other entry at its name, such as for a
+        /// locked file or a volume that refuses writes.
+        case stuckAs(String)
     }
 
     /// Runs after `removeOwnFile` read the file and before it checks the name again, so a test
     /// can swap the file in that window.
     static let beforeOwnFileDelete = WriteHook()
 
+    /// Runs after that check and before the file moves aside, where a delete by name would take
+    /// whatever a rename put there.
+    static let beforeOwnFileMove = WriteHook()
+
+    /// Runs after the move and before the moved file is checked.
+    static let afterOwnFileMove = WriteHook()
+
+    /// Runs after the moved file failed its check or its delete, and before it moves back.
+    static let beforeOwnFileMoveBack = WriteHook()
+
+    /// The start of the random name `removeOwnFile` moves a file to before it deletes it.
+    static func asidePrefix(_ name: String) -> String { "." + name + ".removing-" }
+
     /// Deletes `<root>/<folders...>/<name>` only while it is the file the tool wrote: a regular
     /// file of the user's whose `lstat` size is that of `expected`, opened with `O_NOFOLLOW` and
-    /// read through the reader with a limit one byte over it, holding exactly `expected`. Right
-    /// before the delete, the name must still be that file, with the same size and change time.
-    /// The check and the delete use one folder handle, so no folder can be swapped between them.
-    /// Anything else stays, and a file of another size or kind is never opened.
+    /// read through the reader with a limit one byte over it, holding exactly `expected`. The name
+    /// must then still be that file, with the same size and change time. Darwin has no delete by
+    /// descriptor, so the file next moves to a new random name in the same folder, which no rename
+    /// over its own name reaches, and is deleted there only while that entry is still the opened
+    /// file (device, inode, mode, owner and size) and holds exactly `expected`. Anything else moves
+    /// back under its name, only while no other entry has taken it, and stays. Every step uses one
+    /// folder handle, so no folder can be swapped between them, and a file of another size or kind
+    /// is never opened. What stays open: a rename over the random name itself between its check
+    /// and the delete, a write through a handle opened before the move, and a crash between the
+    /// move and the move back, which leaves what is under the random name there, the tool's file
+    /// or one renamed over it.
     public func removeOwnFile(folders: [String], name: String, holding expected: Data) throws
         -> OwnFileRemoval
     {
@@ -1183,14 +1242,49 @@ extension NoFollowWriter {
         var now = stat()
         guard fstatat(dir, name, &now, AT_SYMLINK_NOFOLLOW) == 0, Self.isSameFile(now, opened)
         else { return .kept }
+        try Self.beforeOwnFileMove.run(name)
+        let aside = Self.asidePrefix(name) + Paths.randomHex(8)
         Self.trace.note(root, .changed(Self.joined(folders)))
         Self.trace.note(root, .file(Self.joined(folders + [name]), .delete))
-        return unlinkat(dir, name, 0) == 0 ? .deleted : .failed
+        Self.trace.note(root, .file(Self.joined(folders + [aside]), .create))
+        guard renameatx_np(dir, name, dir, aside, UInt32(RENAME_EXCL)) == 0 else {
+            return errno == ENOENT ? .missing : .failed
+        }
+        // From the move on, every path ends in the delete or the move back.
+        _ = try? Self.afterOwnFileMove.run(name)
+        var moved = stat()
+        let isOwn =
+            fstatat(dir, aside, &moved, AT_SYMLINK_NOFOLLOW) == 0
+            && Self.isSameMovedFile(moved, opened) && lseek(fd, 0, SEEK_SET) == 0
+            && (try? NoFollowReader.readAll(fd, name: name, limit: expected.count + 1))
+                == expected
+        if isOwn {
+            Self.trace.note(root, .file(Self.joined(folders + [aside]), .delete))
+            if unlinkat(dir, aside, 0) == 0 { return .deleted }
+        }
+        _ = try? Self.beforeOwnFileMoveBack.run(name)
+        Self.trace.note(root, .file(Self.joined(folders + [name]), .create))
+        guard renameatx_np(dir, aside, dir, name, UInt32(RENAME_EXCL)) == 0 else {
+            switch errno {
+            case ENOENT: return .missing
+            case EEXIST: return .keptAs(aside)
+            default: return .stuckAs(aside)
+            }
+        }
+        return isOwn ? .failed : .kept
     }
 
     /// Whether `st` is a regular file of the user's of `size` bytes.
     private static func isOwnFile(_ st: stat, size: Int) -> Bool {
         (st.st_mode & S_IFMT) == S_IFREG && st.st_uid == getuid() && st.st_size == size
+    }
+
+    /// Whether the entry `moved` is the opened file `opened` by what a move leaves as it was: its
+    /// device, inode, mode, owner and size. The move itself sets a new change time.
+    private static func isSameMovedFile(_ moved: stat, _ opened: stat) -> Bool {
+        moved.st_dev == opened.st_dev && moved.st_ino == opened.st_ino
+            && moved.st_mode == opened.st_mode && moved.st_uid == opened.st_uid
+            && moved.st_size == opened.st_size
     }
 
     /// Whether `a` and `b` are one file, unchanged between them: a write, a rename over it, a mode
@@ -1211,6 +1305,57 @@ extension NoFollowWriter {
     /// Whether `name` has the shape of the temporary name `put` writes to before its rename.
     public static func isTemporaryName(_ name: String) -> Bool {
         name.range(of: #"\A\.tmp-[0-9a-f]{16}\z"#, options: .regularExpression) != nil
+    }
+
+    /// Deletes `<root>/<folders...>/<name>`, a file of the writer's temporary shape, only while no
+    /// write can own it: `lstat` shows a regular file of the user's that no other name links to,
+    /// last written at or before `staleAt` to the full precision of its time, and its exclusive
+    /// lock is taken without waiting, on a handle opened without following a link. A write holds
+    /// that lock from the call that makes the file until after its rename, so a held lock, or a
+    /// volume that refuses locks, keeps the file. With `startOf`, its bytes, read on that handle,
+    /// must be the start of those bytes. Right before the delete, the name must still be that
+    /// file. Returns whether it was deleted.
+    @discardableResult
+    func removeStaleTemporary(
+        folders: [String], name: String, staleAt: Date, startOf expected: Data? = nil
+    ) throws -> Bool {
+        guard Self.isTemporaryName(name) else { return false }
+        let dir = try Self.openFolder(root: root, folders: folders, create: false)
+        if dir < 0 { return false }
+        defer { close(dir) }
+        var named = stat()
+        guard fstatat(dir, name, &named, AT_SYMLINK_NOFOLLOW) == 0, Self.isLoneOwnFile(named),
+            Self.written(named) <= staleAt
+        else { return false }
+        if let expected, named.st_size > expected.count { return false }
+        let fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_EXLOCK)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var opened = stat()
+        guard fstat(fd, &opened) == 0, Self.isSameFile(opened, named) else { return false }
+        if let expected {
+            guard let bytes = try? NoFollowReader.readAll(fd, name: name, limit: expected.count),
+                expected.starts(with: bytes)
+            else { return false }
+        }
+        var now = stat()
+        guard fstatat(dir, name, &now, AT_SYMLINK_NOFOLLOW) == 0, Self.isSameFile(now, opened),
+            Self.isLoneOwnFile(now)
+        else { return false }
+        Self.trace.note(root, .changed(Self.joined(folders)))
+        Self.trace.note(root, .file(Self.joined(folders + [name]), .delete))
+        return unlinkat(dir, name, 0) == 0
+    }
+
+    /// Whether `st` is a regular file of the user's that no other name links to.
+    static func isLoneOwnFile(_ st: stat) -> Bool {
+        (st.st_mode & S_IFMT) == S_IFREG && st.st_uid == getuid() && st.st_nlink == 1
+    }
+
+    /// The time `st` says its file was last written, to the nanosecond the volume keeps.
+    static func written(_ st: stat) -> Date {
+        let time = st.st_mtimespec
+        return Date(timeIntervalSince1970: Double(time.tv_sec) + Double(time.tv_nsec) / 1e9)
     }
 
     /// The temporary files `put` left directly in `<root>/<folders...>` when a write stopped
@@ -1382,7 +1527,8 @@ extension NoFollowWriter {
     /// What `lstat` shows at `<root>/<parent...>/<name>`. Nothing there is opened.
     public func folderEntry(parent: [String], name: String) throws -> FolderEntry {
         try Paths.checkName(name)
-        let dir = try NoFollowWriter.openFolder(root: root, folders: parent, create: false)
+        let dir = try NoFollowWriter.openFolder(
+            root: root, folders: parent, create: false, strict: strict)
         if dir < 0 { return .missing }
         defer { close(dir) }
         var st = stat()

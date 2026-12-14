@@ -198,8 +198,17 @@ It reads each tool's usage only through the source that tool documents:
   `agent-balancer add <label> --engine codex --kind folder` and sign it in with
   `agent-balancer login <label>`, which runs Codex's own login in that folder.
 - Grok: not supported yet, because xAI documents no machine-readable quota command.
-- Antigravity: not supported yet. Its usage command is documented, but its output is not, so it
-  waits on a real-account test.
+- Antigravity: not verified with a real account yet, off unless you turn it on, and waits for a
+  tested agy version. Once one is recorded, it is read only on your click. Google documents its
+  usage command's columns but not their names, so the tool reads one shape built from that page
+  until a real-account test records the real one and a tested version; until then nothing starts
+  agy, not even your click, and pick does not offer it. To try it with your own free personal
+  Google account, never a work one, turn it on in your own terminal with
+  `agent-balancer config set antigravity.enabled true`, sign in with Antigravity's own login (agy
+  login, on antigravity.google/docs/cli/reference), and add the account with
+  `agent-balancer add <label> --engine antigravity --free-personal`. Once a version is tested, the
+  refresh button beside Antigravity in the menu, or `agent-balancer refresh --engine antigravity`
+  in your own terminal, reads it; nothing else does, no timer and no pick.
 
 It never opens, reads or copies a vendor's sign-in, and never asks Codex to refresh one.
 

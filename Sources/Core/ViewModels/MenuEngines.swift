@@ -9,12 +9,19 @@ public struct EngineSectionModel: Equatable, Sendable, Identifiable {
     /// "Read 5 min ago" for the oldest reading among the rows that draw meters; nil when none does.
     public var ageText: String?
     public var rows: [RowModel]
+    /// True for an engine read only on a person's click: its header carries its own Refresh,
+    /// which runs `refresh --engine <engine>`, and nothing else reads it.
+    public var refreshesOnClick: Bool
 
-    public init(engine: String, title: String, ageText: String?, rows: [RowModel]) {
+    public init(
+        engine: String, title: String, ageText: String?, rows: [RowModel],
+        refreshesOnClick: Bool = false
+    ) {
         self.engine = engine
         self.title = title
         self.ageText = ageText
         self.rows = rows
+        self.refreshesOnClick = refreshesOnClick
     }
 }
 
@@ -32,10 +39,36 @@ extension MenuBuilder {
     public static let expiringTitle = "Expiring soon"
 
     /// The commands an unreadable account's row may show: those `status` names to mend it
-    /// (docs/CONTRACT.md, Codex accounts). Any other command in a rewritten file shows none.
+    /// (docs/CONTRACT.md, Codex and Antigravity accounts), and `agent-balancer login` with the
+    /// row's own label. Any other command in a rewritten file shows none.
     static let engineFixCommands: Set<String> = [
-        "agent-balancer refresh", "agent-balancer doctor", "codex login",
+        "agent-balancer refresh", "agent-balancer doctor", "codex login", "agy login",
+        "agent-balancer refresh --engine \(Engine.antigravity)",
     ]
+
+    /// The command an unreadable row of `label` shows, when it is one this app shows.
+    static func fixCommand(_ u: SnapshotUnavailable, label: String) -> String? {
+        guard let command = u.command else { return nil }
+        if engineFixCommands.contains(command) { return command }
+        guard ConfigValidator.isValidLabel(label) else { return nil }
+        let own = [
+            "agent-balancer login \(label)",
+            "agent-balancer config set \(label) model-group none",
+        ]
+        return own.contains(command) ? command : nil
+    }
+
+    /// Whether the table reads `engine` only on a person's click.
+    static func refreshesOnClick(_ engine: String) -> Bool {
+        EngineTable.spec(for: engine)?.readPolicy == .personOnly
+    }
+
+    /// The last step of an unreadable row: the menu's Refresh now, or the section's own refresh
+    /// for an engine read only on a click.
+    static func refreshStep(_ engine: String, title: String) -> String {
+        refreshesOnClick(engine)
+            ? "Choose the refresh button beside \(title)." : "Choose Refresh now."
+    }
 
     /// A weekly window that resets within this many seconds counts as expiring soon.
     static let expiringWithin: TimeInterval = 86_400
@@ -92,14 +125,15 @@ extension MenuBuilder {
             for account in entry.accounts {
                 let age = engineAge(account, now: inputs.now, generatedAt: snapshot.generatedAt)
                 let row = engineRow(
-                    account, engine: entry.title, age: age, staleAfter: staleAfter, now: inputs.now)
+                    account, engine: entry.title, age: age, staleAfter: staleAfter, now: inputs.now,
+                    refreshStep: refreshStep(entry.engine, title: entry.title))
                 if case .meters = row.body, let age { ages.append(age) }
                 rows.append(row)
             }
             out.append(
                 EngineSectionModel(
                     engine: entry.engine, title: entry.title, ageText: ageText(ages.max()),
-                    rows: rows))
+                    rows: rows, refreshesOnClick: refreshesOnClick(entry.engine)))
         }
         return out
     }
@@ -122,15 +156,22 @@ extension MenuBuilder {
     /// A row of another engine: its meters, an unreadable account's reason and fix, or the note
     /// a Claude row shows before its first reading. It carries no email and no role badge.
     static func engineRow(
-        _ a: EngineAccountSnapshot, engine: String, age: Int?, staleAfter: Double, now: Date
+        _ a: EngineAccountSnapshot, engine: String, age: Int?, staleAfter: Double, now: Date,
+        refreshStep: String = "Choose Refresh now."
     ) -> RowModel {
         var notes: [RowNote] = []
         var dimmed = false
         let body: RowBody
         if let unavailable = a.unavailable {
-            body = .error(unavailableModel(unavailable, engine: engine))
+            body = .error(
+                unavailableModel(
+                    unavailable, engine: engine, label: a.label, refreshStep: refreshStep))
         } else if let weekly = a.window(WindowName.sevenDay), let used = weekly.usedPercent {
             body = .meters(engineMeters(a, weekly: weekly, used: used, now: now))
+            if let group = a.modelGroup {
+                notes.append(
+                    RowNote(text: "Model group: \(Display.safe(group, limit: 64)).", style: .info))
+            }
             if a.allowed == false {
                 notes.append(
                     RowNote(text: "Limited: the vendor says ordinary use is closed.", style: .limit)
@@ -178,11 +219,15 @@ extension MenuBuilder {
 
     /// Why an account cannot be read, in the menu's words, with the steps and the command the
     /// status names when it is one this app shows.
-    static func unavailableModel(_ u: SnapshotUnavailable, engine: String) -> ErrorModel {
-        let command = u.command.flatMap { engineFixCommands.contains($0) ? $0 : nil }
+    static func unavailableModel(
+        _ u: SnapshotUnavailable, engine: String, label: String = "",
+        refreshStep: String = "Choose Refresh now."
+    ) -> ErrorModel {
+        let command = fixCommand(u, label: label)
         let title: String
         let text: String
         var step = "Run the command below and follow what it says."
+        var last = [refreshStep]
         switch u.code {
         case "no_reading":
             title = "No reading"
@@ -195,16 +240,23 @@ extension MenuBuilder {
         case "version_untested":
             title = "Version untested"
             text = "This \(engine) version is outside the tested versions."
+        case "model_group_missing":
+            title = "Model group missing"
+            text = "The model group named for this account is not in its last reading."
+            step = "Run the command below to judge the most used group."
         case "unknown":
             title = "Sign-in unknown"
             text = "The last read could not tell the sign-in."
+        case "no_tested_version":
+            title = "Not tested yet"
+            text = "\(engine) waits for a tested version of its program."
+            // Its refresh refuses until then, so no step leads there.
+            last = []
         default:
             title = Self.title(for: u.code)
             text = ""
         }
-        let steps =
-            command == nil
-            ? ["Choose Refresh now."] : ["Open Terminal.", step, "Choose Refresh now."]
+        let steps = command == nil ? last : ["Open Terminal.", step] + last
         return ErrorModel(
             title: title, text: text, steps: StepsModel(steps: steps, command: command))
     }

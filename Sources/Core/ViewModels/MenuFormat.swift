@@ -47,21 +47,28 @@ public enum MenuFormat {
     }
 
     /// Days from the local day of `now` to the day `isoDate` names: 0 on that day, 1 on the day
-    /// before, negative once it has passed. Nil for anything but a real day.
+    /// before, and negative from the moment `Picker.endsAtEnd` ends it, so the menu and the pick
+    /// never disagree. Nil for anything but a real day.
     static func daysUntil(_ isoDate: String, now: Date) -> Int? {
-        guard let end = dateParts(isoDate) else { return nil }
+        // One read, so the end and today are judged in the same zone.
+        let zone = LocalTime.zone
+        guard let end = Picker.endsAtEnd(isoDate, in: zone) else { return nil }
         var local = Calendar(identifier: .gregorian)
-        local.timeZone = LocalTime.zone
+        local.timeZone = zone
         let today = local.dateComponents([.year, .month, .day], from: now)
+        let next = local.dateComponents([.year, .month, .day], from: end)
         // Both days as UTC midnights, so a daylight saving change never moves the count.
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(identifier: "UTC") ?? .gmt
         guard
             let from = utc.date(
                 from: DateComponents(year: today.year, month: today.month, day: today.day)),
-            let to = utc.date(from: DateComponents(year: end.year, month: end.month, day: end.day))
+            let to = utc.date(
+                from: DateComponents(year: next.year, month: next.month, day: next.day)),
+            let days = utc.dateComponents([.day], from: from, to: to).day
         else { return nil }
-        return utc.dateComponents([.day], from: from, to: to).day
+        // The end opens the day after the last one.
+        return days - 1
     }
 
     /// "just now", "2 min ago", "2 h ago", "3 d ago"

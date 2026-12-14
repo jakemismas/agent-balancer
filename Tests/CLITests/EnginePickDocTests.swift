@@ -63,7 +63,17 @@ import Testing
         let fields = Self.names(section).filter { $0.hasPrefix(prefix) }.map {
             String($0.dropFirst(prefix.count))
         }
-        #expect(Set(fields) == Set(encoded.keys))
+        // Only an Antigravity row, whose engine reports per model group, has these two.
+        let groupFields: Set<String> = ["modelGroup", "modelGroups"]
+        #expect(Set(fields).subtracting(groupFields) == Set(encoded.keys))
+        var grouped = row
+        grouped.modelGroup = "g"
+        grouped.modelGroups = [EngineGroupStatus(name: "g", windows: [])]
+        let groupedKeys = try #require(
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(grouped))
+                as? [String: Any]
+        ).keys
+        #expect(Set(fields) == Set(groupedKeys))
         let unavailable = try #require(encoded["unavailable"] as? [String: Any])
         #expect(Set(unavailable.keys) == ["code", "command"])
         let document = StatusDocument(

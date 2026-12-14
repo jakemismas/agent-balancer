@@ -218,7 +218,7 @@ extension LaunchFiles {
     /// parsed.
     static func object(_ data: Data) -> [String: Any]? {
         guard !data.contains(0) else { return nil }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return (try? BoundedJSON.object(data)) as? [String: Any]
     }
 
     /// How the tool writes a launch file it rewrites, and a tombstone: compact JSON with sorted

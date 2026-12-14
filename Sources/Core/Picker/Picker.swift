@@ -333,14 +333,22 @@ public enum Picker {
         return Double(last.maxUsedPercent)
     }
 
-    /// An account's `endsAt` date is its last day: it ends when that local day is over.
+    /// An account's `endsAt` date is its last day: it ends when that local day is over, at the
+    /// first moment of the next one, which is 01:00 where the clocks skip that midnight. The
+    /// pick, the status and the menu's day count all end it here.
     static func endsAtEnd(_ text: String?) -> Date? {
-        guard let text, ConfigValidator.isValidDate(text) else { return nil }
-        guard let day = TimeFormat.formatter("yyyy-MM-dd", in: LocalTime.zone).date(from: text)
-        else { return nil }
+        endsAtEnd(text, in: LocalTime.zone)
+    }
+
+    /// The same end in a zone the caller has already read.
+    static func endsAtEnd(_ text: String?, in zone: TimeZone) -> Date? {
+        guard let text, let day = CalendarDay.parts(text) else { return nil }
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = LocalTime.zone
-        return calendar.date(byAdding: .day, value: 1, to: day)
+        calendar.timeZone = zone
+        let noon = DateComponents(year: day.year, month: day.month, day: day.day, hour: 12)
+        guard let last = calendar.date(from: noon) else { return nil }
+        // Noon plus 24 hours is on the next day unless the clocks jump by 12 hours or more.
+        return calendar.startOfDay(for: last.addingTimeInterval(86_400))
     }
 
     static func shortTime(_ date: Date?) -> String {

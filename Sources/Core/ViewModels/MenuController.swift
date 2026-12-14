@@ -252,8 +252,24 @@ public final class MenuController {
     }
 
     /// Runs `agent-balancer refresh`, shows progress, then the rebuilt status or the tool's own
-    /// error text, or the rejection's lines when a current tool did not accept the call.
+    /// error text, or the rejection's lines when a current tool did not accept the call. The timer
+    /// and Refresh now run this one; it never reads an engine read only on a click.
     public func refreshNow() async {
+        await refresh { runner, timeout in try runner.run(["refresh"], timeout: timeout) }
+    }
+
+    /// A person's click on the refresh button of `engine`'s section: `agent-balancer refresh
+    /// --engine <engine>`, for an engine the table reads only on a click. Nothing else runs it.
+    public func refreshEngine(_ engine: String) async {
+        guard MenuBuilder.refreshesOnClick(engine) else { return }
+        await refresh { runner, timeout in
+            try runner.run(["refresh", "--engine", engine], timeout: timeout)
+        }
+    }
+
+    private func refresh(
+        _ call: @escaping @Sendable (CLIRunner, TimeInterval) throws -> RunOutput
+    ) async {
         if refreshState == .running { return }
         if signInCheckRunning {
             await withCheckedContinuation { waitingForCheck.append($0) }
@@ -265,18 +281,18 @@ public final class MenuController {
         failedBeforeSetup = false
         let runner = self.runner
         let timeout = timing.refreshTimeoutSeconds
-        let result = await Self.runOffMain { try runner.run(["refresh"], timeout: timeout) }
+        let result = await Self.runOffMain { try call(runner, timeout) }
         switch result {
         case .failure(let error as ToolRejection):
             refreshState = .rejected(error)
         case .failure(let error):
-            refreshState = .failed(Self.firstLine(error.localizedDescription))
+            refreshState = .failed(Display.firstLine(error.localizedDescription))
         case .success(let output):
             if output.timedOut {
                 refreshState = .failed("Refresh timed out.")
             } else if output.status != 0 {
                 let text = output.stderr.isEmpty ? output.stdout : output.stderr
-                let shown = Self.firstLine(text)
+                let shown = Display.firstLine(text)
                 refreshState = .failed(
                     shown.isEmpty ? "Refresh failed (exit \(output.status))." : shown)
                 // The shown line decides, so a clear never hides another error's text.
@@ -286,13 +302,6 @@ public final class MenuController {
             }
         }
         reload()
-    }
-
-    private static func firstLine(_ text: String) -> String {
-        let line =
-            text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty } ?? ""
-        return Display.safe(line, limit: 240)
     }
 
     private static func runOffMain(

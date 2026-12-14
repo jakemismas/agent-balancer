@@ -65,13 +65,16 @@ public struct PickService: Sendable {
     /// Where tests look for `codex` so none outside their temporary home is reached. The tool
     /// leaves it nil and uses the engine table's fixed folders.
     var codexCandidates: [URL]?
+    /// The same for `agy`, which a pick only looks up and never starts.
+    var agyCandidates: [URL]?
 
     public init(context: ToolContext) {
         self.context = context
     }
 
     public func pick(_ request: PickRequest) throws -> PickResult {
-        let fullConfig = try ConfigStore(context: context).loadRequired()
+        // While Antigravity is off, nothing of it is judged or named.
+        let fullConfig = try ConfigStore(context: context).loadRequired().active
         let scope = try engineScope(request, config: fullConfig)
         // The Claude flow below sees the accounts of `claude` only.
         let config = fullConfig.claudeOnly
@@ -230,8 +233,8 @@ public struct PickService: Sendable {
         // The other engines of a scoped pick are judged once, from their stored readings.
         let others = scope.map {
             otherEvaluation(
-                scope: $0, config: current.config, store: store, request: request, leases: leases,
-                now: now)
+                scope: $0, config: current.config.active, store: store, request: request,
+                leases: leases, now: now)
         }
         var otherWinner: EnginePick.Contender?
         while true {

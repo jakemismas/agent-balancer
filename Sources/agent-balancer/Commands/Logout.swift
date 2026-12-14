@@ -21,11 +21,25 @@ struct LogoutCommand: ParsableCommand {
             throw ToolError("No account is labelled '\(Display.safe(label))'.")
         }
         guard account.resolvedEngine == Engine.codex, account.kind == Kind.folder else {
-            throw ToolError(
-                account.resolvedEngine == Engine.codex
-                    ? "'\(Display.safe(label))' uses Codex's own folder. Sign it out with `codex logout` in Terminal."
-                    : "logout is for a Codex folder account. '\(Display.safe(label))' is a Claude Code account."
-            )
+            let safe = Display.safe(label)
+            switch account.resolvedEngine {
+            case Engine.codex:
+                throw ToolError(
+                    "'\(safe)' uses Codex's own folder. Sign it out with `codex logout` in Terminal."
+                )
+            case Engine.antigravity:
+                // Google documents `agy logout` on antigravity.google/docs/cli/reference.
+                throw ToolError(
+                    "'\(safe)' uses Antigravity's own profile. Sign it out with `agy logout` in Terminal."
+                )
+            case Engine.claude:
+                throw ToolError(
+                    "logout is for a Codex folder account. '\(safe)' is a Claude Code account.")
+            default:
+                throw ToolError(
+                    "logout is for a Codex folder account. '\(safe)' is an account of \(Display.safe(account.resolvedEngine, limit: 32))."
+                )
+            }
         }
         let safe = Display.safe(label, limit: 32)
         let done = CodexSignIn.logout(

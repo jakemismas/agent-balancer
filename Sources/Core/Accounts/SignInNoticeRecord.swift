@@ -31,7 +31,7 @@ public struct SignInNoticeRecord: Sendable {
     /// none, so a notice may repeat but is never lost to a damaged file.
     public func load() -> [String: Date] {
         guard let data = try? reader.read(folders: Layout.stateFolders, name: Self.fileName),
-            let file = try? EventLog.decoder().decode(File.self, from: data),
+            let file = try? BoundedJSON.decode(File.self, from: data, using: EventLog.decoder()),
             file.schemaVersion == 1
         else { return [:] }
         return file.notified
@@ -51,7 +51,8 @@ public struct SignInNoticeRecord: Sendable {
         ) {
             var file = File()
             if let data = try? reader.read(folders: Layout.stateFolders, name: Self.fileName),
-                let found = try? EventLog.decoder().decode(File.self, from: data),
+                let found = try? BoundedJSON.decode(
+                    File.self, from: data, using: EventLog.decoder()),
                 found.schemaVersion == 1
             {
                 file = found

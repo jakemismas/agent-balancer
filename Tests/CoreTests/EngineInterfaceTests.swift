@@ -47,7 +47,10 @@ import Testing
         let body = try #require(section.components(separatedBy: "\n## ").first)
         #expect(body.contains("then `interface \(ToolInterface.current)`"))
         #expect(body.contains("Interface 3 adds"))
-        for name in ["pick --engine", "pick --task", "config set task.<name>", "engines"] {
+        for name in [
+            "pick --engine", "pick --task", "`refresh --engine`", "config set task.<name>",
+            "engines", "`modelGroup` and `modelGroups`",
+        ] {
             #expect(body.contains(name), "\(name)")
         }
     }

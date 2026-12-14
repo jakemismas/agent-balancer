@@ -10,8 +10,10 @@ public enum DoctorChecks {
     /// be read, or keeps `lstat` out, each with its fix. What is in a folder refused for its mode
     /// or its list is checked in the same run; what is in one that cannot be opened or checked,
     /// once it can. No file is opened: a file's list is read by path, without following a link.
-    /// The token and launch folders are judged by their own modules.
-    public static func accessListProblems(context: ToolContext) -> [String] {
+    /// The token and launch folders are judged by their own modules. In `engines/` only the
+    /// folders are judged, never what is in them: `engines/codex` and the folder of each Codex
+    /// folder account in `config`; one no account uses is left to `foldersWithoutAccount`.
+    public static func accessListProblems(context: ToolContext, config: Config? = nil) -> [String] {
         let writer = NoFollowWriter.forDoctor(root: context.dataRoot)
         let top = NoFollowWriter.dataFolderPlace
         var found: [String] = []
@@ -58,8 +60,36 @@ public enum DoctorChecks {
                 if folder(Array(inner.dropLast())) { _ = folder(inner) }
             }
         }
+        // What is in a Codex folder account's folder is Codex's own, so nothing in it is checked.
+        let codex = CodexFolder.parentFolders
+        if folder(Array(codex.prefix(1)), files: false), folder(codex, files: false) {
+            let used = CodexFolder.labels(in: config)
+            for label in names(codex) where used.contains(label) {
+                _ = folder(codex + [label], files: false)
+            }
+        }
         return found + TokenAccounts.accessListProblems(context: context)
             + Core.LaunchFiles.accessListProblems(context: context)
+    }
+
+    /// What `doctor` says about each entry in `engines/codex` under a label that no Codex folder
+    /// account of `config` uses, such as the folder `remove` leaves when it cannot start Codex to
+    /// sign the account out. Only the names are listed and each entry judged by `lstat`: nothing
+    /// in one is opened, read, checked or deleted, since it may hold a Codex sign-in.
+    public static func foldersWithoutAccount(context: ToolContext, config: Config) -> [String] {
+        let writer = NoFollowWriter.forDoctor(root: context.dataRoot)
+        let parent = CodexFolder.parentFolders
+        let used = CodexFolder.labels(in: config)
+        let names = (try? writer.listNames(folders: parent)) ?? []
+        return names.filter { ConfigValidator.isValidLabel($0) && !used.contains($0) }.compactMap {
+            label in
+            let place = NoFollowWriter.place(parent + [label])
+            switch try? writer.folderEntry(parent: parent, name: label) {
+            case .missing?: return nil
+            case .folder?: return Messages.doctorFolderWithoutAccount(place)
+            default: return Messages.doctorEntryWithoutAccount(place)
+            }
+        }
     }
 
     /// The `doctor` lines for the files the tool writes directly in the folder `path`: the config,

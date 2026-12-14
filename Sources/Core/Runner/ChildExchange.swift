@@ -42,7 +42,7 @@ final class ExchangeLines: @unchecked Sendable {
     private func take(_ line: [UInt8]) {
         guard !line.isEmpty else { return }
         let data = Data(line)
-        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+        guard let object = (try? BoundedJSON.object(data)) as? [String: Any],
             let number = object["id"] as? NSNumber,
             CFGetTypeID(number) != CFBooleanGetTypeID(),
             let id = Int(exactly: number.doubleValue), wanted.contains(id), answers[id] == nil
@@ -211,7 +211,7 @@ enum ChildExchange {
 
     /// The `id` of a request, or nil for a notification, which has none.
     static func requestID(_ request: Data) -> Int? {
-        guard let object = (try? JSONSerialization.jsonObject(with: request)) as? [String: Any],
+        guard let object = (try? BoundedJSON.object(request)) as? [String: Any],
             let number = object["id"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID()
         else { return nil }
         return Int(exactly: number.doubleValue)

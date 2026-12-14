@@ -151,7 +151,7 @@ public enum SessionsReader {
                     continue
                 }
                 guard let data else { continue }
-                guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                guard let object = (try? BoundedJSON.object(data)) as? [String: Any]
                 else {
                     clean = false
                     continue
@@ -222,7 +222,7 @@ public enum SessionsReader {
         guard
             let data = try? NoFollowReader.readEntryOutside(
                 folder: folder, name: name, limit: recordLimit),
-            let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let object = (try? BoundedJSON.object(data)) as? [String: Any]
         else { return nil }
         return object
     }

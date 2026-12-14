@@ -41,7 +41,7 @@ enum CodexContract {
         var answers: [Int: [String: Any]] = [:]
         for line in output.stdout.split(separator: "\n") {
             guard
-                let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8)))
+                let object = (try? BoundedJSON.object(Data(line.utf8)))
                     as? [String: Any], let id = integer(object["id"])
             else { continue }
             answers[id] = object

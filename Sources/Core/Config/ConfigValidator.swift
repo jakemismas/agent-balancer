@@ -70,6 +70,7 @@ public enum ConfigValidator {
         }
         try CallerSettings.checkLaunchLists(launch)
         try checkTasks(config.tasks)
+        try checkAntigravity(config.accounts)
         var seen = Set<String>()
         var logins = 0
         for account in config.accounts {
@@ -139,6 +140,40 @@ public enum ConfigValidator {
         }
         if logins > 1 {
             throw ToolError("Only one login account is allowed: it is the default folder's.")
+        }
+    }
+
+    /// An Antigravity account is a login account in the vendor's default profile, so one at most
+    /// exists, and only one the person confirmed as their own free personal account. Its model
+    /// group, the one field only it may hold, has the shape of a group name.
+    static func checkAntigravity(_ accounts: [Account]) throws {
+        var count = 0
+        for account in accounts {
+            let label = Display.safe(account.label)
+            guard account.resolvedEngine == Engine.antigravity else {
+                if account.freePersonal != nil || account.modelGroup != nil {
+                    throw ToolError(
+                        "Account '\(label)': freePersonal and modelGroup are for an Antigravity account."
+                    )
+                }
+                continue
+            }
+            count += 1
+            guard account.kind == Kind.login else {
+                throw ToolError("Account '\(label)': an Antigravity account is a login account.")
+            }
+            guard account.freePersonal == true else {
+                throw ToolError(
+                    "Account '\(label)': an Antigravity account needs freePersonal true, which `add` records once you confirm it."
+                )
+            }
+            if let group = account.modelGroup, !AntigravityShape.isGroupName(group) {
+                throw ToolError("Account '\(label)': modelGroup is not a model group name.")
+            }
+        }
+        if count > 1 {
+            throw ToolError(
+                "Only one Antigravity account is allowed: it is the vendor's own profile.")
         }
     }
 

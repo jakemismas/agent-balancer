@@ -10,6 +10,8 @@ import Testing
     struct Step: Sendable {
         let name: String
         let args: [String]
+        /// What the step's run adds to the environment.
+        var env: [String: String] = [:]
     }
 
     /// Add, refresh, pick, run and remove, as a person runs them. `main` is a login account the
@@ -36,10 +38,26 @@ import Testing
         Step(name: "remove", args: ["remove", "cx"]),
     ]
 
+    /// The same five steps for the Antigravity account, once it is turned on: `refresh` is the
+    /// person's own read of it, `pick` a task that lists it, and `run` refuses it.
+    static let antigravitySteps: [Step] = [
+        Step(name: "on", args: ["config", "set", AntigravitySettings.enabledKey, "true"]),
+        Step(name: "add", args: ["add", "ag", "--engine", "antigravity", "--free-personal"]),
+        // A test's window stands in for the one a recorded reply will give the table.
+        Step(name: "refresh", args: ["refresh", "--engine", "antigravity"], env: AgyStage.window),
+        Step(name: "task", args: ["config", "set", "task.agy", "antigravity"]),
+        Step(name: "pick", args: ["pick", "--json", "--task", "agy"]),
+        Step(name: "run", args: ["run", "ag"]),
+        Step(name: "status", args: ["status", "--json"]),
+        Step(name: "remove", args: ["remove", "ag"]),
+    ]
+
     /// The five steps a person runs on an account, by engine. Only an engine the CLI can add has
     /// an entry. A change that gives `add` another engine must give that engine its scenario here,
     /// or `everyEngineTheCLICanAddHasAFiveStepScenario` fails.
-    static let scenarios: [String: [Step]] = [Engine.claude: steps, Engine.codex: codexSteps]
+    static let scenarios: [String: [Step]] = [
+        Engine.claude: steps, Engine.codex: codexSteps, Engine.antigravity: antigravitySteps,
+    ]
 
     static let fiveSteps = ["add", "refresh", "pick", "run", "remove"]
 
@@ -111,7 +129,7 @@ import Testing
         var out: [String] = []
         for step in steps {
             try between(step)
-            let result = try cli.run(step.args)
+            let result = try cli.run(step.args, env: step.env)
             var places = ["stdout": result.stdout, "stderr": result.stderr]
             for (path, data) in Gathered.regularFiles(under: cli.dataRoot) {
                 places["data/" + path] = data
@@ -165,7 +183,10 @@ import Testing
         let withOption = Self.addableEngines(
             addHelp: "OPTIONS:\n  --engine <engine>\n  --kind <kind>")
         #expect(withOption == Engine.all)
-        let gaps = Self.scenarioGaps(addable: withOption, scenarios: Self.scenarios)
+        #expect(Self.scenarioGaps(addable: withOption, scenarios: Self.scenarios).isEmpty)
+        var without = Self.scenarios
+        without[Engine.antigravity] = nil
+        let gaps = Self.scenarioGaps(addable: withOption, scenarios: without)
         #expect(gaps.count == 1 && gaps[0].hasPrefix("antigravity"))
         let thin = Self.scenarioGaps(
             addable: [Engine.claude], scenarios: [Engine.claude: Array(Self.steps.prefix(2))])
@@ -224,6 +245,44 @@ import Testing
         #expect(!cli.fakeRecord("args.log").contains("--settings"), "run started Claude Code")
         #expect(!cli.read("config.json").contains("\"cx\""), "remove left the account")
         #expect(cli.read("state/readings/cx.json").isEmpty, "remove left the reading")
+    }
+
+    /// The Antigravity steps do their work: the account is added once it is on, read on the
+    /// person's refresh by the fake `agy` alone, and removed; `run` refuses it and starts nothing.
+    @Test func theAntigravityStepsRunAndDoTheirWork() throws {
+        let cli = try Self.setUp()
+        defer { cli.cleanup() }
+        try cli.stageAgy()
+        var statuses: [String: Int32] = [:]
+        for step in Self.antigravitySteps {
+            statuses[step.name] = try cli.run(step.args, env: step.env).status
+            if step.name == "refresh" {
+                #expect(cli.read("state/readings/ag.json").contains("\"usage_command\""))
+            }
+        }
+        for name in ["on", "add", "refresh", "task", "status", "remove"] {
+            #expect(statuses[name] == 0, "\(name) exited \(String(describing: statuses[name]))")
+        }
+        // No version of agy is tested yet, so the pick offers nothing; run never starts agy.
+        #expect(statuses["pick"] == 2)
+        #expect(statuses["run"] == 1)
+        #expect(cli.agyStarts == ["--version", "usage --json"])
+        #expect(!cli.fakeRecord("args.log").contains("--settings"), "run started Claude Code")
+        #expect(!cli.read("config.json").contains("\"ag\""), "remove left the account")
+        #expect(cli.read("state/readings/ag.json").isEmpty, "remove left the reading")
+    }
+
+    @Test(arguments: Engine.all)
+    func noCanaryByteLeaksInTheAntigravityScenarioWhenOnlyOneEnginesSignInIsPlanted(
+        engine: String
+    ) throws {
+        let cli = try Self.setUp()
+        defer { cli.cleanup() }
+        try cli.stageAgy()
+        let planted = EngineHomes.signIns().filter { $0.engine == engine }
+        try EngineHomes.plant(planted, under: cli.home)
+        let found = try Self.problems(cli, planted: planted, steps: Self.antigravitySteps)
+        #expect(found.isEmpty, "\(found)")
     }
 
     @Test(arguments: Engine.all)

@@ -306,8 +306,13 @@ across accounts, and the tool never moves a running task to another account: a w
 limit stays on its account, and your next launch picks again. Each engine is read only through its
 documented source: the probe for `claude`, and the rate limits that `codex app-server` reports for
 `codex`, which is being tested. Grok: not supported yet, because xAI documents no machine-readable
-quota command. Antigravity: not supported yet. Its usage command is documented, but its output is
-not, so it waits on a real-account test.
+quota command. Antigravity: not verified with a real account yet, off unless you turn it on, and
+waits for a tested agy version. Once one is recorded, it is read only on your click. A pick never
+reads it: it joins a pick only through a task the person lists it in (`--engine antigravity`
+exits 1), and no recipe is given for it until a real-account test records a tested version. Until
+then its row in `status --json` is unavailable, with `agent-balancer doctor` as its command, and
+`refresh --engine antigravity` refuses before anything starts. While it is off, `status --json`,
+`pick` and the MCP tools show nothing of it.
 
 ## Read state between launches
 

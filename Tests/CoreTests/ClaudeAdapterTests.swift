@@ -182,7 +182,10 @@ import Testing
             Program.codex.searchPaths(home: home).map(\.path) == [
                 home.path + "/.local/bin/codex", "/opt/homebrew/bin/codex", "/usr/local/bin/codex",
             ])
-        #expect(Program.agy.searchPaths(home: home).isEmpty)
+        #expect(
+            Program.agy.searchPaths(home: home).map(\.path) == [
+                home.path + "/.local/bin/agy", "/opt/homebrew/bin/agy", "/usr/local/bin/agy",
+            ])
     }
 
     @Test func claudesChecksAreTheSameWhetherTheRunnerOrTheCheckAsks() throws {

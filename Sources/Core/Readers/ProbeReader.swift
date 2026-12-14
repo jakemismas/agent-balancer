@@ -32,7 +32,7 @@ public enum ProbeReader {
 
         for line in output.split(separator: "\n", omittingEmptySubsequences: true) {
             guard line.first == "{", let data = line.data(using: .utf8),
-                let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                let object = (try? BoundedJSON.object(data)) as? [String: Any]
             else { continue }
             sawJSON = true
             switch object["type"] as? String {

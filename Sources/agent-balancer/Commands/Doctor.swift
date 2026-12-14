@@ -6,16 +6,27 @@ struct DoctorCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "doctor", abstract: "Check the setup and each account's sign-in state.")
 
+    /// What reads another engine's account: Antigravity only its own refresh, once a version of
+    /// it is tested.
+    static func readLine(_ account: Account) -> String {
+        guard account.resolvedEngine == Engine.antigravity else {
+            return "`agent-balancer refresh` reads it"
+        }
+        return EngineTable.antigravity.testedVersions == nil
+            ? Messages.antigravityWaits : "`agent-balancer refresh --engine antigravity` reads it"
+    }
+
     func run() throws {
         let context = try ToolContext.current()
+        // Read first, so the scan knows which folders the accounts use; a failed read stops below.
+        let loaded = Result { try ConfigStore(context: context).load() }
         // Such a list also stops the reads below, so each one is named first.
-        let shared = DoctorChecks.accessListProblems(context: context)
+        let shared = DoctorChecks.accessListProblems(context: context, config: try? loaded.get())
         for text in shared {
             // Paths and labels only, so the longest line, at a 32-character label, prints whole.
             print("Error: " + Display.safe(text, limit: 1200))
         }
-        let store = ConfigStore(context: context)
-        guard let config = try store.load() else {
+        guard let config = try loaded.get() else {
             print(Messages.notSetUp)
             if !shared.isEmpty { throw ExitCode.failure }
             return
@@ -48,14 +59,15 @@ struct DoctorCommand: ParsableCommand {
         }
 
         let now = Date()
-        for account in config.accounts {
+        // While Antigravity is off its account is left out, as status and pick leave it out.
+        for account in config.active.accounts {
             print(
                 "account \(Display.safe(account.label)) (\(Display.safe(account.kind)), \(Display.safe(account.role)))"
             )
             if account.resolvedEngine != Engine.claude {
-                // Another engine's sign-in is the vendor's own: `refresh` reads what it says.
+                // Another engine's sign-in is the vendor's own: its read says what it is.
                 print("  engine: \(Display.safe(account.resolvedEngine))")
-                print("  sign-in: not checked here; `agent-balancer refresh` reads it")
+                print("  sign-in: not checked here; " + Self.readLine(account))
                 continue
             }
             guard let handler = AccountKinds.handler(for: account.kind) else {
@@ -129,6 +141,10 @@ struct DoctorCommand: ParsableCommand {
             print(
                 "Warning: a token file is saved for '\(Display.safe(label))', which has no account. Run `agent-balancer remove \(Display.safe(label))` in Terminal to delete it."
             )
+        }
+        for text in DoctorChecks.foldersWithoutAccount(context: context, config: config) {
+            // A path and a label only, so the line prints whole.
+            print("Warning: " + Display.safe(text, limit: 1200))
         }
 
         if StatusBuilder.tokenRejectionsUnreadable(context: context) {

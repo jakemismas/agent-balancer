@@ -28,6 +28,29 @@ import Testing
         }
     }
 
+    /// Given agy's lookup, this runner finds the program but starts it for nothing: a run and an
+    /// attached start each refuse before anything starts, whatever the arguments.
+    @Test func neverStartsAgyThroughItsLookup() throws {
+        let t = try TestHome()
+        let agy = t.home.appendingPathComponent(".local/bin/agy")
+        try FileManager.default.createDirectory(
+            at: agy.deletingLastPathComponent(), withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.copyItem(at: t.fixtures.appendingPathComponent("bin/agy"), to: agy)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agy.path)
+        // The test's own home, so a start that slipped through would record itself there.
+        let context = t.context(ambient: ["HOME": t.home.path])
+        let runner = ClaudeRunner.locating(.agy, context: context, candidates: [agy])
+        #expect(try runner.locate().path == agy.path)
+        #expect(throws: ToolError.self) {
+            try runner.run(arguments: EngineTable.AgyCommands.usage, timeout: 5)
+        }
+        #expect(throws: ToolError.self) {
+            try runner.launchAttached(spec: EngineTable.antigravity, arguments: [], configDir: nil)
+        }
+        #expect(t.fakeLines("agy-args.log").isEmpty)
+    }
+
     @Test func refusesAGroupWritableBinary() throws {
         let t = try TestHome()
         try t.installFake()

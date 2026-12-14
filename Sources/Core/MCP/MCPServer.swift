@@ -54,7 +54,7 @@ public struct MCPServer: Sendable {
     /// line, which get none.
     public func reply(to data: Data) -> String? {
         if data.allSatisfy({ $0 == 0x20 || $0 == 0x09 || $0 == 0x0D }) { return nil }
-        guard let parsed = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
+        guard let parsed = try? BoundedJSON.object(data, options: .fragmentsAllowed)
         else {
             return Self.error(id: NSNull(), .parseError, "Parse error: the message is not JSON.")
         }

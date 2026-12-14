@@ -39,7 +39,9 @@ public struct LeaseStore: Sendable {
     public func current(now: Date, leaseMinutes: Int) throws -> [Lease] {
         guard let data = try reader.read(folders: Layout.stateFolders, name: Layout.leasesName)
         else { return [] }
-        guard let file = try? Reading.decoder().decode(LeaseFile.self, from: data),
+        guard
+            let file = try? BoundedJSON.decode(
+                LeaseFile.self, from: data, using: Reading.decoder()),
             file.schemaVersion == 1
         else {
             throw ToolError(
@@ -60,7 +62,9 @@ public struct LeaseStore: Sendable {
             return nil
         }
         guard let data else { return [] }
-        guard let file = try? Reading.decoder().decode(LeaseFile.self, from: data),
+        guard
+            let file = try? BoundedJSON.decode(
+                LeaseFile.self, from: data, using: Reading.decoder()),
             file.schemaVersion == 1
         else { return nil }
         return Self.openOnes(file.leases, now: now, leaseMinutes: leaseMinutes)
@@ -70,7 +74,8 @@ public struct LeaseStore: Sendable {
     /// cannot be read or decoded.
     public func newestTime() -> Date? {
         guard let data = try? reader.read(folders: Layout.stateFolders, name: Layout.leasesName),
-            let file = try? Reading.decoder().decode(LeaseFile.self, from: data),
+            let file = try? BoundedJSON.decode(
+                LeaseFile.self, from: data, using: Reading.decoder()),
             file.schemaVersion == 1
         else { return nil }
         return file.leases.map(\.at).max()

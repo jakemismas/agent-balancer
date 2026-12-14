@@ -310,6 +310,277 @@ import Testing
         #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == other, "\(change)")
     }
 
+    /// The names in the test data folder's `engines` that start the random name `removeOwnFile`
+    /// moves `name` to.
+    static func asideNames(_ root: URL, of name: String) -> [String] {
+        let names =
+            (try? FileManager.default.contentsOfDirectory(
+                atPath: root.appendingPathComponent("engines").path)) ?? []
+        return names.filter { $0.hasPrefix(NoFollowWriter.asidePrefix(name)) }
+    }
+
+    /// Darwin has no delete by descriptor, so the file moves to a new random name in its own
+    /// folder and is deleted under that name: no entry is left under either.
+    @Test func removeOwnFileDeletesTheFileUnderANewRandomNameInItsFolder() throws {
+        let home = try TestHome()
+        let root = home.context.dataRoot
+        let writer = NoFollowWriter(root: root)
+        let name = "own-\(UUID().uuidString).txt"
+        let expected = Data("only the tool's line\n".utf8)
+        try writer.put(expected, folders: ["engines"], name: name)
+        NoFollowWriter.trace.watch(root)
+        defer { NoFollowWriter.trace.stop(root) }
+        #expect(
+            try writer.removeOwnFile(folders: ["engines"], name: name, holding: expected)
+                == .deleted)
+        #expect(
+            try FileManager.default.contentsOfDirectory(
+                atPath: root.appendingPathComponent("engines").path
+            ).isEmpty)
+        var changes: [String] = []
+        for event in NoFollowWriter.trace.events(root) {
+            if case .file(let path, let change) = event { changes.append("\(change) \(path)") }
+        }
+        let aside = changes.last.map { String($0.dropFirst("delete engines/".count)) } ?? ""
+        let random = aside.dropFirst(NoFollowWriter.asidePrefix(name).count)
+        #expect(aside.hasPrefix(NoFollowWriter.asidePrefix(name)), "\(changes)")
+        #expect(random.count == 16 && random.allSatisfy(\.isHexDigit), "\(aside)")
+        #expect(
+            changes == [
+                "delete engines/\(name)", "create engines/\(aside)", "delete engines/\(aside)",
+            ])
+    }
+
+    /// Right before the move, a file renamed over the name (of the same size or longer), a link
+    /// renamed over it and the file written in place each fail the check under the random name and
+    /// move back, where they stay; a name gone by then is missing. Nothing stays under a random
+    /// name.
+    @Test(arguments: [
+        "renamed over, same size", "renamed over, longer", "a link renamed over",
+        "written in place", "gone",
+    ])
+    func removeOwnFileKeepsWhatTookTheNameRightBeforeTheMove(change: String) throws {
+        let home = try TestHome()
+        let root = home.context.dataRoot
+        let writer = NoFollowWriter(root: root)
+        let name = "own-\(UUID().uuidString).txt"
+        let expected = Data("only the tool's line\n".utf8)
+        try writer.put(expected, folders: ["engines"], name: name)
+        let path = root.appendingPathComponent("engines/\(name)").path
+        let other = Data(
+            (change == "renamed over, longer"
+                ? "only the tool's line\nand more\n" : "ONLY THE TOOL'S LINE\n").utf8)
+        // What the link points to holds the tool's bytes, so only a followed link would pass.
+        let decoy = home.home.appendingPathComponent("decoy-\(UUID().uuidString).txt")
+        try expected.write(to: decoy)
+        NoFollowWriter.beforeOwnFileMove.set(name) {
+            switch change {
+            case "written in place":
+                let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+                try handle.write(contentsOf: other)
+                try handle.close()
+            case "a link renamed over":
+                guard symlink(decoy.path, path + ".new") == 0, rename(path + ".new", path) == 0
+                else { throw ToolError("no swap") }
+            case "gone":
+                guard unlink(path) == 0 else { throw ToolError("no delete") }
+            default:
+                try other.write(to: URL(fileURLWithPath: path + ".new"))
+                guard rename(path + ".new", path) == 0 else { throw ToolError("no swap") }
+            }
+        }
+        defer { NoFollowWriter.beforeOwnFileMove.set(name, nil) }
+        let result = try writer.removeOwnFile(folders: ["engines"], name: name, holding: expected)
+        #expect(result == (change == "gone" ? .missing : .kept), "\(change)")
+        #expect(Self.asideNames(root, of: name).isEmpty, "\(change)")
+        switch change {
+        case "gone":
+            #expect(!FileManager.default.fileExists(atPath: path))
+        case "a link renamed over":
+            #expect(
+                (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) == decoy.path)
+        default:
+            #expect(FileManager.default.contents(atPath: path) == other, "\(change)")
+        }
+        #expect(FileManager.default.contents(atPath: decoy.path) == expected, "\(change)")
+    }
+
+    /// What a change after the move comes to. A file saved under the name stays, the tool's own
+    /// bytes included, and the tool's file is deleted under the random name. A file renamed over
+    /// the random name, of its mode or not, or the moved file written in place, fails the check
+    /// there and moves back under the name. When it fails and another file took the name
+    /// meanwhile, it stays under the random name, which the result names. A moved file gone before
+    /// the move back is missing.
+    @Test(arguments: [
+        "saved under the name", "renamed over the random name",
+        "renamed over the random name, at its mode", "written in place",
+        "written in place, and saved under the name", "deleted",
+    ])
+    func removeOwnFileJudgesTheMovedFileUnderItsRandomName(change: String) throws {
+        let home = try TestHome()
+        let root = home.context.dataRoot
+        let writer = NoFollowWriter(root: root)
+        let name = "own-\(UUID().uuidString).txt"
+        let expected = Data("only the tool's line\n".utf8)
+        try writer.put(expected, folders: ["engines"], name: name)
+        let path = root.appendingPathComponent("engines/\(name)").path
+        let other = Data("ONLY THE TOOL'S LINE\n".utf8)
+        NoFollowWriter.afterOwnFileMove.set(name) {
+            guard let aside = Self.asideNames(root, of: name).first else {
+                throw ToolError("nothing moved")
+            }
+            let moved = root.appendingPathComponent("engines/\(aside)").path
+            if change.hasPrefix("written in place") {
+                let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: moved))
+                try handle.write(contentsOf: other)
+                try handle.close()
+            }
+            if change == "renamed over the random name" {
+                try other.write(to: URL(fileURLWithPath: moved + ".new"))
+                guard rename(moved + ".new", moved) == 0 else { throw ToolError("no swap") }
+            }
+            if change == "renamed over the random name, at its mode" {
+                // Of the same size, owner and mode, so only its inode tells it apart.
+                let made = FileManager.default.createFile(
+                    atPath: moved + ".new", contents: other,
+                    attributes: [.posixPermissions: 0o600])
+                guard made, Self.mode(URL(fileURLWithPath: moved + ".new")) == 0o600,
+                    rename(moved + ".new", moved) == 0
+                else { throw ToolError("no swap") }
+            }
+            if change == "deleted" {
+                guard unlink(moved) == 0 else { throw ToolError("no delete") }
+            }
+            if change.hasSuffix("saved under the name") {
+                try expected.write(to: URL(fileURLWithPath: path))
+            }
+        }
+        defer { NoFollowWriter.afterOwnFileMove.set(name, nil) }
+        let result = try writer.removeOwnFile(folders: ["engines"], name: name, holding: expected)
+        let left = Self.asideNames(root, of: name)
+        let atName = FileManager.default.contents(atPath: path)
+        switch change {
+        case "saved under the name":
+            #expect(result == .deleted)
+            #expect(atName == expected)
+            #expect(left.isEmpty)
+        case "written in place, and saved under the name":
+            #expect(left.count == 1)
+            #expect(result == .keptAs(left.first ?? ""))
+            #expect(atName == expected)
+            let moved = root.appendingPathComponent("engines/\(left.first ?? "")").path
+            #expect(FileManager.default.contents(atPath: moved) == other)
+        case "deleted":
+            #expect(result == .missing)
+            #expect(atName == nil)
+            #expect(left.isEmpty)
+        default:
+            #expect(result == .kept, "\(change)")
+            #expect(atName == other, "\(change)")
+            #expect(left.isEmpty, "\(change)")
+        }
+    }
+
+    /// What a refused delete or move back comes to. The moved file locked before its delete stays
+    /// under the random name, since the lock refuses the move back too, and no other file is said
+    /// to have taken its name; unlocked before the move back, it moves back as a file that could
+    /// not be deleted. Another file renamed over the random name and locked there stays there.
+    @Test(arguments: [
+        "locked", "locked, then unlocked before the move back",
+        "another file renamed over the random name and locked",
+    ])
+    func removeOwnFileEndsEachRefusedDeleteOrMoveBackByWhatItLeaves(change: String) throws {
+        let home = try TestHome()
+        let root = home.context.dataRoot
+        let writer = NoFollowWriter(root: root)
+        let name = "own-\(UUID().uuidString).txt"
+        let expected = Data("only the tool's line\n".utf8)
+        try writer.put(expected, folders: ["engines"], name: name)
+        let path = root.appendingPathComponent("engines/\(name)").path
+        let other = Data("ONLY THE TOOL'S LINE\n".utf8)
+        defer {
+            for left in [name] + Self.asideNames(root, of: name) {
+                try? FileManager.default.setAttributes(
+                    [.immutable: false],
+                    ofItemAtPath: root.appendingPathComponent("engines/\(left)").path)
+            }
+        }
+        NoFollowWriter.afterOwnFileMove.set(name) {
+            guard let aside = Self.asideNames(root, of: name).first else {
+                throw ToolError("nothing moved")
+            }
+            let moved = root.appendingPathComponent("engines/\(aside)").path
+            if change == "another file renamed over the random name and locked" {
+                try other.write(to: URL(fileURLWithPath: moved + ".new"))
+                guard rename(moved + ".new", moved) == 0 else { throw ToolError("no swap") }
+            }
+            if change.hasPrefix("locked") || change.hasSuffix("and locked") {
+                try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: moved)
+            }
+        }
+        defer { NoFollowWriter.afterOwnFileMove.set(name, nil) }
+        NoFollowWriter.beforeOwnFileMoveBack.set(name) {
+            guard change == "locked, then unlocked before the move back",
+                let aside = Self.asideNames(root, of: name).first
+            else { return }
+            try FileManager.default.setAttributes(
+                [.immutable: false],
+                ofItemAtPath: root.appendingPathComponent("engines/\(aside)").path
+            )
+        }
+        defer { NoFollowWriter.beforeOwnFileMoveBack.set(name, nil) }
+        let result = try writer.removeOwnFile(folders: ["engines"], name: name, holding: expected)
+        let left = Self.asideNames(root, of: name)
+        let atName = FileManager.default.contents(atPath: path)
+        let atAside = left.first.flatMap {
+            FileManager.default.contents(atPath: root.appendingPathComponent("engines/\($0)").path)
+        }
+        if change == "locked, then unlocked before the move back" {
+            #expect(result == .failed)
+            #expect(atName == expected)
+            #expect(left.isEmpty)
+        } else {
+            #expect(left.count == 1, "\(change)")
+            #expect(result == .stuckAs(left.first ?? ""), "\(change)")
+            #expect(atName == nil, "\(change)")
+            #expect(atAside == (change == "locked" ? expected : other), "\(change)")
+        }
+    }
+
+    /// What `remove` says of the folder that stays once Codex signed the account out, for each end
+    /// of the config file. The kept, failed, deleted and missing lines are the ones it printed
+    /// before the file moved to a random name to be deleted.
+    @Test func removeNamesWhatStaysOfTheFolderForEachEndOfTheConfigFile() {
+        let place = "~/.agent-balancer/engines/codex/cf"
+        let deleteAll = "To delete them, delete that folder yourself."
+        func said(_ end: NoFollowWriter.OwnFileRemoval) -> String {
+            CodexFolder.signedOutFolderText(label: "cf", config: end)
+        }
+        #expect(
+            said(.kept)
+                == "Codex signed it out. `\(place)/config.toml` is not the file this tool wrote, so it stays, with its folder `\(place)`. \(deleteAll)"
+        )
+        #expect(
+            said(.failed)
+                == "Codex signed it out. `\(place)/config.toml` could not be deleted, so it stays, with its folder `\(place)`. \(deleteAll)"
+        )
+        for end in [NoFollowWriter.OwnFileRemoval.deleted, .missing] {
+            #expect(
+                said(end)
+                    == "Codex signed it out. Its folder `\(place)` stays with files Codex made in it, which this tool never opens or deletes. \(deleteAll)",
+                "\(end)")
+        }
+        let aside = NoFollowWriter.asidePrefix(CodexFolder.configName) + "0123456789abcdef"
+        #expect(
+            said(.keptAs(aside))
+                == "Codex signed it out. The file this tool checked at `\(place)/config.toml` stays as `\(place)/.config.toml.removing-0123456789abcdef`, since another file took its name while it was checked. Both stay with the folder `\(place)`. \(deleteAll)"
+        )
+        #expect(
+            said(.stuckAs(aside))
+                == "Codex signed it out. The file this tool checked at `\(place)/config.toml` was not deleted and could not be moved back, so it stays as `\(place)/.config.toml.removing-0123456789abcdef`, with its folder `\(place)`. \(deleteAll)"
+        )
+    }
+
     @Test func theRegistryJudgesACodexFolderAccountByItsOwnFolder() throws {
         let w = try World(make: false)
         // A refused folder where a Claude Code folder account of this label would sit is not its.

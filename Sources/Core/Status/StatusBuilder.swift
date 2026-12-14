@@ -473,7 +473,8 @@ public enum StatusBuilder {
         let reader = NoFollowReader(root: context.dataRoot)
         var previous = CurrentFile()
         if let data = try? reader.read(folders: Layout.stateFolders, name: currentName) {
-            if var file = try? EventLog.decoder().decode(CurrentFile.self, from: data),
+            if var file = try? BoundedJSON.decode(
+                CurrentFile.self, from: data, using: EventLog.decoder()),
                 file.schemaVersion == CurrentFile.currentSchema, file.isSound
             {
                 file.dropUnsoundCause()
@@ -517,15 +518,17 @@ public enum StatusBuilder {
             settingsFile: HookRecord.settingsShown(context))
 
         var document = built.document
-        if fullConfig.hasOtherEngine {
+        // While Antigravity is off, no reading of it is read here and nothing of it shows.
+        let active = fullConfig.active
+        if active.hasOtherEngine {
             var other: [String: Reading] = [:]
-            for account in fullConfig.accounts where account.resolvedEngine != Engine.claude {
+            for account in active.accounts where account.resolvedEngine != Engine.claude {
                 if let reading = try? store.load(label: account.label) {
                     other[account.label] = reading
                 }
             }
             if let section = EngineStatus.build(
-                config: fullConfig, readings: other, registry: registry)
+                config: active, readings: other, registry: registry)
             {
                 document.engines = section.engines
                 document.tasks = section.tasks
@@ -690,7 +693,9 @@ public enum StatusBuilder {
             return (RejectionsFile(), false)
         }
         guard let data else { return (RejectionsFile(), true) }
-        guard let file = try? EventLog.decoder().decode(RejectionsFile.self, from: data),
+        guard
+            let file = try? BoundedJSON.decode(
+                RejectionsFile.self, from: data, using: EventLog.decoder()),
             file.schemaVersion == 1
         else { return (RejectionsFile(), false) }
         return (file, true)
@@ -722,7 +727,8 @@ public enum StatusBuilder {
             // Never before a reading the status had seen for this token.
             var seen: Date?
             if let data = try? reader.read(folders: Layout.stateFolders, name: currentName),
-                let state = try? EventLog.decoder().decode(CurrentFile.self, from: data),
+                let state = try? BoundedJSON.decode(
+                    CurrentFile.self, from: data, using: EventLog.decoder()),
                 state.schemaVersion == CurrentFile.currentSchema, state.isSound,
                 let entry = state.accounts[account.label], entry.accountKey == account.accountKey
             {
@@ -774,7 +780,8 @@ public enum StatusBuilder {
         // rebuild's entry no longer shows was ended by a check or probe seen by the status.
         var previous: CurrentFile?
         if let data = try? reader.read(folders: Layout.stateFolders, name: currentName),
-            let old = try? EventLog.decoder().decode(CurrentFile.self, from: data),
+            let old = try? BoundedJSON.decode(
+                CurrentFile.self, from: data, using: EventLog.decoder()),
             old.schemaVersion == CurrentFile.currentSchema, old.isSound
         {
             previous = old
@@ -858,7 +865,8 @@ public enum StatusBuilder {
         let reader = NoFollowReader(root: context.dataRoot)
         var found: Date?
         if let data = try? reader.read(folders: Layout.stateFolders, name: currentName),
-            let file = try? EventLog.decoder().decode(CurrentFile.self, from: data),
+            let file = try? BoundedJSON.decode(
+                CurrentFile.self, from: data, using: EventLog.decoder()),
             file.schemaVersion == CurrentFile.currentSchema, file.isSound,
             let entry = file.accounts[account.label], entry.accountKey == account.accountKey,
             entry.probeError?.code == StateCode.loginRejected.rawValue
@@ -873,7 +881,9 @@ public enum StatusBuilder {
             return .distantFuture
         }
         guard let data else { return found }
-        guard let file = try? EventLog.decoder().decode(RejectionsFile.self, from: data),
+        guard
+            let file = try? BoundedJSON.decode(
+                RejectionsFile.self, from: data, using: EventLog.decoder()),
             file.schemaVersion == 1
         else { return .distantFuture }
         guard let record = file.tokens[account.label], record.accountKey == account.accountKey

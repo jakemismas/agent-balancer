@@ -706,6 +706,32 @@
   account with exit 1 when Codex does not sign it out. `refresh` and `status` tell a signed-out
   folder account to run `agent-balancer login <label>`, and `pick` leaves out a folder account whose
   folder cannot be used.
+- An account whose last day has no local midnight, such as 2026-03-29 in the Azores or Beirut, now
+  ends when that day is over instead of an hour into the next one, and the pick, the status and the
+  menu agree on the moment.
+- A data file, a Codex or probe reply, a session record or an MCP request nested hundreds of levels
+  deep no longer ends the CLI, the menu app or the MCP server; it reads as one that does not parse,
+  and caller settings say they are nested too deeply. The tool writes UTF-8; a file saved as UTF-16
+  now reads as not valid JSON.
+- The menu's refresh error line cuts token-shaped text as the Manage accounts bar does: both read a
+  failed command's first line through one rule. A token in a refused tool's path shows as
+  `[redacted]` there; every other line reads as before.
+- Upkeep, which `pick` and `refresh` run, now deletes a temporary file a stopped write left in the
+  data folder, `state/`, `backups/`, `logs/`, `locks/` or a Codex account's folder once it is a
+  minute old and no write holds it; each write locks its temporary file until the file is in place,
+  so upkeep never takes the file of a write still running. Upkeep keeps the newest 5 damaged-event
+  copies and config backups and deletes older ones, and never deletes a file with another hard link.
+- Antigravity, not verified with a real account yet, stays off unless you turn it on; it then takes
+  your one free personal account but reads nothing, not even on a click, until a tested agy version
+  is recorded, and `status` shows `no_tested_version` with `agent-balancer doctor`. Signed-out rows
+  of every engine name a command that runs.
+- `remove` moves a Codex folder account's `config.toml` to a new random name before it deletes it,
+  so a `config.toml` another program saves at that moment stays; a file that fails the check moves
+  back, and when another file took its name meanwhile, or it cannot move back, it stays under the
+  random name, which `remove` names. `doctor` names each folder in the data folder's `engines/codex`
+  whose name can be a label and that no account uses, with the steps to sign it out with Codex or
+  delete it, and never opens anything in it; it also checks the modes and access lists of `engines`,
+  `engines/codex` and each Codex folder account's folder.
 
 ## 1.2.0
 

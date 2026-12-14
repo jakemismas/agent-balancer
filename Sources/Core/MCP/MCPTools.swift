@@ -125,7 +125,7 @@ enum PickInputs {
         Input(
             name: "engine", type: "string",
             summary:
-                "Judge only the accounts of this engine (claude, codex or antigravity), as --engine does."
+                "Judge only the accounts of this engine (claude or codex), as --engine does."
         ),
         Input(
             name: "task", type: "string",

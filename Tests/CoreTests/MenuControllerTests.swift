@@ -496,6 +496,35 @@ import Testing
         }
     }
 
+    /// Only a person's click on the Antigravity section's refresh button runs the refresh that
+    /// reads it: the launch refresh, the timer, the status poll and the sign-in check never do,
+    /// and no engine the table reads in the background gets a click-only refresh.
+    @Test @MainActor func onlyTheSectionsClickRunsTheRefreshThatReadsAntigravity() async throws {
+        let fake = try Fake()
+        try fake.writeConfig()
+        var timing = MenuTiming()
+        timing.refreshSecondsOverride = 0.2
+        timing.statusPollSeconds = 0.2
+        timing.signInPollSeconds = 0.2
+        let controller = MenuController(context: fake.context, runner: fake.runner, timing: timing)
+        controller.start()
+        let saw = await Self.waitFor(MainActorWait.ceiling) {
+            fake.calls().filter { $0 == "refresh" }.count >= 3
+                && fake.calls().contains("status --cached") && fake.calls().contains("signin-check")
+        }
+        controller.stop()
+        #expect(saw)
+        #expect(!fake.calls().contains { $0.contains("--engine") }, "\(fake.calls())")
+        _ = await Self.waitFor(MainActorWait.ceiling) { controller.refreshState != .running }
+        for engine in [Engine.codex, Engine.claude, "grok"] {
+            await controller.refreshEngine(engine)
+        }
+        #expect(!fake.calls().contains { $0.contains("--engine") }, "\(fake.calls())")
+        await controller.refreshEngine(Engine.antigravity)
+        #expect(fake.calls().filter { $0 == "refresh --engine antigravity" }.count == 1)
+        #expect(controller.refreshState == .idle)
+    }
+
     @Test func toolIsRefusedWhenWritableByOthers() throws {
         let fake = try Fake(mode: 0o777)
         #expect(throws: ToolError.self) { try fake.runner.locate() }

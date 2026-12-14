@@ -98,8 +98,9 @@ public struct FiveHourSuggestion: Equatable, Sendable {
                 }
                 count += 1
                 guard
-                    let line = try? decoder.decode(
-                        HistoryLine.self, from: Data(String(decoding: bytes, as: UTF8.self).utf8)),
+                    let line = try? BoundedJSON.decode(
+                        HistoryLine.self, from: Data(String(decoding: bytes, as: UTF8.self).utf8),
+                        using: decoder),
                     line.isSound, line.accountKey == account.accountKey
                 else { continue }
                 if line.fiveHour != nil { return false }

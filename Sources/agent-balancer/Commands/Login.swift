@@ -19,6 +19,24 @@ struct LoginCommand: ParsableCommand {
         name: .long, help: "Folder account: sign in through the browser with `claude auth login`.")
     var browser = false
 
+    /// What `login` says of an account that signs in with its own vendor's program, naming the
+    /// account's engine, the program's sign-in and the refresh that reads it afterwards.
+    static func ownSignIn(_ account: Account) -> String {
+        let safe = Display.safe(account.label)
+        switch account.resolvedEngine {
+        case Engine.codex:
+            return
+                "'\(safe)' is a Codex account. Sign in with `codex login` in Terminal, then run `agent-balancer refresh`."
+        case Engine.antigravity:
+            // Google documents `agy login` on antigravity.google/docs/cli/reference.
+            return
+                "'\(safe)' is an Antigravity account. Sign in with `agy login` in Terminal; once a tested agy version is recorded, `agent-balancer refresh --engine antigravity` reads it."
+        default:
+            return
+                "'\(safe)' is an account of \(Display.safe(account.resolvedEngine, limit: 32)), which signs in with its own program."
+        }
+    }
+
     func run() throws {
         let context = try ToolContext.current()
         try Shared.requireOwnTerminal(context)
@@ -29,9 +47,7 @@ struct LoginCommand: ParsableCommand {
         }
         guard account.resolvedEngine == Engine.claude else {
             guard account.resolvedEngine == Engine.codex, account.kind == Kind.folder else {
-                throw ToolError(
-                    "'\(Display.safe(label))' is a Codex account. Sign in with `codex login` in Terminal, then run `agent-balancer refresh`."
-                )
+                throw ToolError(Self.ownSignIn(account))
             }
             guard !paste, !browser else {
                 throw ToolError(

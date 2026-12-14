@@ -26,6 +26,7 @@ public struct CallerSettings: Sendable {
     static let hooksKey = "disableAllHooks"
     static let forbiddenNestedKeys: Set<String> = ["__proto__", "constructor", "prototype"]
     static let maxDepth = 8
+    static let nestedTooDeeply = "The caller settings are nested too deeply."
 
     /// Canonical JSON of the checked object. `{}` when the caller gave none.
     let json: Data
@@ -67,7 +68,7 @@ public struct CallerSettings: Sendable {
 
     /// Refuses a prototype-pollution key at any depth, and nesting deeper than `maxDepth`.
     static func checkNested(_ value: Any, depth: Int = 0) throws {
-        if depth > maxDepth { throw ToolError("The caller settings are nested too deeply.") }
+        if depth > maxDepth { throw ToolError(nestedTooDeeply) }
         if let object = value as? [String: Any] {
             for (key, inner) in object {
                 if forbiddenNestedKeys.contains(key) {
@@ -90,9 +91,13 @@ public struct CallerSettings: Sendable {
         guard data.count <= maxBytes else {
             throw ToolError("The caller settings are larger than \(maxBytes) bytes.")
         }
-        guard let parsed = try? JSONSerialization.jsonObject(with: data),
+        guard let parsed = try? BoundedJSON.object(data),
             let object = parsed as? [String: Any]
-        else { throw ToolError("The caller settings are not one JSON object.") }
+        else {
+            // Nesting too deep to reach the parser is past maxDepth too, so it gets that refusal.
+            if !data.contains(0), !BoundedJSON.fits(data) { throw ToolError(nestedTooDeeply) }
+            throw ToolError("The caller settings are not one JSON object.")
+        }
 
         try checkNested(object)
         for key in object.keys.sorted()
@@ -135,7 +140,7 @@ public struct CallerSettings: Sendable {
     /// The checked object, with `env` merged: the caller's entries, then the extra ones, as the
     /// bytes of a launch file (`launchText`).
     func merged(extraEnv: [String: String]) throws -> Data {
-        guard var object = (try JSONSerialization.jsonObject(with: json)) as? [String: Any] else {
+        guard var object = (try BoundedJSON.object(json)) as? [String: Any] else {
             throw ToolError("The caller settings are not valid JSON.")
         }
         var env = object["env"] as? [String: Any] ?? [:]

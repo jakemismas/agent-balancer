@@ -19,7 +19,7 @@ public struct ConfigStore: Sendable {
     /// The saved config, or nil before `init`. A damaged or invalid file throws.
     public func load() throws -> Config? {
         guard let data = try reader.read(folders: [], name: Self.fileName) else { return nil }
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        guard let object = try? BoundedJSON.object(data) as? [String: Any] else {
             throw ToolError("config.json is not valid JSON.")
         }
         guard let version = object["schemaVersion"] as? Int else {
@@ -32,7 +32,7 @@ public struct ConfigStore: Sendable {
         }
         let config: Config
         do {
-            config = try Self.decoder().decode(Config.self, from: data)
+            config = try BoundedJSON.decode(Config.self, from: data, using: Self.decoder())
         } catch {
             throw ToolError("config.json has a missing or wrong-typed field.")
         }
@@ -55,8 +55,8 @@ public struct ConfigStore: Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         var data = try encoder.encode(config)
         if let old = try reader.read(folders: [], name: Self.fileName),
-            let oldObject = try? JSONSerialization.jsonObject(with: old) as? [String: Any],
-            let newObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let oldObject = try? BoundedJSON.object(old) as? [String: Any],
+            let newObject = try? BoundedJSON.object(data) as? [String: Any]
         {
             let merged = Self.mergeTop(old: oldObject, new: newObject)
             data = try JSONSerialization.data(
@@ -68,11 +68,11 @@ public struct ConfigStore: Sendable {
 
     private static let topKeys: Set<String> = [
         "schemaVersion", "sharedSource", "accounts", "probe", "refresh", "fable", "picker",
-        LaunchFiles.configKey, "history", "menu", "tasks",
+        LaunchFiles.configKey, "history", "menu", "tasks", "antigravity",
     ]
     private static let accountKeys: Set<String> = [
         "label", "kind", "role", "email", "expectedPlanTier", "accountKey", "reserve", "endsAt",
-        "endingSoon", "fable", "tokenCreatedAt", "noLimit",
+        "endingSoon", "fable", "tokenCreatedAt", "noLimit", "freePersonal", "modelGroup",
     ]
     private static let probeKeys: Set<String> = ["safeMode", "timeoutSeconds", "passProxyEnv"]
     private static let refreshKeys: Set<String> = ["backgroundMinutes"]
@@ -86,6 +86,7 @@ public struct ConfigStore: Sendable {
     ]
     private static let historyKeys: Set<String> = ["retentionDays"]
     private static let menuKeys: Set<String> = ["showFable"]
+    private static let antigravityKeys: Set<String> = ["enabled"]
     private static let launchKeys: Set<String> = ["settingsKeys", "envNames", "keepDays"]
     private static let reserveKeys: Set<String> = ["points", "marginPercent", "allowAbove90"]
 
@@ -128,6 +129,10 @@ public struct ConfigStore: Sendable {
         if let n = new["menu"] as? [String: Any] {
             out["menu"] = overlay(
                 old: old["menu"] as? [String: Any] ?? [:], new: n, known: menuKeys)
+        }
+        if let n = new["antigravity"] as? [String: Any] {
+            out["antigravity"] = overlay(
+                old: old["antigravity"] as? [String: Any] ?? [:], new: n, known: antigravityKeys)
         }
         let oldAccounts = (old["accounts"] as? [[String: Any]]) ?? []
         var byKey: [String: [String: Any]] = [:]

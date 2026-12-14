@@ -29,7 +29,7 @@ public enum TokenStore {
         guard
             let data = try NoFollowReader(root: context.dataRoot).read(
                 folders: TokenPaths.folders, name: name, limit: 16_384),
-            let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+            let object = (try? BoundedJSON.object(data)) as? [String: Any],
             let env = object["env"] as? [String: Any],
             let value = env[ProtectedEnv.tokenVariable] as? String,
             isPlausible(value)

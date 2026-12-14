@@ -305,8 +305,12 @@ public struct EngineAccountSnapshot: Decodable, Equatable, Sendable {
     public var windows: [SnapshotStoredWindow]
     public var allowed: Bool?
     public var unavailable: SnapshotUnavailable?
+    /// The model group whose windows `windows` holds, for an engine that reports per group.
+    public var modelGroup: String?
 
-    private enum CodingKeys: String, CodingKey { case label, windows, allowed, unavailable }
+    private enum CodingKeys: String, CodingKey {
+        case label, windows, allowed, unavailable, modelGroup
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -317,6 +321,7 @@ public struct EngineAccountSnapshot: Decodable, Equatable, Sendable {
         allowed = (try? c.decodeIfPresent(Bool.self, forKey: .allowed)) ?? nil
         unavailable =
             (try? c.decodeIfPresent(SnapshotUnavailable.self, forKey: .unavailable)) ?? nil
+        modelGroup = (try? c.decodeIfPresent(String.self, forKey: .modelGroup)) ?? nil
     }
 
     /// The stored window of this name, or nil.
@@ -397,7 +402,7 @@ public struct StatusSnapshot: Decodable, Equatable, Sendable {
     /// Reads a status document. A schema newer than this app reads is reported as such, before
     /// any other field is looked at. Anything else that does not decode is `unreadable`.
     public static func parse(_ data: Data) -> StatusLoad {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let object = try? BoundedJSON.object(data) as? [String: Any],
             let version = object["schemaVersion"] as? Int
         else { return .unreadable("The status file is not a status document.") }
         if version > supportedSchema { return .newerSchema(version) }
@@ -409,7 +414,7 @@ public struct StatusSnapshot: Decodable, Equatable, Sendable {
                 .init(codingPath: decoder.codingPath, debugDescription: "bad date"))
         }
         do {
-            return .loaded(try decoder.decode(StatusSnapshot.self, from: data))
+            return .loaded(try BoundedJSON.decode(StatusSnapshot.self, from: data, using: decoder))
         } catch {
             return .unreadable("The status file has a missing or wrong-typed field.")
         }

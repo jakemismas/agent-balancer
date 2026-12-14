@@ -23,9 +23,13 @@ extension PickService {
             throw ToolError("--engine and --task cannot be used together.")
         }
         if let engine = request.engine {
-            guard registry.spec(for: engine) != nil else {
-                let names = registry.names.joined(separator: ", ")
-                throw ToolError("--engine must be one of: \(names).")
+            // Antigravity is judged only for a task the person lists it in, never on its own.
+            let names = registry.names.filter { $0 != Engine.antigravity }
+            if engine == Engine.antigravity, config.antigravity.enabled {
+                throw ToolError(Self.antigravityTaskOnly)
+            }
+            guard registry.spec(for: engine) != nil, names.contains(engine) else {
+                throw ToolError("--engine must be one of: \(names.joined(separator: ", ")).")
             }
             return EngineScope(order: [engine])
         }
@@ -39,6 +43,10 @@ extension PickService {
         }
         return nil
     }
+
+    /// Why `--engine antigravity` gives no pick.
+    static let antigravityTaskOnly =
+        "Antigravity is picked only for a task that lists it. Set one in your own terminal with `agent-balancer config set task.<name> antigravity`, then pick with --task <name>."
 
     /// Judges the accounts of every engine of the scope except `claude`, from stored readings.
     /// No reading is refreshed and no program starts.
@@ -55,13 +63,14 @@ extension PickService {
                 out.off.append(engine)
                 continue
             }
+            let provider = registry.provider(for: engine)
             var readings: [String: Reading] = [:]
             for account in accounts {
                 if let reading = try? store.load(label: account.label) {
-                    readings[account.label] = reading
+                    // An engine that reports per model group is judged on one group's windows.
+                    readings[account.label] = provider?.judged(reading, for: account) ?? reading
                 }
             }
-            let provider = registry.provider(for: engine)
             let evaluation = EnginePick.evaluate(
                 spec: spec, accounts: accounts, readings: readings, config: config,
                 exclude: request.exclude, ambient: context.ambient, caller: request.caller,
@@ -89,17 +98,21 @@ extension PickService {
     }
 
     /// Why the program of `spec` cannot be started, or nil. A recipe for a program that is missing
-    /// or refused could not be launched, so no account of its engine is offered. Only `codex` is
-    /// looked up here; no program is started.
+    /// or refused could not be launched, so no account of its engine is offered. `codex` and `agy`
+    /// are looked up here; no program is started.
     func programRefusal(of spec: EngineSpec) -> String? {
-        guard spec.engine == Engine.codex else { return nil }
         do {
-            _ = try codexRunner().locate()
+            switch spec.engine {
+            case Engine.codex: _ = try codexRunner().locate()
+            case Engine.antigravity:
+                _ = try AgyRunner(context: context, candidates: agyCandidates).locate()
+            default: return nil
+            }
             return nil
         } catch let error as ToolError {
             return Display.safe(error.message, limit: 300)
         } catch {
-            return "codex could not be checked"
+            return "\(spec.program.rawValue) could not be checked"
         }
     }
 
@@ -114,7 +127,7 @@ extension PickService {
         let lock = try PickLock.take(context: context, wait: lockWaitSeconds, busy: "pick busy")
         defer { lock.release() }
         let now = clock()
-        let config = try ConfigStore(context: context).loadRequired()
+        let config = try ConfigStore(context: context).loadRequired().active
         let leaseStore = LeaseStore(context: context)
         let leases = try leaseStore.current(now: now, leaseMinutes: config.picker.leaseMinutes)
         let others = otherEvaluation(
@@ -164,7 +177,8 @@ extension PickService {
     ) throws -> PickResult {
         guard let spec = registry.spec(for: winner.engine),
             let provider = registry.provider(for: winner.engine),
-            let account = try ConfigStore(context: context).loadRequired().account(winner.label)
+            let account = try ConfigStore(context: context).loadRequired().active.account(
+                winner.label)
         else { throw ToolError("The engine of the chosen account is not available.") }
         var result = PickResult(
             pickedAt: now, model: request.model ?? "default", label: winner.label, env: nil,

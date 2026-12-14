@@ -4,7 +4,8 @@ import Foundation
 /// folder. `CODEX_HOME` names it for every child of the account and is never left unset for it.
 /// The tool writes one file there, `config.toml`, which tells Codex to keep the sign-in in that
 /// folder. Every other file in it is Codex's own: the tool never opens, reads, copies or deletes
-/// one, the sign-in included.
+/// one, the sign-in included. The one exception is a temporary file that a stopped write of
+/// `config.toml` left, which upkeep reads and deletes once it is stale (`Upkeep.sweep`).
 public enum CodexFolder {
     static let enginesFolderName = "engines"
 
@@ -14,9 +15,20 @@ public enum CodexFolder {
     /// All the file holds: where Codex keeps the sign-in. No credential.
     public static let configText = "cli_auth_credentials_store = \"file\"\n"
 
+    /// The folder that holds each account's folder: `engines/codex`.
+    static let parentFolders = [enginesFolderName, Engine.codex]
+
     /// Folders under the data folder: `engines/codex/<label>`.
     public static func folders(label: String) -> [String] {
-        [enginesFolderName, Engine.codex, label]
+        parentFolders + [label]
+    }
+
+    /// The labels of the Codex folder accounts in `config`, each the name of a folder they use.
+    static func labels(in config: Config?) -> Set<String> {
+        Set(
+            (config?.accounts ?? []).filter {
+                $0.resolvedEngine == Engine.codex && $0.kind == Kind.folder
+            }.map(\.label))
     }
 
     /// The folder as a person types it, with the home folder as `~`.
@@ -106,6 +118,33 @@ public enum CodexFolder {
         let safe = Display.safe(label, limit: 32)
         return
             "The folder of '\(safe)' lacks the \(configName) this tool wrote, which keeps the Codex sign-in in that folder. Run `agent-balancer remove \(safe)`, then add it again."
+    }
+
+    /// What `remove` says once Codex signed the account out and its folder stays, by what became of
+    /// the config file. Each names the folder, and a file of the tool's that stays by its path.
+    public static func signedOutFolderText(label: String, config: NoFollowWriter.OwnFileRemoval)
+        -> String
+    {
+        let shown = place(label: label)
+        let file = "`\(shown)/\(configName)`"
+        let deleteAll = "To delete them, delete that folder yourself."
+        switch config {
+        case .kept:
+            return
+                "Codex signed it out. \(file) is not the file this tool wrote, so it stays, with its folder `\(shown)`. \(deleteAll)"
+        case .failed:
+            return
+                "Codex signed it out. \(file) could not be deleted, so it stays, with its folder `\(shown)`. \(deleteAll)"
+        case .keptAs(let aside):
+            return
+                "Codex signed it out. The file this tool checked at \(file) stays as `\(shown)/\(Display.safe(aside, limit: 64))`, since another file took its name while it was checked. Both stay with the folder `\(shown)`. \(deleteAll)"
+        case .stuckAs(let aside):
+            return
+                "Codex signed it out. The file this tool checked at \(file) was not deleted and could not be moved back, so it stays as `\(shown)/\(Display.safe(aside, limit: 64))`, with its folder `\(shown)`. \(deleteAll)"
+        case .deleted, .missing:
+            return
+                "Codex signed it out. Its folder `\(shown)` stays with files Codex made in it, which this tool never opens or deletes. \(deleteAll)"
+        }
     }
 
     /// The folder rules of a Codex folder account's registry entry: the path matches the folder

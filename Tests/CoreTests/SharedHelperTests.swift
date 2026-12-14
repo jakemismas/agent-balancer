@@ -81,4 +81,39 @@ import Testing
         #expect(ManageBuilder.windowName(WindowName.fable) == WindowName.fableTitle)
         #expect(WindowName.fiveHourTitle == "5 hours")
     }
+
+    @Test func theFirstLineIsTheFirstWithTextTrimmedWithTokensCut() {
+        #expect(Display.firstLine("\n  Error: crashed  \nsecond line\n") == "Error: crashed")
+        #expect(Display.firstLine("") == "")
+        #expect(Display.firstLine(" \n\t\n") == "")
+        for token in [Canaries.oauthRealShape(), Canaries.oauth(), Canaries.apiKey()] {
+            let line = Display.firstLine("Could not save \(token).\nMore.")
+            let cut = line == "Could not save \(Scrubber.redacted)."
+            #expect(cut)
+        }
+    }
+
+    /// The line is cut at 240 characters unless `whole`: one before the cut, at it and one past.
+    @Test(arguments: [239, 240, 241])
+    func theFirstLineIsCutAt240CharactersUnlessWhole(length: Int) {
+        let line = String(repeating: "w", count: length)
+        let shown = length > 240 ? String(repeating: "w", count: 240) + "..." : line
+        #expect(Display.firstLine(line) == shown)
+        #expect(Display.firstLine(line, whole: true) == line)
+    }
+
+    /// A first line as long as a run's whole output, 1 MiB, is cut in linear time: one long
+    /// token-shaped run, a run of token prefixes, and nothing but line breaks.
+    @Test func aOneMebibyteFirstLineIsCutInLinearTime() {
+        let size = 1_048_576
+        let run = String((0..<size).map { Character(Unicode.Scalar(UInt8(65 + $0 % 26))) })
+        let prefixes = String(repeating: "sk-" + "ant-", count: size / 7)
+        let breaks = String(repeating: "\n ", count: size / 2)
+        let start = Date()
+        let shown = [run, prefixes, breaks].map { Display.firstLine($0) }
+        let seconds = Date().timeIntervalSince(start)
+        #expect(seconds < 60, "\(seconds) s")
+        let cut = shown == [Scrubber.redacted, Scrubber.redacted, ""]
+        #expect(cut)
+    }
 }

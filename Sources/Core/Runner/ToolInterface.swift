@@ -15,9 +15,9 @@ public enum ToolInterface {
     /// What `agent-balancer --version` prints: the release, then the interface.
     public static var versionText: String { "\(Version.current)\ninterface \(current)" }
 
-    /// The interface a call needs: 3 for `pick --engine`, `pick --task` and `config set task.<name>`;
-    /// 2 for `signin-check`, `signin-noted` and `config set menu.showFable`, which came with it;
-    /// and 1 for every other call the app runs.
+    /// The interface a call needs: 3 for `pick --engine`, `pick --task`, `config set task.<name>`
+    /// and `refresh --engine`; 2 for `signin-check`, `signin-noted` and `config set
+    /// menu.showFable`, which came with it; and 1 for every other call the app runs.
     public static func needed(_ arguments: [String]) -> Int {
         switch arguments.first {
         case "pick"
@@ -25,6 +25,8 @@ public enum ToolInterface {
             $0 == "--engine" || $0 == "--task" || $0.hasPrefix("--engine=")
                 || $0.hasPrefix("--task=")
         }:
+            return 3
+        case "refresh" where arguments.contains { $0 == "--engine" || $0.hasPrefix("--engine=") }:
             return 3
         case "config"
         where arguments.count > 2 && arguments[1] == "set" && arguments[2].hasPrefix("task."):

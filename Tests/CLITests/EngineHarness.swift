@@ -231,6 +231,46 @@ enum CodexStage {
     }
 }
 
+/// The answers of the fake `agy`: the doc-derived reply of `Tests/Fixtures/antigravity`, with its
+/// reset times filled in so the reader believes them.
+enum AgyStage {
+    static let fixture = "antigravity/usage_reply_doc_derived.json"
+
+    /// The one variable through which a debug build's reader takes a test window, set to the
+    /// window around the fakes' version that a recorded reply will give the table. Without it no
+    /// read of Antigravity starts anything.
+    static let window = ["AGENT_BALANCER_TEST_AGY_WINDOW": "1.5.0...1.5.999"]
+
+    static func iso(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
+
+    /// The fixture's reply, its five-hour resets `five` seconds and its weekly ones `week` seconds
+    /// after `now`.
+    static func docReply(
+        now: Date = Date(), five: TimeInterval = 10_000, week: TimeInterval = 400_000
+    ) throws -> String {
+        try String(
+            contentsOf: Support.root.appendingPathComponent("Tests/Fixtures/" + fixture),
+            encoding: .utf8
+        )
+        .replacingOccurrences(of: "@RESET_5H@", with: iso(now.addingTimeInterval(five)))
+        .replacingOccurrences(of: "@RESET_7D@", with: iso(now.addingTimeInterval(week)))
+    }
+}
+
+extension CLIHome {
+    /// Stages the fake `agy`: its version line, the reply of its usage read and its exit status.
+    func stageAgy(reply: String? = nil, version: String = "agy 1.5.22", exit: Int = 0) throws {
+        try fake("agy-stdout.txt", try reply ?? AgyStage.docReply())
+        try fake("agy-version.txt", version + "\n")
+        try fake("agy-exit", "\(exit)")
+    }
+
+    /// Every start of the fake `agy`, one line of arguments each.
+    var agyStarts: [String] {
+        fakeRecord("agy-args.log").split(separator: "\n").map(String.init)
+    }
+}
+
 extension CLIHome {
     /// Stages good replies of the fake `codex`: a five-hour and a weekly window that reset soon
     /// enough to be believed, the version and, when `canaries` are given, their facts planted.

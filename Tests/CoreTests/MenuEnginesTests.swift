@@ -442,9 +442,10 @@ import Testing
         }
     }
 
-    /// Every command `status` names for an unreadable Codex account is one the menu shows. The
-    /// bare `agent-balancer login` it names for another engine is not, since `login` takes a label
-    /// and refuses an account of another engine.
+    /// Every command `status` names for an unreadable account of another engine is one the menu
+    /// shows, and one that runs: `login` takes a label and refuses an account of another engine,
+    /// so a signed-out row names the vendor's own sign-in, or `agent-balancer login <label>` for a
+    /// Codex folder account.
     @Test func everyFixTheStatusNamesForCodexIsOneTheMenuShows() throws {
         var account = Account(label: "cx", kind: Kind.login, role: Role.pool)
         account.engine = Engine.codex
@@ -481,20 +482,163 @@ import Testing
             #expect(e.steps.command == row.unavailable?.command)
             #expect(e.steps.command != nil)
         }
-        let antigravity = try #require(EngineTable.spec(for: Engine.antigravity))
-        let bare = EngineStatus.row(
-            account, reading: tested, spec: antigravity, provider: FixedHealth(answer: .signedOut))
-        #expect(bare.unavailable?.command == "agent-balancer login")
-        let json = String(decoding: try StatusDocument.encoder().encode(bare), as: UTF8.self)
+        // A Codex folder account signs in through this tool's own login, with its label.
+        var folder = account
+        folder.kind = Kind.folder
+        let own = EngineStatus.row(
+            folder, reading: tested, spec: codex, provider: FixedHealth(answer: .signedOut))
+        #expect(own.unavailable?.command == "agent-balancer login cx")
+        let ownJSON = String(decoding: try StatusDocument.encoder().encode(own), as: UTF8.self)
+        let b = try #require(Self.screen(Self.status([Self.claude("main")], codex: [ownJSON])))
+        let ownRow = try #require(Self.section(b, Engine.codex)?.rows.first)
+        #expect(
+            ownRow.body
+                == .error(
+                    ErrorModel(
+                        title: "Signed out", text: "Codex is signed out.",
+                        steps: StepsModel(
+                            steps: [
+                                "Open Terminal.", "Run the command below and sign in.",
+                                "Choose Refresh now.",
+                            ], command: "agent-balancer login cx"))))
+        // Antigravity, with the window a recorded reply will give it, signs in with its own
+        // program, and its own refresh button reads it again.
+        let antigravity = AntigravityReaderTests.windowed
+        var agyAccount = account
+        agyAccount.engine = Engine.antigravity
+        let signedOut = EngineStatus.row(
+            agyAccount, reading: tested, spec: antigravity,
+            provider: FixedHealth(answer: .signedOut))
+        #expect(signedOut.unavailable?.command == "agy login")
+        let json = String(decoding: try StatusDocument.encoder().encode(signedOut), as: UTF8.self)
         let engines = #"{ "antigravity": { "accounts": [ \#(json) ] } }"#
         let a = try #require(Self.screen(Self.status([Self.claude("main")], engines: engines)))
-        let shown = try #require(Self.section(a, Engine.antigravity)?.rows.first)
-        let steps = StepsModel(steps: ["Choose Refresh now."], command: nil)
+        let section = try #require(Self.section(a, Engine.antigravity))
+        #expect(section.refreshesOnClick)
+        let steps = StepsModel(
+            steps: [
+                "Open Terminal.", "Run the command below and sign in.",
+                "Choose the refresh button beside Antigravity.",
+            ], command: "agy login")
         #expect(
-            shown.body
+            section.rows.first?.body
                 == .error(
                     ErrorModel(
                         title: "Signed out", text: "Antigravity is signed out.", steps: steps)))
+        // Never read: the command that reads it is the one only a person runs.
+        let unread = EngineStatus.row(
+            agyAccount, reading: nil, spec: antigravity, provider: AntigravityProvider())
+        #expect(unread.unavailable?.command == "agent-balancer refresh --engine antigravity")
+        // With the table's entry, no window yet, every row waits, with doctor, and no step leads
+        // to the refresh, which refuses until then.
+        for stored in [nil, tested] as [Reading?] {
+            let waiting = EngineStatus.row(
+                agyAccount, reading: stored, spec: EngineTable.antigravity,
+                provider: FixedHealth(answer: .signedOut))
+            #expect(
+                waiting.unavailable
+                    == EngineUnavailable(
+                        code: "no_tested_version", command: "agent-balancer doctor"))
+            let row = String(decoding: try StatusDocument.encoder().encode(waiting), as: UTF8.self)
+            let shown = try #require(
+                Self.screen(
+                    Self.status(
+                        [Self.claude("main")],
+                        engines: #"{ "antigravity": { "accounts": [ \#(row) ] } }"#)))
+            #expect(
+                Self.section(shown, Engine.antigravity)?.rows.first?.body
+                    == .error(
+                        ErrorModel(
+                            title: "Not tested yet",
+                            text: "Antigravity waits for a tested version of its program.",
+                            steps: StepsModel(
+                                steps: [
+                                    "Open Terminal.",
+                                    "Run the command below and follow what it says.",
+                                ], command: "agent-balancer doctor"))))
+        }
+        // An engine the table does not name gets doctor, which runs and says what it can.
+        let other = EngineStatus.row(
+            agyAccount, reading: tested, spec: FakeEngine.spec("fakea"),
+            provider: FixedHealth(answer: .signedOut))
+        #expect(other.unavailable?.command == "agent-balancer doctor")
+    }
+
+    /// The Antigravity section: its own refresh button, rows that name the model group their
+    /// meters show, and a named group the reading lacks shown with the command that judges the
+    /// most used group again.
+    @Test func theAntigravitySectionNamesItsGroupAndItsOwnRefresh() throws {
+        var account = Account(label: "ag", kind: Kind.login, role: Role.pool)
+        account.engine = Engine.antigravity
+        account.freePersonal = true
+        func window(_ used: Double) -> WindowReading {
+            WindowReading(
+                usedPercent: used, resetsAt: Self.written.addingTimeInterval(3 * 86_400),
+                readAt: Self.written)
+        }
+        var reading = Reading(source: ReadingSource.usageCommand, readAt: Self.written)
+        reading.engine = Engine.antigravity
+        reading.vendorVersion = "1.5.22"
+        reading.groups = [
+            "Gemini models": [WindowName.fiveHour: window(12), WindowName.sevenDay: window(34)]
+        ]
+        func shown(_ group: String?) throws -> EngineSectionModel {
+            account.modelGroup = group
+            let row = EngineStatus.row(
+                account, reading: reading, spec: AntigravityReaderTests.windowed,
+                provider: AntigravityProvider())
+            let json = String(decoding: try StatusDocument.encoder().encode(row), as: UTF8.self)
+            let engines = #"{ "antigravity": { "accounts": [ \#(json) ] } }"#
+            let a = try #require(Self.screen(Self.status([Self.claude("main")], engines: engines)))
+            return try #require(Self.section(a, Engine.antigravity))
+        }
+        let read = try shown(nil)
+        #expect(read.refreshesOnClick && read.title == "Antigravity")
+        #expect(read.ageText != nil)
+        guard case .meters = read.rows.first?.body else {
+            Issue.record("no meters")
+            return
+        }
+        #expect(read.rows.first?.notes.map(\.text) == ["Model group: Gemini models."])
+        let missing = try shown("Gemini Ultra").rows.first
+        #expect(
+            missing?.body
+                == .error(
+                    ErrorModel(
+                        title: "Model group missing",
+                        text: "The model group named for this account is not in its last reading.",
+                        steps: StepsModel(
+                            steps: [
+                                "Open Terminal.",
+                                "Run the command below to judge the most used group.",
+                                "Choose the refresh button beside Antigravity.",
+                            ], command: "agent-balancer config set ag model-group none"))))
+        // Claude's and Codex's sections keep the menu's own Refresh now.
+        #expect(!MenuBuilder.refreshesOnClick(Engine.codex))
+        #expect(!MenuBuilder.refreshesOnClick(Engine.claude))
+    }
+
+    /// Another label's login, or a login with more after the label, is not shown on a row.
+    @Test func onlyTheRowsOwnLabelsLoginIsShown() throws {
+        for (command, shown) in [
+            ("agent-balancer login cx", true), ("agent-balancer login other", false),
+            ("agent-balancer login cx --browser", false), ("agent-balancer login", false),
+            ("agent-balancer login cx; agent-balancer uninstall", false),
+            ("agent-balancer config set cx model-group none", true),
+            ("agent-balancer config set other model-group none", false),
+            ("agent-balancer config set cx model-group Gemini", false),
+            ("agent-balancer config set cx email none", false),
+        ] {
+            let u = try JSONDecoder().decode(
+                SnapshotUnavailable.self,
+                from: Data(#"{ "code": "signed_out", "command": "\#(command)" }"#.utf8))
+            #expect((MenuBuilder.fixCommand(u, label: "cx") != nil) == shown, "\(command)")
+        }
+        // A label the status file could hold but no account may have shows no command.
+        let bad = try JSONDecoder().decode(
+            SnapshotUnavailable.self,
+            from: Data(#"{ "code": "signed_out", "command": "agent-balancer login ../x" }"#.utf8))
+        #expect(MenuBuilder.fixCommand(bad, label: "../x") == nil)
     }
 
     // MARK: reading age under a moving clock

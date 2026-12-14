@@ -55,6 +55,15 @@ public struct ClaudeRunner: Sendable {
         return found
     }
 
+    /// The binary a start runs. Only `claude` and `codex` start here: `agy` starts only through its
+    /// own runner, with the table's reads, so a lookup of it here never starts it.
+    private func locateToStart() throws -> URL {
+        guard program == .claude || program == .codex else {
+            throw ToolError("This runner does not start \(program.rawValue).", code: .checkFailed)
+        }
+        return try locate()
+    }
+
     /// Throws the refusal `locate` gives the binary it finds, so a command that only hands out a
     /// line that starts `claude`, as `pick` does, refuses what every command that starts it
     /// refuses. When no binary is found it throws nothing, since no binary is refused.
@@ -230,7 +239,7 @@ public struct ClaudeRunner: Sendable {
 
     /// The same start for the program of `spec`, found by this runner's own lookup.
     func launchAttached(spec: EngineSpec, arguments: [String], configDir: URL?) throws -> Int32 {
-        let exe = try locate()
+        let exe = try locateToStart()
         let proc = Process()
         proc.executableURL = exe
         proc.arguments = arguments
@@ -252,7 +261,7 @@ public struct ClaudeRunner: Sendable {
         passProxyEnv: Bool, workingDirectory: URL?, environment: LaunchEnvironment,
         inheritInput: Bool, rawOutput: ((Data) -> Void)?
     ) throws -> RunOutput {
-        let exe = try locate()
+        let exe = try locateToStart()
         let env: [String: String]
         switch environment {
         case .probe:

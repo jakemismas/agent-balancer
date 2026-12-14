@@ -26,7 +26,9 @@ public struct ReadingStore: Sendable {
             let data = try reader.read(
                 folders: Layout.readingsFolders, name: Layout.readingName(label))
         else { return nil }
-        guard let reading = try? Reading.decoder().decode(Reading.self, from: data),
+        guard
+            let reading = try? BoundedJSON.decode(
+                Reading.self, from: data, using: Reading.decoder()),
             ReadingSource.known.contains(reading.source)
         else { return nil }
         return reading.sanitized()

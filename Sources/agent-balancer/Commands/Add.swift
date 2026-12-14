@@ -8,14 +8,25 @@ struct AddCommand: ParsableCommand {
         abstract:
             "Add an account to the pool. It writes the registry entry and deletes a reading another account left under the label.",
         discussion:
-            "A token account gets its token from `agent-balancer login <label>`. A folder account (--kind folder) gets its own config folder, which you link and sign in to yourself. With --engine codex the account is a login account in Codex's own folder: you sign in with Codex in your own terminal, and `agent-balancer refresh` reads its usage. With --engine codex --kind folder it gets a folder of its own instead, which `agent-balancer login <label>` signs in through Codex's own login."
+            "A token account gets its token from `agent-balancer login <label>`. A folder account (--kind folder) gets its own config folder, which you link and sign in to yourself. With --engine codex the account is a login account in Codex's own folder: you sign in with Codex in your own terminal, and `agent-balancer refresh` reads its usage. With --engine codex --kind folder it gets a folder of its own instead, which `agent-balancer login <label>` signs in through Codex's own login. With --engine antigravity, which is not verified with a real account yet and is off unless you turn it on with `agent-balancer config set antigravity.enabled true`, the one account is a login account in Antigravity's own profile; add it in your own terminal with --free-personal, and it is read only when you ask."
     )
 
     @Argument(help: "The label for the account: lowercase letters, digits and hyphens.")
     var label: String
 
-    @Option(name: .long, help: "The engine of the account: claude (the default) or codex.")
+    @Option(
+        name: .long,
+        help:
+            "The engine of the account: claude (the default), codex, or antigravity once it is on."
+    )
     var engine: String = Engine.claude
+
+    @Flag(
+        name: .customLong("free-personal"),
+        help:
+            "Antigravity only: you confirm the account is your own free personal Google account. It cannot be added without this."
+    )
+    var freePersonal = false
 
     @Option(
         name: .long,
@@ -40,7 +51,23 @@ struct AddCommand: ParsableCommand {
     func run() throws {
         let context = try ToolContext.current()
         guard registryKnows(engine) else {
-            throw ToolError("The engine must be claude or codex.")
+            throw ToolError("The engine must be claude, codex or antigravity.")
+        }
+        guard engine == Engine.antigravity || !freePersonal else {
+            throw ToolError("--free-personal is for an Antigravity account.")
+        }
+        if engine == Engine.antigravity {
+            // On before anything else, so while it is off nothing of it is checked or written.
+            guard try ConfigStore(context: context).loadRequired().antigravity.enabled else {
+                throw ToolError(Messages.antigravityOff)
+            }
+            // The confirmation is the person's own, typed outside a chat session.
+            try Shared.requireOwnTerminal(context)
+            guard freePersonal else {
+                throw ToolError(
+                    "Add an Antigravity account only for your own free personal Google account, never a work one, and confirm it with --free-personal. Nothing was added."
+                )
+            }
         }
         let kind = try resolvedKind()
         let codexFolder = engine == Engine.codex && kind == Kind.folder
@@ -59,11 +86,19 @@ struct AddCommand: ParsableCommand {
             guard config.account(label) == nil else {
                 throw ToolError("Label '\(Display.safe(label))' is already used.")
             }
-            guard Kind.addable.contains(kind) || engine == Engine.codex else {
+            guard Kind.addable.contains(kind) || engine != Engine.claude else {
                 throw ToolError(
                     kind == Kind.login
                         ? "A login account comes from `agent-balancer init`."
                         : "The kind must be token or folder.")
+            }
+            // Antigravity's own profile holds one sign-in, so one account stands for it.
+            if engine == Engine.antigravity,
+                config.accounts.contains(where: { $0.resolvedEngine == Engine.antigravity })
+            {
+                throw ToolError(
+                    "An Antigravity account already exists: Antigravity keeps one sign-in in its own profile, so one account stands for it."
+                )
             }
             // Codex's own folder holds one sign-in; a folder account has a folder of its own.
             if engine == Engine.codex, kind == Kind.login,
@@ -127,6 +162,7 @@ struct AddCommand: ParsableCommand {
                 label: label, kind: kind, role: Role.pool, email: email, endsAt: ends,
                 endingSoon: endingSoon ? true : nil)
             if engine != Engine.claude { added.engine = engine }
+            if engine == Engine.antigravity { added.freePersonal = true }
             config.accounts.append(added)
         } notSaved: {
             // A refused save keeps no folder it made for an account the registry does not hold.
@@ -141,6 +177,13 @@ struct AddCommand: ParsableCommand {
             print("Its folder is \(context.display(dir)). Next:")
             print("  1. agent-balancer login \(label)")
             print("  2. agent-balancer refresh")
+        } else if engine == Engine.antigravity {
+            print(
+                "Added '\(Display.safe(label))' as an Antigravity account in the pool, which you confirmed is your own free personal Google account."
+            )
+            print(
+                "Next, sign in with Antigravity in your own terminal (`agy login`). Antigravity waits for a tested agy version; once one is recorded, the refresh button beside Antigravity in the menu, or `agent-balancer refresh --engine antigravity`, reads it. Nothing reads it before you ask."
+            )
         } else if engine == Engine.codex {
             print("Added '\(Display.safe(label))' as a Codex account in the pool.")
             print(
@@ -164,13 +207,21 @@ struct AddCommand: ParsableCommand {
 
     /// The engines `add` makes accounts for.
     private func registryKnows(_ name: String) -> Bool {
-        [Engine.claude, Engine.codex].contains(name)
+        [Engine.claude, Engine.codex, Engine.antigravity].contains(name)
     }
 
     /// The kind of the new account: a Codex account is a login account in Codex's own folder
     /// unless it asks for a folder of its own; a Claude Code account is a token account unless it
     /// says otherwise.
     private func resolvedKind() throws -> String {
+        if engine == Engine.antigravity {
+            guard kind == nil || kind == Kind.login else {
+                throw ToolError(
+                    "An Antigravity account is a login account in Antigravity's own profile: leave out --kind."
+                )
+            }
+            return Kind.login
+        }
         if engine == Engine.codex {
             guard kind == nil || kind == Kind.login || kind == Kind.folder else {
                 throw ToolError(

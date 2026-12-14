@@ -59,6 +59,17 @@ scan credfile "$CRED_RE" 'Sources/Core/Paths/CredentialDenylist\.swift:' $SCAN
 # and NoFollowReader.swift already use it.
 SRC_RE="rollo""ut-|unifi""ed\.jsonl|transcr""ipt|cloudcode""-pa|cli-chat""-proxy|wh""am/|oauth""_creds"
 scan vendorsource "$SRC_RE" '' $SCAN
+# agy usage runs only on a person's refresh: its reader is named only in its own file and the
+# refresh command, the runner that starts agy only there and in the pick's program lookup, and the
+# usage argument list only in the engine table, the provider and that runner.
+scan agyread 'AntigravityReader' 'Sources/(Core/Readings/AntigravityRefresh|agent-balancer/Commands/Refresh)\.swift:' $SCAN
+scan agyread 'AgyRunner' 'Sources/Core/(Runner/AgyRunner|Readings/AntigravityRefresh|Picker/PickEngines)\.swift:' $SCAN
+scan agyread 'AgyCommands\.usage' 'Sources/Core/(Providers/EngineTable|Providers/AntigravityProvider|Runner/AgyRunner)\.swift:' $SCAN
+# The program itself is named only there too, so no other runner or table lookup can start agy.
+scan agyread '\.agy\b|Program\(rawValue' 'Sources/Core/(Providers/EngineTable|Runner/AgyRunner|Readings/AntigravityRefresh)\.swift:' $SCAN
+# A table lookup that yields the program names it as well: by the engine's name, through the list of
+# specs or providers, or through the list of programs.
+scan agyread '[Aa]ntigravity.*\.program\b|(\bspecs\b|\bproviders\b|(spec|provider)\(for:).*\.program\b|Program\.allCases' 'Sources/Core/(Providers/EngineTable|Runner/AgyRunner|Readings/AntigravityRefresh)\.swift:' $SCAN
 # Only the files of the Runner that build the child process may name Process.
 scan process '\bProcess\b|NSTask|posix_spawn|\bsystem\(|\bpopen\(|\bexecv[a-z]*\(|\bexecl[a-z]*\(|\b(v?fork|forkpty)\(|NSAppleScript|\bdlopen\(' 'Sources/Core/Runner/(ChildProcess|ClaudeRunner|ChildExchange)\.swift:' $SCAN
 # In the two files that may build a child, every Process (also Foundation.Process and Process.init) is

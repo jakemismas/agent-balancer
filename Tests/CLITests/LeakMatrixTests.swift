@@ -14,6 +14,19 @@ enum LeakMatrix {
             Canary(name: "plan-name", value: "Plan" + Canary.randomTail(10)),
             Canary(
                 name: "prompt", value: "Summarize the roadmap for " + Canary.randomTail(14)),
+        ] + agyCanaries()
+    }
+
+    /// The email, account id and plan name an `agy` reply plants, allowed nowhere: the reader keeps
+    /// only the model groups, their windows and the version, so none of these may reach any output
+    /// or file, the status included.
+    static func agyCanaries() -> [Canary] {
+        [
+            Canary(
+                name: "agy-email",
+                value: "lee." + Canary.randomTail(6).lowercased() + "@" + "contoso" + ".test"),
+            Canary(name: "agy-account-id", value: "gaia_" + Canary.randomTail(24)),
+            Canary(name: "agy-plan-name", value: "Tier" + Canary.randomTail(10)),
         ]
     }
 
@@ -127,7 +140,10 @@ struct MatrixRun: Sendable {
             "config validate": [MatrixRun(args: ["config", "validate"])],
             "config set-main": [MatrixRun(args: ["config", "set-main", "main"])],
             "config clear-main": [MatrixRun(args: ["config", "clear-main", "main"])],
-            "config set": [MatrixRun(args: ["config", "set", "refresh.backgroundMinutes", "30"])],
+            "config set": [
+                MatrixRun(args: ["config", "set", "refresh.backgroundMinutes", "30"]),
+                MatrixRun(args: ["config", "set", "ag", "model-group", "Gemini models"]),
+            ],
             "link": [
                 MatrixRun(args: ["link", "spare"]),
                 MatrixRun(args: ["link", "--dry-run", "spare"]),
@@ -137,6 +153,7 @@ struct MatrixRun: Sendable {
             "refresh": [
                 MatrixRun(args: ["refresh"]), MatrixRun(args: ["refresh", "--force"]),
                 MatrixRun(args: ["refresh", "--force", "--label", "cx"]),
+                MatrixRun(args: ["refresh", "--engine", "antigravity"]),
             ],
             "pick": [
                 MatrixRun(args: ["pick", "--json"]), MatrixRun(args: ["pick"]),
@@ -144,6 +161,7 @@ struct MatrixRun: Sendable {
                 MatrixRun(args: ["pick", "--json", "--settings", callerSettings]),
                 MatrixRun(args: ["pick", "--json", "--engine", "codex"]),
                 MatrixRun(args: ["pick", "--engine", "codex"]),
+                MatrixRun(args: ["pick", "--json", "--task", "mix"]),
             ],
             "status": [
                 MatrixRun(args: ["status"]), MatrixRun(args: ["status", "--json"]),
@@ -156,6 +174,7 @@ struct MatrixRun: Sendable {
                 MatrixRun(args: ["add", "pool3", "--kind", "folder"]),
                 MatrixRun(args: ["add", "cx2", "--engine", "codex"]),
                 MatrixRun(args: ["add", "cfx2", "--engine", "codex", "--kind", "folder"]),
+                MatrixRun(args: ["add", "ag2", "--engine", "antigravity", "--free-personal"]),
             ],
             "login": [
                 MatrixRun(args: ["login", "tok", "--paste"], typesCanary: "oauth-token"),
@@ -163,11 +182,12 @@ struct MatrixRun: Sendable {
                 MatrixRun(args: ["login", "spare"]),
                 MatrixRun(args: ["login", "cx"]),
                 MatrixRun(args: ["login", "cfx"]),
+                MatrixRun(args: ["login", "ag"]),
             ],
             "logout": [MatrixRun(args: ["logout", "cfx"]), MatrixRun(args: ["logout", "cx"])],
             "remove": [
                 MatrixRun(args: ["remove", "spare"]), MatrixRun(args: ["remove", "cx"]),
-                MatrixRun(args: ["remove", "cfx"]),
+                MatrixRun(args: ["remove", "cfx"]), MatrixRun(args: ["remove", "ag"]),
             ],
             "run": [
                 MatrixRun(args: ["run", "--print-command", "main"]),
@@ -190,6 +210,9 @@ struct MatrixRun: Sendable {
                 MatrixRun(
                     args: ["mcp"],
                     input: mcpSession(MCPWire.call(1, "pick", "{\"engine\":\"codex\"}"))),
+                MatrixRun(
+                    args: ["mcp"],
+                    input: mcpSession(MCPWire.call(1, "pick", "{\"task\":\"mix\"}"))),
                 MatrixRun(args: ["mcp", "--print-config"]),
             ],
         ]
@@ -252,8 +275,44 @@ struct MatrixRun: Sendable {
             + "\"planType\":\"\(value("plan-name"))\"},\"prompt\":\"\(value("prompt"))\","
             + "\"org\":\"\(value("org-id"))\"}\n"
         try cli.fake("codex-stdout.txt", vendor)
-        try cli.fake("agy-stdout.txt", vendor)
         try plantCodexReplies(cli, canaries, reply)
+        try plantAgyReplies(cli, canaries, reply)
+    }
+
+    /// What the fake `agy` answers: a reply in the reader's shape, with the planted email,
+    /// account id and plan name on its standard error; the same shape with them as extra keys of
+    /// a row; a reply of another shape that holds them; and one with them in every row.
+    static func plantAgyReplies(_ cli: CLIHome, _ canaries: [Canary], _ reply: Reply) throws {
+        func value(_ name: String) -> String { LeakMatrix.named(canaries, name).value }
+        let email = value("agy-email")
+        let account = value("agy-account-id")
+        let plan = value("agy-plan-name")
+        let facts = "\(email) \(account) \(plan)"
+        let good = try AgyStage.docReply()
+        try cli.fake("agy-version.txt", "agy 1.5.22 \(facts)\n")
+        try cli.fake("agy-stderr.txt", "signed in as \(facts) \(value("prompt"))\n")
+        try cli.fake("agy-exit", "0")
+        switch reply {
+        case .matching:
+            try cli.fake("agy-stdout.txt", good)
+        case .planOnly:
+            try cli.fake(
+                "agy-stdout.txt",
+                good.replacingOccurrences(
+                    of: "\"limit\":\"weekly\"",
+                    with: "\"limit\":\"weekly\",\"plan_tier\":\"\(plan)\""))
+        case .changed:
+            try cli.fake(
+                "agy-stdout.txt",
+                "{\"email\":\"\(email)\",\"account_id\":\"\(account)\",\"plan_tier\":\"\(plan)\","
+                    + "\"quota\":{\"gemini-weekly\":{\"remaining_fraction\":0.5}}}\n")
+        case .noisy:
+            try cli.fake(
+                "agy-stdout.txt",
+                good.replacingOccurrences(
+                    of: "\"model_group\":",
+                    with: "\"email\":\"\(email)\",\"account_id\":\"\(account)\",\"model_group\":"))
+        }
     }
 
     /// What the fake `codex app-server` answers: the account id, the user id, the email, the plan
@@ -286,6 +345,8 @@ struct MatrixRun: Sendable {
         for (index, canary) in canaries.enumerated() { env["AB_CANARY_\(index)"] = canary.value }
         env["ANTHROPIC_API_KEY"] = LeakMatrix.named(canaries, "api-key").value
         env["OPENAI_API_KEY"] = LeakMatrix.named(canaries, "oauth-token-real-shape").value
+        // The Antigravity read runs as it will once a version is tested: with a test's window.
+        env.merge(AgyStage.window) { $1 }
         return env
     }
 
@@ -305,6 +366,13 @@ struct MatrixRun: Sendable {
                 expectedPlanTier: "max_20x")
         ])
         config.fable.probe = false
+        // Antigravity on, with its one account and a task that lists every engine.
+        config.antigravity.enabled = true
+        var agy = Account(label: "ag", kind: Kind.login, role: Role.pool)
+        agy.engine = Engine.antigravity
+        agy.freePersonal = true
+        config.accounts.append(agy)
+        config.tasks = ["mix": [Engine.claude, Engine.codex, Engine.antigravity]]
         try ConfigStore(context: context).save(config)
         try HookRecord(context: context).record(.empty)
         let token = LeakMatrix.named(canaries, "oauth-token").value
@@ -498,13 +566,21 @@ struct MatrixRun: Sendable {
         try cli.installVendorFakes()
         for reply in Reply.allCases {
             try Self.plantReplies(cli, canaries, reply)
-            for name in ["codex-stdout.txt", "agy-stdout.txt", "auth.json", "probe.jsonl"] {
+            for name in ["codex-stdout.txt", "auth.json", "probe.jsonl"] {
                 let text = cli.fakeRecord(name)
                 for fact in ["account-id", "email", "plan-name", "prompt"] {
                     let value = LeakMatrix.named(canaries, fact).value
                     let present = text.contains(value)
                     #expect(present, "\(reply.rawValue) \(name) lacks \(fact)")
                 }
+            }
+            // `agy` carries its own facts, allowed nowhere, in every reply: in its output when the
+            // reply is out of shape, else on standard error and in its version line.
+            let agy = ["agy-stdout.txt", "agy-stderr.txt", "agy-version.txt"].map(cli.fakeRecord)
+                .joined()
+            for fact in ["agy-account-id", "agy-email", "agy-plan-name", "prompt"] {
+                let present = agy.contains(LeakMatrix.named(canaries, fact).value)
+                #expect(present, "\(reply.rawValue) agy lacks \(fact)")
             }
         }
     }
@@ -556,6 +632,51 @@ struct MatrixRun: Sendable {
             let found = LeakMatrix.findings(
                 Self.places(cli, out), canaries: canaries, command: "refresh",
                 label: "refresh \(reply.rawValue)")
+            #expect(found.map { LeakMask.masked($0, canaries) }.isEmpty, "\(found)")
+        }
+    }
+
+    /// The Antigravity read reaches its answer in the matrix: the reply in the reader's shape gives
+    /// a reading, every other reply gives none, and none leaves a fact of the vendor anywhere.
+    @Test func theMatrixReadsTheAntigravityAccountAndLeaksNothingFromItsReplies() throws {
+        let canaries = LeakMatrix.canaries()
+        let env = Self.environment(canaries)
+        for reply in Reply.allCases {
+            let cli = try Self.seed(canaries)
+            defer { cli.cleanup() }
+            try Self.plantReplies(cli, canaries, reply)
+            let out = try cli.run(["refresh", "--engine", "antigravity"], env: env)
+            let read = cli.read("state/readings/ag.json")
+            if reply == .matching {
+                #expect(out.status == 0 && read.contains("Gemini"), "\(reply.rawValue)")
+            } else {
+                #expect(out.status == 1 && read.isEmpty, "\(reply.rawValue)")
+            }
+            #expect(cli.agyStarts.contains("usage --json"), "\(reply.rawValue)")
+            let found = LeakMatrix.findings(
+                Self.places(cli, out), canaries: canaries, command: "refresh",
+                label: "refresh antigravity \(reply.rawValue)")
+            #expect(found.map { LeakMask.masked($0, canaries) }.isEmpty, "\(found)")
+        }
+        // A reply in the reader's shape that gives the account id or the email as a model group
+        // is out of shape: neither is stored or shown.
+        for fact in ["agy-account-id", "agy-email"] {
+            let cli = try Self.seed(canaries)
+            defer { cli.cleanup() }
+            try Self.plantReplies(cli, canaries, .matching)
+            let planted = LeakMatrix.named(canaries, fact).value
+            try cli.fake(
+                "agy-stdout.txt",
+                try AgyStage.docReply().replacingOccurrences(
+                    of: "\"model_group\":\"Gemini models\"",
+                    with: "\"model_group\":\"\(planted)\""))
+            #expect(cli.fakeRecord("agy-stdout.txt").contains(planted), "\(fact)")
+            let out = try cli.run(["refresh", "--engine", "antigravity"], env: env)
+            #expect(out.status == 1 && cli.read("state/readings/ag.json").isEmpty, "\(fact)")
+            #expect(cli.agyStarts.contains("usage --json"), "\(fact)")
+            let found = LeakMatrix.findings(
+                Self.places(cli, out), canaries: canaries, command: "refresh",
+                label: "refresh antigravity group \(fact)")
             #expect(found.map { LeakMask.masked($0, canaries) }.isEmpty, "\(found)")
         }
     }
@@ -628,7 +749,7 @@ struct MatrixRun: Sendable {
         let token = LeakMatrix.named(canaries, "oauth-token").value
         var answers: [(isError: Bool?, text: String?)] = []
         let runs = try #require(Self.entries()["mcp"])
-        #expect(runs.count == 5)
+        #expect(runs.count == 6)
         for run in runs {
             let cli = try Self.seed(canaries)
             defer { cli.cleanup() }
@@ -643,12 +764,14 @@ struct MatrixRun: Sendable {
             let reply = MCPWire.reply(out, 1)
             answers.append((MCPWire.isError(reply), MCPWire.text(reply)))
         }
-        #expect(answers.count == 4)
+        #expect(answers.count == 5)
         #expect(answers[0].isError == false && answers[0].text?.contains("\"accounts\"") == true)
         #expect(answers[1].isError == false && answers[1].text?.contains("\"candidates\"") == true)
         #expect(answers[2].isError == true)
         #expect(answers[2].text?.contains("launch.envNames") == true)
         #expect(answers[3].isError == false && answers[3].text?.contains("\"engine\"") == true)
+        // The task that lists every engine, Antigravity included, answers too.
+        #expect(answers[4].isError == false && answers[4].text?.contains("\"engine\"") == true)
         #expect(runs[0].rule == "status" && runs.dropFirst().allSatisfy { $0.rule == nil })
     }
 

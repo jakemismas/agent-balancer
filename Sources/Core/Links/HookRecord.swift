@@ -162,7 +162,7 @@ public struct HookRecord: Sendable {
 
     /// The read rule allows hook entries, the flag, `apiKeyHelper`'s presence and `env` names only.
     public static func parse(_ data: Data) throws -> SettingsFacts {
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        guard let object = try BoundedJSON.object(data) as? [String: Any] else {
             throw ToolError("settings.json is not a JSON object.")
         }
         var entries = Set<HookEntry>()
@@ -329,7 +329,7 @@ public struct HookRecord: Sendable {
         guard
             let data = try? reader.read(
                 folders: Layout.stateFolders, name: Layout.settingsSeenName),
-            let file = try? JSONDecoder().decode(VerdictFile.self, from: data),
+            let file = try? BoundedJSON.decode(VerdictFile.self, from: data, using: JSONDecoder()),
             file.schemaVersion == VerdictFile.verdictSchema, file.readable, file.stamp == stamp,
             file.hooks.allSatisfy({
                 HookEntry.isHash($0.fingerprint) && HookEntry.isHash($0.commandHash)
@@ -360,7 +360,8 @@ public struct HookRecord: Sendable {
     /// A record holding a hash of another shape reads as unreadable, like one that does not parse.
     private func loadFile() -> HookRecordFile? {
         guard let data = try? reader.read(folders: [], name: Self.fileName),
-            let file = try? JSONDecoder().decode(HookRecordFile.self, from: data),
+            let file = try? BoundedJSON.decode(
+                HookRecordFile.self, from: data, using: JSONDecoder()),
             file.schemaVersion == 1,
             (file.defaultFolder?.hooks ?? []).allSatisfy({
                 HookEntry.isHash($0.fingerprint) && HookEntry.isHash($0.commandHash)
@@ -419,7 +420,7 @@ public struct HookRecord: Sendable {
 
     private func kept(replacingDefault: Bool = false) throws -> Kept {
         guard let data = try reader.read(folders: [], name: Self.fileName) else { return Kept() }
-        guard let parsed = try? JSONDecoder().decode(Kept.self, from: data),
+        guard let parsed = try? BoundedJSON.decode(Kept.self, from: data, using: JSONDecoder()),
             parsed.schemaVersion == 1
         else { throw ToolError(Self.unreadableText) }
         if parsed.defaultFolderUnreadable && !replacingDefault {

@@ -43,6 +43,9 @@ final class AppModel {
     var actions: PanelActions {
         PanelActions(
             refresh: { [controller] in Task { await controller.refreshNow() } },
+            refreshEngine: { [controller] engine in
+                Task { await controller.refreshEngine(engine) }
+            },
             quit: { NSApplication.shared.terminate(nil) },
             copy: { [weak self] in self?.copy($0) ?? () },
             manage: { [manage] label in

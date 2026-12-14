@@ -16,8 +16,8 @@ agent-balancer is a macOS menu bar app and command line tool for people with sev
 
 - `agent-balancer refresh` reads usage only from each tool's documented source: a one-turn probe for
   Claude Code, and codex app-server rate limits for Codex (being tested). Grok: not supported yet,
-  because xAI documents no machine-readable quota command. Antigravity: not supported yet. Its usage
-  command is documented, but its output is not, so it waits on a real-account test.
+  because xAI documents no machine-readable quota command. Antigravity: not verified with a real
+  account yet, off unless you turn it on, and waits for a tested agy version.
 - `agent-balancer pick` chooses the account whose unused room resets soonest. It is for your own
   accounts only, with no pooling of usage and no rollover: a running task stays on its account.
 - The menu bar app shows the same state.

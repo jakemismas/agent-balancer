@@ -4,6 +4,8 @@ import Foundation
 public enum Unavailable: Equatable, Sendable {
     case notInstalled, signedOut, timeout, personOnly
     case versionUntested(String)
+    /// The engine has no tested version window yet, so nothing was started.
+    case noTestedVersion
     /// A field was missing, mistyped or out of range; it is never read as 0.
     case vendorChanged(field: String)
 }
@@ -57,8 +59,14 @@ public protocol Provider: Sendable {
     /// The same provider for the data folder of `context`, which holds the folder of an account
     /// kind that has its own. A provider that names no such folder returns itself.
     func bound(to context: ToolContext) -> any Provider
+    /// The stored reading as a pick and a status judge it for `account`. An engine that reports
+    /// its limits per model group puts the windows of one group in `windows`; the others return
+    /// the reading as it is.
+    func judged(_ reading: Reading, for account: Account) -> Reading
 }
 
 extension Provider {
     public func bound(to context: ToolContext) -> any Provider { self }
+
+    public func judged(_ reading: Reading, for account: Account) -> Reading { reading }
 }

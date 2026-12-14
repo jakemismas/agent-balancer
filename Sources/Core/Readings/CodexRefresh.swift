@@ -54,6 +54,7 @@ public struct CodexRefresh: Equatable, Sendable {
         case .personOnly: return "read only on your refresh"
         case .versionUntested(let version):
             return "codex \(Display.safe(version, limit: 40)) is untested"
+        case .noTestedVersion: return "no codex version is tested yet"
         case .vendorChanged(let field):
             return "the reply did not match what this tool reads: \(field)"
         }

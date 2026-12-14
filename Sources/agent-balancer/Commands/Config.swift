@@ -22,6 +22,10 @@ struct ConfigCommand: ParsableCommand {
             print("probe.safeMode: \(config.probe.safeMode)")
             print("refresh.backgroundMinutes: \(config.refresh.backgroundMinutes)")
             print("menu.showFable: \(config.menu.showFable) (default false)")
+            // Printed only while on, so a registry that never turned it on shows what it did.
+            if config.antigravity.enabled {
+                print("\(AntigravitySettings.enabledKey): true (default false)")
+            }
             for name in config.tasks.keys.sorted() {
                 let engines = (config.tasks[name] ?? []).map { Display.safe($0) }
                 print("task.\(Display.safe(name)): \(engines.joined(separator: ", "))")
@@ -40,6 +44,8 @@ struct ConfigCommand: ParsableCommand {
                     print("  no-limit: \(Display.safe(names.joined(separator: ", ")))")
                 }
                 if let reserve = a.reserve { print("  reserve: \(reserve.summary)") }
+                if a.freePersonal == true { print("  free-personal: confirmed at add") }
+                if let group = a.modelGroup { print("  model-group: \(Display.safe(group))") }
             }
         }
     }
@@ -107,12 +113,17 @@ struct ConfigCommand: ParsableCommand {
             abstract: "Change one field.",
             discussion: """
                 config set <label> email|ends|ending-soon|label|no-limit <value>
+                config set <label> model-group <name>|none
                 config set refresh.backgroundMinutes <n>
                 config set menu.showFable true|false
+                config set antigravity.enabled true|false
                 config set task.<name> claude,codex
                 An account keeps one end marker: `ends <date>` clears ending-soon, `ending-soon
                 true` clears the date, and `ends none` clears both. `no-limit five_hour` says the
-                account's plan has no 5-hour limit; `no-limit none` takes it back.
+                account's plan has no 5-hour limit; `no-limit none` takes it back. Antigravity is
+                not verified with a real account yet and is off until `antigravity.enabled true`.
+                `model-group <name>` names the model group of an Antigravity account that `pick`
+                judges, and `model-group none` judges the most used group again.
                 """)
 
         @Argument(parsing: .remaining) var words: [String] = []
@@ -175,6 +186,10 @@ struct ConfigCommand: ParsableCommand {
             }
             let engines = words[1].split(separator: ",", omittingEmptySubsequences: false)
                 .map(String.init)
+            // While Antigravity is off, no task may list it.
+            if engines.contains(Engine.antigravity), !config.antigravity.enabled {
+                throw ToolError(Messages.antigravityOff)
+            }
             let known = EngineRegistry.standard.names
             guard (1...ConfigValidator.maxEnginesPerTask).contains(engines.count),
                 Set(engines).count == engines.count, engines.allSatisfy({ known.contains($0) })
@@ -206,13 +221,28 @@ struct ConfigCommand: ParsableCommand {
                 config.menu.showFable = words[1] == "true"
                 return ["menu.showFable is \(words[1])."]
             }
+            if words.count == 2, words[0] == AntigravitySettings.enabledKey {
+                guard words[1] == "true" || words[1] == "false" else {
+                    throw ToolError("\(AntigravitySettings.enabledKey) must be true or false.")
+                }
+                config.antigravity.enabled = words[1] == "true"
+                return [
+                    "\(AntigravitySettings.enabledKey) is \(words[1]).",
+                    config.antigravity.enabled
+                        ? "Antigravity is on. It is not verified with a real account yet, and it waits for a tested agy version; once one is recorded, it is read only when you ask."
+                        : "Antigravity is off: nothing reads, shows or picks it, and its account stays in the registry.",
+                ]
+            }
             if words.count == 2, words[0].hasPrefix(Self.taskPrefix) {
                 return try setTask(words, in: &config)
             }
-            let globalKeys = ["refresh.backgroundMinutes", MenuSettings.showFableKey]
+            let globalKeys = [
+                "refresh.backgroundMinutes", MenuSettings.showFableKey,
+                AntigravitySettings.enabledKey,
+            ]
             guard words.count == 3, !globalKeys.contains(words[0]) else {
                 throw ToolError(
-                    "Usage: config set <label> email|ends|ending-soon|label|no-limit <value>, or config set refresh.backgroundMinutes <n>, or config set menu.showFable true|false, or config set task.<name> claude,codex."
+                    "Usage: config set <label> email|ends|ending-soon|label|no-limit <value>, or config set <label> model-group <name>|none, or config set refresh.backgroundMinutes <n>, or config set menu.showFable true|false, or config set antigravity.enabled true|false, or config set task.<name> claude,codex."
                 )
             }
             let label = words[0]
@@ -280,6 +310,20 @@ struct ConfigCommand: ParsableCommand {
                     throw ToolError("Label '\(Display.safe(value))' is already used.")
                 }
                 account.label = value
+            case "model-group":
+                guard account.resolvedEngine == Engine.antigravity else {
+                    throw ToolError("model-group is for an Antigravity account.")
+                }
+                if value == "none" {
+                    account.modelGroup = nil
+                } else {
+                    guard AntigravityShape.isGroupName(value) else {
+                        throw ToolError(
+                            "A model group is 1 to 48 letters, digits, spaces or . _ ( ) + / -, starting with a letter or digit, with no run of more than 16 letters, digits and underscores, or none."
+                        )
+                    }
+                    account.modelGroup = value
+                }
             case "no-limit":
                 if value == "none" {
                     account.noLimit = nil
@@ -291,7 +335,7 @@ struct ConfigCommand: ParsableCommand {
                 }
             default:
                 throw ToolError(
-                    "Unknown field '\(Display.safe(field))'. Use email, ends, ending-soon, label or no-limit."
+                    "Unknown field '\(Display.safe(field))'. Use email, ends, ending-soon, label or no-limit. An Antigravity account also takes model-group."
                 )
             }
             config.accounts[index] = account

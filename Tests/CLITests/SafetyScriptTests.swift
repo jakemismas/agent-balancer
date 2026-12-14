@@ -38,6 +38,55 @@ import Testing
             Plant(
                 rule: "credfile", path: "Sources/Core/A/A.swift",
                 body: "let n = \".clau" + "de.json\"\n"),
+            // The agy read is named only where a person's refresh reaches it.
+            Plant(
+                rule: "agyread", path: "Sources/Core/Readings/Refresher.swift",
+                body: "let r = try Antigravity" + "Reader(context: c, config: f)\n"),
+            Plant(
+                rule: "agyread", path: "Sources/Core/ViewModels/MenuController.swift",
+                body: "let r = Agy" + "Runner(context: c)\n"),
+            Plant(
+                rule: "agyread", path: "Sources/Core/Picker/PickService.swift",
+                body: "let a = EngineTable.AgyCommands" + ".usage\n"),
+            Plant(
+                rule: "agyread", path: "Sources/agent-balancer/Commands/Pick.swift",
+                body: "let r = try Antigravity" + "Reader(context: c, config: f)\n"),
+            // Nor can another runner or a table lookup start the program.
+            Plant(
+                rule: "agyread", path: "Sources/Core/ViewModels/MenuController.swift",
+                body: "let r = ClaudeRunner(context: c, program: ." + "agy)\n"),
+            Plant(
+                rule: "agyread", path: "Sources/Core/Readings/Refresher.swift",
+                body: "let r = ClaudeRunner.locating(." + "agy, context: c)\n"),
+            Plant(
+                rule: "agyread", path: "Sources/Core/Picker/PickService.swift",
+                body: "let u = EngineTable.commands(of: ." + "agy)[\"usage\"]\n"),
+            Plant(
+                rule: "agyread", path: "Sources/Core/Readings/CodexRefresh.swift",
+                body: "let p = Program.ag" + "y\n"),
+            Plant(
+                rule: "agyread", path: "Sources/Core/Picker/PickEngines.swift",
+                body: "let p = Program(raw" + "Value: n)\n"),
+            // A table lookup that yields the program names it as well.
+            Plant(
+                rule: "agyread", path: "Sources/Core/Readings/Refresher.swift",
+                body: "let r = ClaudeRunner.locating(EngineTable.antigravity"
+                    + ".program, context: c)\n"),
+            Plant(
+                rule: "agyread", path: "Sources/Core/Status/EngineStatus.swift",
+                body: "let p = EngineTable.spec(for: e)!" + ".program\n"),
+            Plant(
+                rule: "agyread", path: "Sources/Core/Picker/PickService.swift",
+                body: "let ps = EngineTable.specs.map(\\" + ".program)\n"),
+            Plant(
+                rule: "agyread", path: "Sources/Core/ViewModels/MenuController.swift",
+                body: "let p = registry.providers[e]!.spec" + ".program\n"),
+            Plant(
+                rule: "agyread", path: "Sources/Core/Picker/PickEngines.swift",
+                body: "let p = registry.provider(for: e)!.spec" + ".program\n"),
+            Plant(
+                rule: "agyread", path: "Sources/Core/Readings/CodexRefresh.swift",
+                body: "let p = Program.all" + "Cases.last!\n"),
             Plant(
                 rule: "process", path: "Sources/Core/A/A.swift", body: "let p = Pro" + "cess()\n"),
             Plant(
@@ -617,6 +666,36 @@ import Testing
             (
                 "Sources/AgentBalancerBar/UsagePage.swift",
                 "let u = \"ht" + "tps://claude.ai/settings/usage\"\n"
+            ),
+            (
+                "Sources/Core/Readings/AntigravityRefresh.swift",
+                "struct Antigravity" + "Reader {}\nlet r = Agy" + "Runner(context: c)\n"
+            ),
+            (
+                "Sources/agent-balancer/Commands/Refresh.swift",
+                "let r = try Antigravity" + "Reader(context: c, config: f)\n"
+            ),
+            (
+                "Sources/Core/Runner/AgyRunner.swift",
+                "struct Agy" + "Runner {}\nlet a = EngineTable.AgyCommands" + ".usage\n"
+            ),
+            (
+                "Sources/Core/Providers/AntigravityProvider.swift",
+                "let a = EngineTable.AgyCommands" + ".usage\n"
+            ),
+            ("Sources/Core/Providers/EngineTable.swift", "let a = AgyCommands" + ".usage\n"),
+            (
+                "Sources/Core/Picker/PickEngines.swift",
+                "_ = try Agy" + "Runner(context: c).locate()\n"
+            ),
+            (
+                "Sources/Core/Runner/AgyRunner.swift",
+                "let l = ClaudeRunner.locating(." + "agy, context: c)\n"
+            ),
+            ("Sources/Core/Providers/EngineTable.swift", "case ." + "agy: break\n"),
+            (
+                "Sources/Core/Readings/AntigravityRefresh.swift",
+                "let c = ChildCommand.run(." + "agy)\n"
             ),
         ]
         for (path, body) in pieces {

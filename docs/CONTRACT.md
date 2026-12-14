@@ -92,8 +92,9 @@ agent-balancer config set task.review claude,codex
 
 An engine can win only when an account of it was added and, with `--task`, when the task lists it.
 An unknown engine, an unknown task, and both flags together exit 1. An engine with no account
-gives exit 2 and a `reason` that says it is off. Without either flag the pick is the one above:
-schema version 1, and it never offers an account of another engine.
+gives exit 2 and a `reason` that says it is off. Antigravity is judged only for a task that lists
+it, so `--engine antigravity` exits 1. Without either flag the pick is the one above: schema
+version 1, and it never offers an account of another engine.
 
 With either flag the answer is schema version 2, and `schemaVersion` is `2`. It holds every field of
 schema version 1 and these.
@@ -143,6 +144,8 @@ alone keeps the bytes it has. `accounts[]` stays the accounts of `claude`.
 | `engines.<engine>.accounts[].plan` | string or null | The plan the account is expected to hold |
 | `engines.<engine>.accounts[].vendorVersion` | string or null | The program version of the reading |
 | `engines.<engine>.accounts[].unavailable` | object or null | Null, or a `code` and the `command` that mends it |
+| `engines.<engine>.accounts[].modelGroup` | string or null | Antigravity only: the model group whose windows `windows` holds, null when none can be judged |
+| `engines.<engine>.accounts[].modelGroups` | list | Antigravity only: each model group of the reading, with `name` and its `windows` |
 | `tasks` | object | The engines each task lists, in order |
 
 ### Engines and sources
@@ -150,10 +153,12 @@ alone keeps the bytes it has. `accounts[]` stays the accounts of `claude`.
 Accounts can be added for the engines `claude` and `codex`, and Codex is being tested. Each engine's
 usage is read only through its documented source: the one-turn probe for `claude`, and the rate
 limits that `codex app-server` reports (`account/rateLimits/read`) for `codex`. Grok: not supported
-yet, because xAI documents no machine-readable quota command. Antigravity: not supported yet. Its
-usage command is documented, but its output is not, so it waits on a real-account test. `add`
-refuses both. The accounts are the person's own: a pick chooses one account for one launch and never
-pools usage across accounts, and the tool never moves a running task to another account.
+yet, because xAI documents no machine-readable quota command. Antigravity: not verified with a real
+account yet, off unless you turn it on, and waits for a tested agy version. Once one is recorded,
+it is read only on your click. `add` refuses Grok, and
+Antigravity while it is off (Antigravity accounts, below). The accounts are the person's own: a pick
+chooses one account for one launch and never pools usage across accounts, and the tool never moves
+a running task to another account.
 
 ### Codex accounts
 
@@ -192,7 +197,9 @@ gives a Codex account a folder of its own, `~/.agent-balancer/engines/codex/<lab
 (0700). The tool writes one file there, `config.toml`, at 0600, holding
 `cli_auth_credentials_store = "file"` and nothing else, so Codex keeps that account's sign-in in
 that folder. Every other file there is Codex's own, and the tool never opens, reads, copies or
-deletes one, its sign-in included. `add` refuses a folder that is already there and holds anything,
+deletes one, its sign-in included. The one exception is a temporary file that a stopped write of
+`config.toml` left: the upkeep that `pick` and `refresh` run deletes it once it is stale and holds
+only the start of that text. `add` refuses a folder that is already there and holds anything,
 and one that is a link. Folder accounts can be added beside the login account and beside each other.
 `login <label>` runs `codex login` in the folder with your terminal attached; any browser or window
 it opens is Codex's own. `logout <label>` runs `codex logout` there and shows nothing it prints. Each
@@ -209,12 +216,22 @@ stored reading, whatever Codex answered, so `pick` never offers the account on t
 When Codex does not sign it out, `remove` keeps the account and its whole folder, exits 1 and says to
 run it again. Once Codex has signed it out, `remove` deletes `config.toml` only while it is exactly
 the file the tool wrote: a regular file of yours whose bytes are that one line and nothing else. It
-opens no file of another size, reads with a limit one byte over the line, and checks right before
-the delete that the name is still the file it read, unchanged. Then it deletes the folder once
+opens no file of another size, reads with a limit one byte over the line, and checks that the name
+is still the file it read, unchanged. It then moves the file to a new random name in the same
+folder and deletes it there only while that name is still the same file holding the same line, so
+a `config.toml` another program saves meanwhile stays. A file that fails that check moves back to
+`config.toml` and stays. If another file took that name meanwhile, it stays under the random name,
+and `remove` names both. If it cannot move back for another reason, such as a locked file, it stays
+under the random name, and `remove` names that path. Then it deletes the folder once
 nothing else is in it. A `config.toml` that holds anything else stays with the folder, and `remove`
 names it; Codex's own files stay too, and `remove` names the folder that remains. A stop after the
 sign-out says that Codex signed it out. When the folder is a link or lacks `config.toml`, Codex is
-not started, the whole folder stays as it was, and `remove` says so. `uninstall` never opens such a
+not started, the whole folder stays as it was, and `remove` says so and names it. `doctor` then
+names each folder in `~/.agent-balancer/engines/codex` whose name can be a label and that no account
+uses, with the steps to clear it: sign it out with `CODEX_HOME=<that folder> codex logout` while its
+`config.toml` still holds that one line, or delete the folder yourself. It lists only the names there and never opens
+anything in such a folder; only the upkeep that `pick` and `refresh` run deletes a stale temporary
+file of the tool's there, as in an account's folder. `uninstall` never opens such a
 folder and leaves it, as it leaves every account folder.
 
 The Codex recipe that `pick` gives is the program `codex` and nothing else. `args` is empty, so
@@ -249,6 +266,80 @@ account waits as long as one of Claude Code does: a reading younger than
 When a task lists `claude` and another engine and only Claude is refused (hooks off, a stored login
 name in the shell, or a `claude` program the tool refuses), `pick --task` leaves Claude out with
 that reason and judges the other engines. A task that lists `claude` alone still exits 1.
+
+### Antigravity accounts
+
+Antigravity is not verified with a real account yet, and it is off unless you turn it on, in your
+own terminal:
+
+```
+agent-balancer config set antigravity.enabled true
+agent-balancer add <label> --engine antigravity --free-personal
+agent-balancer refresh --engine antigravity
+```
+
+While it is off, which is the default, `add` refuses an Antigravity account with one line that names
+the command above, `refresh --engine antigravity` and a task that lists it refuse the same way, and
+`status`, `pick`, `doctor`, the menu and the MCP tools show nothing of it; nothing starts `agy`.
+`config show` and `history` show the registry as it is stored, so they still list a stored
+Antigravity account: `config show` its account and each task as written, `history` its label. Turning
+it off again keeps its account in the registry and hides it the same way.
+
+Once it is on, `add` makes one Antigravity account at most: a login account in Antigravity's own
+profile, since no variable that moves the profile is documented. Add it only for your own free
+personal Google account, never a work one: `--free-personal` is that confirmation, `add` records it
+as `freePersonal` and refuses an account without it, and it refuses in a chat shell. Sign in with
+Antigravity in your own terminal (`agy login`, which Google documents with `agy logout` at
+antigravity.google/docs/cli/reference) first. The tool never opens, reads, copies or deletes
+an Antigravity or Gemini sign-in file and never asks `agy` to refresh a sign-in.
+
+No version of `agy` is tested yet, so nothing reads it yet: until a real-account test records a
+tested version window in the engine table, `agent-balancer refresh --engine antigravity` and the
+refresh button beside Antigravity in the menu, which runs it, refuse before anything starts, not
+even `agy --version`: each prints the account's label and
+`Antigravity waits for a tested agy version.` and exits 1. Once a window is recorded, its usage is
+read only when you ask: with that button, or with that command in your own terminal; in a chat
+shell the command refuses, as a consent command does. No timer, no background refresh, no plain
+`refresh` and no `pick` reads it; a plain `refresh` names the account and says why. A read runs
+`agy --version`, asks only a version inside the window for its usage, and then runs
+`agy usage --json`, each with arguments from the engine table, the probe environment and no
+profile variable, and both end within 30 seconds; a read that does not finish in time, or a
+version outside the window, leaves no reading. Google documents the command's columns, not its
+field names: one row per quota limit with the model group, the limit (`weekly` or `five_hour`),
+how much is left and when it resets. The tool
+reads one shape built from those columns, a list of rows that each hold exactly `model_group`,
+`limit`, `remaining_percent` and `reset_time`, and a reply of any other shape is unavailable. No
+real reply has confirmed that shape yet. Google documents no exit status, so any failed run reads
+as signed out; Google says the command is not available with a Gemini API-key sign-in. A model
+group name has no run of more than 16 letters, digits and underscores, so an account id given as
+one reads as out of shape. Any failure leaves no reading, and `refresh` prints why
+in the tool's own words: no email, account id or plan name that `agy` prints reaches any output or
+file.
+
+Each model group has its own 5-hour and weekly windows. `status --json` shows every group in
+`engines.antigravity.accounts[].modelGroups`, and in `windows` the group a pick judges, named in
+`modelGroup`: the one you name with `agent-balancer config set <label> model-group <name>`, or the
+most used group, the one with the highest use in any window, while you name none
+(`model-group none`). A named group the reading lacks judges none, so the account is not picked:
+its row is `unavailable` with the code `model_group_missing` and the command
+`agent-balancer config set <label> model-group none`.
+`status` prints that group on a line under the row, as here once a tested version is read:
+
+```
+ag [antigravity, login] sign-in ok week 34.0% 5h 12.0% resets Mon 9:00 AM
+  model group: Gemini models
+```
+
+Until a version is tested, its row in `status --json` is `unavailable` with the code
+`no_tested_version` and the command `agent-balancer doctor`, which says that Antigravity waits for a
+tested agy version, and the menu's row offers no refresh. Once one is, a signed-out row names
+`agy login` and a row with no reading names `agent-balancer refresh --engine antigravity`.
+Antigravity joins a pick only through a task that
+lists it (`agent-balancer config set task.<name> antigravity`), and no version of `agy` is tested
+yet, so until a real-account test records one, `pick` gives no recipe for it and says why in its
+candidates. Its recipe will be the program `agy` and nothing else: no `args`, no `env`, and
+`unsetEnv` names `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_API_KEY` and `GOOGLE_API_KEY`. `run`
+does not start it.
 
 ## Apply the recipe
 
@@ -519,9 +610,9 @@ batches, and this server refuses them. `ping` answers an empty result, and a not
 reply. A request whose `params._meta` names, under `io.modelcontextprotocol/protocolVersion`, a
 revision outside that list gets error -32022, "Unsupported protocol version", with the `supported`
 revisions and the `requested` one in its `data`. An unknown method gets -32601; an unknown tool,
-or an input the tool's schema does not allow, gets -32602; a line that is not JSON gets -32700; and
-a line longer than 1048576 bytes, a batch or another message that is not one request object gets
--32600.
+or an input the tool's schema does not allow, gets -32602; a line that is not JSON, or that nests
+arrays or objects more than 64 deep, gets -32700; and a line longer than 1048576 bytes, a batch or
+another message that is not one request object gets -32600.
 
 What the server writes is what the pick and the status rebuild write, under `~/.agent-balancer/`,
 as the commands write it: never a vendor home, a config file or another tool's settings.
@@ -537,7 +628,8 @@ the commands, keys and options the tool answers. It rises when a release adds on
 app runs, and a later number keeps every call of an earlier one. A tool from before the number
 prints only the release and counts as interface 1. Interface 2 adds `signin-check`,
 `signin-noted` and `config set menu.showFable`. Interface 3 adds `pick --engine`, `pick --task`,
-`config set task.<name>` and the `engines` and `tasks` keys of `status --json`. The release alone cannot tell them apart: 1.3.0
+`refresh --engine`, `config set task.<name>`, the `engines` and `tasks` keys of `status --json` and
+the `modelGroup` and `modelGroups` keys of its Antigravity rows. The release alone cannot tell them apart: 1.3.0
 rc1 and later builds of 1.3.0 all print `1.3.0`.
 
 The menu app asks the tool it found at launch and before each command it runs. When the tool speaks

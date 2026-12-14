@@ -126,7 +126,11 @@ import Testing
         for (code, words) in [
             (-32601, "An unknown method gets -32601"),
             (-32602, "the tool's schema does not allow, gets -32602"),
-            (-32700, "a line that is not JSON gets -32700"),
+            (
+                -32700,
+                "a line that is not JSON, or that nests arrays or objects more than "
+                    + "\(BoundedJSON.maxDepth) deep, gets -32700"
+            ),
         ] {
             #expect(section.contains(words), "\(code)")
         }

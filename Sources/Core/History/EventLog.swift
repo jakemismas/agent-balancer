@@ -125,14 +125,16 @@ public struct EventLog: Sendable {
             let bytes = Data(line.utf8)
             // A header with an id of another shape is handled like one that does not parse.
             if out.recordId == nil, out.events.isEmpty,
-                let header = try? decoder.decode(EventHeader.self, from: bytes), header.header,
+                let header = try? BoundedJSON.decode(EventHeader.self, from: bytes, using: decoder),
+                header.header,
                 EventHeader.isValidRecordId(header.recordId)
             {
                 out.recordId = header.recordId
                 out.createdAt = header.createdAt
                 continue
             }
-            if let event = try? decoder.decode(EventRecord.self, from: bytes), event.isSound,
+            if let event = try? BoundedJSON.decode(EventRecord.self, from: bytes, using: decoder),
+                event.isSound,
                 event.seq > lastSeq
             {
                 out.events.append(event)

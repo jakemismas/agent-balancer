@@ -45,6 +45,7 @@ numbered section wins.
 | The menu bar app or the Manage accounts window | 11 | `Sources/AgentBalancerBar/StatusMenu.swift` | `Tests/CLITests/StatusMenuTests.swift` |
 | The skill file for a user's Claude | 4A.7 | `skill/agent-balancer/SKILL.md` | `Tests/CLITests/SkillFileTests.swift` |
 | The engine table | Module map, Providers | `Sources/Core/Providers/EngineTable.swift` | `Tests/CoreTests/EngineTableTests.swift` |
+| The Antigravity reader, its shape or its setting | Providers (Antigravity) | `Sources/Core/Providers/AntigravityShape.swift` | `Tests/CoreTests/AntigravityShapeTests.swift` |
 | A script or the check that gates a change | Build settings, 15 | `scripts/check.sh` | `Tests/CLITests/SafetyScriptTests.swift` |
 
 ### Binding contracts
@@ -82,8 +83,9 @@ Core, in `Sources/Core/`:
   command's output.
 - **Models**, `Sources/Core/Models/`: plain data and the error vocabulary (`Account`, `Kind`,
   `Reading`, `StateCode`, `Issue`, `ToolError`, `Messages`, the `config.json` and `status.json`
-  shapes). Depends on: `Paths` and `Scrub` for a few helpers, and on types of `Accounts`,
-  `Config`, `Launch`, `Links` and `Readings` that its values name. Used by: every folder.
+  shapes), and `BoundedJSON`, the one door from bytes to a JSON parser (threat T27). Depends on:
+  `Paths` and `Scrub` for a few helpers, and on types of `Accounts`, `Config`, `Launch`, `Links`
+  and `Readings` that its values name. Used by: every folder.
 - **Paths**, `Sources/Core/Paths/`: every file read, write, delete and lock under the data folder.
   `NoFollowWriter` is the only file that writes or deletes, `NoFollowReader` the only reader,
   `Layout` names every folder and lock file, `AccessList` and `FileStamp` read modes and access
@@ -155,8 +157,10 @@ Core, in `Sources/Core/`:
 - **Providers**, `Sources/Core/Providers/`: the engine table (`EngineTable`, constants only: the
   programs, their argument lists, home variables, kinds and read policies) and the provider types
   (`Provider`, `ReadOutcome`, `ChildCommand`, `LaunchRecipe`), the Claude Code adapter
-  (`ClaudeProvider`) and the one place that builds the runner (`ProviderSeam`). Depends on:
-  `Models`, `Runner`, `Launch`, `Readers`, `Accounts`, `Picker`. Used by: `Readings`, `Picker`,
+  (`ClaudeProvider`), the Codex and Antigravity providers with the one shape each reads
+  (`CodexContract`, `AntigravityShape`) and the one place that builds the runner
+  (`ProviderSeam`). Depends on: `Models`, `Runner`, `Launch`, `Readers`, `Accounts`, `Picker`.
+  Used by: `Readings`, `Picker`,
   `Status` and the commands. See "Providers" below.
 - **MCP**, `Sources/Core/MCP/`: the MCP server of `agent-balancer mcp` (`MCPServer`:
   newline-delimited JSON-RPC 2.0 on standard input and output, read by `MCPLineReader`, which
@@ -210,7 +214,7 @@ folders a render may not write into.
 
 ## Providers
 
-An engine is one coding agent the tool can read and launch. Claude Code and Codex are wired in; Codex is read, picked and started by `run`.
+An engine is one coding agent the tool can read and launch. Claude Code and Codex are wired in; Codex is read, picked and started by `run`. Antigravity, not verified with a real account yet, waits for a tested agy version; once one is recorded, it is read on a person's click while it is turned on.
 The engine table (`EngineTable`) holds every fixed fact about an engine as a constant: its program,
 the argument lists the tool starts it with, its home variable, its account kinds, its read policy,
 its tested version window and the vendor page its reader relies on. No argument and no folder
@@ -319,7 +323,10 @@ at 0700 and writes `config.toml` at 0600 through the no-follow writer, holding o
 refuses a folder that is already there and holds anything, which may be an earlier account's
 sign-in, and a refused registry save takes back what it made, under the same pick lock. Every other
 file in the folder is Codex's own: the tool never opens, reads, copies or deletes one, its sign-in
-included. `CodexSignIn.login` starts `codex login` with the terminal attached, and
+included. The one exception is a temporary file that a stopped write of `config.toml` left, of the
+writer's name shape: upkeep opens it, reads it and deletes it once it is stale, unlocked and holds
+only the start of that text (4A.6).
+`CodexSignIn.login` starts `codex login` with the terminal attached, and
 `CodexSignIn.logout` runs `codex logout` with its output dropped, each with the table's arguments and
 `ChildEnvironment.person` (the Codex row of 6.2, with `CODEX_HOME` set to the folder). Each then
 deletes the account's stored reading under its probe lock, so a reading of the sign-in before never
@@ -333,12 +340,33 @@ again; a stop after the sign-out says that Codex signed it out. Once Codex has s
 `CodexFolder.removeOwnFiles` deletes `config.toml` through `NoFollowWriter.removeOwnFile`, on one
 folder handle: only a regular file of the user's whose `lstat` size is that of `configText`, opened
 with `O_NOFOLLOW`, read through the reader with a limit one byte over it and holding exactly
-`configText`, and whose name still shows that file, with the same size and change time, right
-before the `unlinkat`. Then the folder and each folder above it up to `engines/` go while empty,
+`configText`, and whose name still shows that file, with the same size and change time. Darwin has
+no delete by descriptor, so the file then moves (`renameatx_np` with `RENAME_EXCL`) to a new random
+name in the same folder, `.config.toml.removing-<16 hex>`, which a program that saves `config.toml`
+by name never reaches, and the `unlinkat` takes that name only while it is still the opened file
+(device, inode, mode, owner and size) and that file still holds exactly `configText`. Anything else
+moves back under `config.toml` and stays, and `remove` says whether it was not the tool's file or
+could not be deleted. When the move back finds another file at `config.toml`, the moved file stays
+under the random name and `remove` names both; when the move back fails for another reason, such as
+a locked file or a volume that refuses writes, it stays under the random name and `remove` names
+that path, with no word of another file. What stays open: a rename over the random name itself
+between that check and the `unlinkat`, a write through a handle opened before the move, and a
+crash between the move and the move back, which leaves what is under the random name there, the
+tool's file or one renamed over it, with no `config.toml`, so `pick` leaves the account out. The
+`unlinkat` takes no `AT_NODELETEBUSY`: that flag also refuses while a child the same process is
+starting still holds a copy of a handle to the file. Then
+the folder and each folder above it up to `engines/` go while empty,
 under the pick lock before the registry save; `add`'s rollback leaves the folders that were there
 before it. Codex's own files or a `config.toml` that is not the tool's keep the folder, and `remove`
 prints its path, and that file's. When the folder is refused or lacks `config.toml`, Codex is not
-started, the whole folder stays as it was and `remove` says so. `pick` leaves out a folder account
+started, the whole folder stays as it was and `remove` says so, with its path. `doctor` then names
+each entry of `engines/codex/` whose name can be a label and that no Codex folder account in the
+registry uses, by its path: a
+folder with the steps the person can take (`codex logout` with `CODEX_HOME` set to it while its
+`config.toml` still holds that one line, or deleting it), anything else as one the tool never opens
+(`DoctorChecks.foldersWithoutAccount`). It lists only the names in `engines/codex/` and judges each
+by `lstat`, never listing, opening or checking anything inside one; only upkeep reaches into one,
+for the tool's own stale temporary files (4A.6). `pick` leaves out a folder account
 whose folder a recipe would refuse (`CodexFolder.unusableReason`, judged in
 `EnginePick.skipReason`), as it leaves out a Claude Code folder that fails its checks. The recipe
 of such an account sets `CODEX_HOME` in `env`, so `unsetNames` leaves it out, and its typed
@@ -346,6 +374,69 @@ of such an account sets `CODEX_HOME` in `env`, so `unsetNames` leaves it out, an
 (`EnginePick.homeAssignment`, which holds the folder to the pattern of 5.2). `link`, `unlink`,
 `verify` and `config set <label> email` treat it as no Claude Code folder: the first three refuse
 it, and no Claude Code sign-in check runs for it.
+
+### Antigravity
+
+Antigravity is not verified with a real account yet: no reply of `agy usage --json` from a real
+account is recorded, so its reader is built on Google's documentation of the command
+(antigravity.google/docs/cli/commands/usage) and a fake `agy`. It is off unless the person turns it
+on with `config set antigravity.enabled true`, a consent command (`AntigravitySettings`, stored only
+while on, so a registry that never turned it on keeps its bytes). While it is off, `Config.active`
+leaves its accounts and its place in every task out of `status`, `pick`, `doctor`, the menu and the
+MCP tools, `add` and `refresh --engine antigravity` refuse with `Messages.antigravityOff`, and
+`AntigravityReader` cannot be made, so nothing starts `agy`. `config show` and `history` read the
+registry as stored, so they still list its account.
+
+`add <label> --engine antigravity --free-personal` makes the one Antigravity account, kind `login`,
+in the vendor's default profile: no variable that moves the profile is documented, so the engine
+table gives Antigravity no home variable and an `agy` child gets no profile variable. `add` refuses
+it without `--free-personal`, the person's confirmation that it is their own free personal Google
+account, which it stores as `freePersonal` and the validator requires, and refuses it in a chat
+shell. The program is found only in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` (the
+install script and the Homebrew cask), with the tests of a binary `claude` gets.
+
+No `agy` version is tested yet, so the reader takes the engine table's window, which is nil, and
+refuses every read before any child starts, not even `agy --version`, with
+`Unavailable.noTestedVersion`: `refresh --engine antigravity` prints `Messages.antigravityWaits` for
+the account and exits 1, and the menu's button, which runs it, shows that line. Only the reader's
+internal test init, or the debug-build variable `AGENT_BALANCER_TEST_AGY_WINDOW` that a release
+build never reads, gives a test a window. Once the table records one, the read runs only on a
+person's click: `refresh --engine antigravity`, which the menu's refresh button beside Antigravity
+runs (`MenuController.refreshEngine`) and a person may type in their own terminal; in a chat shell
+it refuses as a consent command does. `doctor` names that command, or the wait. A plain
+`refresh`, the app's timer, the background refresh and `pick` never reach it; the table marks the
+engine `personOnly`, `scripts/check-safety.sh` holds the reader (`AntigravityReader`), its runner
+(`AgyRunner`) and the usage argument list to the files that may name them, and a spawn-counting test
+runs every other command with the fake. One read, under the account's probe lock, runs `agy
+--version`, asks only a version inside the window for its usage (one outside it, or none, leaves
+no reading), then runs `agy usage --json`, both with the table's arguments and the probe
+environment, and
+both inside one `ChildDeadline` of 30 seconds (`AntigravityReader.killSeconds`), so the read ends
+within it whatever each child asks for; the existing child registry ends them on the terminate
+signal. `AntigravityShape` is the only door from the reply to a reading and the one place its shape
+lives: a list of at most 16 rows, nested no deeper than a list of objects (checked before the JSON
+reader runs), each row exactly `model_group` (a name of 1 to 48 letters, digits, spaces and
+`. _ ( ) + / -` with no run of more than 16 letters, digits and underscores, the shape of an
+account id), `limit` (`weekly` or `five_hour`), `remaining_percent` (a number from 0 to 100)
+and `reset_time` (an ISO 8601 instant within its window's length of the read), every group with
+both limits once, at most 8 groups. The names come from the documented columns and the `reset_time`
+field of the vendor's status line page; the fixture
+`Tests/Fixtures/antigravity/usage_reply_doc_derived.json` says it is derived from the docs and not
+recorded. An unknown or missing key, a wrong type, a value out of range or anything else out of
+shape is `unavailable`; Google documents no exit status, so any failed run is signed out. Any failure deletes the stored reading. A reading keeps each group's windows in
+`Reading.groups` and its `windows` empty; the version comes from `agy --version`.
+
+`AntigravityProvider.judged` puts the windows of one group in `windows` for the status and the
+pick: the group the account names (`config set <label> model-group <name>`), matched as written or
+in any letter case when one group matches so, or else the most used group, the one with the highest
+use in any window, then the higher weekly use, then the name that sorts first. A named group the
+reading lacks gives no window, and its status row is `unavailable` with `model_group_missing`.
+The engine is picked only for a task that lists it: `pick --engine antigravity` exits 1. No
+version is tested yet, so the table holds no tested window for it, the
+source registry test lists it as doc-derived (a doc-derived fixture and no window, so the reader
+refuses), its status row is `unavailable` with `no_tested_version` and `agent-balancer doctor`
+ahead of every other code, and no pick gives a recipe for it; a reply recorded from a real account replaces `AntigravityShape` and the
+fixture and gives the window. Its recipe is the program `agy` alone; `run` does not start it.
 
 ## Build settings
 
@@ -421,8 +512,12 @@ vendor sign-in file in `Sources/`: the names of `Sources/Core/Paths/CredentialDe
 is the one file it exempts and which joins each name from halves. The documented-source scan fails
 on `rollout-`, `unified.jsonl`, `transcript`, `cloudcode-pa`, `cli-chat-proxy`, `wham/` and
 `oauth_creds` in `Sources/`; the bare `sessions/` fragment is not scanned, since the session reader
-uses it. Each scan has a planted-violation test built at run time. Behavior has its own checks: a
-canary test plants a sign-in file in the home of each engine, runs add, refresh, pick, run and
+uses it. The agy-read scan holds `AntigravityReader` to its own file and the refresh command,
+`AgyRunner` to its own file, the reader and the pick's program lookup, the usage argument list
+to the engine table, the Antigravity provider and that runner, and the program case `.agy` (and
+`Program(rawValue:)`) to the engine table, that runner and the reader, so no timer, scheduler or
+pick path can name the read or start `agy` through another runner or a table lookup. Each scan has a planted-violation test built at run time. Behavior has its own
+checks: a canary test plants a sign-in file in the home of each engine, runs add, refresh, pick, run and
 remove with all of them in place, and fails on any canary byte in an output or a file the tool
 wrote, on any change outside `~/.agent-balancer/` and on a followed link. `add` makes Claude Code
 accounts only, so the five steps run on a Claude Code account; the test fails when `add` gains an
@@ -434,7 +529,9 @@ and a prompt, and every input channel of the leak test is planted. It fails when
 matrix entry, and when a vendor plan name reaches any output or file other than `config.json`, the
 status document and the output of `status`. A registry test needs each engine source in the table
 to have a documentation URL, a recorded fixture and a version window, and keeps an engine pending
-only while no provider of its name exists. The runner resolves a program only in its fixed folders;
+only while no provider of its name exists. An engine read in a shape derived from its vendor's
+documentation, Antigravity until a real reply is recorded, has a fixture marked as doc-derived and
+no window, so nothing it reads is picked. The runner resolves a program only in its fixed folders;
 a program with none resolves nothing, and a test with a fake planted in the temporary home and a
 decoy outside it holds that.
 
@@ -447,7 +544,7 @@ agent-balancer/
   Package.swift
   Sources/
     Core/                    library, no UI
-      Models/      Account, Window, Reading, AccountStatus, StatusFile, Config
+      Models/      Account, Window, Reading, AccountStatus, StatusFile, Config, BoundedJSON
       Config/      load, validate, migrate (schemaVersion), defaults
       Paths/       data folder, account folders, 0700 and 0600 enforcement with the access list check (`AccessList`, libc's access list calls only), no-follow writer (NoFollowWriter.swift, the only file the safety scan lets write or delete), the vendor sign-in file names (CredentialDenylist.swift, the only file the credential-file scan exempts), the plans of the steps after a `login` sign-in and their checks before it (WritePlan.swift, 4A.4), `FileStamp` (a stat of a path: device, inode, size, modification and change time, never an open)
       Runner/      Process with an argument array (never a shell), timeout, output size cap,
@@ -1338,7 +1435,9 @@ output.
 
 Leftover temporary files: the no-follow writer writes each file whole to a `.tmp-<16 hex>` name and
 renames it into place, so a process killed between the two leaves that temporary file, which can
-hold a whole token. Every writer of `tokens/` and `launch/` holds the pick lock, so under that lock
+hold a whole token. The writer makes that file with its exclusive lock taken in the same call and
+holds the lock until after the rename, so a process that ended leaves it unlocked (4A.6).
+Every writer of `tokens/` and `launch/` holds the pick lock, so under that lock
 such a file belongs to no write in progress. `remove`, a token replace and the launch file upkeep
 (on `pick` and `refresh`) delete the ones in `tokens/` and in the launch folders: only names of that
 shape that are regular files owned by the user, directly in the folder, through the no-follow
@@ -1574,6 +1673,38 @@ rules of section 7.
   is why a named file is never deleted. Whether a running or sleeping session re-reads a rewritten
   launch file is also unmeasured: a wake did not restart the process, so a session keeps the token
   it started with until its process restarts.
+- **Data folder upkeep:** the same pass also deletes the writer's leftover temporary files
+  (`.tmp-<16 hex>`) in the other folders a writer of the tool's owns: the data folder itself
+  (from a save of `config.json` or `links.json`), `state/`, `state/readings/`, `state/history/`,
+  `backups/`, `logs/` and `locks/` (where the check before a `login` sign-in makes one and deletes
+  it), and each folder in `engines/codex/` whose name can be a label, `engines/codex/<label>/`
+  (from the tool's write of `config.toml`): a Codex folder account's folder, and also one no
+  account uses, where the pass takes such a file of the tool's and nothing else. Not every writer
+  of those folders holds the pick lock, so the pass tells a file
+  of a write in progress by the file's own lock: every write takes an exclusive lock on its
+  temporary file in the call that makes it and holds it until after its rename, and the pass
+  deletes a file only when it takes that lock without waiting, on a handle opened without
+  following a link. A held lock keeps the file at any age, so a write stopped or stalled for any
+  length of time keeps its file and then finishes; a process that ended holds no lock, so its
+  file goes. A volume that refuses locks keeps every such file, since the pass cannot lock one
+  there; the writer makes its file there without the lock. A file also goes only once it was last
+  written at least 60 seconds before the time the pass judges ages at (the clock rule above), to
+  the full precision of the file's time, which also covers the instant between a file's making
+  and its lock; a younger one stays, and one dated ahead of that time stays until that time is
+  60 seconds past it. In a folder in `engines/codex/`, which Codex shares, a file goes only
+  while its bytes, read on that handle, are the start of the `config.toml` text the tool writes
+  there, so another program's file of that name shape stays, even one of the same size. The pass
+  also keeps the newest 5
+  damaged-event copies (`state/events-damaged-*.jsonl`, 10.3) and the newest 5 config backups
+  (`backups/config-*.json`) and deletes the rest: newest by the second each was last written, and
+  within one second by name, a longer one or at the same length a greater one, which for backups
+  is the one its writer numbered later and for damaged-event copies follows their random tag.
+  Each of these deletes takes only a regular file owned by the user that no other name links to,
+  directly in its folder, with the name shape its writer gives there, through the no-follow
+  writer. A symbolic link or a folder of such a name, or a file with another hard link, is
+  neither followed, counted nor deleted, a folder of the pass that is a link is not opened, and
+  nothing under `accounts/`, `probe/`, a folder inside a folder in `engines/codex/` or a
+  vendor's own folder is touched.
 - **Trust and messages:** `login` and `token` sessions share the default folder, so a project
   trusted once is trusted for all of them and messages between their sessions work. Only `folder`
   accounts need the per-folder trust step and the file-only reports of 5.2.
@@ -3073,8 +3204,12 @@ Field rules:
   exists; with `claude` alone the document keeps the bytes it has. `engines.<engine>.accounts[]`
   rows carry `label`, `kind`, `signIn` (`ok`, `signed_out` or `unknown`), `windows[]` in the shape
   of `accounts[].windows`, `allowed`, `plan`, `vendorVersion` (shown only when it reads as a
-  version) and `unavailable` (null, or a `code` and a `command`). `tasks` maps each task name to
-  its engines. `accounts[]` stays the accounts of `claude` only. The rebuild reads no program for
+  version) and `unavailable` (null, or a `code` and a `command`). An Antigravity row also carries
+  `modelGroup` (the group whose windows `windows` holds, or null) and `modelGroups` (each group of
+  the reading with its `windows`); no other row has either key. While the table holds no tested
+  window for Antigravity, its row is `unavailable` with `no_tested_version`. While Antigravity is off its
+  accounts and its place in each task are left out. `tasks` maps each task name to its engines.
+  `accounts[]` stays the accounts of `claude` only. The rebuild reads no program for
   them, so `--cached` starts no child process.
 - Error and warning texts are scrubbed of token-like strings, email addresses and ids before they
   are stored.
@@ -3220,7 +3355,8 @@ The record of state changes. It answers "what changed since I last looked": the 
   `limit_cleared` between.
 - `seq` rises by one per event. A damaged record (a line in the middle that does not parse, a
   `seq` that does not rise, or a missing header) is set aside as `events-damaged-<time>.jsonl`,
-  starts a new `recordId`, and `seq` restarts at 1; there is no counter file. A line with a value
+  starts a new `recordId`, and `seq` restarts at 1; there is no counter file. Upkeep keeps the
+  newest 5 such copies and deletes the rest (4A.6). A line with a value
   the tool never writes (a label that does not match the label pattern of 5.2,
   `\A[a-z0-9][a-z0-9-]{0,31}\z`; a type, code or window outside its list; or a `seq` below 1 or
   at or above 10^12) counts as a line that does not parse, and a header whose `recordId` is not
@@ -3352,7 +3488,14 @@ empty lists, and the events record keeps only each label's newest line.
   `allowed` is false; and the dimming and "Last read" note of a Claude row once its reading is
   older than two refresh intervals. An account that cannot be read (`unavailable`) shows its
   reason as an error row, with the command that mends it under Show steps when that command is
-  `agent-balancer refresh`, `agent-balancer doctor` or `codex login`. Above Next launch,
+  `agent-balancer refresh`, `agent-balancer refresh --engine antigravity`, `agent-balancer doctor`,
+  `codex login`, `agy login`, or `agent-balancer login` or `agent-balancer config set <label>
+  model-group none` with the row's own label. The Antigravity section's header also holds its own
+  refresh button, the only thing in the app that reads it: it
+  runs `agent-balancer refresh --engine antigravity` on the click, and its rows name the model group
+  their meters show and end their steps at that button. Until a version of `agy` is tested, that
+  call refuses and the menu shows its line, and a `no_tested_version` row, titled "Not tested yet",
+  ends its steps before the button. Above Next launch,
   "Expiring soon" names at most two accounts whose weekly window resets after now and within 24
   hours with at least 20% of it left, soonest reset first and ties in menu order, each in its own
   terms, such as "Codex work: 60% of this week resets in 5 h". Only an account with no error,
@@ -3494,11 +3637,12 @@ empty lists, and the events record keeps only each label's newest line.
   reading: a hatched span for "possibly used" and the label "up to N% used (est.)" (7.4).
 - **Actions:** one section at the bottom of the menu, as system menus end theirs, each row with its
   shortcut: Refresh now (Command-R; runs `agent-balancer refresh`, shows progress, then the
-  rebuilt status or the CLI's error text), Add account... (Command-N; opens Manage accounts, then
-  its Add sheet unless another sheet is up or a command is running), Manage accounts...
-  (Command-comma) and Quit agent-balancer (Command-Q). The menu has no Open at login or Open
-  usage page item: Open at login is in App Settings, and Open usage page in each account's
-  heading in Manage accounts.
+  rebuilt status or the first line of the CLI's error text, with tokens scrubbed and through the
+  display-safe pass, cut at 240 characters, as the Manage accounts bar shows it), Add account...
+  (Command-N; opens Manage accounts, then its Add sheet unless another sheet is up or a command
+  is running), Manage accounts... (Command-comma) and Quit agent-balancer (Command-Q). The menu
+  has no Open at login or Open usage page item: Open at login is in App Settings, and Open usage
+  page in each account's heading in Manage accounts.
 - **After a refresh:** while the menu is on screen, a row shows what a refresh changed. A row
   counts as changed when it draws meters before and after the refresh and a meter drawn on both
   sides has a new fill or new words, or its reset line has new words, comes or goes. Its label,
@@ -4230,7 +4374,10 @@ empty lists, and the events record keeps only each label's newest line.
   engines/codex/<label>/           0700   Codex folder accounts only (Providers, Codex): the
                                           account's CODEX_HOME. Codex keeps its own files here,
                                           its sign-in included, which the tool never opens,
-                                          reads, copies or deletes
+                                          reads, copies or deletes; upkeep deletes only a stale,
+                                          unlocked temporary file of the tool's own write of
+                                          config.toml whose bytes are the start of that file
+                                          (4A.6)
   engines/codex/<label>/config.toml 0600  the one file the tool writes there, holding only
                                           cli_auth_credentials_store = "file"; never a credential
   links.json                       0600   link manifest: `links` (each a `path` and the `target` it
@@ -4288,7 +4435,7 @@ empty lists, and the events record keeps only each label's newest line.
   locks/links.lock                 0600   one writer at a time for links.json
   logs/agent-balancer.log          0600   scrubbed lines from the status rebuild (rotation at 1 MB
                                           is not built yet)
-  backups/config-<date>.json       0600   before every migration
+  backups/config-<date>.json       0600   before every migration; upkeep keeps the newest 5 (4A.6)
 
 Every mode above also means no access list entry that lets another user or group in.
 ```
@@ -4356,7 +4503,9 @@ probe folders keep a list the owner cannot read (4A.4). The render output folder
 folder, is checked by its mode alone, and the files written into it have the list cleared the same
 way. `doctor` names each folder of the tool's that the folder checks refuse for its mode or its
 list, that cannot be opened, searched or checked, or that is a link, a file or another user's
-folder, which every command refuses without opening it, each with its fix; a probe folder that
+folder, which every command refuses without opening it, each with its fix (in `engines/`, only
+`engines/` itself, `engines/codex/` and the folder of each Codex folder account in the registry,
+never anything in them); a probe folder that
 holds something no probe made; and each file of the tool's whose list lets another user or group in,
 cannot be read or keeps `lstat` out (`config.json`, `links.json`, the lock files, the files in
 `state/`, `token-rejections.json` among them, the log, the backups, each token file, the
@@ -4376,7 +4525,12 @@ Token and launch files are an exception to "never remove a regular file": the to
 so `remove`, a token replace, the upkeep rule and `uninstall` delete them, and only them: a path
 directly under `tokens/` named `<label>.json` or directly under `launch/<label>/` named
 `l-<8 hex>.json`, opened through the same folder handles, that `lstat` shows as a regular file
-owned by the user, the writer's own leftover temporary files there included. The other exception
+owned by the user, the writer's own leftover temporary files there included. Another is upkeep
+(4A.6), which also deletes the writer's stale temporary files in the data folder, `state/`,
+`state/readings/`, `state/history/`, `backups/`, `logs/`, `locks/` and each folder in
+`engines/codex/` whose name can be a label, one no account uses included, and the damaged-event
+copies and config backups past the newest 5, each by its writer's
+name shape. The last exception
 is `uninstall`, which also deletes the tool's own files in `state/`, `logs/`, `backups/`, `probe/`
 and `locks/`, by the name rules of section 12, `links.json`, `config.json` and the writer's
 temporary files of those two, and nothing else. `remove` also deletes the label's stored reading and its empty launch folder through the
@@ -4528,6 +4682,7 @@ file deletion outside the no-follow writer.
 | T24 | Something in the caller's environment beats the recipe: a worker bills another account, or lands in a folder with no hooks | The ambient rule (4A.3): folder-only picks under an inherited `CLAUDE_CONFIG_DIR`, `backgroundOnly` under an inherited credential name, a refused typed line under a stored-login name or a hooks-off name, `unsetEnv` for launchers, and a person launch without the protected group. The post-launch check in section 16 item 4 catches a launch that landed in the wrong folder. The profile base folders `HOME` and `XDG_CONFIG_HOME` stay (6.2) |
 | T25 | A folder account with a missing link runs sessions with no hooks | `pick` runs `verify` on a folder account before every recipe and refuses on any broken or missing link, and a never-linked folder is always refused; `run` refuses the same way |
 | T26 | Any chat that can run `pick` learns the path of a file that holds a token, and can read it; a token session can print its own token | Not prevented by the tool, and said so. Same-user limit as T16 and T20: the user's own policy is the boundary. The Limits section of `docs/GUIDE.md` gives a deny-rule snippet for `~/.agent-balancer/tokens/` and `~/.agent-balancer/launch/` |
+| T27 | A file the tool reads, a child's reply, a session record or a request line holds JSON nested a few hundred levels deep, which runs the parser out of stack and ends the CLI, the menu app or the MCP server | Every JSON parse goes through `BoundedJSON`: bytes nested more than 64 arrays or objects deep (8 times the deepest JSON in the test fixtures), or holding a zero byte, never reach the parser and read as bytes that do not parse, with the same error. Caller settings keep their own refusal, nested too deeply. `BoundedJSONTests` and `BoundedJSONReaderTests` hold this for every reader, and a source scan in them fails on a parse anywhere else |
 
 Threat numbers are not reused or renumbered.
 

@@ -162,6 +162,10 @@ public struct Reading: Codable, Equatable, Sendable {
     public var allowed: Bool? = nil
     /// The program version the reading came from, such as `0.120.0`; nil for `claude`.
     public var vendorVersion: String? = nil
+    /// The windows of each model group, by the group's name, for an engine that reports its
+    /// limits per group; nil for the others. `windows` stays empty then, and a pick or a status
+    /// judges one group's windows (`Provider.judged`).
+    public var groups: [String: [String: WindowReading]]? = nil
 
     public var resolvedEngine: String { Engine.resolved(engine) }
 
@@ -196,6 +200,16 @@ public struct Reading: Codable, Equatable, Sendable {
         func valid(_ p: Double?) -> Bool { p.map { $0.isFinite && $0 >= 0 && $0 <= 100 } ?? true }
         var out = self
         out.windows = windows.filter { WindowName.isValid($0.key) && valid($0.value.usedPercent) }
+        out.groups = groups.map { stored in
+            var kept: [String: [String: WindowReading]] = [:]
+            let names = stored.keys.filter(AntigravityShape.isGroupName).sorted()
+            for name in names.prefix(AntigravityShape.maxGroups) {
+                kept[name] = stored[name]?.filter {
+                    WindowName.picker.contains($0.key) && valid($0.value.usedPercent)
+                }
+            }
+            return kept
+        }
         if let f = fable,
             !(valid(f.usedPercent) && valid(f.weeklyUsedPercentAtRead)
                 && valid(f.upToPercentOfWeekly) && valid(f.guaranteedRoomPercentOfCap))

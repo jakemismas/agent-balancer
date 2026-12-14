@@ -17,21 +17,15 @@ public enum Engine {
 public enum Program: String, CaseIterable, Sendable {
     case claude, codex, agy
 
-    /// The only places the program is looked for, in order. A program with no entry here is not
-    /// found anywhere until the change that adds its reader names its folders.
+    /// The only places the program is looked for, in order: the install script's folder and the
+    /// Homebrew cask's. A copy from npm, a loose download or a custom install folder lies
+    /// elsewhere and is not found.
     public func searchPaths(home: URL) -> [URL] {
-        switch self {
-        case .claude, .codex:
-            // `codex`: the install script's folder and the Homebrew cask's. A copy from npm or a
-            // loose release binary lies elsewhere and is not found.
-            return [
-                home.appendingPathComponent(".local/bin/\(rawValue)"),
-                URL(fileURLWithPath: "/opt/homebrew/bin/\(rawValue)"),
-                URL(fileURLWithPath: "/usr/local/bin/\(rawValue)"),
-            ]
-        case .agy:
-            return []
-        }
+        [
+            home.appendingPathComponent(".local/bin/\(rawValue)"),
+            URL(fileURLWithPath: "/opt/homebrew/bin/\(rawValue)"),
+            URL(fileURLWithPath: "/usr/local/bin/\(rawValue)"),
+        ]
     }
 }
 
@@ -185,14 +179,15 @@ public enum EngineTable {
         testedVersions: codexTested,
         sourceDoc: "github.com/openai/codex/blob/main/codex-rs/app-server/README.md")
 
-    public static let specs: [EngineSpec] = [
-        claude,
-        codex,
-        EngineSpec(
-            engine: Engine.antigravity, program: .agy, homeVariable: nil, kinds: [Kind.login],
-            readPolicy: .personOnly, testedVersions: nil,
-            sourceDoc: "antigravity.google/docs/cli/commands/usage"),
-    ]
+    /// The table entry of `agy`: read only on a person's Refresh, in the vendor's default profile,
+    /// since no variable that moves it is documented. No version is tested until a capture from a
+    /// real account is recorded, so no reading of it is picked before then.
+    public static let antigravity = EngineSpec(
+        engine: Engine.antigravity, program: .agy, homeVariable: nil, kinds: [Kind.login],
+        readPolicy: .personOnly, testedVersions: nil,
+        sourceDoc: "antigravity.google/docs/cli/commands/usage")
+
+    public static let specs: [EngineSpec] = [claude, codex, antigravity]
 
     /// The table entry of `engine`, or nil for a name the table does not list.
     public static func spec(for engine: String) -> EngineSpec? {

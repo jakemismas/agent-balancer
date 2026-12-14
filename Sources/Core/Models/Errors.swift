@@ -74,6 +74,11 @@ public enum Messages {
         "Applying needs an interactive terminal. Run this in your own terminal and type the label (or `accept`) when asked. Nothing was changed."
     public static let chatShellRefusal =
         "Run this in your own terminal, outside a Claude Code session."
+    /// What `add` and a read of Antigravity say while it is off: the one command that turns it on.
+    public static let antigravityOff =
+        "Antigravity is off. Turn it on with `agent-balancer config set antigravity.enabled true` in your own terminal."
+    /// What a read of Antigravity says while no `agy` version is tested: nothing starts until then.
+    public static let antigravityWaits = "Antigravity waits for a tested agy version."
 
     /// `remove` of the main account where no person is at a terminal, such as from the menu app.
     public static func removeMainNeedsTerminal(_ label: String) -> String {

@@ -37,7 +37,7 @@ public enum AuthStatusReader {
     /// carries no `loggedIn` flag.
     public static func parse(_ text: String) -> AuthStatus? {
         guard let data = text.data(using: .utf8),
-            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let object = try? BoundedJSON.object(data) as? [String: Any],
             let loggedIn = object["loggedIn"] as? Bool
         else { return nil }
         func string(_ key: String) -> String? {

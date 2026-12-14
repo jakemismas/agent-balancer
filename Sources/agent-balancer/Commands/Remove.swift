@@ -169,9 +169,7 @@ struct RemoveCommand: ParsableCommand {
         removal: CodexFolder.Removal?
     ) -> [String] {
         let place = "`\(CodexFolder.place(label: label))`"
-        let config = "`\(CodexFolder.place(label: label))/\(CodexFolder.configName)`"
         let delete = "To delete it, delete that folder yourself."
-        let deleteAll = "To delete them, delete that folder yourself."
         switch problem {
         case .missing?:
             return []
@@ -190,20 +188,7 @@ struct RemoveCommand: ParsableCommand {
             return ["Its folder \(place) stays as it was. \(delete)"]
         }
         if removal.folderGone { return ["Codex signed it out, and its folder was deleted."] }
-        switch removal.config {
-        case .kept:
-            return [
-                "Codex signed it out. \(config) is not the file this tool wrote, so it stays, with its folder \(place). \(deleteAll)"
-            ]
-        case .failed:
-            return [
-                "Codex signed it out. \(config) could not be deleted, so it stays, with its folder \(place). \(deleteAll)"
-            ]
-        case .deleted, .missing:
-            return [
-                "Codex signed it out. Its folder \(place) stays with files Codex made in it, which this tool never opens or deletes. \(deleteAll)"
-            ]
-        }
+        return [CodexFolder.signedOutFolderText(label: label, config: removal.config)]
     }
 
     /// What `remove` says when Codex did not sign a folder account out: the account and its

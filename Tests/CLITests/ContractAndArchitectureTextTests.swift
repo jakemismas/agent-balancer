@@ -413,6 +413,83 @@ import Testing
         #expect(ambient.contains("The same rule judges the default folder's settings `env`"))
         #expect(!ambient.contains("by its exact spelling"))
     }
+
+    /// A launcher's fixed list names the other engines' home variables and every listed credential
+    /// and sign-in name whatever the environment of the pick holds, which for the MCP pick is the
+    /// server's. The launcher removes the protected families its own environment holds as well,
+    /// so the rule still reads from the caller's environment, and a family name no list holds is
+    /// the stated limit.
+    @Test func sectionFourA3SaysTheLaunchersFixedListNeverDependsOnAnEnvironment() throws {
+        let ambient = try Self.section("### 4A.3 The ambient rule", level: "###")
+        for name in ChildEnvironment.strippedNames(for: EngineTable.claude) {
+            #expect(ambient.contains("`\(name)`"), "\(name)")
+        }
+        for phrase in [
+            "`CLAUDE_PID`, the home variable of every other engine, `CODEX_HOME` (6.2)",
+            "(`ProtectedEnv.credentialNames` and `loginLocationNames`) and `CLAUDE_ENV_FILE`",
+            "It never depends on an environment",
+            "each name of the protected families its own environment holds",
+            "or `CLAUDE_CODE_*` name the caller's environment holds reaches the child",
+            "That is an accepted limit",
+        ] {
+            #expect(ambient.contains(phrase), "\(phrase)")
+        }
+        #expect(!ambient.contains("then each home variable of another engine it holds"))
+        #expect(!ambient.contains("(for the MCP `pick`, the server's)"))
+    }
+
+    /// The launcher rows of 6.2 and the contract name the same list: every home variable and
+    /// every listed credential and sign-in name, whatever any environment holds, never a key a
+    /// Claude child keeps.
+    @Test func theLauncherSentencesOfSixTwoAndTheContractNameTheWholeList() throws {
+        let rows = try Self.section("### 6.2 The probe", level: "###")
+        #expect(
+            rows.contains(
+                "a `claude` recipe names the home variable of every other engine (`CODEX_HOME`) and every credential and sign-in name the code lists by name, whatever any environment holds, and never names the five keys"
+            ))
+        let contract = try Self.prose("docs/CONTRACT.md")
+        #expect(
+            contract.contains(
+                "A `claude` recipe keeps all five of those keys too, and its `unsetEnv` also names `CODEX_HOME` and every credential and sign-in name the tool lists by name, whatever any environment holds."
+            ))
+        #expect(!contract.contains("`CODEX_HOME` when your environment holds it"))
+        #expect(
+            contract.contains(
+                "but any other family name only when the environment `pick` runs in holds it"))
+    }
+
+    /// Every text a launcher reads has it remove the protected families its own environment
+    /// holds beside `unsetEnv`, and names each family as `ProtectedEnv` holds it, since the list
+    /// can name only the names the code knows and the MCP pick runs in the server's environment.
+    @Test func everyTextALauncherReadsRemovesTheProtectedFamiliesToo() throws {
+        let families =
+            [
+                "`\(ProtectedEnv.anthropicPrefix)*`",
+                "`\(ProtectedEnv.codePrefix)*` name but `\(ProtectedEnv.childSessionVariable)`",
+            ] + ProtectedEnv.plumbingPrefixes.map { "`\($0)*`" }
+        let instruction = "minus every name in `unsetEnv`"
+        let rule = instruction + " and each name of the protected families"
+        for file in [
+            "docs/ORCHESTRATORS.md", "docs/CONTRACT.md", "docs/ARCHITECTURE.md",
+            "skill/agent-balancer/SKILL.md",
+        ] {
+            let text = try Self.prose(file)
+            let all = text.components(separatedBy: instruction).count - 1
+            let ruled = text.components(separatedBy: rule).count - 1
+            #expect(all >= 1 && ruled == all, "\(file): \(ruled) of \(all)")
+            for family in families { #expect(text.contains(family), "\(file): \(family)") }
+        }
+        let tool = try #require(MCPTool.pick.definition["description"] as? String)
+        let said = "minus every name in unsetEnv and each name of the protected families"
+        #expect(tool.contains(said))
+        #expect(tool.contains(MCPTool.families))
+        #expect(tool.contains("names a family name the tool does not list by name only when"))
+        for prefix in [ProtectedEnv.anthropicPrefix, ProtectedEnv.codePrefix]
+            + ProtectedEnv.plumbingPrefixes + [ProtectedEnv.childSessionVariable]
+        {
+            #expect(tool.contains(prefix), "\(prefix)")
+        }
+    }
 }
 
 extension ContractAndArchitectureTextTests {
@@ -512,6 +589,7 @@ extension ContractAndArchitectureTextTests {
             "stays until that time is \(seconds) seconds past it",
             "keeps the newest \(kept) damaged-event copies", "the newest \(kept) config backups",
             "are the start of the `config.toml` text the tool writes there",
+            "An empty one stays too, since no byte shows whose it is",
             "and each folder in `engines/codex/` whose name can be a label",
             "a Codex folder account's folder, and also one no account uses, where the pass takes such a file of the tool's and nothing else",
             "for damaged-event copies follows their random tag",

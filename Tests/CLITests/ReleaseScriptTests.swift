@@ -55,8 +55,8 @@ import Testing
     }
 
     /// The release this tree builds and the one before it. A new version changes both.
-    static let release = "1.3.0"
-    static let previous = "1.2.0"
+    static let release = "1.4.0"
+    static let previous = "1.3.0"
 
     @Test func theVersionIsThisRelease() throws {
         #expect(Version.current == Self.release)

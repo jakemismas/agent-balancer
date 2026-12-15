@@ -172,7 +172,7 @@ import Testing
             guide.contains(
                 "When the tool is out of date for the app, the menu and App Settings say so"))
         let releasing = try ContractAndArchitectureTextTests.prose("docs/RELEASING.md")
-        #expect(releasing.contains("The tool prints `1.3.0`, then `interface 3` on a second line"))
+        #expect(releasing.contains("The tool prints `1.4.0`, then `interface 3` on a second line"))
         let template = try String(
             contentsOf: Support.root.appendingPathComponent(".github/ISSUE_TEMPLATE/bug.yml"),
             encoding: .utf8)

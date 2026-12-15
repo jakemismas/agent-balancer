@@ -115,6 +115,9 @@ scan envread 'ProcessInfo|\bgetenv\(|\bsetenv\(|\benviron\b' 'Sources/Core/Env/'
 # the pick service and the `init`, `doctor` and `link` commands. `run` uses the saved verdict.
 scan settingsread 'readSettings|settingsState\(|settings\.json' 'Sources/(Core/Links/HookRecord|Core/Picker/PickService|agent-balancer/Commands/(Init|Doctor|Link))\.swift:' $SCAN
 scan settingsread 'defaultClaudeFolder' 'Sources/(Core/Env/Env|Core/Links/HookRecord|Core/Runner/ChildEnvironment|Core/Readers/SessionsReader)\.swift:' $SCAN
+# A person pastes the status line into their own settings: no source names its key, so the tool
+# writes it into no settings file, its own launch files included.
+scan statusline "status""Line" '' $SCAN
 scan secstr '"[^"]*(security |curl)[^"]*"' '' $SCAN
 scan tokenstring 'CLAUDE_CODE_OAUTH_TOKEN|"tokens"|tokens/' 'Sources/Core/Tokens/' $SCAN Tests
 scan tokenstring '"launch"|launch/' 'Sources/Core/Launch/' $SCAN Tests

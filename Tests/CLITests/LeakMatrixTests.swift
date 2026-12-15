@@ -64,16 +64,20 @@ enum LeakMatrix {
     static let tokenFolder = "tok" + "ens/"
     static let launchFolder = "lau" + "nch/"
 
+    /// The rule of the line a person puts in their own status line, which names accounts by
+    /// label only.
+    static let statusLine = "status --line"
+
     /// Where a canary may appear. A token only in its token file and that label's launch files;
     /// an email and a plan name only where an email may be: the registry, the status document and
-    /// the status command's own output. Every other fact nowhere.
+    /// the status command's own output, except its one line. Every other fact nowhere.
     static func allowed(_ canary: String, place: String, command: String) -> Bool {
         switch canary {
         case "oauth-token", "api-key", "oauth-token-real-shape":
             return place.hasPrefix("data/" + tokenFolder) || place.hasPrefix("data/" + launchFolder)
         case "email", "plan-name":
             if place == "data/config.json" || place == "data/state/status.json" { return true }
-            return place == "stdout" && command.hasPrefix("status")
+            return place == "stdout" && command.hasPrefix("status") && command != statusLine
         default:
             return false
         }
@@ -115,12 +119,14 @@ enum LeakMatrix {
 
 /// One run of a command. `typesCanary` names the canary typed at its prompt; `input` is what the
 /// run reads on standard input, with a canary where `%@` is; `rule` names the command whose
-/// output rules its standard output follows, when it is not the run's own.
+/// output rules its standard output follows, when it is not the run's own; `before` lists the
+/// commands that run first, with the same replies, so the run reads what they saved.
 struct MatrixRun: Sendable {
     let args: [String]
     var typesCanary: String? = nil
     var input: String? = nil
     var rule: String? = nil
+    var before: [[String]] = []
 }
 
 @Suite struct LeakMatrixTests {
@@ -166,6 +172,12 @@ struct MatrixRun: Sendable {
             "status": [
                 MatrixRun(args: ["status"]), MatrixRun(args: ["status", "--json"]),
                 MatrixRun(args: ["status", "--cached", "--json"]),
+                // The email set on tok, the account the line names, so the row the line reads
+                // holds it, then a status that checks each sign-in and saves the plans it is shown.
+                MatrixRun(
+                    args: ["status", "--line"], input: statusLineInput,
+                    rule: LeakMatrix.statusLine,
+                    before: [["config", "set", "tok", "email", emailMark], ["status"]]),
             ],
             "events": [MatrixRun(args: ["events", "--json"])],
             "history": [MatrixRun(args: ["history", "--json"])],
@@ -199,10 +211,10 @@ struct MatrixRun: Sendable {
             "signin-noted": [
                 MatrixRun(args: ["signin-noted", "main", "--ends-at", "2099-01-01T00:00:00Z"])
             ],
-            // The status tool's answer is the status document, so its rules are those of status.
+            // The status tool's answer leaves out every email and plan name, so the rules of the
+            // tool's own output hold for it too.
             "mcp": [
-                MatrixRun(
-                    args: ["mcp"], input: mcpSession(MCPWire.call(1, "status")), rule: "status"),
+                MatrixRun(args: ["mcp"], input: mcpSession(MCPWire.call(1, "status"))),
                 MatrixRun(args: ["mcp"], input: mcpSession(MCPWire.call(1, "pick"))),
                 MatrixRun(
                     args: ["mcp"],
@@ -220,6 +232,22 @@ struct MatrixRun: Sendable {
 
     /// The MCP handshake, then `call`.
     static func mcpSession(_ call: String) -> String { MCPWire.session([call]) }
+
+    /// Where a `before` step gets the planted email.
+    static let emailMark = "%email"
+
+    /// What Claude Code sends a status line command on standard input, with a canary in each of
+    /// its values, so the line shows none of it.
+    static let statusLineInput =
+        "{\"session_id\":\"%@\",\"cwd\":\"%@\",\"model\":{\"display_name\":\"%@\"},"
+        + "\"workspace\":{\"current_dir\":\"%@\"},"
+        + "\"rate_limits\":{\"five_hour\":{\"used_percentage\":42,\"resets_at\":1}}}\n"
+
+    /// The `before` steps of `run`, with the planted email in place of `emailMark`.
+    static func beforeSteps(_ run: MatrixRun, _ canaries: [Canary]) -> [[String]] {
+        let email = LeakMatrix.named(canaries, "email").value
+        return run.before.map { $0.map { $0.replacingOccurrences(of: emailMark, with: email) } }
+    }
 
     /// The reply shapes every fake vendor gets: one that matches the registry, so the usual paths
     /// run; one where the email matches and only the plan differs; one whose email, plan and probe
@@ -451,6 +479,7 @@ struct MatrixRun: Sendable {
                 let cli = try Self.seed(canaries)
                 defer { cli.cleanup() }
                 try Self.plantReplies(cli, canaries, reply)
+                for step in Self.beforeSteps(run, canaries) { _ = try cli.run(step, env: env) }
                 var args = run.args
                 let token = LeakMatrix.named(canaries, "oauth-token").value
                 if let index = args.firstIndex(where: { $0.contains("%@") }) {
@@ -557,6 +586,62 @@ struct MatrixRun: Sendable {
             ["data/state/events.jsonl": Data(record.utf8)], canaries: canaries, command: "status",
             label: "status")
         #expect(other.count == 1)
+    }
+
+    /// The status command may print an email or a plan name; its one line may not.
+    @Test func theLineMayHoldNoEmailOrPlanNameWhereTheStatusMay() {
+        let canaries = LeakMatrix.canaries()
+        for fact in ["email", "plan-name"] {
+            #expect(!LeakMatrix.allowed(fact, place: "stdout", command: LeakMatrix.statusLine))
+            #expect(LeakMatrix.allowed(fact, place: "stdout", command: "status"))
+            #expect(
+                LeakMatrix.allowed(
+                    fact, place: "data/state/status.json", command: LeakMatrix.statusLine))
+            let value = LeakMatrix.named(canaries, fact).value
+            let found = LeakMatrix.findings(
+                ["stdout": Data(("next: " + value).utf8)], canaries: canaries,
+                command: LeakMatrix.statusLine, label: "line")
+            #expect(found == ["line: canary \(fact) in stdout"], "\(found)")
+        }
+    }
+
+    /// The line's run reads a saved status that holds the planted email under every reply, in the
+    /// row of the account the line names, and the plan name where the reply places the sign-in,
+    /// so its clean scan is not the scan of a line with nothing to leak.
+    @Test(arguments: Reply.allCases)
+    func theLineRunReadsAStatusThatHoldsThePlantedEmail(reply: Reply) throws {
+        let canaries = LeakMatrix.canaries()
+        let env = Self.environment(canaries)
+        let run = try #require(Self.entries()["status"]?.first { $0.args.contains("--line") })
+        let cli = try Self.seed(canaries)
+        defer { cli.cleanup() }
+        try Self.plantReplies(cli, canaries, reply)
+        for step in Self.beforeSteps(run, canaries) { _ = try cli.run(step, env: env) }
+        let saved = cli.read("state/status.json")
+        let email = LeakMatrix.named(canaries, "email").value
+        #expect(saved.contains(email))
+        // The email stays main's own, so the reply that keeps it places main's sign-in and plan.
+        if reply == .planOnly {
+            #expect(saved.contains(LeakMatrix.named(canaries, "plan-name").value))
+        }
+        let document = try #require(
+            JSONSerialization.jsonObject(with: Data(saved.utf8)) as? [String: Any])
+        let next = try #require(document["next"] as? [String: Any])
+        let named = try #require((next["all"] as? [String: Any])?["label"] as? String)
+        let rows = try #require(document["accounts"] as? [[String: Any]])
+        let holds = rows.contains {
+            $0["label"] as? String == named && $0["email"] as? String == email
+        }
+        #expect(holds, "the row of \(named), the account the line names, holds no planted email")
+        let token = LeakMatrix.named(canaries, "oauth-token").value
+        let input = run.input?.replacingOccurrences(of: "%@", with: token)
+        let out = try cli.run(run.args, env: env, stdin: input)
+        #expect(
+            out.status == 0,
+            "\(LeakMask.masked(String(decoding: out.stderr, as: UTF8.self), canaries))")
+        #expect(String(decoding: out.stdout, as: UTF8.self).hasPrefix("next: \(named) "))
+        let seen = Gathered.found(canaries, in: out.stdout + out.stderr)
+        #expect(seen.isEmpty, "\(seen)")
     }
 
     @Test func everyFakeVendorReplyCarriesAnAccountIdAnEmailAPlanAndAPrompt() throws {
@@ -772,21 +857,21 @@ struct MatrixRun: Sendable {
         #expect(answers[3].isError == false && answers[3].text?.contains("\"engine\"") == true)
         // The task that lists every engine, Antigravity included, answers too.
         #expect(answers[4].isError == false && answers[4].text?.contains("\"engine\"") == true)
-        #expect(runs[0].rule == "status" && runs.dropFirst().allSatisfy { $0.rule == nil })
+        #expect(runs.allSatisfy { $0.rule == nil })
     }
 
-    /// The status tool's run is held to the rules of status output, and every other MCP run to
-    /// those of the tool's own output: an email or a plan name passes only in the first.
-    @Test func onlyTheStatusToolsAnswerMayHoldAnEmailOrAPlanName() {
+    /// Every MCP run, the status tool's included, is held to the rules of the tool's own output:
+    /// an email or a plan name passes in none, though the status command may print both.
+    @Test func noMCPAnswerMayHoldAnEmailOrAPlanName() {
         let canaries = LeakMatrix.canaries()
         for fact in ["email", "plan-name"] {
             let value = LeakMatrix.named(canaries, fact).value
             let places = ["stdout": Data(("{\"text\":\"" + value + "\"}").utf8)]
             let status = LeakMatrix.findings(
-                places, canaries: canaries, command: "status", label: "mcp")
+                places, canaries: canaries, command: "status", label: "status")
             #expect(status.isEmpty, "\(fact)")
-            let pick = LeakMatrix.findings(places, canaries: canaries, command: "mcp", label: "mcp")
-            #expect(pick == ["mcp: canary \(fact) in stdout"], "\(fact)")
+            let mcp = LeakMatrix.findings(places, canaries: canaries, command: "mcp", label: "mcp")
+            #expect(mcp == ["mcp: canary \(fact) in stdout"], "\(fact)")
         }
         for fact in ["oauth-token", "org-id", "account-id", "prompt"] {
             let value = LeakMatrix.named(canaries, fact).value

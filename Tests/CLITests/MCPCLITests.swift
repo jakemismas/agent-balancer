@@ -154,6 +154,12 @@ enum MCPWorld {
         }
     }
 
+    /// How far a session got, for a failure: the fake programs' starts and the server's errors.
+    static func seen(_ cli: CLIHome, _ stderr: Data) -> String {
+        "The fake programs started \(starts(cli)) times, and the server printed \(stderr.count)"
+            + " bytes to standard error, ending: \(TestChild.TimedOut.tail(stderr))"
+    }
+
     static func serve(_ cli: CLIHome, _ lines: [String]) throws -> Support.Output {
         try cli.run(["mcp"], env: zone, stdin: MCPWire.session(lines))
     }
@@ -196,10 +202,11 @@ final class ThreadCollected<Value: Sendable>: @unchecked Sendable {
 
     // MARK: status
 
-    /// The tool's text is the bytes `status --json --cached` prints, before its line break. A
-    /// status read moves with the clock, so the server's read must fall between two reads of the
-    /// command that agree; then any value that moves with time held still across it.
-    @Test func statusAnswersWithTheBytesOfStatusJsonCachedAndStartsNoChild() throws {
+    /// The tool's text is the document `status --json --cached` prints, less the fields
+    /// `mcpText(of:)` leaves out. A status read moves with the clock, so the server's read must
+    /// fall between two reads of the command that agree; then any value that moves with time held
+    /// still across it.
+    @Test func statusAnswersWithTheDocumentOfStatusJsonCachedAndStartsNoChild() throws {
         let cli = try MCPWorld.pair()
         defer { cli.cleanup() }
         #expect(try cli.run(["refresh"], env: MCPWorld.zone).status == 0)
@@ -216,7 +223,8 @@ final class ThreadCollected<Value: Sendable>: @unchecked Sendable {
             let reply = MCPWire.reply(server, 1)
             #expect(MCPWire.isError(reply) == false)
             let text = try #require(MCPWire.text(reply))
-            #expect(Data((text + "\n").utf8) == before.stdout)
+            let printed = String(decoding: before.stdout.dropLast(), as: UTF8.self)
+            #expect(text == (try StatusBuilder.mcpText(of: printed)))
             #expect(text.contains("\"accounts\""))
             matched = true
             break
@@ -313,6 +321,53 @@ final class ThreadCollected<Value: Sendable>: @unchecked Sendable {
             let theirs = Golden.mask(served.read(record), home: served.home)
             #expect(ours == theirs, "\(item.name) \(record)")
         }
+    }
+
+    /// The server runs in its client's environment, which may hold none of the names a launcher
+    /// must remove, so its answer names them as the command run in the launcher's own environment
+    /// does: every home variable a Claude child loses and every credential, sign-in and shell-file
+    /// name the code lists by name, and none of the keys that child keeps. Only a family name the
+    /// code does not list comes from the environment the pick runs in, which the launcher's own
+    /// removal of the families covers.
+    @Test func aLauncherAnswerNamesEveryListedNameWhateverTheServersEnvironmentHolds() throws {
+        let command = try MCPWorld.pair()
+        defer { command.cleanup() }
+        let served = try MCPWorld.pair()
+        defer { served.cleanup() }
+        let homes = ChildEnvironment.strippedNames(for: EngineTable.claude)
+        let named = ProtectedEnv.credentialNames.union(ProtectedEnv.loginLocationNames)
+            .union([ProtectedEnv.envFileVariable])
+        var held = MCPWorld.zone
+        for name in EnginePick.protectedNames { held[name] = "/elsewhere" }
+        for name in named { held[name] = "planted" }
+        // Every account of the pair has an empty `env`, so each answer lists the same names.
+        func answer(_ out: Support.Output) throws -> [String] {
+            #expect(out.status == 0)
+            let json = try #require(
+                try JSONSerialization.jsonObject(with: out.stdout) as? [String: Any])
+            #expect(json["env"] as? [String: String] == [:])
+            return try #require(json["unsetEnv"] as? [String])
+        }
+        let launcher = ["pick", "--json", "--caller", "launcher"]
+        let ours = try answer(try command.run(launcher, env: held))
+        let out = try MCPWorld.serve(served, [MCPWire.call(1, "pick")])
+        let text = try #require(MCPWire.text(MCPWire.reply(out, 1)))
+        let theirs = try #require(
+            try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        #expect(theirs["label"] as? String == "a")
+        let unset = try #require(theirs["unsetEnv"] as? [String])
+        #expect(unset == ours, "\(unset)")
+        for name in ProtectedEnv.baselineUnset + homes + named.sorted() {
+            #expect(unset.contains(name), "\(name)")
+        }
+        for name in EnginePick.protectedNames where !homes.contains(name) {
+            #expect(!unset.contains(name), "\(name)")
+        }
+        // A family name no list holds is named only from the environment the pick runs in.
+        let family = ProtectedEnv.codePrefix + "NOT_LISTED_ANYWHERE"
+        held[family] = "1"
+        let more = try answer(try command.run(launcher, env: held))
+        #expect(more == unset + [family])
     }
 
     /// The server hands the recipe back and never starts it: no fake was started with the launch
@@ -621,18 +676,26 @@ final class ThreadCollected<Value: Sendable>: @unchecked Sendable {
         let lines = (1...picks).map { MCPWire.call($0, "pick", "{\"dryRun\":true}") }
         var env = ["HOME": cli.home.path, "PATH": "/usr/bin:/bin"]
         for (name, value) in MCPWorld.zone { env[name] = value }
-        let out = try Support.run(
-            URL(fileURLWithPath: "/bin/sh"),
-            ["-c", "ulimit -n 96 && exec \"$0\" mcp", cli.exe.path],
-            env: env, stdin: Data(MCPWire.session(lines).utf8))
-        #expect(out.status == 0 && out.stderr.isEmpty)
+        let out: Support.Output
+        do {
+            // Over twice the slowest run seen, 405.5 seconds in a full run on a loaded machine.
+            out = try Support.run(
+                URL(fileURLWithPath: "/bin/sh"),
+                ["-c", "ulimit -n 96 && exec \"$0\" mcp", cli.exe.path],
+                env: env, stdin: Data(MCPWire.session(lines).utf8), deadline: 900)
+        } catch let error as TestChild.TimedOut {
+            Issue.record(error, "The fake programs started \(MCPWorld.starts(cli)) times.")
+            return
+        }
+        let seen = MCPWorld.seen(cli, out.stderr)
+        #expect(out.status == 0 && out.stderr.isEmpty, "\(seen)")
         var missed: [Int] = []
         for id in 1...picks {
             let text = MCPWire.text(MCPWire.reply(out, id)) ?? "{}"
             let answer = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
             if answer?["label"] as? String != "main" { missed.append(id) }
         }
-        #expect(missed.isEmpty, "picks \(missed) of \(picks) found no account")
+        #expect(missed.isEmpty, "picks \(missed) of \(picks) found no account. \(seen)")
         // Without a pool per message each child leaves two descriptors open: this many fill 96.
         let started = MCPWorld.starts(cli)
         #expect(started >= picks, "the picks started only \(started) children")

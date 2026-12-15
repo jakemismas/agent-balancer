@@ -105,27 +105,44 @@ public struct PickResult: Encodable, Equatable, Sendable {
 /// validators: a folder and a launch file path that pass the path pattern of docs/ARCHITECTURE.md
 /// section 5.2.
 public enum Recipe {
-    /// The names a launcher removes from the child's environment (section 4A.3).
-    public static let unsetNames = ProtectedEnv.baselineUnset
+    /// The names a launcher removes from the child's environment whatever any environment holds
+    /// (section 4A.3): the fixed protected names, then each other name a Claude child loses by the
+    /// table of `ChildEnvironment`, such as `CODEX_HOME`, then every other name the code lists by
+    /// name and strips from a Claude child.
+    public static let unsetNames = fixedNames()
 
-    /// The names a launcher removes, less `CLAUDE_CONFIG_DIR` when the recipe's `env` sets it. The
-    /// list is the fixed names plus every protected name the caller's environment holds, then each
-    /// name it holds that a Claude child loses by the table of `ChildEnvironment`, such as
-    /// `CODEX_HOME`.
+    /// Every credential, sign-in and shell-file name the code lists by name, in name order. A
+    /// Claude child loses each, and a name of a protected family the code does not list is the
+    /// launcher's own to remove.
+    static var namedNames: [String] {
+        ProtectedEnv.credentialNames.union(ProtectedEnv.loginLocationNames)
+            .union([ProtectedEnv.envFileVariable]).sorted()
+    }
+
+    /// The same list under the table's switch `stripAll`.
+    static func fixedNames(stripAll: Bool = ChildEnvironment.stripsEveryListedName) -> [String] {
+        var names = ProtectedEnv.baselineUnset
+        for name in ChildEnvironment.strippedNames(for: EngineTable.claude, stripAll: stripAll)
+            + namedNames
+        where !names.contains(name) {
+            names.append(name)
+        }
+        return names
+    }
+
+    /// The names a launcher removes, less any name the recipe's `env` sets: the fixed list, then
+    /// every other protected name the environment of the pick holds. An MCP pick runs in the
+    /// server's environment, not the launcher's, so no name of the fixed list depends on it.
     static func unsetNames(
         env: [String: String], ambient: [String: String] = [:],
         stripAll: Bool = ChildEnvironment.stripsEveryListedName
     ) -> [String] {
-        var names = unsetNames
+        var names = fixedNames(stripAll: stripAll)
         for name in ambient.keys.sorted()
         where (ProtectedEnv.isProtected(name) || ChildEnvironment.dropsForLaunch(name))
             && !names.contains(name)
             && name.range(of: #"\A[A-Za-z_][A-Za-z0-9_]*\z"#, options: .regularExpression) != nil
         {
-            names.append(name)
-        }
-        for name in ChildEnvironment.strippedNames(for: EngineTable.claude, stripAll: stripAll)
-        where ambient[name] != nil && !names.contains(name) {
             names.append(name)
         }
         return names.filter { env[$0] == nil }

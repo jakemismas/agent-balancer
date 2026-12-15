@@ -1313,8 +1313,9 @@ extension NoFollowWriter {
     /// lock is taken without waiting, on a handle opened without following a link. A write holds
     /// that lock from the call that makes the file until after its rename, so a held lock, or a
     /// volume that refuses locks, keeps the file. With `startOf`, its bytes, read on that handle,
-    /// must be the start of those bytes. Right before the delete, the name must still be that
-    /// file. Returns whether it was deleted.
+    /// must be the start of those bytes, and an empty file stays, since no byte shows whose it
+    /// is. Right before the delete, the name must still be that file. Returns whether it was
+    /// deleted.
     @discardableResult
     func removeStaleTemporary(
         folders: [String], name: String, staleAt: Date, startOf expected: Data? = nil
@@ -1327,7 +1328,7 @@ extension NoFollowWriter {
         guard fstatat(dir, name, &named, AT_SYMLINK_NOFOLLOW) == 0, Self.isLoneOwnFile(named),
             Self.written(named) <= staleAt
         else { return false }
-        if let expected, named.st_size > expected.count { return false }
+        if let expected, named.st_size == 0 || named.st_size > expected.count { return false }
         let fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_EXLOCK)
         guard fd >= 0 else { return false }
         defer { close(fd) }
@@ -1335,7 +1336,7 @@ extension NoFollowWriter {
         guard fstat(fd, &opened) == 0, Self.isSameFile(opened, named) else { return false }
         if let expected {
             guard let bytes = try? NoFollowReader.readAll(fd, name: name, limit: expected.count),
-                expected.starts(with: bytes)
+                !bytes.isEmpty, expected.starts(with: bytes)
             else { return false }
         }
         var now = stat()

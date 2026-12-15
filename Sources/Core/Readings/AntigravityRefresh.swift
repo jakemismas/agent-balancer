@@ -143,10 +143,12 @@ public struct AntigravityReader: Sendable {
             ])
         return NoFollowWriter.run(context.dataRoot, plan) {
             do {
-                guard
+                // The wait ends with the command's children; past that end the read is a timeout.
+                let wait = ChildDeadline.allowed(Self.lockWaitSeconds)
+                guard wait > 0,
                     let lock = try writer.acquireLock(
                         folders: Layout.locksFolders, name: Layout.lockName(account.label),
-                        wait: Self.lockWaitSeconds)
+                        wait: wait)
                 else { return result(.unavailable(.timeout, note: nil)) }
                 defer { lock.release() }
                 guard Refresher.registryStillHolds(account, context: context) else {

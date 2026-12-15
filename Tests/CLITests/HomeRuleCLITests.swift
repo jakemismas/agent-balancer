@@ -54,21 +54,10 @@ import Testing
     /// Runs the built CLI in `folder` with only HOME and PATH set and no terminal.
     static func run(_ args: [String], home: String, in folder: URL) throws -> Support.Output {
         guard let exe = Support.builtBinary() else { throw MissingBinary() }
-        let task = Process()
-        task.executableURL = exe
-        task.arguments = args
-        task.environment = ["HOME": home, "PATH": "/usr/bin:/bin"]
-        task.currentDirectoryURL = folder
-        task.standardInput = FileHandle.nullDevice
-        let out = Pipe()
-        let err = Pipe()
-        task.standardOutput = out
-        task.standardError = err
-        try task.run()
-        let outData = out.fileHandleForReading.readDataToEndOfFile()
-        let errData = err.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
-        return Support.Output(status: task.terminationStatus, stdout: outData, stderr: errData)
+        return try TestChild(
+            exe, args, env: ["HOME": home, "PATH": "/usr/bin:/bin"], in: folder,
+            input: .handle(FileHandle.nullDevice)
+        ).finish()
     }
 
     @Test(arguments: ["x", "./x", "dotdot"])

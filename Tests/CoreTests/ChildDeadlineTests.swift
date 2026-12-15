@@ -93,4 +93,162 @@ import Testing
         #expect(child.terminationReason == .uncaughtSignal)
         #expect(child.terminationStatus == SIGKILL)
     }
+
+    /// When each step of the terminate signal happened, from any thread.
+    final class Moments: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [String: Date] = [:]
+
+        func mark(_ name: String) {
+            lock.lock()
+            seen[name] = Date()
+            lock.unlock()
+        }
+
+        subscript(_ name: String) -> Date? {
+            lock.lock()
+            defer { lock.unlock() }
+            return seen[name]
+        }
+    }
+
+    /// The terminate signal ends the children before it waits for a write in progress, so a slow
+    /// write cannot keep one running until the sender's kill signal; the process still ends only
+    /// after that write.
+    @Test func theTerminateSignalEndsTheChildrenBeforeItWaitsForAWrite() throws {
+        let gate = TerminateGate()
+        // The gate keeps its lock for good, as it would in the process it ends.
+        _ = Unmanaged.passRetained(gate)
+        let registry = ChildRegistry()
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["20"]
+        try registry.start(child)
+        let moments = Moments()
+        let writing = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            gate.recording {
+                writing.signal()
+                usleep(1_800_000)
+                moments.mark("written")
+            }
+        }
+        writing.wait()
+        let signalled = Date()
+        gate.end(
+            stopChildren: {
+                registry.stopAll(grace: 1.5)
+                moments.mark("children")
+            }, endProcess: { moments.mark("end") })
+        #expect(!child.isRunning)
+        let children = try #require(moments["children"])
+        let written = try #require(moments["written"])
+        let end = try #require(moments["end"])
+        let stopped = children.timeIntervalSince(signalled)
+        #expect(stopped < 1, "children ended \(stopped) seconds after the signal")
+        #expect(children < written && written <= end)
+    }
+
+    // MARK: A child that outlives the kill signal
+
+    /// What a call on another thread gave, once it returned.
+    final class Outcome<T: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: T?
+
+        var value: T? {
+            get {
+                lock.lock()
+                defer { lock.unlock() }
+                return stored
+            }
+            set {
+                lock.lock()
+                stored = newValue
+                lock.unlock()
+            }
+        }
+    }
+
+    /// Runs `body` on its own thread and waits for it at most `seconds`; nil when it has not
+    /// returned by then, so a run that hangs fails the test instead of holding it.
+    static func bounded<T: Sendable>(_ seconds: Double, _ body: @escaping @Sendable () -> T) -> T? {
+        let outcome = Outcome<T>()
+        let done = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            outcome.value = body()
+            done.signal()
+        }
+        guard done.wait(timeout: .now() + seconds) == .success else { return nil }
+        return outcome.value
+    }
+
+    /// A shell line for a child that writes its pid to `file`, ignores the terminate signal and,
+    /// once its input ends, sleeps on. With `answer`, it first answers request 1 of an exchange.
+    static func stuck(pidFile file: URL, answer: Bool) -> [String] {
+        let reply = answer ? #"*'"id":1'*) printf '{"id":1,"result":{}}\n' ;; "# : ""
+        return [
+            "-c",
+            "echo $$ > '\(file.path)'; trap '' TERM; "
+                + "while IFS= read -r line; do case \"$line\" in \(reply)*) ;; esac; done; "
+                + "exec /bin/sleep 600",
+        ]
+    }
+
+    /// The pid `file` holds, once the child wrote it.
+    static func pid(_ file: URL) -> pid_t? {
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        return pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// A child that outlives even the kill signal, as one stuck in input or output the kernel
+    /// cannot break off does, is waited for a bounded time and then left running: the run ends
+    /// as a timeout. A kill signal of 0 stands in for one the child survives.
+    @Test func aRunWhoseChildOutlivesTheKillSignalLeavesItAndEndsAsATimeout() throws {
+        let t = try TestHome()
+        let file = t.home.appendingPathComponent("stuck.pid")
+        let home = t.home
+        let start = Date()
+        let out = Self.bounded(20) {
+            try? ChildProcess.run(
+                executable: URL(fileURLWithPath: "/bin/sh"), program: "sh",
+                arguments: Self.stuck(pidFile: file, answer: false),
+                environment: ["PATH": "/usr/bin:/bin"], workingDirectory: home, timeout: 1,
+                outputCap: 1_024, inheritInput: false, rawOutput: nil, killSignal: 0)
+        }
+        let took = Date().timeIntervalSince(start)
+        let pid = try #require(Self.pid(file))
+        let left = kill(pid, 0) == 0
+        kill(pid, SIGKILL)
+        let result = try #require(out ?? nil, "the run did not end")
+        #expect(result.timedOut && result.status == -1)
+        #expect(left, "the child was not left running")
+        #expect(took >= 4.5 && took < 15, "took \(took)")
+    }
+
+    /// The same for an exchange, whether the child answered first or never did: the exchange
+    /// ends as a timeout, so an answer from a child that could not be ended is never used.
+    @Test(arguments: [true, false])
+    func anExchangeWhoseChildOutlivesTheKillSignalLeavesItAndEndsAsATimeout(answer: Bool) throws {
+        let t = try TestHome()
+        let file = t.home.appendingPathComponent("stuck.pid")
+        let home = t.home
+        let start = Date()
+        let out = Self.bounded(20) {
+            try? ChildExchange.run(
+                executable: URL(fileURLWithPath: "/bin/sh"), program: "sh",
+                arguments: Self.stuck(pidFile: file, answer: answer),
+                environment: ["PATH": "/usr/bin:/bin"], workingDirectory: home,
+                requests: [Data(#"{"method":"ask","id":1}"#.utf8)], responseID: 1, timeout: 2,
+                outputCap: 65_536, closeGrace: 0.5, killSignal: 0)
+        }
+        let took = Date().timeIntervalSince(start)
+        let pid = try #require(Self.pid(file))
+        let left = kill(pid, 0) == 0
+        kill(pid, SIGKILL)
+        let result = try #require(out ?? nil, "the exchange did not end")
+        #expect(result.timedOut && result.status == -1, "answer \(answer)")
+        #expect(left, "the child was not left running")
+        #expect(took >= 4 && took < 15, "took \(took)")
+    }
 }

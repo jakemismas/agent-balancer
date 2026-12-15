@@ -164,8 +164,9 @@ Core, in `Sources/Core/`:
   `Status` and the commands. See "Providers" below.
 - **MCP**, `Sources/Core/MCP/`: the MCP server of `agent-balancer mcp` (`MCPServer`:
   newline-delimited JSON-RPC 2.0 on standard input and output, read by `MCPLineReader`, which
-  keeps at most one line of 1 MiB), its two tools (`MCPTool` and `MCPTools`: `status`, the bytes
-  of `status --json --cached`, and `pick`, `PickService.answer` as `--caller launcher`) and the
+  keeps at most one line of 1 MiB), its two tools (`MCPTool` and `MCPTools`: `status`, the
+  document of `status --json --cached` without any email, plan name or session name, and
+  `pick`, `PickService.answer` as `--caller launcher`) and the
   setup lines `mcp --print-config` prints (`MCPSetup`). Its rule: exactly these two tools; it
   writes only through the pick and the status rebuild, so nothing outside the data folder; a pick
   runs the same sign-in checks and usage probes the `pick` command runs, and the server starts no
@@ -180,10 +181,11 @@ Core, in `Sources/Core/`:
   `Config`. Used by: the `uninstall` command and `Doctor`.
 - **ViewModels**, `Sources/Core/ViewModels/`: what the app shows, as values with no UI code:
   `StatusReader`, `MenuBuilder`, `MenuController`, `ManageViewModel`, `RefreshChanges`,
-  `SetupChecklist` and `SignInNotices`. Depends on: `Runner` (`CLIRunner`), `Picker`, `Readings`,
-  `Readers`, `History`, `Accounts`, `Config`. Used by: the app, and `Readers`, `History` and
-  `Accounts` for `SnapshotDates` (`StatusSnapshot.swift`). The app writes no file; its actions
-  run the command line tool.
+  `SetupChecklist` and `SignInNotices`, and `OneLineStatus`, the line `status --line` prints from
+  the saved status. Depends on: `Runner` (`CLIRunner`), `Picker`, `Readings`, `Readers`, `History`,
+  `Accounts`, `Config`. Used by: the app, the `status` command for `status --line`, and `Readers`,
+  `History` and `Accounts` for `SnapshotDates` (`StatusSnapshot.swift`). The app writes no file;
+  its actions run the command line tool.
 - `Sources/Core/Version.swift`: the release number the tool and the app report. Used by: `Runner`.
 
 The command line tool, `Sources/agent-balancer/`: `main.swift` lists the commands, and
@@ -270,8 +272,11 @@ one with an `id` before it sends the next: `initialize` with both capability boo
 `initialized` notification, `account/read` with `refreshToken: false` and `account/rateLimits/read`
 with `excludeResetCreditDetails: true`. It never sends `supportsLunaReserve`. It stops at the last
 answer, closes the program's input, waits 5 seconds, then terminates it, so no program outlives the
-command. It keeps only the answers to those ids: 1 MiB of output in all and 256 KiB for one line are
-the most it reads, and the whole exchange ends at `probe.timeoutSeconds`.
+command. A child that outlives even the kill signal, stuck in input or output the kernel cannot break
+off, is left running 2 seconds after it and read as a timeout, here and in `ChildProcess`, so it
+cannot hang a command or the MCP server. It keeps only the answers to those ids: 1 MiB of output in
+all and 256 KiB for one line are the most it reads, and the whole exchange ends at
+`probe.timeoutSeconds`.
 
 `CodexContract` is the only door from the program's bytes to a reading. Unknown keys are ignored.
 The fields it reads must be present with the right type and range or the read is `unavailable`:
@@ -553,6 +558,13 @@ agent-balancer/
                    once to a callback of the `Tokens` module before it scrubs the remainder.
                    `ClaudeRunner.launchAttached` starts `claude` for `run` with the terminal's own
                    input and output and the person's environment minus the protected group (6.2).
+                   `TerminalForeground` gives that start the terminal: when standard input is a
+                   terminal and the tool's group is its foreground job, the session's own process
+                   group becomes the foreground group right after the start (`tcsetpgrp`, with
+                   the terminal-output stop signal ignored around each call) and is continued in
+                   case it stopped first. The tool takes the terminal back when the session ends,
+                   and before its own interrupt, terminate or hangup signal ends it as before.
+                   A failed call leaves the start as it was; Ctrl-Z stops the session alone.
                    `CLIRunner` starts the agent-balancer tool for the menu app: found only at
                    `/opt/homebrew/bin` and `/usr/local/bin`, the test of a binary of 6.2
                    (`ProgramCheck`, which `ClaudeRunner` runs too), its access list test
@@ -579,7 +591,8 @@ agent-balancer/
                    status document and rebuilds `state/status.json` (sections 10.1 and 13);
                    `TerminateGate` makes the terminate signal wait for a probe's rejection that
                    `refresh` is keeping (6.4); `StatusJSON.swift` holds the text `status --json`
-                   prints, which the MCP `status` tool answers with
+                   prints, which the MCP `status` tool answers with, less any email, plan
+                   name or session name
       MCP/         the MCP server of `agent-balancer mcp` (section 16, item 14): `MCPServer`
                    (newline-delimited JSON-RPC 2.0 on standard input and output, with
                    `MCPLineReader`, its line reader bounded at 1 MiB), `MCPTool` and `MCPTools`
@@ -605,8 +618,9 @@ agent-balancer/
                    models, the sections by engine and the Expiring soon lines in
                    `MenuEngines.swift`, the tip texts, the time and percent formats), `SetupChecklist` (the
                    one setup step, shown while no account is registered), `RowChange` (which of
-                   a row's values a refresh changed) and `MenuController`
+                   a row's values a refresh changed), `MenuController`
                    (launch refresh, the refresh timer, the `status --cached` poll, Refresh now)
+                   and `OneLineStatus` (the one line `status --line` prints from `status.json`)
     agent-balancer/          CLI (swift-argument-parser)
       Commands/    one file per command: Init, Doctor, Config, Link, Refresh, Pick, Status, Events,
                    SignInCheck, History, Add, Login, Logout, Remove, Run, Uninstall, MCP, and the `Shared` helper that ends a writing command with the status
@@ -794,10 +808,12 @@ check (`scripts/check-readme.sh`), and `scripts/render-views.sh` runs it again a
 
 Data flow: readers run `claude` (auth status, probe) and write one reading file per account. Every
 command that writes under the data folder ends by rebuilding `state/status.json` atomically.
-`status --cached` rebuilds it from saved readings without starting a child process. `pick` reads
-the same readings (refreshing stale ones first) and writes a lease and a pick log line. The
-picker itself (`Picker/`) is a pure function; `PickService` in the same folder does the I/O around
-it: kind checks, the refresh, the pick lock, the launch file, the lease and the log line.
+`status --cached` rebuilds it from saved readings without starting a child process. `status --line`
+only reads it, as the menu does, for a person's own status line: no rebuild, lock, write or child
+process. `pick` reads the same readings (refreshing stale ones first) and writes a lease and a pick
+log line. The picker itself (`Picker/`) is a pure function; `PickService` in the same folder does
+the I/O around it: kind checks, the refresh, the pick lock, the launch file, the lease and the log
+line.
 
 The rebuild step is the only writer of the history. Under one lock, taken before it reads any
 reading, lease or config file and held until `status.json` is renamed into place (section 13), it
@@ -967,7 +983,8 @@ Two ways to apply a recipe:
   `claude` as one argument, never through a shell, so it starts there as a launcher pick does.
   `pick` without `--json` prints both strings exactly as the JSON answer holds them.
 - **Launcher** (a program that starts `claude` itself): `pick --caller launcher`. The child's
-  environment is the launcher's own, minus every name in `unsetEnv`, plus `env`. The argument
+  environment is the launcher's own, minus every name in `unsetEnv` and each name of the protected
+  families it holds (4A.3 rule 3), plus `env`. The argument
   array is `claude`, the launcher's own flags, then `args`. `launchPrefix` and `launchArgs` are
   null for a launcher, so no typed line can be built from a launcher pick.
 
@@ -1036,15 +1053,27 @@ stored login in a foreground launch and does not reach a background worker. A to
    alike: a chat shell holds unlisted names, such as `CLAUDE_CODE_MESSAGING_TOKEN`, so a word or
    prefix rule here would mark every typed pick from a chat `backgroundOnly`. A name a later
    version adds to choose an account counts once it is listed.
-3. `pick --caller launcher` skips nothing and returns `unsetEnv`: a fixed list, less
-   `CLAUDE_CONFIG_DIR` when `env` sets it, plus every protected name (6.2), `CLAUDE_JOB_DIR`,
-   `CLAUDE_PID` and `CLAUDE_CODE_*` name the caller's environment holds, then each home variable
-   of another engine it holds, such as `CODEX_HOME` (6.2). The fixed list is
-   `CLAUDE_CONFIG_DIR`, the Claude Code token variable, `ANTHROPIC_API_KEY`,
+3. `pick --caller launcher` skips nothing and returns `unsetEnv`. The launcher removes from the
+   child's environment every name in it and each name of the protected families its own
+   environment holds: every `ANTHROPIC_*` name, every `CLAUDE_CODE_*` name but
+   `CLAUDE_CODE_CHILD_SESSION`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`,
+   `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name. So no protected name (6.2), `CLAUDE_JOB_DIR`,
+   `CLAUDE_PID` or `CLAUDE_CODE_*` name the caller's environment holds reaches the child.
+   `unsetEnv` is a fixed list, less `CLAUDE_CONFIG_DIR` when `env` sets it, plus every other
+   protected name and `CLAUDE_CODE_*` name the environment the pick runs in holds. The fixed list
+   is `CLAUDE_CONFIG_DIR`, the Claude Code token variable, `ANTHROPIC_API_KEY`,
    `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`,
    `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_USE_MANTLE`, the two
    stored-login names of rule 5, the hooks-off names and settings sources of rule 6,
-   `CLAUDE_JOB_DIR` and `CLAUDE_PID`. The launcher removes those from the child's environment.
+   `CLAUDE_JOB_DIR`, `CLAUDE_PID`, the home variable of every other engine, `CODEX_HOME` (6.2),
+   and every other name the code lists by name and strips from a `claude` child: each credential
+   name of rule 2 and each login location of 6.2 (`ProtectedEnv.credentialNames` and
+   `loginLocationNames`) and `CLAUDE_ENV_FILE`. It never depends on an environment, since the MCP
+   server runs in the environment its client gives it, which may hold none of the launcher's
+   names. A family name the code does not list reaches `unsetEnv` only when the environment the
+   pick runs in holds it, which for the MCP `pick` is the server's, so there only the launcher's
+   own removal of the families keeps it from the child. That is an accepted limit: a family can
+   gain names no list of the tool's holds.
 4. The tool never suggests unsetting a variable in a typed line.
 5. `pick --caller typed` refuses, exits 1 and writes nothing when its own environment holds
    `CLAUDE_SECURESTORAGE_CONFIG_DIR` (empty included) or `CLAUDE_CODE_CUSTOM_OAUTH_URL`. Claude
@@ -1693,8 +1722,9 @@ rules of section 7.
   and its lock; a younger one stays, and one dated ahead of that time stays until that time is
   60 seconds past it. In a folder in `engines/codex/`, which Codex shares, a file goes only
   while its bytes, read on that handle, are the start of the `config.toml` text the tool writes
-  there, so another program's file of that name shape stays, even one of the same size. The pass
-  also keeps the newest 5
+  there, so another program's file of that name shape stays, even one of the same size. An empty
+  one stays too, since no byte shows whose it is, so one that a write of the tool's left before
+  its first byte stays for the person to delete; it holds nothing. The pass also keeps the newest 5
   damaged-event copies (`state/events-damaged-*.jsonl`, 10.3) and the newest 5 config backups
   (`backups/config-*.json`) and deletes the rest: newest by the second each was last written, and
   within one second by name, a longer one or at the same length a greater one, which for backups
@@ -1892,10 +1922,11 @@ a launcher:
 
 1. Call `agent-balancer pick --json --caller launcher --model <model>` once per launch and use
    `label`, `env`, `args` and `unsetEnv`.
-2. Start `claude` with the launcher's own environment minus every name in `unsetEnv`, plus every
-   entry of `env`, as an environment beside an argument array, never pasted into a shell string. It
-   never sets the default folder path by hand. Its own arguments carry the same `--model <model>` as
-   step 1, or none when step 1 named none.
+2. Start `claude` with the launcher's own environment minus every name in `unsetEnv` and each name
+   of the protected families it holds (4A.3 rule 3), plus every entry of `env`, as an environment
+   beside an argument array, never pasted into a shell string. It never sets the default folder
+   path by hand. Its own arguments carry the same `--model <model>` as step 1, or none when step 1
+   named none.
 3. Never build an account folder path, never read `config.json` or any file under
    `~/.agent-balancer/`, and never keep a folder for a label from an earlier pick. One pick is
    good for one launch, within `leaseMinutes`.
@@ -2190,10 +2221,11 @@ claude -p "Reply with the single word OK." --model haiku --tools "" --disallowed
   `CODEX_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY` and `XAI_API_KEY`; a `codex` child also
   loses `OPENAI_API_KEY` and `CODEX_API_KEY` and keeps the other three; an Antigravity child loses
   `GEMINI_API_KEY` and `GOOGLE_API_KEY`. The probe allowlist above is stricter and drops all of
-  them. A launcher's `unsetEnv` follows the same rows (4A.3 rule 3): a `claude` recipe adds each
-  home variable of another engine the caller holds (`CODEX_HOME`) and never names the five keys,
-  and a `codex` recipe names `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENAI_API_KEY` and
-  `CODEX_API_KEY`, less a home variable it sets. A typed line for an engine other than `claude`
+  them. A launcher's `unsetEnv` follows the same rows (4A.3 rule 3): a `claude` recipe names the
+  home variable of every other engine (`CODEX_HOME`) and every credential and sign-in name the code
+  lists by name, whatever any environment holds, and never names the five keys, and a `codex`
+  recipe names `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENAI_API_KEY` and `CODEX_API_KEY`, less a home
+  variable it sets. A typed line for an engine other than `claude`
   cannot remove a variable, so it is not given while the shell holds that engine's own home
   variable or keys (for `codex`: `CODEX_HOME`, `OPENAI_API_KEY` and `CODEX_API_KEY`). One table in
   code (`ChildEnvironment`) holds these lists, and one switch makes each of them all seven names (a
@@ -4813,8 +4845,9 @@ public copy.
      script or use a substitution. When `backgroundOnly` is true the line must be a `claude --bg`
      launch.
    - **Launcher:** add `--caller launcher`. Start `claude` with your own environment, minus every
-     name in `unsetEnv`, plus every entry of `env`, and with `args` after your own flags, as an
-     argument array. Never paste any of it into a shell string.
+     name in `unsetEnv` and each name of the protected families your environment holds (4A.3 rule
+     3), plus every entry of `env`, and with `args` after your own flags, as an argument array.
+     Never paste any of it into a shell string.
    - Your own flags carry the same `--model <model>` you gave `pick`, or none when you gave it none
      (7.2 rule 4).
 3. **Never:** pass your own `--settings` to `claude` (give it to `pick`); branch on the account
@@ -4871,10 +4904,15 @@ public copy.
     writes nothing.
 14. **The MCP server:** `agent-balancer mcp` serves this contract to an MCP client as exactly two
     tools over newline-delimited JSON-RPC 2.0 on standard input and output. `status` answers with
-    the bytes of `status --json --cached` and starts no child process. `pick` is
-    `pick --json --caller launcher` with the same inputs, run in the server's process: the same
-    lease, the same `picks.log` line and the same answer, and a refusal comes back with `isError`
-    true and the command's text. The server never runs a recipe and has no launch tool and no
+    the document of `status --json --cached` without each account's `email` and `planTier`, each
+    running session's `name` and each other engine account's `plan`, and starts no child process.
+    An MCP answer goes into the client's model context, and so to that client's vendor: a Codex
+    session that calls `status` would otherwise send the emails of Claude accounts to another
+    vendor. `pick` is
+    `pick --json --caller launcher` with the same inputs, run in the server's process and
+    environment: the same lease, the same `picks.log` line and the same answer the command gives
+    there, and a refusal comes back with `isError` true and the command's text. A launcher removes
+    the protected families its own environment holds as well (4A.3 rule 3). The server never runs a recipe and has no launch tool and no
     config writer; it writes only what the pick and the status rebuild write, under
     `~/.agent-balancer/`, never a vendor home, a config file or another tool's settings.
     `agent-balancer mcp --print-config` only prints the setup lines for Claude Code and Codex.

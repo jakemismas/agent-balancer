@@ -317,13 +317,42 @@ import Testing
             EnginePick.unsetNames(
                 spec: EngineTable.codex, environment: ["CODEX_HOME": "/x"], stripAll: true)
                 == Self.sevenNames.filter { $0 != "CODEX_HOME" })
-        // The Claude recipe then lists the five keys the caller holds; its fixed list already has
-        // the Claude home.
+        // The Claude recipe then lists the five keys too; its protected names already have the
+        // Claude home. Neither list depends on what the environment of the pick holds.
         let planted = plantedForEveryEngine()
-        #expect(
-            Recipe.unsetNames(env: [:], ambient: planted, stripAll: true) == Recipe.unsetNames + six
-        )
-        #expect(Recipe.unsetNames(env: [:], ambient: planted) == Recipe.unsetNames + ["CODEX_HOME"])
+        let named = Self.namedClaudeNames
+        for ambient in [planted, [:]] {
+            #expect(
+                Recipe.unsetNames(env: [:], ambient: ambient, stripAll: true)
+                    == ProtectedEnv.baselineUnset + six + named)
+            #expect(
+                Recipe.unsetNames(env: [:], ambient: ambient)
+                    == ProtectedEnv.baselineUnset + ["CODEX_HOME"] + named)
+        }
+        #expect(Recipe.unsetNames == ProtectedEnv.baselineUnset + ["CODEX_HOME"] + named)
+    }
+
+    /// Every credential, sign-in and shell-file name the code lists by name and a Claude child
+    /// loses, beyond the fixed protected names, in name order: a launcher's list holds each
+    /// whatever the environment of the pick holds.
+    static let namedClaudeNames: [String] = ProtectedEnv.credentialNames
+        .union(ProtectedEnv.loginLocationNames).union([ProtectedEnv.envFileVariable])
+        .subtracting(ProtectedEnv.baselineUnset).sorted()
+
+    @Test func theNamedNamesAreEveryListedCredentialAndSignInNameAndNoneOfTheFiveKeys() {
+        let named = Self.namedClaudeNames
+        #expect(named.count == 42)
+        for name in [
+            "ANTHROPIC_FOUNDRY_API_KEY", "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
+            "CLAUDE_BG_SESSION_CREDENTIAL", "USE_LOCAL_OAUTH", ProtectedEnv.envFileVariable,
+        ] {
+            #expect(named.contains(name), "\(name)")
+        }
+        #expect(Set(named).isDisjoint(with: Self.fiveKeys))
+        let child = ChildEnvironment.person(
+            context: context(Dictionary(uniqueKeysWithValues: named.map { ($0, "planted") })),
+            configDir: nil)
+        #expect(Set(child.keys).isDisjoint(with: named))
     }
 
     // MARK: one row per engine: what a person's launch, a probe and a launcher's child keep
@@ -345,8 +374,8 @@ import Testing
     static let engineRows:
         [(spec: EngineSpec, person: Set<String>, unsetEnv: [String], launcher: Set<String>)] = [
             (
-                EngineTable.claude, Set(fiveKeys), ProtectedEnv.baselineUnset + ["CODEX_HOME"],
-                Set(fiveKeys)
+                EngineTable.claude, Set(fiveKeys),
+                ProtectedEnv.baselineUnset + ["CODEX_HOME"] + namedClaudeNames, Set(fiveKeys)
             ),
             (
                 EngineTable.codex, ["GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY"],

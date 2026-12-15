@@ -13,9 +13,25 @@ struct StatusCommand: ParsableCommand {
     @Flag(name: .long, help: "Rebuild from saved readings and start no child process.")
     var cached = false
 
+    @Flag(
+        name: .long,
+        help:
+            "Print one line from the saved status alone, for a status line. Start no child process and write nothing."
+    )
+    var line = false
+
     func run() throws {
+        if line {
+            guard !json && !cached else {
+                throw ToolError("Use --line on its own: it prints one line from the saved status.")
+            }
+            // A status line runs after every reply, so this form reads the saved status only.
+            let context = try ToolContext.current()
+            print(try OneLineStatus.text(StatusReader(context: context).load()))
+            return
+        }
         let context = try ToolContext.current()
-        // One function prints these bytes here and in the MCP server's status tool.
+        // One function prints these bytes here; the MCP status tool derives its answer from them.
         if cached && json {
             print(try StatusBuilder.cachedText(context: context))
             return

@@ -426,4 +426,84 @@ import Testing
         #expect(
             built.engines[Engine.codex]?.accounts.first?.unavailable?.code == "version_untested")
     }
+
+    // MARK: the lock wait
+
+    /// Another read of the account holds its lock at most for its `--version` child, the
+    /// exchange and the graces after it, so a read waits that long and 5 seconds more.
+    @Test(arguments: [1, 59, 60, 61, 600])
+    func theLockWaitFollowsTheProbeTimeout(seconds: Int) {
+        var config = Config()
+        config.probe.timeoutSeconds = seconds
+        #expect(CodexReader.lockWait(config) == Double(20 + seconds + 5 + 2 + 5))
+    }
+
+    /// Holds the probe lock of each label, as a read of another command does.
+    static func hold(_ w: World, _ labels: [String]) throws -> [FileLock] {
+        let writer = NoFollowWriter(root: w.context.dataRoot)
+        return try labels.map { label in
+            // Under load a just-released lock can stay held for a moment, so wait briefly.
+            try #require(
+                try writer.acquireLock(
+                    folders: Layout.locksFolders, name: Layout.lockName(label), wait: 5))
+        }
+    }
+
+    /// The wait for a held lock ends with the command's children, never at its own longer bound,
+    /// and the read then ends as a timeout that starts nothing and keeps the stored reading.
+    @Test func aHeldLockIsWaitedForOnlyUntilTheCommandsEnd() throws {
+        let w = try World()
+        _ = w.refresh()
+        let stored = try #require(try Self.stored(w))
+        let starts = w.startsOfTheProgram()
+        let held = try Self.hold(w, ["cx"])
+        defer { for lock in held { lock.release() } }
+        let start = Date()
+        let result = ChildDeadline.within(until: start.addingTimeInterval(1)) { w.refresh() }
+        let took = Date().timeIntervalSince(start)
+        #expect(result.status == .unavailable(.timeout, note: nil))
+        #expect(took >= 0.9 && took < 3, "took \(took)")
+        #expect(w.startsOfTheProgram() == starts)
+        #expect(try Self.stored(w) == stored)
+    }
+
+    /// Three accounts whose locks are held share one end: together they wait no longer than it.
+    @Test func threeHeldLocksEndTogetherByTheCommandsEnd() throws {
+        var w = try World()
+        let labels = ["cx", "cy", "cz"]
+        w.config.accounts = labels.map {
+            var account = Account(label: $0, kind: Kind.login, role: Role.pool)
+            account.engine = Engine.codex
+            return account
+        }
+        try ConfigStore(context: w.context).save(w.config)
+        let held = try Self.hold(w, labels)
+        defer { for lock in held { lock.release() } }
+        let start = Date()
+        let results = ChildDeadline.within(until: start.addingTimeInterval(2)) {
+            w.reader().refresh(accounts: w.config.accounts, force: true)
+        }
+        let took = Date().timeIntervalSince(start)
+        #expect(results.map(\.label) == labels)
+        for result in results {
+            #expect(result.status == .unavailable(.timeout, note: nil), "\(result.label)")
+        }
+        #expect(took >= 1.9 && took < 5, "took \(took)")
+        #expect(w.startsOfTheProgram() == 0)
+    }
+
+    /// Past the command's end no read waits or starts: it ends as a timeout at once and keeps the
+    /// stored reading, as a read that found the lock held does.
+    @Test func pastTheCommandsEndAReadIsATimeoutThatKeepsTheStoredReading() throws {
+        let w = try World()
+        _ = w.refresh()
+        let stored = try #require(try Self.stored(w))
+        let starts = w.startsOfTheProgram()
+        let start = Date()
+        let result = ChildDeadline.within(until: start.addingTimeInterval(-1)) { w.refresh() }
+        #expect(result.status == .unavailable(.timeout, note: nil))
+        #expect(Date().timeIntervalSince(start) < 1)
+        #expect(w.startsOfTheProgram() == starts)
+        #expect(try Self.stored(w) == stored)
+    }
 }

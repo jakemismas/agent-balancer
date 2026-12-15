@@ -444,6 +444,13 @@ import Testing
             Plant(
                 rule: "settingsread", path: "Sources/Core/Picker/RunService.swift",
                 body: "let u = context.default" + "ClaudeFolder\n"),
+            // The launch files are settings files too, so they get no exemption.
+            Plant(
+                rule: "statusline", path: "Sources/Core/Launch/LaunchFiles.swift",
+                body: "let key = \"status" + "Line\"\n"),
+            Plant(
+                rule: "statusline", path: "Sources/agent-balancer/Commands/Status.swift",
+                body: "let settings = [\"status" + "Line\": [\"type\": \"command\"]]\n"),
             // Spacing, tabs and the other ways to say the same thing.
             Plant(
                 rule: "keychain", path: "Sources/Core/A/A.swift", body: "import  Sec" + "urity\n"),

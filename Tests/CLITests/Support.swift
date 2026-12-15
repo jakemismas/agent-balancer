@@ -20,26 +20,14 @@ enum Support {
         var stderr: Data
     }
 
+    /// Runs a child with `stdin` as its input, and returns once it has ended and closed both
+    /// outputs. A child still running, or whose output is still open, `deadline` seconds after it
+    /// started is ended, and the call throws `TestChild.TimedOut` with what it printed.
     static func run(
-        _ exe: URL, _ args: [String], env: [String: String], stdin: Data? = nil
+        _ exe: URL, _ args: [String], env: [String: String], stdin: Data? = nil,
+        deadline: TimeInterval = TestChild.deadline
     ) throws -> Output {
-        let task = Process()
-        task.executableURL = exe
-        task.arguments = args
-        task.environment = env
-        let out = Pipe()
-        let err = Pipe()
-        task.standardOutput = out
-        task.standardError = err
-        let input = Pipe()
-        task.standardInput = input
-        try task.run()
-        if let stdin { _ = feed(stdin, to: input.fileHandleForWriting.fileDescriptor) }
-        try input.fileHandleForWriting.close()
-        let outData = out.fileHandleForReading.readDataToEndOfFile()
-        let errData = err.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
-        return Output(status: task.terminationStatus, stdout: outData, stderr: errData)
+        try TestChild(exe, args, env: env, input: .bytes(stdin ?? Data())).finish(within: deadline)
     }
 
     /// Writes `data` to a command's standard input. A command that exits, or closes its input,
@@ -76,22 +64,12 @@ enum Support {
             close(master)
             close(slave)
         }
-        let task = Process()
-        task.executableURL = exe
-        task.arguments = args
-        task.environment = env
-        let out = Pipe()
-        let err = Pipe()
-        task.standardOutput = out
-        task.standardError = err
-        task.standardInput = FileHandle(fileDescriptor: slave, closeOnDealloc: false)
-        try task.run()
+        let child = try TestChild(
+            exe, args, env: env,
+            input: .handle(FileHandle(fileDescriptor: slave, closeOnDealloc: false)))
         let typed = Array((input + "\u{4}").utf8)
         _ = Darwin.write(master, typed, typed.count)
-        let outData = out.fileHandleForReading.readDataToEndOfFile()
-        let errData = err.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
-        return Output(status: task.terminationStatus, stdout: outData, stderr: errData)
+        return try child.finish()
     }
 
     /// The command printed something else and kept waiting, so `prompt` never came.
@@ -118,47 +96,26 @@ enum Support {
             close(master)
             close(slave)
         }
-        let task = Process()
-        task.executableURL = exe
-        task.arguments = args
-        task.environment = env
-        let out = Pipe()
-        let err = Pipe()
-        task.standardOutput = out
-        task.standardError = err
-        task.standardInput = FileHandle(fileDescriptor: slave, closeOnDealloc: false)
-        try task.run()
-        var shown = Data()
+        let child = try TestChild(
+            exe, args, env: env,
+            input: .handle(FileHandle(fileDescriptor: slave, closeOnDealloc: false)))
         let wanted = Data(prompt.utf8)
-        let reader: Int32 = out.fileHandleForReading.fileDescriptor
-        let end = Date().addingTimeInterval(deadline)
-        while shown.range(of: wanted) == nil {
-            let left = end.timeIntervalSinceNow
-            if left <= 0 {
-                task.terminate()
-                task.waitUntilExit()
-                throw PromptNotShown(shown: String(decoding: shown, as: UTF8.self))
-            }
-            var watch = pollfd(fd: reader, events: Int16(POLLIN), revents: 0)
-            let count: nfds_t = 1
-            let wait: Int32 = Int32(min(left, 1) * 1000) + 1
-            let ready: Int32 = poll(&watch, count, wait)
-            if ready <= 0 { continue }
-            let chunk = out.fileHandleForReading.availableData
-            if chunk.isEmpty { break }
-            shown.append(chunk)
+        let waited = child.pump(until: .now.advanced(by: .seconds(deadline))) {
+            child.stdout.range(of: wanted) != nil || !child.stdoutOpen
+        }
+        if !waited {
+            child.stop()
+            throw PromptNotShown(shown: String(decoding: child.stdout, as: UTF8.self))
         }
         var failure: Error?
-        if shown.range(of: wanted) != nil {
+        if child.stdout.range(of: wanted) != nil {
             do { try between() } catch { failure = error }
         }
         let typed = Array((input + "\u{4}").utf8)
         _ = Darwin.write(master, typed, typed.count)
-        shown.append(out.fileHandleForReading.readDataToEndOfFile())
-        let errData = err.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
+        let out = try child.finish()
         if let failure { throw failure }
-        return Output(status: task.terminationStatus, stdout: shown, stderr: errData)
+        return out
     }
 
     /// The folder `CLIHome` homes go in: `TMPDIR` when it is set, so a run can keep them, and the

@@ -115,11 +115,17 @@ final class ChildRegistry: @unchecked Sendable {
 /// the child at the timeout. Shared by the `claude` runner and the menu app's CLI runner. The safety
 /// scan lets only the Runner folder name the process type or the spawn calls, in comments too.
 enum ChildProcess {
+    /// Seconds a child gets to end after the kill signal. One stuck in input or output the kernel
+    /// cannot break off survives that signal, so it is left running and read as a timeout rather
+    /// than hold the command, or the MCP server, for good.
+    static let killWait: TimeInterval = 2
+
+    /// `killSignal` is the kill signal; tests give one a child survives, as a stuck child does.
     static func run(
         executable exe: URL, program: String, arguments: [String],
         environment env: [String: String],
         workingDirectory: URL, timeout: TimeInterval, outputCap: Int, inheritInput: Bool,
-        rawOutput: ((Data) -> Void)?
+        rawOutput: ((Data) -> Void)?, killSignal: Int32 = SIGKILL
     ) throws -> RunOutput {
         // Past the shared end, no child starts; the result reads as a timeout.
         let timeout = ChildDeadline.allowed(timeout)
@@ -174,8 +180,8 @@ enum ChildProcess {
             timedOut = true
             proc.terminate()
             if finished.wait(timeout: .now() + 2) == .timedOut {
-                kill(proc.processIdentifier, SIGKILL)
-                finished.wait()
+                kill(proc.processIdentifier, killSignal)
+                _ = finished.wait(timeout: .now() + killWait)
             }
         }
         ChildRegistry.shared.holdIfStopping()

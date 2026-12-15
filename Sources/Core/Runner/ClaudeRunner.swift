@@ -233,6 +233,8 @@ public struct ClaudeRunner: Sendable {
     /// are the caller's own, the environment is the person's minus the protected group, and the
     /// arguments are passed as an array. Returns the child's exit status, or 128 plus the signal
     /// number when a signal ended it. A folder account's folder goes in as `CLAUDE_CONFIG_DIR`.
+    /// When standard input is a terminal and the tool is its foreground job, the session holds the
+    /// terminal while it runs, and the tool takes it back before it returns (`TerminalForeground`).
     public func launchAttached(arguments: [String], configDir: URL? = nil) throws -> Int32 {
         try launchAttached(spec: EngineTable.claude, arguments: arguments, configDir: configDir)
     }
@@ -251,6 +253,9 @@ public struct ClaudeRunner: Sendable {
         } catch {
             throw ToolError("Could not start \(spec.program.rawValue).", code: .checkFailed)
         }
+        // The session runs in a group of its own, so it needs the terminal to set its mode.
+        let terminal = TerminalForeground.begin(session: proc.processIdentifier)
+        defer { terminal?.end() }
         proc.waitUntilExit()
         if proc.terminationReason == .uncaughtSignal { return 128 + proc.terminationStatus }
         return proc.terminationStatus

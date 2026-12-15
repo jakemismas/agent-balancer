@@ -26,6 +26,16 @@ import Testing
         #expect(Display.percent1(100) == "100.0%")
     }
 
+    /// A value that rounds to zero shows as 0.0% from either side, a saved -0 included; one that
+    /// rounds to a tenth below zero keeps its sign.
+    @Test(arguments: [
+        (-0.1, "-0.1%"), (-0.06, "-0.1%"), (-0.04, "0.0%"), (-0.0, "0.0%"), (0.0, "0.0%"),
+        (0.04, "0.0%"), (0.06, "0.1%"),
+    ])
+    func percentNearZeroShowsNoNegativeZero(value: Double, shown: String) {
+        #expect(Display.percent1(value) == shown)
+    }
+
     @Test func errorTextPrefersAToolErrorsMessage() {
         struct Plain: LocalizedError { var errorDescription: String? { "plain text" } }
         #expect(ToolError.text(of: ToolError("tool text")) == "tool text")

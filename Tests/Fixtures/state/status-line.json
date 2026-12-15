@@ -1,0 +1,191 @@
+{
+  "accounts" : [
+    {
+      "accountKey" : "key-main",
+      "configDir" : null,
+      "email" : "main@example.com",
+      "endingSoon" : false,
+      "endsAt" : null,
+      "error" : null,
+      "fable" : {
+        "guaranteedLeftPercentOfCap" : null,
+        "possibleLeftPercentOfCap" : null,
+        "resetsAt" : "2026-12-20T18:00:00Z",
+        "source" : "probe",
+        "usedPercent" : 30
+      },
+      "fiveHour" : {
+        "readAt" : "2026-12-14T12:00:00Z",
+        "resetsAt" : "2026-12-14T15:00:00Z",
+        "source" : "probe",
+        "usedPercent" : 18
+      },
+      "fiveHourSuggestion" : null,
+      "fullLogin" : true,
+      "inUse" : {
+        "count" : 1,
+        "sessions" : [
+          {
+            "id" : "5f2c9a01",
+            "name" : "draft the release notes"
+          }
+        ]
+      },
+      "kind" : "login",
+      "label" : "main",
+      "limited" : null,
+      "linked" : null,
+      "loginExpiresAt" : "2027-01-14T12:00:00Z",
+      "loginExpiresSource" : "auth",
+      "planTier" : "max_20x",
+      "readingsAge" : 60,
+      "reserve" : {
+        "daysLeft" : 2.3,
+        "launchAllowed" : true,
+        "linePercent" : 80,
+        "marginPercent" : 5
+      },
+      "role" : "main",
+      "signIn" : null,
+      "state" : "ok",
+      "stateSince" : "2026-12-10T09:00:00Z",
+      "warnings" : [
+
+      ],
+      "weekly" : {
+        "readAt" : "2026-12-14T12:00:00Z",
+        "resetsAt" : "2026-12-15T14:00:00Z",
+        "source" : "probe",
+        "usedPercent" : 41
+      },
+      "windows" : [
+
+      ]
+    },
+    {
+      "accountKey" : "key-personal",
+      "configDir" : null,
+      "email" : "personal@example.com",
+      "endingSoon" : false,
+      "endsAt" : null,
+      "error" : null,
+      "fable" : {
+        "guaranteedLeftPercentOfCap" : null,
+        "possibleLeftPercentOfCap" : null,
+        "resetsAt" : "2026-12-19T10:00:00Z",
+        "source" : "probe",
+        "usedPercent" : 60
+      },
+      "fiveHour" : {
+        "readAt" : "2026-12-14T12:00:00Z",
+        "resetsAt" : "2026-12-14T16:00:00Z",
+        "source" : "probe",
+        "usedPercent" : 9
+      },
+      "fiveHourSuggestion" : null,
+      "fullLogin" : false,
+      "inUse" : {
+        "count" : 0,
+        "sessions" : [
+
+        ]
+      },
+      "kind" : "token",
+      "label" : "personal",
+      "limited" : null,
+      "linked" : null,
+      "loginExpiresAt" : "2027-12-01T12:00:00Z",
+      "loginExpiresSource" : "estimate",
+      "planTier" : null,
+      "readingsAge" : 60,
+      "reserve" : null,
+      "role" : "pool",
+      "signIn" : null,
+      "state" : "ok",
+      "stateSince" : "2026-12-10T09:00:00Z",
+      "warnings" : [
+
+      ],
+      "weekly" : {
+        "readAt" : "2026-12-14T12:00:00Z",
+        "resetsAt" : "2026-12-19T10:00:00Z",
+        "source" : "probe",
+        "usedPercent" : 47
+      },
+      "windows" : [
+
+      ]
+    },
+    {
+      "accountKey" : "key-lab",
+      "configDir" : "~/.agent-balancer/accounts/lab",
+      "email" : "lab@example.com",
+      "endingSoon" : false,
+      "endsAt" : null,
+      "error" : null,
+      "fable" : {
+        "guaranteedLeftPercentOfCap" : null,
+        "possibleLeftPercentOfCap" : null,
+        "resetsAt" : "2026-12-20T19:00:00Z",
+        "source" : "probe",
+        "usedPercent" : 12
+      },
+      "fiveHour" : {
+        "readAt" : "2026-12-14T12:00:00Z",
+        "resetsAt" : "2026-12-14T17:00:00Z",
+        "source" : "probe",
+        "usedPercent" : 4
+      },
+      "fiveHourSuggestion" : null,
+      "fullLogin" : true,
+      "inUse" : {
+        "count" : 0,
+        "sessions" : [
+
+        ]
+      },
+      "kind" : "folder",
+      "label" : "lab",
+      "limited" : null,
+      "linked" : true,
+      "loginExpiresAt" : "2027-01-14T12:00:00Z",
+      "loginExpiresSource" : "auth",
+      "planTier" : "max_5x",
+      "readingsAge" : 60,
+      "reserve" : null,
+      "role" : "pool",
+      "signIn" : null,
+      "signInCheck" : "signed_in",
+      "state" : "ok",
+      "stateSince" : "2026-12-10T09:00:00Z",
+      "warnings" : [
+
+      ],
+      "weekly" : {
+        "readAt" : "2026-12-14T12:00:00Z",
+        "resetsAt" : "2026-12-20T19:00:00Z",
+        "source" : "probe",
+        "usedPercent" : 22
+      },
+      "windows" : [
+
+      ]
+    }
+  ],
+  "banner" : null,
+  "generatedAt" : "2026-12-14T12:01:00Z",
+  "next" : {
+    "all" : {
+      "label" : "personal",
+      "reason" : "Soonest weekly reset: resets Sat 10:00 AM."
+    },
+    "fable" : {
+      "label" : "lab",
+      "reason" : "Soonest weekly reset among accounts with Fable room: resets Sun 7:00 PM."
+    }
+  },
+  "schemaVersion" : 1,
+  "settings" : {
+    "showFable" : false
+  }
+}

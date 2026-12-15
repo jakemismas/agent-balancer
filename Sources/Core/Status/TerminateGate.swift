@@ -21,18 +21,27 @@ public final class TerminateGate: @unchecked Sendable {
         guard source == nil else { return }
         let source = DispatchSource.makeSignalSource(
             signal: SIGTERM, queue: DispatchQueue(label: "agent-balancer.terminate"))
-        source.setEventHandler { [lock, childGraceSeconds = Self.childGraceSeconds] in
-            // Never let go: the process ends here, after the write that held the lock.
-            lock.lock()
-            // Children end first, so none outlives the process and drops its account's lock.
-            ChildRegistry.shared.stopAll(grace: childGraceSeconds)
-            signal(SIGTERM, SIG_DFL)
-            kill(getpid(), SIGTERM)
+        source.setEventHandler { [self, childGraceSeconds = Self.childGraceSeconds] in
+            end(
+                stopChildren: { ChildRegistry.shared.stopAll(grace: childGraceSeconds) },
+                endProcess: {
+                    signal(SIGTERM, SIG_DFL)
+                    kill(getpid(), SIGTERM)
+                })
         }
         source.resume()
         self.source = source
         // A handler, unlike an ignored signal, goes back to the default in each child.
         signal(SIGTERM) { _ in }
+    }
+
+    /// What the terminate signal does. The children end first, before the wait for a write in
+    /// progress, so a slow write cannot leave one running when the sender's kill signal comes.
+    /// The lock is never let go: the process ends here, after the write that held it.
+    func end(stopChildren: () -> Void, endProcess: () -> Void) {
+        stopChildren()
+        lock.lock()
+        endProcess()
     }
 
     /// Runs `body`, a write that keeps what a probe found, whole before the signal ends the

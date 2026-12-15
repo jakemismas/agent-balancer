@@ -1,5 +1,186 @@
 # Changelog
 
+## 1.4.0
+
+- The main account's reserve line fails closed at its edges. A main account whose reserve list has
+  no points is no longer picked at zero use: `pick` refuses it with the reserve reason, and `status`
+  shows `launchAllowed` as false for it. With no known weekly reset, the line is the lowest point of
+  the list. It used to be the first point, which in a hand-edited list can be the highest line. Grid
+  tests pin the pick's other boundaries.
+- The docs say what the commands print. `docs/CONTRACT.md` and `docs/ORCHESTRATORS.md` say that
+  `pick --dry-run` returns no recipe, with `env`, `args`, `launchPrefix`, `launchArgs` and
+  `unsetEnv` null, that `status` and `signin-check` exit 1 with a busy line when another command
+  holds the history lock, that a window's `usedPercent` and `readAt` can be null, that an account
+  with no reading has an empty `windows` list, and that `reserve.daysLeft` can be negative and
+  `readingsAge` is 0 for a reading stamped in the future. The orchestrator examples handle a timeout
+  and a null `usedPercent`. The uninstall steps in the README and the guide say to turn off Open at
+  login first. Tests check these rows against the code.
+- The menu ages an account row by the status file's own age as well as the row's stored reading age,
+  so a stale row dims and shows how long ago it was read even when the tool has stopped rewriting
+  the status file. The menu also reads a status file whose `next` entries have no `reason`. It used
+  to count the stored reading age alone, so a stalled writer kept a row looking fresh, and it failed
+  to read such a file.
+- The writer that saves the tool's files refuses to append to or lock a file that has another hard
+  link, and tells you to move the file aside in Terminal. It repeats a write an interrupt cut short,
+  syncs the folder after each file replace, sets each folder it creates to 0700 whatever the umask,
+  and refuses a file name with a NUL byte. It used to write through a linked file, fail on an
+  interrupted write, and let the umask narrow a new folder's mode.
+- The gate scripts report what they skip and reject bad input. `scripts/check-safety.sh` and
+  `scripts/check-readme.sh` print `banned-strings: list absent, skipped` when the local list is
+  missing, and `scripts/check.sh` prints the number of skipped tests. `scripts/release-notes.sh`
+  fails when an entry holds more than 120,000 characters, counted as characters in every locale.
+  `scripts/build-app.sh` fails when it cannot read the version, and `scripts/package-release.sh`
+  requires the first line of the packaged tool's `--version` to equal the release version. They used
+  to skip the list without a word, build as version 0.0.0 and accept any output that held the
+  version.
+- Open at login shows "Approve Open at login in System Settings." under its checkbox when the system
+  still waits for your approval, and a refresh clears an old Open at login error and reads the
+  system's state again. The app stops retrying a sign-in notice for an account you removed. It used
+  to keep an old error until the next change and keep the notice of a removed account.
+- The architecture guide gains a module map: each folder of `Sources/`, its job, what it depends on
+  and what uses it. CONTRIBUTING.md has a "Working in the code" section on how to run one test
+  suite, how the tests are laid out and the no-screen rules, and `llms.txt` links both. Two outdated
+  code comments are corrected, and a few more say where the safety scan and the lock order apply.
+- The menu, the `pick` end of day, the end date check and the Manage window's end date field read
+  the end day in one time zone, the system's, and a running process follows a zone change at its
+  next read. A Manage window that is already open keeps the zone it opened with. The app used to
+  read the system zone once, so after a zone change it kept the old day while a new `pick` used the
+  new one.
+- The safety scan catches more. `scripts/check-safety.sh` matches imports of Security, Network,
+  WebKit and XCTest however they are spaced or led by a keyword, stream and socket calls, the
+  `execl`, `fork`, `vfork` and `forkpty` calls, `NSAppleScript`, a shell named in the runner, and
+  the `--bare` and `--safe-mode` flags outside the files that refuse them. Only the two runner files
+  that build a child can name the process type, and each `Process` there must set its environment
+  within 8 lines. The scan fails on any whole token-shaped literal in Sources or Tests, so three
+  tests build theirs at run time, and a sign-in check test no longer falls through to a `claude` on
+  the host. CONTRIBUTING.md lists the rules. The scan used to miss these and to exempt the whole
+  runner folder.
+- Each duplicated helper has one home: the ISO 8601 reader, the pick lock guard, the one-decimal
+  percent format, the tool error text lookup and the window display names, which the menu and Manage
+  both read from `WindowName`. Four members only tests used moved to test support, the meter order
+  lives on `MetersModel.ordered`, three test files are renamed to match their suites, and the
+  private refresh recorder is named for what it stores. The change keeps behavior.
+- The docs check now reads `skill/agent-balancer/SKILL.md`, `docs/CONTRACT.md` and `llms.txt` as
+  well as the README and the guide, flags on a wrapped command line included. It fails, and names
+  the file, when a command or flag they show is not in `--help`.
+- The engine types and the engine table that other vendors use are in place. A stored account or
+  reading can carry an optional `engine` field, and a file without it reads as `claude`. Golden
+  files pin the current `pick`, `status`, `refresh`, `doctor` and `run` output.
+- `refresh` and `signin-check` share one end earlier than the menu's timeout, so the status is still
+  rebuilt, and a sign-in check cut short by that end says so. `refresh`, `pick` and `signin-check`
+  end their `claude` child processes on SIGTERM. `refresh` and `pick` warn when the status could not
+  be rebuilt because another command holds its lock, and `pick --json` adds a `warnings` list only
+  in that case.
+- The big files for tokens, launch files, messages, the refresher, status rejections and the menu
+  format are split into files in the same folders. Behavior does not change.
+- `docs/ARCHITECTURE.md` opens with a start-here index: a short map, a table of the sections to read
+  for each kind of change, and an index of the binding contracts.
+- Date and time text in the menu, the Manage window and the CLI comes from one shared formatter, and
+  every place that reads an end date uses one shared `yyyy-MM-dd` day reader. What you see does not
+  change.
+- Claude Code runs through the provider layer, and one function builds the runner that every command
+  uses. Output does not change.
+- `doctor` no longer prints the plan tier, `config show` prints it only with `--emails`, and a plan
+  change's issue text names no plan. The safety scan now fails on the file names of vendor sign-ins
+  and on vendor log, transcript and endpoint names in the sources.
+- `pick --engine <engine>` and `pick --task <name>` choose across engines, and `config set
+  task.<name> a,b` sets the engines a task may use. `status --json` gains `engines` and `tasks` once
+  an account of another engine exists. Plain `pick` output does not change, and the tool interface
+  number rises from 2 to 3.
+- The Manage window's view model file is split into four files in the same folder. Behavior does not
+  change.
+- `agent-balancer add <label> --engine codex` adds your Codex account; `refresh` reads its 5-hour
+  and weekly usage through `codex app-server`, and `status` shows a row for it. A Codex read that
+  fails or does not match the expected shape leaves no reading, so the account is not picked.
+- `pick --engine codex`, or `--task` with a task that lists codex, can return a Codex account with
+  its recipe, and `run <label>` starts Codex in your terminal and reads its usage again when the
+  session ends. A Claude run and a Claude recipe no longer pass along an ambient `CODEX_HOME`, and a
+  task that lists claude and codex skips Claude, with its reason, when only Claude is refused.
+- The README, guide, contract, orchestrator page and `llms.txt` say the tool is for your own
+  accounts with no pooling and no rollover, and name each engine's documented source. They say Grok
+  is not supported yet, and why. The guide adds an optional handoff template that you fill in by
+  hand.
+- With a Codex account added, the menu groups accounts by engine, each section with its meters and
+  how long ago it was read. "Expiring soon" names up to two accounts whose weekly limit resets
+  within a day with at least 20% left, each in its own terms, such as "Codex work: 60% of this week
+  resets in 5 h". A Codex account that cannot be read shows why and the command that fixes it, and
+  one malformed engine entry no longer hides the other engines. A Claude-only setup looks as before.
+- `agent-balancer mcp` serves `status` and `pick` to an MCP client such as Claude Code or Codex over
+  stdio: `status` answers with the bytes of `status --json --cached`, and `pick` is the same pick as
+  the CLI as a launcher, with the same lease and log line. The server never runs a recipe, and it
+  frees each pick's child processes once it answers, so a long session keeps finding accounts. `mcp
+  --print-config` prints the setup line for Claude Code and the config block for Codex, and writes
+  nothing.
+- `agent-balancer add <label> --engine codex --kind folder` makes a Codex account in a folder the
+  tool creates under its own data folder, and `agent-balancer login <label>` and `logout <label>`
+  run Codex's own login and logout there; a typed pick or `run --print-command` sets `CODEX_HOME` in
+  its line. `agent-balancer remove` signs the account out first, deletes `config.toml` only while it
+  holds exactly the line the tool wrote, keeps any other file and names the folder, and keeps the
+  account with exit 1 when Codex does not sign it out. `refresh` and `status` tell a signed-out
+  folder account to run `agent-balancer login <label>`, and `pick` leaves out a folder account whose
+  folder cannot be used.
+- An account whose last day has no local midnight, such as 2026-03-29 in the Azores or Beirut, now
+  ends when that day is over instead of an hour into the next one, and the pick, the status and the
+  menu agree on the moment.
+- A data file, a Codex or probe reply, a session record or an MCP request nested hundreds of levels
+  deep no longer ends the CLI, the menu app or the MCP server; it reads as one that does not parse,
+  and caller settings say they are nested too deeply. The tool writes UTF-8; a file saved as UTF-16
+  now reads as not valid JSON.
+- The menu's refresh error line cuts token-shaped text as the Manage accounts bar does: both read a
+  failed command's first line through one rule. A token in a refused tool's path shows as
+  `[redacted]` there; every other line reads as before.
+- Upkeep, which `pick` and `refresh` run, now deletes a temporary file a stopped write left in the
+  data folder, `state/`, `backups/`, `logs/`, `locks/` or a Codex account's folder once it is a
+  minute old and no write holds it; each write locks its temporary file until the file is in place,
+  so upkeep never takes the file of a write still running. Upkeep keeps the newest 5 damaged-event
+  copies and config backups and deletes older ones, and never deletes a file with another hard link.
+- Antigravity, not verified with a real account yet, stays off unless you turn it on; it then takes
+  your one free personal account but reads nothing, not even on a click, until a tested agy version
+  is recorded, and `status` shows `no_tested_version` with `agent-balancer doctor`. Signed-out rows
+  of every engine name a command that runs.
+- `remove` moves a Codex folder account's `config.toml` to a new random name before it deletes it,
+  so a `config.toml` another program saves at that moment stays; a file that fails the check moves
+  back, and when another file took its name meanwhile, or it cannot move back, it stays under the
+  random name, which `remove` names. `doctor` names each folder in the data folder's `engines/codex`
+  whose name can be a label and that no account uses, with the steps to sign it out with Codex or
+  delete it, and never opens anything in it; it also checks the modes and access lists of `engines`,
+  `engines/codex` and each Codex folder account's folder.
+- CLI tests no longer hang on a busy Mac: the test helper reads a command's output and errors
+  together and feeds its input as the command reads it, and a command still running at its deadline
+  fails its test with what it printed.
+- The guide says that resuming a Claude Code session on another of your accounts is untested, what
+  Claude Code's documentation says about it, and that agent-balancer never moves a running task to
+  another account. It also says that a login account and token accounts share one folder and its
+  session history.
+- `agent-balancer status --line` prints one short line from the saved status for your own Claude
+  Code status line; the guide shows the setting to paste yourself, how to keep your own line when
+  the command fails, and to remove the setting when you uninstall. A saved use of -0 shows as 0.0%.
+- A launcher that picks through `agent-balancer mcp` gets in `unsetEnv` every account home variable
+  the recipe does not set, `CODEX_HOME` included, and every credential and sign-in name the tool
+  lists by name, whatever the server's own environment holds; it used to get such a name only when
+  the server's environment held it, and an MCP client may start the server with almost none. Every
+  text a launcher reads now also has it remove each name of the protected families its own
+  environment holds, every `ANTHROPIC_*` name, every `CLAUDE_CODE_*` name but
+  `CLAUDE_CODE_CHILD_SESSION`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`,
+  `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name, since `unsetEnv` names a member of those families that
+  the tool does not list by name only when the environment `pick` runs in holds it. `codex` starts
+  only with the engine table's app-server command and the tool's own requests. A Codex or
+  Antigravity read that waits for another read of the same account stops waiting at the command's
+  end and reports a timeout, and a Codex read waits as long as the other read can last, from
+  `probe.timeoutSeconds`, where it used to wait a fixed 70 seconds. The terminate signal ends the
+  tool's child programs before it waits for a write in progress, and a child that outlives even the
+  kill signal is left running after two more seconds and read as a timeout, so it cannot hang a
+  command or the MCP server. Upkeep keeps an empty temporary file in a Codex account's folder, since
+  no byte shows that the tool made it. The menu app and the MCP server follow a change of the Mac's
+  time zone without a restart.
+- The MCP `status` tool's answer leaves out each account's email and plan name and the names of
+  running sessions, because an MCP answer goes into the client's model context and so to that
+  client's vendor. `agent-balancer status` prints them as before.
+- `agent-balancer run` gives the session your terminal as soon as it starts and takes it back when
+  the session ends, so a program that sets the terminal's mode at start no longer stops before it
+  draws, and Ctrl-C and Ctrl-\ reach the session. With input from a pipe or a file, or with `run` in
+  the background, the start is as before. Ctrl-Z is not supported inside a session started by `run`.
+
 ## 1.3.0
 
 - The app's accent follows the copper icon. The usage bars, the main mark, the selected row, the
@@ -586,152 +767,6 @@
   read `agent-balancer status --json --cached`, pick with `agent-balancer pick --json`, and launch
   with the recipe the pick returns; `agent-balancer run` stays a command for a person.
 - The Manage window's "On" end date now starts at today, however long the app has been running.
-- The main account's reserve line fails closed at its edges. A main account whose reserve list has
-  no points is no longer picked at zero use: `pick` refuses it with the reserve reason, and `status`
-  shows `launchAllowed` as false for it. With no known weekly reset, the line is the lowest point of
-  the list. It used to be the first point, which in a hand-edited list can be the highest line. Grid
-  tests pin the pick's other boundaries.
-- The docs say what the commands print. `docs/CONTRACT.md` and `docs/ORCHESTRATORS.md` say that
-  `pick --dry-run` returns no recipe, with `env`, `args`, `launchPrefix`, `launchArgs` and
-  `unsetEnv` null, that `status` and `signin-check` exit 1 with a busy line when another command
-  holds the history lock, that a window's `usedPercent` and `readAt` can be null, that an account
-  with no reading has an empty `windows` list, and that `reserve.daysLeft` can be negative and
-  `readingsAge` is 0 for a reading stamped in the future. The orchestrator examples handle a timeout
-  and a null `usedPercent`. The uninstall steps in the README and the guide say to turn off Open at
-  login first. Tests check these rows against the code.
-- The menu ages an account row by the status file's own age as well as the row's stored reading age,
-  so a stale row dims and shows how long ago it was read even when the tool has stopped rewriting
-  the status file. The menu also reads a status file whose `next` entries have no `reason`. It used
-  to count the stored reading age alone, so a stalled writer kept a row looking fresh, and it failed
-  to read such a file.
-- The writer that saves the tool's files refuses to append to or lock a file that has another hard
-  link, and tells you to move the file aside in Terminal. It repeats a write an interrupt cut short,
-  syncs the folder after each file replace, sets each folder it creates to 0700 whatever the umask,
-  and refuses a file name with a NUL byte. It used to write through a linked file, fail on an
-  interrupted write, and let the umask narrow a new folder's mode.
-- The gate scripts report what they skip and reject bad input. `scripts/check-safety.sh` and
-  `scripts/check-readme.sh` print `banned-strings: list absent, skipped` when the local list is
-  missing, and `scripts/check.sh` prints the number of skipped tests. `scripts/release-notes.sh`
-  fails when an entry holds more than 120,000 characters, counted as characters in every locale.
-  `scripts/build-app.sh` fails when it cannot read the version, and `scripts/package-release.sh`
-  requires the first line of the packaged tool's `--version` to equal the release version. They used
-  to skip the list without a word, build as version 0.0.0 and accept any output that held the
-  version.
-- Open at login shows "Approve Open at login in System Settings." under its checkbox when the system
-  still waits for your approval, and a refresh clears an old Open at login error and reads the
-  system's state again. The app stops retrying a sign-in notice for an account you removed. It used
-  to keep an old error until the next change and keep the notice of a removed account.
-- The architecture guide opens with a module map: each folder of `Sources/`, its job, what it
-  depends on and what uses it. CONTRIBUTING.md has a "Working in the code" section on how to run one
-  test suite, how the tests are laid out and the no-screen rules, and `llms.txt` links both. Two
-  outdated code comments are corrected, and a few more say where the safety scan and the lock order
-  apply.
-- The menu, the `pick` end of day, the end date check and the Manage window's end date field read
-  the end day in one time zone, the system's, and a running process follows a zone change at its
-  next read. A Manage window that is already open keeps the zone it opened with. The app used to
-  read the system zone once, so after a zone change it kept the old day while a new `pick` used the
-  new one.
-- The safety scan catches more. `scripts/check-safety.sh` matches imports of Security, Network,
-  WebKit and XCTest however they are spaced or led by a keyword, stream and socket calls, the
-  `execl`, `fork`, `vfork` and `forkpty` calls, `NSAppleScript`, a shell named in the runner, and
-  the `--bare` and `--safe-mode` flags outside the files that refuse them. Only the two runner files
-  that build a child can name the process type, and each `Process` there must set its environment
-  within 8 lines. The scan fails on any whole token-shaped literal in Sources or Tests, so three
-  tests build theirs at run time, and a sign-in check test no longer falls through to a `claude` on
-  the host. CONTRIBUTING.md lists the rules. The scan used to miss these and to exempt the whole
-  runner folder.
-- Each duplicated helper has one home: the ISO 8601 reader, the pick lock guard, the one-decimal
-  percent format, the tool error text lookup and the window display names, which the menu and Manage
-  both read from `WindowName`. Four members only tests used moved to test support, the meter order
-  lives on `MetersModel.ordered`, three test files are renamed to match their suites, and the
-  private refresh recorder is named for what it stores. The change keeps behavior.
-- The docs check now reads `skill/agent-balancer/SKILL.md`, `docs/CONTRACT.md` and `llms.txt` as
-  well as the README and the guide, flags on a wrapped command line included. It fails, and names
-  the file, when a command or flag they show is not in `--help`.
-- The engine types and the engine table that other vendors will use are in place, and nothing uses
-  them yet. A stored account or reading can carry an optional `engine` field, and a file without it
-  reads as `claude`. Golden files pin the current `pick`, `status`, `refresh`, `doctor` and `run`
-  output.
-- `refresh` and `signin-check` share one end earlier than the menu's timeout, so the status is still
-  rebuilt, and a sign-in check cut short by that end says so. `refresh`, `pick` and `signin-check`
-  end their `claude` child processes on SIGTERM. `refresh` and `pick` warn when the status could not
-  be rebuilt because another command holds its lock, and `pick --json` adds a `warnings` list only
-  in that case.
-- The big files for tokens, launch files, messages, the refresher, status rejections and the menu
-  format are split into files in the same folders. Behavior does not change.
-- `docs/ARCHITECTURE.md` opens with a start-here index: a short map, a table of the sections to read
-  for each kind of change, and an index of the binding contracts.
-- Date and time text in the menu, the Manage window and the CLI comes from one shared formatter, and
-  every place that reads an end date uses one shared `yyyy-MM-dd` day reader. What you see does not
-  change.
-- Claude Code runs through the provider layer, and one function builds the runner that every command
-  uses. Output does not change.
-- `doctor` no longer prints the plan tier, `config show` prints it only with `--emails`, and a plan
-  change's issue text names no plan. The safety scan now fails on the file names of vendor sign-ins
-  and on vendor log, transcript and endpoint names in the sources.
-- `pick --engine <engine>` and `pick --task <name>` choose across engines, and `config set
-  task.<name> a,b` sets the engines a task may use. `status --json` gains `engines` and `tasks` once
-  an account of another engine exists. Plain `pick` output does not change, and the tool interface
-  number rises from 2 to 3.
-- The Manage window's view model file is split into four files in the same folder. Behavior does not
-  change.
-- `agent-balancer add <label> --engine codex` adds your Codex account; `refresh` reads its 5-hour
-  and weekly usage through `codex app-server`, and `status` shows a row for it. A Codex read that
-  fails or does not match the expected shape leaves no reading, so the account is not picked. `run`
-  does not start Codex yet.
-- `pick --engine codex`, or `--task` with a task that lists codex, can return a Codex account with
-  its recipe, and `run <label>` starts Codex in your terminal and reads its usage again when the
-  session ends. A Claude run and a Claude recipe no longer pass along an ambient `CODEX_HOME`, and a
-  task that lists claude and codex skips Claude, with its reason, when only Claude is refused.
-- The README, guide, contract, orchestrator page and `llms.txt` say the tool is for your own
-  accounts with no pooling and no rollover, and name each engine's documented source. They say Grok
-  and Antigravity are not supported yet, and why. The guide adds an optional handoff template that
-  you fill in by hand.
-- With a Codex account added, the menu groups accounts by engine, each section with its meters and
-  how long ago it was read. "Expiring soon" names up to two accounts whose weekly limit resets
-  within a day with at least 20% left, each in its own terms, such as "Codex work: 60% of this week
-  resets in 5 h". A Codex account that cannot be read shows why and the command that fixes it, and
-  one malformed engine entry no longer hides the other engines. A Claude-only setup looks as before.
-- `agent-balancer mcp` serves `status` and `pick` to an MCP client such as Claude Code or Codex over
-  stdio: `status` answers with the bytes of `status --json --cached`, and `pick` is the same pick as
-  the CLI as a launcher, with the same lease and log line. The server never runs a recipe, and it
-  frees each pick's child processes once it answers, so a long session keeps finding accounts. `mcp
-  --print-config` prints the setup line for Claude Code and the config block for Codex, and writes
-  nothing.
-- `agent-balancer add <label> --engine codex --kind folder` makes a Codex account in a folder the
-  tool creates under its own data folder, and `agent-balancer login <label>` and `logout <label>`
-  run Codex's own login and logout there; a typed pick or `run --print-command` sets `CODEX_HOME` in
-  its line. `agent-balancer remove` signs the account out first, deletes `config.toml` only while it
-  holds exactly the line the tool wrote, keeps any other file and names the folder, and keeps the
-  account with exit 1 when Codex does not sign it out. `refresh` and `status` tell a signed-out
-  folder account to run `agent-balancer login <label>`, and `pick` leaves out a folder account whose
-  folder cannot be used.
-- An account whose last day has no local midnight, such as 2026-03-29 in the Azores or Beirut, now
-  ends when that day is over instead of an hour into the next one, and the pick, the status and the
-  menu agree on the moment.
-- A data file, a Codex or probe reply, a session record or an MCP request nested hundreds of levels
-  deep no longer ends the CLI, the menu app or the MCP server; it reads as one that does not parse,
-  and caller settings say they are nested too deeply. The tool writes UTF-8; a file saved as UTF-16
-  now reads as not valid JSON.
-- The menu's refresh error line cuts token-shaped text as the Manage accounts bar does: both read a
-  failed command's first line through one rule. A token in a refused tool's path shows as
-  `[redacted]` there; every other line reads as before.
-- Upkeep, which `pick` and `refresh` run, now deletes a temporary file a stopped write left in the
-  data folder, `state/`, `backups/`, `logs/`, `locks/` or a Codex account's folder once it is a
-  minute old and no write holds it; each write locks its temporary file until the file is in place,
-  so upkeep never takes the file of a write still running. Upkeep keeps the newest 5 damaged-event
-  copies and config backups and deletes older ones, and never deletes a file with another hard link.
-- Antigravity, not verified with a real account yet, stays off unless you turn it on; it then takes
-  your one free personal account but reads nothing, not even on a click, until a tested agy version
-  is recorded, and `status` shows `no_tested_version` with `agent-balancer doctor`. Signed-out rows
-  of every engine name a command that runs.
-- `remove` moves a Codex folder account's `config.toml` to a new random name before it deletes it,
-  so a `config.toml` another program saves at that moment stays; a file that fails the check moves
-  back, and when another file took its name meanwhile, or it cannot move back, it stays under the
-  random name, which `remove` names. `doctor` names each folder in the data folder's `engines/codex`
-  whose name can be a label and that no account uses, with the steps to sign it out with Codex or
-  delete it, and never opens anything in it; it also checks the modes and access lists of `engines`,
-  `engines/codex` and each Codex folder account's folder.
 
 ## 1.2.0
 

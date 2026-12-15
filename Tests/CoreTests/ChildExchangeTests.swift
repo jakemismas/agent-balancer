@@ -270,4 +270,41 @@ import Testing
         }
         #expect(w.home.fakeLines("codex-args.log").isEmpty)
     }
+
+    /// Only the engine table's app-server list, with the tool's own requests and answer id,
+    /// starts `codex`: any other argument list, request list or answer id starts nothing.
+    @Test func anExchangeOffTheTableIsRefusedBeforeAnythingStarts() throws {
+        let w = try World()
+        let table = EngineTable.CodexCommands.appServer
+        let requests = CodexWire.requests
+        func command(
+            _ arguments: [String] = table, _ sent: [Data] = requests,
+            answer: Int = CodexWire.rateLimitsID
+        ) -> ChildCommand {
+            .exchange(.codex, arguments: arguments, requests: sent, responseID: answer)
+        }
+        let extra = Data(#"{"method":"thread/start","id":4,"params":{}}"#.utf8)
+        let refresh = Data(#"{"method":"account/read","id":2,"params":{"refreshToken":true}}"#.utf8)
+        for (note, refused) in [
+            ("help", command(["--help"])), ("no arguments", command([])),
+            ("one more argument", command(table + ["--listen"])),
+            ("one more request", command(table, requests + [extra])),
+            ("one request less", command(table, Array(requests.dropLast()))),
+            (
+                "an altered request",
+                command(table, [requests[0], requests[1], refresh, requests[3]])
+            ),
+            ("another order", command(table, Array(requests.reversed()))),
+            ("no requests", command(table, [])),
+            ("another answer", command(answer: CodexWire.accountID)),
+        ] {
+            #expect(throws: ToolError.self, "\(note)") {
+                _ = try w.runner.exchange(refused, passProxyEnv: false, timeout: 5)
+            }
+        }
+        #expect(w.home.fakeLines("codex-args.log").isEmpty)
+        // The table's own exchange still starts and reads.
+        #expect(Self.lines(try w.exchange()).count == 3)
+        #expect(w.home.fakeLines("codex-args.log") == ["app-server"])
+    }
 }

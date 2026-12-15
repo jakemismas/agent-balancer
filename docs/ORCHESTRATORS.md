@@ -76,8 +76,9 @@ fields:
 ### Step 3: launch
 
 A program starts `claude` itself with the recipe: its own environment, minus every name in
-`unsetEnv`, plus every entry of `env`, and `args` after its own flags, as an argument array. Use
-the same `--model` for `claude` as for `pick`.
+`unsetEnv` and each name of the protected families it holds (see
+[Launch Claude Code](#launch-claude-code)), plus every entry of `env`, and `args` after its own
+flags, as an argument array. Use the same `--model` for `claude` as for `pick`.
 
 `agent-balancer run <label>` is the other way to start Claude Code, and it is for a person in their
 own terminal. It takes the label you give it and does not pick, so it never decides which account
@@ -126,8 +127,13 @@ answer = json.loads(done.stdout)
 if done.returncode == 2:
     raise SystemExit("No account has room: " + answer["reason"])
 
-# Step 3: launch with the recipe in the answer.
-env = {name: value for name, value in os.environ.items() if name not in answer["unsetEnv"]}
+# Step 3: launch with the recipe in the answer, without the protected families either.
+FAMILIES = ("ANTHROPIC_", "CLAUDE_CODE_", "CLAUDE_BG_", "CLAUDE_BRIDGE_", "CLAUDE_RUNNER_", "CCR_",
+            "CLAUDE_LOCAL_OAUTH_")
+def kept(name):
+    family = name.startswith(FAMILIES) and name != "CLAUDE_CODE_CHILD_SESSION"
+    return name not in answer["unsetEnv"] and not family
+env = {name: value for name, value in os.environ.items() if kept(name)}
 env.update(answer["env"])
 subprocess.run(["claude", "-p", "--model", MODEL, *answer["args"], "Summarize the open issues"], env=env)
 ```
@@ -208,7 +214,50 @@ A made-up answer for a folder account labeled `lab`:
     "CLAUDE_CODE_REMOTE_SETTINGS_PATH",
     "CLAUDE_CODE_MOCK_REMOTE_SETTINGS",
     "CLAUDE_JOB_DIR",
-    "CLAUDE_PID"
+    "CLAUDE_PID",
+    "CODEX_HOME",
+    "AGENT_PROXY_AUTH_TOKEN",
+    "ANTHROPIC_AWS_API_KEY",
+    "ANTHROPIC_CONFIG_DIR",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "ANTHROPIC_FEDERATION_RULE_ID",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+    "ANTHROPIC_IDENTITY_TOKEN",
+    "ANTHROPIC_IDENTITY_TOKEN_FILE",
+    "ANTHROPIC_ORGANIZATION_ID",
+    "ANTHROPIC_PROFILE",
+    "ANTHROPIC_SCOPE",
+    "ANTHROPIC_SERVICE_ACCOUNT_ID",
+    "ANTHROPIC_UNIX_SOCKET",
+    "ANTHROPIC_WORKSPACE_ID",
+    "CCR_OAUTH_TOKEN_FILE",
+    "CLAUDE_BG_AUTH_SNAPSHOT_PATH",
+    "CLAUDE_BG_CLAIM_AUTH",
+    "CLAUDE_BG_PTY_AUTH",
+    "CLAUDE_BG_RV_AUTH",
+    "CLAUDE_BG_SESSION_CREDENTIAL",
+    "CLAUDE_BG_SOCKET_TOKENS_PATH",
+    "CLAUDE_BRIDGE_BASE_URL",
+    "CLAUDE_BRIDGE_OAUTH_TOKEN",
+    "CLAUDE_BRIDGE_SESSION_INGRESS_URL",
+    "CLAUDE_CODE_API_BASE_URL",
+    "CLAUDE_CODE_FEDERATION_CACHE_DIR",
+    "CLAUDE_CODE_GATEWAY_TOKEN",
+    "CLAUDE_CODE_HOST_AUTH_ENV_VAR",
+    "CLAUDE_CODE_HOST_CREDS_FILE",
+    "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
+    "CLAUDE_CODE_SESSIONS_OAUTH_TOKEN",
+    "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
+    "CLAUDE_ENV_FILE",
+    "CLAUDE_LOCAL_OAUTH_API_BASE",
+    "CLAUDE_LOCAL_OAUTH_APPS_BASE",
+    "CLAUDE_LOCAL_OAUTH_CONSOLE_BASE",
+    "CLAUDE_REMOTE_TOOLS_BRIDGE_URL",
+    "CLAUDE_SESSION_INGRESS_TOKEN_FILE",
+    "CLAUDE_TRUSTED_DEVICE_TOKEN",
+    "USE_LOCAL_OAUTH",
+    "USE_STAGING_OAUTH"
   ]
 }
 ```
@@ -222,7 +271,7 @@ The fields a launcher relies on, stable in schema version 1:
 | `reason` | Why, in every answer. Show it; do not parse it |
 | `env` | Names and values to add to the environment of `claude`. Null at exit 2 and with `--dry-run` |
 | `args` | Arguments to put after your own flags: always `--settings` and a path. Null at exit 2 and with `--dry-run` |
-| `unsetEnv` | Names to remove from the environment of `claude`: a fixed list plus each protected name your own environment holds, less any name `env` sets. A list under `--caller launcher`; null at exit 2 and with `--dry-run` |
+| `unsetEnv` | Names to remove from the environment of `claude`: a fixed list that never depends on an environment and names every account home variable, such as `CODEX_HOME`, and every credential and sign-in name the tool lists by name, plus each other protected name the environment `pick` runs in holds, less any name `env` sets. Remove the protected families your own environment holds as well (see Launch Claude Code). A list under `--caller launcher`; null at exit 2 and with `--dry-run` |
 | `candidates` | One entry per account, with `label` and `eligible`, and a `reason` to show |
 
 `launchPrefix`, `launchArgs` and `backgroundOnly` belong to the typed form below. Ignore fields you
@@ -230,8 +279,13 @@ do not know: new ones may appear within schema version 1.
 
 ## Launch Claude Code
 
-Start `claude` with your own environment, minus every name in `unsetEnv`, plus every entry of
-`env`, and with `args` after your own flags, as an argument array. Never paste any of it into a
+Start `claude` with your own environment, minus every name in `unsetEnv` and each name of the
+protected families your environment holds, plus every entry of `env`, and with `args` after your
+own flags, as an argument array. The protected families are every `ANTHROPIC_*` name, every
+`CLAUDE_CODE_*` name but `CLAUDE_CODE_CHILD_SESSION`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`,
+`CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name. `unsetEnv` names a family name that the
+tool does not list by name only when the environment `pick` runs in holds it, and the MCP server's
+`pick` runs in the server's environment, not yours. Never paste any of it into a
 shell string, and never branch on the account kind: the recipe is the same for every account. Your
 own flags carry the same `--model` you gave `pick`.
 
@@ -318,8 +372,10 @@ then its row in `status --json` is unavailable, with `agent-balancer doctor` as 
 
 `agent-balancer status --json --cached` reads saved readings only. It starts no child process and
 spends no model call, so use it for every periodic read. Plain `agent-balancer status --json` may
-check sign-in state. For changes, keep the `cursor` of each `agent-balancer events --json` answer
-and pass it back with `--after`. [CONTRACT.md](CONTRACT.md#what-changed) has the rules.
+check sign-in state. `agent-balancer status --line` prints one line for a person's own status
+line; a program does not parse it. For changes, keep the `cursor` of each
+`agent-balancer events --json` answer and pass it back with `--after`.
+[CONTRACT.md](CONTRACT.md#what-changed) has the rules.
 
 ### Usage, sign-in state and settings in one read
 
@@ -412,15 +468,19 @@ command = "/opt/homebrew/bin/agent-balancer"
 args = ["mcp"]
 ```
 
-- `status` takes no input. Its answer is the document of `agent-balancer status --json --cached`,
-  the same bytes, and it starts no child process.
+- `status` takes no input. Its answer is the document of `agent-balancer status --json --cached`
+  without any account's email or plan name and without the names of running sessions, since the
+  answer goes into the client's model context, and so to that client's vendor. It starts no
+  child process.
 - `pick` is `agent-balancer pick --json --caller launcher` run in the server, with the same lease,
-  the same line in the tool's pick log and, for the same inputs, the same answer. Each input is
+  the same line in the tool's pick log and, for the same inputs, the same answer the command gives
+  in the server's environment. Launch from it as [Launch Claude Code](#launch-claude-code) says,
+  so you remove the protected families your own environment holds too. Each input is
   optional and stands for one flag: `model` for `--model`, `settings` (a JSON object) for
   `--settings`, `fullLogin` for `--full-login`, `exclude` (a list of labels) for `--exclude`,
   `dryRun` for `--dry-run`, `engine` for `--engine` and `task` for `--task`.
 
-The text of each answer is the JSON the command prints, so read it as the sections above say. A
+The text of each answer is the JSON the list above names, so read it as the sections above say. A
 null `label` is the command's exit 2: nothing fits, so do not launch. A refusal, the command's
 exit 1, comes back with `isError` true and the command's error text. The server hands the recipe
 back and never starts it: launch as [Launch Claude Code](#launch-claude-code) says, or start its

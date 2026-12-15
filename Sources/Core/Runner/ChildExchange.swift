@@ -100,11 +100,12 @@ enum ChildExchange {
     /// setting is made once for the process.
     private static let ignoresBrokenPipe: Void = { signal(SIGPIPE, SIG_IGN) }()
 
+    /// `killSignal` is the kill signal; tests give one a child survives, as a stuck child does.
     static func run(
         executable exe: URL, program: String, arguments: [String],
         environment env: [String: String], workingDirectory: URL, requests: [Data],
         responseID: Int, timeout: TimeInterval, outputCap: Int,
-        closeGrace: TimeInterval = closeGrace
+        closeGrace: TimeInterval = closeGrace, killSignal: Int32 = SIGKILL
     ) throws -> RunOutput {
         let timeout = ChildDeadline.allowed(timeout)
         if timeout <= 0 {
@@ -187,10 +188,12 @@ enum ChildExchange {
             proc.terminate()
             ended = finished.wait(timeout: .now() + killGrace) == .success
             if !ended {
-                kill(proc.processIdentifier, SIGKILL)
-                finished.wait()
+                kill(proc.processIdentifier, killSignal)
+                ended = finished.wait(timeout: .now() + ChildProcess.killWait) == .success
             }
         }
+        // One that outlives the kill signal is left running and read as a timeout.
+        let abandoned = !ended
         ChildRegistry.shared.holdIfStopping()
         if drained.wait(timeout: .now() + 2) == .timedOut {
             outPipe.fileHandleForReading.readabilityHandler = nil
@@ -203,10 +206,10 @@ enum ChildExchange {
             all.append(line)
         }
         return RunOutput(
-            status: timedOut ? -1 : proc.terminationStatus,
+            status: timedOut || abandoned ? -1 : proc.terminationStatus,
             stdout: Scrubber.tokenPass(joined),
             stderr: Scrubber.scrubText(String(decoding: errData, as: UTF8.self)),
-            timedOut: timedOut, truncated: found.over || errOver)
+            timedOut: timedOut || abandoned, truncated: found.over || errOver)
     }
 
     /// The `id` of a request, or nil for a notification, which has none.

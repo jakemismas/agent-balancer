@@ -53,17 +53,20 @@ import Testing
 
     /// Makes a file as a writer that is gone left it, its folders at 0700, and dates it
     /// `written`. It holds no lock at any time: a lock let go of stays held while a child that
-    /// another test is starting keeps a copy of its handle.
+    /// another test is starting keeps a copy of its handle. With no `body`, a file in a Codex
+    /// account's folder holds the start of the tool's config text, as a cut write of it does, and
+    /// any other is empty.
     @discardableResult
     func plant(
-        _ t: TestHome, _ folders: [String], _ name: String, _ body: String = "", written: Date
+        _ t: TestHome, _ folders: [String], _ name: String, _ body: String? = nil, written: Date
     ) throws -> URL {
         try NoFollowWriter(root: t.context.dataRoot).prepare(folders: folders)
         let file = url(t, folders, name)
         let fd = open(file.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o600)
         let opened = errno
         try #require(fd >= 0, "\(file.path): errno \(opened)")
-        let bytes = Array(body.utf8)
+        let codex = folders == CodexFolder.folders(label: Self.label)
+        let bytes = Array((body ?? (codex ? String(CodexFolder.configText.prefix(9)) : "")).utf8)
         let wrote = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
         let failed = errno
         close(fd)
@@ -329,14 +332,15 @@ import Testing
         let codex = CodexFolder.folders(label: Self.label)
         let config = CodexFolder.configText
         let size = config.utf8.count
-        // Nothing yet, its first byte, all but its last byte, and the whole of the config file
-        // the tool writes there.
-        let starts = ["", String(config.prefix(1)), String(config.dropLast()), config]
-        // Another program's file of the same size, one that differs only in its last byte, one
-        // byte more, and a short one that is not its start.
+        // Its first byte, all but its last byte, and the whole of the config file the tool writes
+        // there.
+        let starts = [String(config.prefix(1)), String(config.dropLast()), config]
+        // Nothing yet, which no byte shows to be the tool's, another program's file of the same
+        // size, one that differs only in its last byte, one byte more, and a short one that is not
+        // its start.
         let others = [
-            String(repeating: "x", count: size), String(config.dropLast()) + "x", config + "x",
-            "{\"cut",
+            "", String(repeating: "x", count: size), String(config.dropLast()) + "x",
+            config + "x", "{\"cut",
         ]
         let cut = try starts.enumerated().map {
             try plant(t, codex, ".tmp-00000000000000b\($0.offset)", $0.element, written: old)
@@ -352,7 +356,30 @@ import Testing
         }
         Self.pass(t.context, at: now)
         for file in cut + elsewhere { #expect(!exists(file), "\(file.path)") }
-        for (file, body) in zip(kept, others) { #expect(text(file) == body, "\(file.path)") }
+        for (file, body) in zip(kept, others) {
+            #expect(exists(file) && text(file) == body, "\(file.path)")
+        }
+    }
+
+    /// An empty file of the temporary name shape in a Codex account's folder stays: no byte shows
+    /// it to be the tool's, so one that a write of the tool's left before its first byte stays
+    /// for the person to delete. In a folder only the tool writes in, the same file goes.
+    @Test func anEmptyTemporaryFileStaysWhereItsBytesMustBeTheTools() throws {
+        let t = try home()
+        let now = second()
+        let old = now.addingTimeInterval(-120)
+        let name = ".tmp-0123456789abcdef"
+        let codex = CodexFolder.folders(label: Self.label)
+        let kept = try plant(t, codex, name, "", written: old)
+        let gone = try plant(t, Layout.stateFolders, name, "", written: old)
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        let config = Data(CodexFolder.configText.utf8)
+        #expect(
+            try !writer.removeStaleTemporary(
+                folders: codex, name: name, staleAt: now, startOf: config))
+        Self.pass(t.context, at: now)
+        #expect(exists(kept) && text(kept) == "")
+        #expect(!exists(gone))
     }
 
     // MARK: The clock

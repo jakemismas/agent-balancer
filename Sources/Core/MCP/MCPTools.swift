@@ -11,11 +11,22 @@ public enum MCPTool: String, CaseIterable, Sendable {
         switch self {
         case .status:
             return
-                "Every account's saved usage, sign-in state and next launch: the JSON document `agent-balancer status --json --cached` prints, the same bytes. Starts no child process. It informs; only pick decides a launch."
+                "Every account's saved usage, sign-in state and next launch: the JSON document `agent-balancer status --json --cached` prints, without any account's email or plan name and without the names of running sessions. Starts no child process. It informs; only pick decides a launch."
         case .pick:
             return
-                "Choose the account for the next launch: the pick of `agent-balancer pick --json --caller launcher` with the same inputs, the same lease, the same picks.log line and the same JSON answer. A pick runs the same sign-in checks and usage probes that command runs, and the server never runs the recipe. Start the program the answer names with your own environment minus every name in unsetEnv, plus every entry of env, and with args after your own flags. One pick is for one launch; never reuse a recipe. A null label means nothing fits: do not launch."
+                "Choose the account for the next launch: the pick of `agent-balancer pick --json --caller launcher` with the same inputs, run in this server's environment, with the same lease, the same picks.log line and the same JSON answer. A pick runs the same sign-in checks and usage probes that command runs, and the server never runs the recipe. Start the program the answer names with your own environment minus every name in unsetEnv and each name of the protected families your environment holds (\(Self.families)), plus every entry of env, and with args after your own flags. unsetEnv names a family name the tool does not list by name only when this server's environment holds it. One pick is for one launch; never reuse a recipe. A null label means nothing fits: do not launch."
         }
+    }
+
+    /// The protected families a launcher removes from its own environment, named from the group
+    /// itself, since `unsetEnv` can list only the names the code knows.
+    static var families: String {
+        let plumbing = ProtectedEnv.plumbingPrefixes
+        let code = ProtectedEnv.codePrefix
+        return "every \(ProtectedEnv.anthropicPrefix) name, every \(code) name but "
+            + "\(ProtectedEnv.childSessionVariable), and every "
+            + plumbing.dropLast().joined(separator: ", ") + " and " + (plumbing.last ?? "")
+            + " name"
     }
 
     /// The tool's input schema: an object schema that names each input and takes no other.
@@ -59,14 +70,15 @@ struct MCPTools: Sendable {
         }
     }
 
-    /// `status --json --cached`: the same bytes, from the function that command prints, so no
-    /// child process starts.
+    /// `status --json --cached` without any email, plan name or session name, from the function
+    /// that command prints, so no child process starts.
     func status(_ arguments: [String: Any]) -> MCPToolOutcome {
         if let name = arguments.keys.sorted().first {
             return .invalid("status takes no input, and got \(Display.safe(name, limit: 64)).")
         }
         do {
-            return .answer(text: try StatusBuilder.cachedText(context: context), isError: false)
+            let text = try StatusBuilder.mcpText(of: StatusBuilder.cachedText(context: context))
+            return .answer(text: text, isError: false)
         } catch {
             return .answer(text: ToolError.text(of: error), isError: true)
         }

@@ -876,4 +876,32 @@ extension RemoveAndReplaceRuleTests {
             else { exit(2) }
         }
     }
+
+    /// With no zone bound, each read takes the system zone as it is now, so a zone that changes
+    /// between two calls moves the zone, the end of an account's day and the machine's zone with
+    /// nothing told to look again, as the menu app and the MCP server need. A zone bound to a
+    /// task still wins.
+    @Test func aZoneChangeBetweenTwoCallsMovesTheZoneWithNothingToldToLookAgain() async {
+        await #expect(processExitsWith: .success) {
+            setenv("TZ", "America/Los_Angeles", 1)
+            NSTimeZone.resetSystemTimeZone()
+            guard LocalTime.zone.identifier == "America/Los_Angeles",
+                TimeFormat.system.identifier == "America/Los_Angeles",
+                Picker.endsAtEnd("2026-11-16")
+                    == ISO8601DateFormatter().date(from: "2026-11-17T08:00:00Z")
+            else { exit(1) }
+
+            setenv("TZ", "Pacific/Auckland", 1)
+            guard LocalTime.zone.identifier == "Pacific/Auckland",
+                TimeFormat.system.identifier == "Pacific/Auckland",
+                Picker.endsAtEnd("2026-11-16")
+                    == ISO8601DateFormatter().date(from: "2026-11-16T11:00:00Z")
+            else { exit(2) }
+
+            let bound = LocalTime.$taskZone.withValue(TimeZone(identifier: "Asia/Tokyo")) {
+                LocalTime.zone.identifier
+            }
+            guard bound == "Asia/Tokyo" else { exit(3) }
+        }
+    }
 }

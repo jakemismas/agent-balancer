@@ -89,8 +89,11 @@ public struct CodexRunner: Sendable {
             passProxyEnv: passProxyEnv)
     }
 
+    /// The longest `codex --version` may run.
+    static let versionSeconds: TimeInterval = 20
+
     /// `codex --version`, in a folder account's own folder when `home` names one.
-    func version(home: URL? = nil, timeout: TimeInterval = 20) throws -> RunOutput {
+    func version(home: URL? = nil, timeout: TimeInterval = versionSeconds) throws -> RunOutput {
         let exe = try locate()
         return try ChildProcess.run(
             executable: exe, program: "codex", arguments: EngineTable.CodexCommands.version,
@@ -99,13 +102,15 @@ public struct CodexRunner: Sendable {
             inheritInput: false, rawOutput: nil)
     }
 
-    /// One exchange with `codex app-server`, as `command` names it, in a folder account's own
-    /// folder when `home` names one. Any other command is refused.
+    /// One exchange with `codex app-server`, in a folder account's own folder when `home` names
+    /// one. `command` must be the engine table's app-server list with the tool's own requests and
+    /// answer; any other command is refused before anything starts.
     func exchange(
         _ command: ChildCommand, home: URL? = nil, passProxyEnv: Bool, timeout: TimeInterval
     ) throws -> RunOutput {
         guard case .exchange(let program, let arguments, let requests, let responseID) = command,
-            program == .codex
+            program == .codex, arguments == EngineTable.CodexCommands.appServer,
+            requests == CodexWire.requests, responseID == CodexWire.rateLimitsID
         else { throw ToolError("This command is not a Codex exchange.", code: .checkFailed) }
         let exe = try locate()
         return try ChildExchange.run(

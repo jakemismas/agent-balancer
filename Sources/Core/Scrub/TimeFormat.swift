@@ -5,7 +5,7 @@ import Foundation
 /// the rule, and `TimeFormat.utc` for stored days.
 public enum TimeFormat {
     /// The machine's zone, read at each call.
-    public static var system: TimeZone { TimeZone.current }
+    public static var system: TimeZone { LocalTime.system }
 
     public static var utc: TimeZone { TimeZone(identifier: "UTC") ?? .gmt }
 

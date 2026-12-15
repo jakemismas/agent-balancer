@@ -222,9 +222,34 @@ import Testing
             let result = try service.pick(request)
             #expect(result.label == "main")
             let unset = try #require(result.unsetEnv)
-            #expect(unset == Recipe.unsetNames + ["CODEX_HOME"], "\(unset)")
+            #expect(
+                unset == ProtectedEnv.baselineUnset + ["CODEX_HOME"]
+                    + ChildEnvironmentTests.namedClaudeNames, "\(unset)")
             for name in ChildEnvironmentTests.fiveKeys {
                 #expect(!unset.contains(name), "\(name)")
+            }
+        }
+        withExtendedLifetime(t) {}
+    }
+
+    /// An MCP pick runs in the server's environment, which its client may have stripped, so a
+    /// launcher's list names every home variable and every listed credential and sign-in name a
+    /// Claude child loses, whatever that holds.
+    @Test func aLauncherRecipeOfClaudeNamesEveryOtherHomeWithNothingInherited() throws {
+        let (t, service) = try setUp([login()], ambient: [:])
+        for request in [
+            PickRequest(caller: .launcher), PickRequest(caller: .launcher, engine: Engine.claude),
+        ] {
+            let result = try service.pick(request)
+            #expect(result.label == "main")
+            let unset = try #require(result.unsetEnv)
+            #expect(
+                unset == ProtectedEnv.baselineUnset + ["CODEX_HOME"]
+                    + ChildEnvironmentTests.namedClaudeNames, "\(unset)")
+            for name in ChildEnvironment.strippedNames(for: EngineTable.claude)
+                + ChildEnvironmentTests.namedClaudeNames
+            {
+                #expect(unset.contains(name), "\(name)")
             }
         }
         withExtendedLifetime(t) {}

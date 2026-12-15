@@ -185,6 +185,7 @@ import Testing
         // Like a field, a variable the source defines counts only where the contract names it.
         let variables = Set(Recipe.unsetNames).union(ProtectedEnv.credentialNames)
             .union(ProtectedEnv.loginLocationNames).union(EnginePick.protectedNames)
+            .union([ProtectedEnv.childSessionVariable])
             .intersection(contract.matches(of: /`([A-Z][A-Z0-9_]*)`/).map { String($0.output.1) })
         let subcommands = Set(try Self.subcommands())
         let config = try #require(
@@ -281,14 +282,16 @@ import Testing
                         "| `reason` | Why, in every answer. Show it; do not parse it |",
                         "| `env` | Names and values to add to the environment of `claude`. Null at exit 2 and with `--dry-run` |",
                         "| `args` | Arguments to put after your own flags: always `--settings` and a path. Null at exit 2 and with `--dry-run` |",
-                        "| `unsetEnv` | Names to remove from the environment of `claude`: a fixed list plus each protected name your own environment holds, less any name `env` sets. A list under `--caller launcher`; null at exit 2 and with `--dry-run` |",
+                        "| `unsetEnv` | Names to remove from the environment of `claude`: a fixed list that never depends on an environment and names every account home variable, such as `CODEX_HOME`, and every credential and sign-in name the tool lists by name, plus each other protected name the environment `pick` runs in holds, less any name `env` sets. Remove the protected families your own environment holds as well (see Launch Claude Code). A list under `--caller launcher`; null at exit 2 and with `--dry-run` |",
                         "| `candidates` | One entry per account, with `label` and `eligible`, and a `reason` to show |",
                     ]
                 ),
                 (
                     "Launch Claude Code",
                     [
-                        "Start `claude` with your own environment, minus every name in `unsetEnv`, plus every entry of `env`, and with `args` after your own flags, as an argument array.",
+                        "Start `claude` with your own environment, minus every name in `unsetEnv` and each name of the protected families your environment holds, plus every entry of `env`, and with `args` after your own flags, as an argument array.",
+                        "The protected families are every `ANTHROPIC_*` name, every `CLAUDE_CODE_*` name but `CLAUDE_CODE_CHILD_SESSION`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name.",
+                        "`unsetEnv` names a family name that the tool does not list by name only when the environment `pick` runs in holds it, and the MCP server's `pick` runs in the server's environment, not yours.",
                         "Never paste any of it into a shell string, and never branch on the account kind: the recipe is the same for every account.",
                         "Launch within the lease window, `picker.leaseMinutes` (10 minutes by default).",
                         "Never reuse a recipe; pick again for the next launch.",

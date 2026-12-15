@@ -6,7 +6,9 @@ public enum Display {
 
     /// A percentage with one decimal place and a percent sign, such as `42.5%`.
     public static func percent1(_ value: Double) -> String {
-        String(format: "%.1f%%", value)
+        let text = String(format: "%.1f%%", value)
+        // The format keeps the sign of a value that rounds to zero, such as a saved -0.
+        return text == "-0.0%" ? "0.0%" : text
     }
 
     /// The first line of `text` that is not empty, with tokens cut, through `safe` and cut at 240
@@ -54,7 +56,15 @@ public enum LocalTime {
     @TaskLocal package static var taskZone: TimeZone?
 
     public static var zone: TimeZone {
-        get { taskZone ?? own ?? TimeZone.current }
+        get { taskZone ?? own ?? system }
         set { own = newValue }
+    }
+
+    /// The system zone as it is now. Foundation keeps the zone it first found until it is told to
+    /// look again, so the menu app or the MCP server, which run for days, would keep the zone they
+    /// started in after the Mac moves to another.
+    static var system: TimeZone {
+        NSTimeZone.resetSystemTimeZone()
+        return TimeZone.current
     }
 }

@@ -111,7 +111,8 @@ at most that engine's home variable, and `unsetEnv` names every account home var
 Codex, `OPENAI_API_KEY` and `CODEX_API_KEY`. It never names another vendor's key, such as
 `GEMINI_API_KEY`, `GOOGLE_API_KEY` or `XAI_API_KEY` for Codex, since that key cannot choose the
 account. A `claude` recipe keeps all five of those keys too, and its `unsetEnv` also names
-`CODEX_HOME` when your environment holds it. Typed form: `launchPrefix` is the engine's own literal,
+`CODEX_HOME` and every credential and sign-in name the tool lists by name, whatever any
+environment holds. Typed form: `launchPrefix` is the engine's own literal,
 empty when it has none, after the engine's home variable when the recipe sets one, as a Claude Code
 folder account's carries its own (for a Codex folder account `CODEX_HOME='<folder>' `, so the line
 never starts the default account), `launchArgs` is the engine's own literal argument string, and
@@ -356,8 +357,15 @@ Copy `launchPrefix` and `launchArgs` exactly. Never rebuild them, wrap the line 
 a substitution.
 
 **A launcher** is a program that starts `claude` itself. Ask for `--caller launcher`. Start
-`claude` with your own environment, minus every name in `unsetEnv`, plus every entry of `env`, and
-with `args` after your own flags, as an argument array. Never paste any of it into a shell string.
+`claude` with your own environment, minus every name in `unsetEnv` and each name of the protected
+families your environment holds, plus every entry of `env`, and with `args` after your own flags,
+as an argument array. The protected families are every `ANTHROPIC_*` name, every `CLAUDE_CODE_*`
+name but `CLAUDE_CODE_CHILD_SESSION`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`,
+`CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name. `unsetEnv` names every account home variable `env` does
+not set and every credential and sign-in name the tool lists by name, whatever any environment
+holds, but any other family name only when the environment `pick` runs in holds it, and the MCP
+`pick` runs in the server's.
+Never paste any of it into a shell string.
 
 The tool checks only the `claude` it would start itself, the first of its fixed list that exists
 (docs/ARCHITECTURE.md section 6.2), not the one your typed line or your launcher starts.
@@ -388,6 +396,24 @@ sign-in state. Only `refresh`, `pick` and a token account's `login` probe. The f
 the line `status busy: another command is updating the status. Try again.` when another command
 holds the history lock for more than 30 seconds. Nothing is wrong with the setup: wait a little and
 read again. `signin-check` exits 1 with the same line in the same case.
+
+`agent-balancer status --line` prints one line for a person's own status line
+([GUIDE.md](GUIDE.md#show-it-in-your-status-line)) from the saved `state/status.json` alone, read
+as the menu reads it. It rebuilds nothing, takes no lock, writes nothing and starts no child
+process, so the line is as old as the last rebuild. A program reads
+`agent-balancer status --json --cached` instead. The line has this shape:
+
+```
+$ agent-balancer status --line
+next: personal week 47.0% 5h 9.0% | next for fable: lab
+```
+
+It holds the label of `next.all`, that account's weekly and five-hour `usedPercent` with one
+decimal (`n/a` when there is none), then the label of `next.fable`. A null label shows as none,
+with no use after it. It names an account by its label only, never by an email, token, account id
+or plan. It exits 1 with no line when the file is missing, cannot be read, is newer than the tool
+reads, has no `next`, or holds a label the tool could not have made, and when `--json` or
+`--cached` comes with it.
 
 A row's `readingsAge` is the age of its reading in seconds, null with no reading, and 0 for a
 reading stamped in the future. A `main` account's row carries `reserve`, and `reserve.daysLeft` is
@@ -564,11 +590,15 @@ the same sign-in checks and usage probes the `pick` command runs, and the server
 program. It lists exactly two tools:
 
 - `status` takes no input. Its answer is the document `agent-balancer status --json --cached`
-  prints, the same bytes, built in the server's own process, so it starts no child process.
+  prints, without each account's `email` and `planTier`, each running session's `name` and each
+  other engine account's `plan`, built in the server's own process, so it starts no child
+  process. The answer goes into the client's model context, and so to that client's vendor; the
+  command itself still prints those fields.
 - `pick` is the pick of `agent-balancer pick --json --caller launcher`, run in the server's own
-  process: the same lease, the same line in `picks.log` and, for the same inputs, the same
-  answer. Each input is optional and is the value of one flag, and `--caller` is always
-  `launcher`:
+  process and environment: the same lease, the same line in `picks.log` and, for the same inputs,
+  the same answer the command gives there. Launch from it as a launcher does (above), removing the
+  protected families your own environment holds as well. Each input is optional and is the value
+  of one flag, and `--caller` is always `launcher`:
   - `model`: a string, as `--model`.
   - `settings`: a JSON object, the value `--settings` takes.
   - `fullLogin`: true or false, as `--full-login`.
@@ -577,7 +607,7 @@ program. It lists exactly two tools:
   - `engine`: a string, as `--engine`.
   - `task`: a string, as `--task`.
 
-A tool answers with a result whose `content` holds one `text` item: the JSON the command prints,
+A tool answers with a result whose `content` holds one `text` item: the JSON the list above names,
 without its line break. When nothing fits, that text is the answer of exit 2, with a null `label`:
 do not launch. Where the command exits 1, the result has `isError` true and its text is the
 command's error message. The server never runs the recipe: apply it as "Apply the recipe" says,
@@ -671,6 +701,17 @@ not check or delete a token file or a temporary file that may hold a token, or l
 entry that may hold one: one named like a token file or a launch folder in other letter case, or a
 link, a file, another user's folder or an entry it cannot check where a label's launch folder
 belongs.
+
+`run`, and `login` when it starts Claude Code or `codex login` for a folder account, start the
+program with your terminal attached. When standard input is a terminal and `agent-balancer` is its
+foreground job, the program's process group becomes the terminal's foreground group as soon as it
+starts, so the program can set the terminal's mode and read keys, and Ctrl-C and Ctrl-\ reach the
+program, not `agent-balancer`. When the program ends, `agent-balancer` takes the terminal back
+before it prints or exits; an interrupt, terminate or hangup signal sent to `agent-balancer` itself
+takes the terminal back first, then ends it as before. With input from a pipe or a file, or with
+`agent-balancer` in the background, the start is as before. Ctrl-Z stops the program, not
+`agent-balancer`, so the shell does not get the terminal back until the program continues, for
+example after `kill -CONT` with its process id from another terminal, or ends.
 
 Applying a link change (`link`, `link --repair`, `link --accept-source-change`, `unlink`) also needs a
 person at an interactive terminal who types the label (or `accept`) back. Input from a pipe is

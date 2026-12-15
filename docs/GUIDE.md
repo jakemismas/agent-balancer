@@ -164,7 +164,10 @@ in `agent-balancer status --json`, next to each account's usage windows and sign
   the status records it, even when its reading is fresh.
   `agent-balancer pick` refreshes readings that are too old, then returns a recipe: the
   environment and arguments to launch `claude` with.
-- `agent-balancer run <label>` starts Claude Code on one account for you. Programs and skills
+- `agent-balancer run <label>` starts Claude Code on one account for you. The session has your
+  terminal while it runs, so Ctrl-C reaches the session, and `agent-balancer run` takes the
+  terminal back when the session ends. Ctrl-Z stops the session alone
+  ([CONTRACT.md](CONTRACT.md)). Programs and skills
   call `agent-balancer pick --json` before every launch. The calling rules are in
   [CONTRACT.md](CONTRACT.md), and [ORCHESTRATORS.md](ORCHESTRATORS.md) shows a program that
   follows them.
@@ -224,6 +227,58 @@ such as one your repository ignores, fill them in by hand, and ask the new sessi
 4. Pointers: the files, branches and commands that matter.
 5. Next steps: what to do next, in order.
 6. Open questions: what is still undecided.
+
+agent-balancer never moves a running task to another account. Resuming a Claude Code session on
+another of your accounts is untested: it was checked against Claude Code's documentation only, not
+run with real accounts. That documentation gives each configuration folder its own session history
+and its own claude.ai login or API key. A login account and token accounts share the default folder
+and its session history. For Claude Code 2.1.341 or later, the documentation gives
+`claude -p --continue --allow-account-switch` for a resume that stops with a "This session was
+started with" message. To carry work to another account, fill in the template and start a new
+session on that account.
+
+## Show it in your status line
+
+This status line is optional and docs only: agent-balancer never writes it. Claude Code shows a
+line of your own at the bottom of each session: it runs the command your settings name and shows
+what that command prints. To show the tool's next account there, paste this into your own Claude
+Code settings, such as `~/.claude/settings.json`, yourself:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "/opt/homebrew/bin/agent-balancer status --line"
+  }
+}
+```
+
+On an Intel Mac, the path is `/usr/local/bin/agent-balancer`. The command prints one line: the
+account the next launch would use, with its weekly and five-hour use, then the account for a Fable
+launch, with none in place of an account when no account has room. Settings hold one status line,
+so this replaces one you already have. To keep yours, have your own status line script run the
+same command as its last line: Claude Code shows each line a script prints as a row of its own.
+
+The command prints no line and exits 1 when it cannot show one: no status is saved yet, the tool
+refuses a folder of its own, or you ran `agent-balancer uninstall`. Claude Code then shows a
+blank status line, so a script that ends with the command loses its own rows too. To keep them,
+guard the call so your script still exits 0: end it with `agent-balancer status --line || true`,
+with the tool's full path as in the setting above.
+
+Its limits:
+
+- It shows the tool's own data only: the status the tool saved last, which the menu bar app saves
+  again each minute while it runs. The tool picks again at each launch, so a launch can get
+  another account than the line shows.
+- It never refreshes a reading, starts no other program, writes nothing and reads nothing from
+  `~/.claude`. It ignores the session data Claude Code sends it.
+- Claude Code runs it when a session starts and again after events such as each new reply, so the
+  line changes only then.
+- Claude Code's own usage data for a status line comes only after the session's first API
+  response, and only for claude.ai Pro, Max, and Ultra subscribers, or behind a Claude apps gateway
+  that sets a spend limit for you. Its five-hour, seven-day and spend limit windows may each be
+  absent, and it has no window for the largest model tier, which the tool tracks as its Fable
+  meter. The line does not use that data.
 
 ## What it does not do
 
@@ -389,14 +444,17 @@ why and names each copy that is still there.
 
 ## Uninstall
 
-1. `agent-balancer uninstall` lists what the tool made as counts and removes its own files after
+1. If you pasted the status line setting into your own Claude Code settings, remove it yourself.
+   The tool never wrote it and does not remove it, and once the tool is gone its command fails
+   after every reply and blanks your status line.
+2. `agent-balancer uninstall` lists what the tool made as counts and removes its own files after
    you type the word uninstall at its prompt in your own terminal. A launch file a session may
    still read stays, with no token in it. Account folders and their logins stay. It removes each
    link it still lists in them that points where it made it point. A folder account you removed
    earlier is no longer listed, so its links stay: run `agent-balancer unlink <label>` before
    you remove a folder account.
-2. Open App Settings, which the gear in the title bar of Manage accounts opens, and turn off Open at login.
-3. Drag the app to the Trash.
-4. `brew uninstall agent-balancer`.
+3. Open App Settings, which the gear in the title bar of Manage accounts opens, and turn off Open at login.
+4. Drag the app to the Trash.
+5. `brew uninstall agent-balancer`.
 
 Tokens may keep working until their year ends: uninstalling does not cancel them.

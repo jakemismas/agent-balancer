@@ -73,8 +73,13 @@ public struct CodexReader: Sendable {
     private let provider: CodexProvider
     private let writer: NoFollowWriter
 
-    /// Seconds to wait for another read of the same account.
-    static let lockWaitSeconds: TimeInterval = 70
+    /// Seconds to wait for another read of the same account: the longest that read holds the
+    /// account's lock, its `--version` child and its exchange with the graces after it, and 5
+    /// more, as a Claude read waits for a probe.
+    static func lockWait(_ config: Config) -> TimeInterval {
+        CodexRunner.versionSeconds + Double(config.probe.timeoutSeconds)
+            + ChildExchange.closeGrace + ChildExchange.killGrace + 5
+    }
 
     public init(context: ToolContext, config: Config, store: ReadingStore? = nil) {
         self.init(context: context, config: config, store: store, candidates: nil)
@@ -122,10 +127,12 @@ public struct CodexReader: Sendable {
                 {
                     return result(.fresh(early))
                 }
-                guard
+                // The wait ends with the command's children; past that end the read is a timeout.
+                let wait = ChildDeadline.allowed(Self.lockWait(config))
+                guard wait > 0,
                     let lock = try writer.acquireLock(
                         folders: Layout.locksFolders, name: Layout.lockName(account.label),
-                        wait: Self.lockWaitSeconds)
+                        wait: wait)
                 else { return result(.unavailable(.timeout, note: nil)) }
                 defer { lock.release() }
                 guard Refresher.registryStillHolds(account, context: context) else {

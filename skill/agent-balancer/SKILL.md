@@ -31,8 +31,11 @@ state and is slower. Never parse the menu bar app or the log files.
      the line in a script, never use a substitution. When `backgroundOnly` is true, the line must
      be a `claude --bg` launch.
    - Starting `claude` from a program: run `pick --json --caller launcher`. Start `claude` with
-     your own environment minus every name in `unsetEnv`, plus every entry of `env`, and put
-     `args` after your own flags, as an argument array.
+     your own environment minus every name in `unsetEnv` and each name of the protected families
+     your environment holds (every `ANTHROPIC_*` name, every `CLAUDE_CODE_*` name but
+     `CLAUDE_CODE_CHILD_SESSION`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`,
+     `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name), plus every entry of `env`, and put `args` after
+     your own flags, as an argument array.
 4. One pick is for one launch, within a few minutes. If you did not launch, do nothing about it
    and pick again. Use `--exclude <label>` for a label your own check refused or one that just
    hit a limit.

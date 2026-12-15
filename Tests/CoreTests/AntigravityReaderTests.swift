@@ -572,3 +572,46 @@ extension AntigravityShapeTests {
         ISO8601DateFormatter().string(from: now.addingTimeInterval(offset))
     }
 }
+
+extension AntigravityReaderTests {
+    /// The wait for a held lock ends with the command's children, never at its own longer bound,
+    /// and the read then ends as a timeout that starts nothing and keeps the stored reading.
+    @Test func aHeldLockIsWaitedForOnlyUntilTheCommandsEnd() throws {
+        let w = try World()
+        _ = try w.refresh()
+        let stored = try #require(try w.store.load(label: "ag"))
+        let starts = w.starts()
+        let writer = NoFollowWriter(root: w.context.dataRoot)
+        // Under load a just-released lock can stay held for a moment, so wait briefly.
+        let held = try #require(
+            try writer.acquireLock(
+                folders: Layout.locksFolders, name: Layout.lockName("ag"), wait: 5))
+        defer { held.release() }
+        let start = Date()
+        let result = try ChildDeadline.within(until: start.addingTimeInterval(1)) {
+            try w.refresh()
+        }
+        let took = Date().timeIntervalSince(start)
+        #expect(result.status == .unavailable(.timeout, note: nil))
+        #expect(took >= 0.9 && took < 3, "took \(took)")
+        #expect(w.starts() == starts)
+        #expect(try w.store.load(label: "ag") == stored)
+    }
+
+    /// Past the command's end no read waits or starts: it ends as a timeout at once and keeps the
+    /// stored reading.
+    @Test func pastTheCommandsEndAReadIsATimeoutThatKeepsTheStoredReading() throws {
+        let w = try World()
+        _ = try w.refresh()
+        let stored = try #require(try w.store.load(label: "ag"))
+        let starts = w.starts()
+        let start = Date()
+        let result = try ChildDeadline.within(until: start.addingTimeInterval(-1)) {
+            try w.refresh()
+        }
+        #expect(result.status == .unavailable(.timeout, note: nil))
+        #expect(Date().timeIntervalSince(start) < 1)
+        #expect(w.starts() == starts)
+        #expect(try w.store.load(label: "ag") == stored)
+    }
+}

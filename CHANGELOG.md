@@ -2,6 +2,8 @@
 
 ## 1.4.0
 
+- The README covers each engine and its status, picking across engines, the MCP server, the status
+  line and privacy. Its reading-time test allows four minutes, up from two.
 - The main account's reserve line fails closed at its edges. A main account whose reserve list has
   no points is no longer picked at zero use: `pick` refuses it with the reserve reason, and `status`
   shows `launchAllowed` as false for it. With no known weekly reset, the line is the lowest point of

@@ -133,7 +133,8 @@ import Testing
         let headings = lines.filter { $0.hasPrefix("## ") }.map { String($0.dropFirst(3)) }
         #expect(
             headings == [
-                "How it works", "Quick start", "The app", "FAQ", "Contributing", "License",
+                "How it works", "Quick start", "Engines", "Pick and launch", "The app",
+                "MCP server", "Status line", "Privacy", "FAQ", "Contributing", "License",
             ])
 
         // Every picture names its light and dark file and has a one-line caption under it.
@@ -265,7 +266,8 @@ import Testing
         let text = Self.flat(entry)
         #expect(text.contains("`agent-balancer pick --json`"))
         #expect(text.contains("[docs/ORCHESTRATORS.md](docs/ORCHESTRATORS.md)"))
-        #expect(readme.components(separatedBy: "ORCHESTRATORS.md").count == 3, "one link")
+        // The MCP section links the page's MCP heading once more.
+        #expect(readme.components(separatedBy: "ORCHESTRATORS.md").count == 4, "two links")
         #expect(!readme.contains("## For scripts"))
     }
 
@@ -290,9 +292,9 @@ import Testing
         #expect(quick.contains("where `claude` must be, privacy and limits"))
     }
 
-    /// Under two minutes at 238 words a minute, the published mean silent reading rate for English
+    /// Under four minutes at 238 words a minute, the published mean silent reading rate for English
     /// non-fiction (Brysbaert 2019); code blocks are left out because they are copied, not read.
-    @Test func theReadmeReadsInUnderTwoMinutes() throws {
+    @Test func theReadmeReadsInUnderFourMinutes() throws {
         var prose: [Substring] = []
         var fence = false
         for line in try Self.read("README.md").split(separator: "\n") {
@@ -305,7 +307,7 @@ import Testing
         }
         let words = prose.joined(separator: " ").replacing(/<[^>]*>/, with: " ")
             .split(whereSeparator: \.isWhitespace)
-        #expect(words.count < 2 * 238, "\(words.count) words")
+        #expect(words.count < 4 * 238, "\(words.count) words")
     }
 
     @Test func theFirstFiveMinutesFollowTheFirstRunOrder() throws {

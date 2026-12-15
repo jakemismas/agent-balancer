@@ -74,7 +74,42 @@ Upgrade with `brew upgrade agent-balancer` and the new zip. To uninstall, run
 `agent-balancer uninstall`, turn off Open at login in App Settings, drag the app to the Trash, then `brew uninstall agent-balancer`. The
 [guide](docs/GUIDE.md) covers the rest: where `claude` must be, privacy and limits.
 
+## Engines
+
+| Engine | Status | How usage is read |
+|---|---|---|
+| Claude Code | Works | A one-turn probe that reads the limits `claude` reports |
+| Codex | Being tested | The rate limits that the Codex app server reports |
+| Antigravity | Off until tested | Nothing is read until a tested agy version is recorded |
+| Grok | Not supported yet | xAI documents no machine-readable quota command |
+
+To add a Codex account, sign in with Codex in your own terminal, then run
+`agent-balancer add work --engine codex` and `agent-balancer refresh`. To give Codex a folder of its
+own, run `agent-balancer add work --engine codex --kind folder`, then `agent-balancer login work`.
+The [guide](docs/GUIDE.md#tools-and-sources) has the details, Antigravity included.
+
+## Pick and launch
+
+`agent-balancer pick` skips accounts that are ended, limited or in error, and exits 2 when nothing
+fits.
+
+With a Codex account added, you can pick across engines:
+
+```
+agent-balancer pick --engine codex
+agent-balancer config set task.review claude,codex
+agent-balancer pick --task review
+```
+
+The engine flag judges one engine. A task lists the engines it may use, in your order. Start the account
+with `agent-balancer run <label>`: it starts Claude Code or Codex on that account in your terminal.
+Without the engine or task flag, a pick offers Claude accounts only.
+[How it picks](docs/GUIDE.md#how-it-picks) has the rules.
+
 ## The app
+
+The menu groups accounts by engine once you add a Codex account. An "Expiring soon" line names up to
+two accounts whose weekly limit resets within a day with at least 20% left.
 
 <div align="center">
 <picture>
@@ -106,6 +141,39 @@ Upgrade with `brew upgrade agent-balancer` and the new zip. To uninstall, run
 
 </div>
 
+## MCP server
+
+`agent-balancer mcp` serves two read-only tools, status and pick, to an MCP client such as Claude
+Code or Codex. It never runs a recipe, and its status answer leaves out emails and plan names.
+`agent-balancer mcp --print-config` prints the setup lines and writes nothing: you run them yourself.
+See [Use the MCP server](docs/ORCHESTRATORS.md#use-the-mcp-server).
+
+## Status line
+
+`agent-balancer status --line` prints one short line from the saved status: the next account and its
+use. To show it in Claude Code, paste this into your own Claude Code settings:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "/opt/homebrew/bin/agent-balancer status --line"
+  }
+}
+```
+
+The tool never writes this setting. The [guide](docs/GUIDE.md#show-it-in-your-status-line) covers Intel
+Macs, keeping a status line you already have and removing the setting when you uninstall.
+
+## Privacy
+
+- It never reads, copies or refreshes a sign-in, and it never reads the Keychain.
+- It reads usage only from each tool's documented source.
+- It has no telemetry and makes no network calls of its own.
+- The only credential it keeps is a setup-token that you make yourself.
+
+The [privacy section](docs/GUIDE.md#privacy) of the guide lists the rest.
+
 ## FAQ
 
 **How do I use several Claude Code subscriptions on one Mac?** Add each account, then launch
@@ -117,10 +185,10 @@ resets.
 **How does it switch accounts?** A token account uses a setup-token from `claude setup-token`; a
 folder account, its own CLAUDE_CONFIG_DIR.
 
-**Does it read my sign-ins?** No, nor the Keychain or any vendor's credential files.
-
 **Can a script or an orchestrator pick the account?** Yes: run `agent-balancer pick --json` before
 each launch, and see [docs/ORCHESTRATORS.md](docs/ORCHESTRATORS.md).
+
+**Where are the details?** See the [guide](docs/GUIDE.md) and the [contract](docs/CONTRACT.md), which lists the JSON fields and exit codes a caller can rely on.
 
 ## Contributing
 

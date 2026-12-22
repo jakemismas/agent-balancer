@@ -34,6 +34,8 @@ struct RunCommand: ParsableCommand {
             print(launch.line)
             return
         }
+        // The session shares this output, so nothing is added to one that a program reads.
+        if let line = launch.trustLine, isatty(STDOUT_FILENO) != 0 { print(line) }
         let status: Int32
         do {
             if launch.program == .codex {

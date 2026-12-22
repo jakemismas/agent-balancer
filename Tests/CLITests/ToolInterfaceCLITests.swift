@@ -15,7 +15,7 @@ import Testing
         defer { cli.cleanup() }
         let out = try cli.run(["--version"])
         #expect(out.status == 0)
-        #expect(String(decoding: out.stdout, as: UTF8.self) == "\(Version.current)\ninterface 3\n")
+        #expect(String(decoding: out.stdout, as: UTF8.self) == "\(Version.current)\ninterface 4\n")
         #expect(out.stderr.isEmpty)
         let runner = CLIRunner(
             context: ToolContext(home: cli.home, ambient: [:]), candidates: [cli.exe],
@@ -43,9 +43,19 @@ import Testing
             .add(label: "spare", email: nil, kind: Kind.token, end: .on(day)),
             .setEnds(label: "lab", date: nil), .setEnds(label: "lab", date: day),
             .setEndingSoon(label: "lab", on: true), .setEndingSoon(label: "lab", on: false),
-            .login(label: "lab"), .loginBrowser(label: "lab"), .setShowFable(true),
-            .setShowFable(false),
+            .login(label: "lab"), .loginBrowser(label: "lab"),
+            .setNoFiveHourLimit(label: "lab"), .setMain(label: "lab"), .setShowFable(true),
+            .setShowFable(false), .shareSessions(label: "lab", on: true),
+            .shareSessions(label: "lab", on: false),
         ]
+        // Every command of the window is asked here.
+        let window = try String(
+            contentsOf: Support.root.appendingPathComponent(
+                "Sources/Core/ViewModels/ManageCommand.swift"), encoding: .utf8)
+        let shapes = Set(
+            try #require(AppSurfaceTests.block(after: "public enum ManageCommand", in: window))
+                .matches(of: /case (\w+)\(/).map { String($0.output.1) })
+        #expect(shapes == Set(commands.map { String("\($0)".prefix { $0 != "(" }) }))
         let menu: [[String]] = [
             ["status", "--cached"], ["refresh"], ["signin-check"],
             ["signin-noted", "lab", "--ends-at", "2027-01-01T00:00:00Z"],
@@ -65,9 +75,14 @@ import Testing
                 Issue.record("\(call): \(error.text)")
             }
         }
-        // Only the two sign-ins refuse, since `lab` signs in with `claude` itself, and `refresh`,
-        // whose probe the fake `claude` here is given no reading for.
-        #expect(failed == ["login lab", "login lab --browser", "refresh"])
+        // Only the two sign-ins refuse, since `lab` signs in with `claude` itself, sharing, which no
+        // person and no app asks for here, and `refresh`, whose probe the fake `claude` here is
+        // given no reading for.
+        #expect(
+            failed == [
+                "login lab", "login lab --browser", "share-sessions lab on",
+                "share-sessions lab off", "refresh",
+            ])
         #expect(
             runner.version(at: cli.exe)
                 == ToolVersion(release: Version.current, interface: ToolInterface.current))
@@ -172,7 +187,10 @@ import Testing
             guide.contains(
                 "When the tool is out of date for the app, the menu and App Settings say so"))
         let releasing = try ContractAndArchitectureTextTests.prose("docs/RELEASING.md")
-        #expect(releasing.contains("The tool prints `1.4.0`, then `interface 3` on a second line"))
+        #expect(
+            releasing.contains(
+                "`agent-balancer --version` prints `<version>` without the `-rcN`, then `interface` and its number on a second line"
+            ))
         let template = try String(
             contentsOf: Support.root.appendingPathComponent(".github/ISSUE_TEMPLATE/bug.yml"),
             encoding: .utf8)
@@ -307,7 +325,7 @@ import Testing
         if let tool = mismatch.tool {
             #expect(
                 ViewTree.texts(in: body).last
-                    == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 3).",
+                    == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 4).",
                 "\(place)")
         }
         let chips = ViewTree.all(CopyChip.self, in: body)
@@ -359,7 +377,7 @@ import Testing
 
     // MARK: A current tool that did not accept a command
 
-    static let rejection = ToolRejection(tool: ToolVersion(release: "1.4.0", interface: 3))
+    static let rejection = ToolRejection(tool: ToolVersion(release: "1.4.0", interface: 4))
     static let rejections = [
         rejection, ToolRejection(tool: ToolVersion(release: "1.3.0", interface: 2)),
         ToolRejection(tool: nil),
@@ -381,7 +399,7 @@ import Testing
         if let tool = rejection.tool {
             #expect(
                 texts.last
-                    == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 3).",
+                    == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 4).",
                 "\(place)")
         }
         for text in texts {
@@ -470,7 +488,7 @@ import Testing
         let footer = ColorSchemeTests.folded(
             try #require(AppSurfaceTests.block(after: "private var footer: some View", in: code)))
         for drawn in [
-            "if let bar, !bar.ok, bar.rejection == nil, !bar.text.isEmpty { Text(bar.text)",
+            "if let bar, !bar.ok || bar.showsAnswer, bar.rejection == nil, !bar.text.isEmpty { Text(bar.text)",
             "if let bar, !bar.ok, let rejection = bar.rejection { ToolRejectionLines(rejection: rejection, palette: palette, copy: actions.copy) }",
         ] {
             #expect(footer.contains(drawn), "\(drawn)")
@@ -578,6 +596,23 @@ import Testing
         #expect(Self.drawnTexts(in: content.body).filter { $0 == own.text }.count == 1)
     }
 
+    /// The answer of a change of sharing or a remove that worked is drawn too, whole, since it can
+    /// say what stays. Any other command that worked draws its mark and its command alone.
+    @MainActor @Test func theBarDrawsTheAnswerOfACommandThatWorkedOnlyWhereItSaysWhatStays()
+        throws
+    {
+        try Self.expectRejectionPlacesInTheCode()
+        guard #available(macOS 27, *) else { return }
+        for shows in [true, false] {
+            let bar = ManageBar(
+                command: "agent-balancer remove spare", ok: true,
+                text: "Removed 'spare'. The `sessions` link of 'spare' stays in its folder.",
+                at: RenderScenes.now, showsAnswer: shows)
+            let drawn = Self.drawnTexts(in: try Self.manageContent(bar: bar).body)
+            #expect(drawn.contains(bar.text) == shows, "\(shows): \(drawn)")
+        }
+    }
+
     /// The real window passes the view model's rejection to the bar, whose Copy button reaches
     /// the app's copy, after a current tool refused the Fable setting; Manage accounts draws no
     /// setting of its own. The code proves the passing and the drawing on every system; the built
@@ -585,7 +620,7 @@ import Testing
     @MainActor @Test func theWindowShowsTheViewModelsRejection() async throws {
         try Self.expectWindowWiringInTheCode()
         try Self.expectRejectionPlacesInTheCode()
-        let tool = try FakeCLI(version: "1.4.0\ninterface 3", body: Self.usageBody)
+        let tool = try FakeCLI(version: "1.4.0\ninterface 4", body: Self.usageBody)
         defer { tool.cleanup() }
         let model = ManageViewModel(context: tool.context, runner: tool.runner)
         await model.setShowFable(true)

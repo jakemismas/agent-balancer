@@ -120,7 +120,7 @@ import Testing
                 fable: Bool = true
             ) -> PickDecision {
                 var account = main(kind: kind, set: set)
-                if !fable { account.fable = AccountFable(allowLaunches: false) }
+                account.fable = AccountFable(allowLaunches: fable)
                 let input = PickInput(
                     account: account, reading: reading(week: week, five: nil, resetDays: 7))
                 return decide([input], model: model, leases: ["main": leases])
@@ -343,12 +343,13 @@ import Testing
 
     // MARK: The status
 
-    /// A set main account with no 5-hour window and a token pool account whose reading has one
-    /// and resets a day later.
+    /// A set main account with no 5-hour window that allows Fable launches, and a token pool
+    /// account whose reading has one and resets a day later.
     func statusWithASetMainAccount() -> StatusBuild {
         let main = Account(
             label: "main", kind: Kind.login, role: Role.main, email: "main@example.com",
-            expectedPlanTier: "max_20x", accountKey: "key-main", noLimit: ["five_hour"])
+            expectedPlanTier: "max_20x", accountKey: "key-main",
+            fable: AccountFable(allowLaunches: true), noLimit: ["five_hour"])
         let pool = Account(
             label: "pool-a", kind: Kind.token, role: Role.pool, accountKey: "key-pool-a")
         var observations = StatusObservations()

@@ -130,6 +130,73 @@ extension FolderAccountsTests {
         #expect(Messages.terminalRequired.contains("own terminal"))
     }
 
+    // MARK: The programs above the tool
+
+    @Test func theFilesOfEnginesAreChatProgramsAndOthersAreNot() {
+        for path in [
+            "/Users/x/.local/share/claude/versions/2.1.353", "/opt/homebrew/bin/codex",
+            "/Applications/Claude.app/Contents/MacOS/Claude", "/a/native-binary/claude",
+            "/a/ClaudeCode.app/Contents/claude.app/Contents/MacOS/other", "/a/claude.exe",
+            "/a/codex-aarch64-apple-darwin", "/a/agy", "/a/antigravity",
+            "/Applications/Antigravity.app/Contents/Helpers/node", "/Applications/Codex.app/x",
+            "/A/CLAUDE",
+        ] {
+            #expect(ConsentCaller.isChatProgram(path), "\(path)")
+        }
+        for path in [
+            "/bin/zsh", "/opt/homebrew/bin/node", "/a/bun", "/usr/bin/login", "/usr/bin/screen",
+            "/Applications/Visual Studio Code.app/Contents/MacOS/Code", "/a/agent-balancer",
+            "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+            "/a/claude-code-tools/run", "/a/claude-nest.app/x", "/a/claude/other/2.1.353",
+            "/Applications/AgentBalancerBar.app/Contents/MacOS/AgentBalancerBar", "",
+        ] {
+            #expect(!ConsentCaller.isChatProgram(path), "\(path)")
+        }
+    }
+
+    @Test func aCallerIsJudgedByEveryProgramAboveAndTheAppByTheFirst() {
+        let app = "/Users/x/Apps/AgentBalancerBar 2.app/Contents/MacOS/AgentBalancerBar"
+        #expect(ConsentCaller.judge([app]) == .menuApp)
+        #expect(ConsentCaller.judge([app, "/bin/zsh"]) == .menuApp)
+        #expect(ConsentCaller.judge(["/bin/zsh", app]) == .other)
+        #expect(ConsentCaller.judge(["/a/AgentBalancerBar"]) == .other)
+        #expect(ConsentCaller.judge([]) == .other)
+        #expect(ConsentCaller.judge([app, "/bin/zsh", "/a/codex"]) == .chat)
+        #expect(ConsentCaller.judge(nil) == .unknown)
+    }
+
+    @Test func theWalkGoesUpToTheFirstProgramAndGivesNoHalfAnswer() {
+        let parents: [pid_t: pid_t] = [50: 40, 40: 30, 30: 1]
+        let files: [pid_t: String] = [40: "/a/one", 30: "/a/two"]
+        func walk(
+            _ parent: (pid_t) -> pid_t?, _ file: (pid_t) -> String? = { files[$0] }
+        ) -> [String]? {
+            ConsentCaller.programs(of: 50, parent: parent, file: file)
+        }
+        #expect(walk { parents[$0] } == ["/a/one", "/a/two"])
+        #expect(walk { _ in 1 } == [] && walk { _ in 0 } == [])
+        // A parent the kernel does not name, or whose file is gone, is no answer.
+        #expect(walk { $0 == 40 ? nil : parents[$0] } == nil)
+        #expect(walk({ parents[$0] }, { $0 == 30 ? nil : files[$0] }) == nil)
+        // The parent ended between the two reads, so its id may name another program.
+        var reads = 0
+        func changing(_ times: Int) -> [String]? {
+            reads = 0
+            return walk { pid in
+                if pid == 50 { reads += 1 }
+                return pid == 50 && reads.isMultiple(of: 2) && reads <= 2 * times
+                    ? 30 : parents[pid]
+            }
+        }
+        #expect(changing(1) == ["/a/one", "/a/two"])
+        #expect(changing(3) == nil && reads == 6)
+        // A chain with no end.
+        #expect(walk({ $0 + 1 }, { _ in "/a/one" }) == nil)
+        // The kernel's own answer. What is above the test run differs from one start to the next,
+        // so the walk over real programs is tested on a chain the command line tests start.
+        #expect(ConsentCaller.programs(of: 1) == [])
+    }
+
     // MARK: A change made from a plan the record has moved past
 
     func recordBytes(_ context: ToolContext) throws -> Data {

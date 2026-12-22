@@ -26,6 +26,21 @@ import Testing
         try #require(JSONSerialization.jsonObject(with: out.stdout) as? [String: Any])
     }
 
+    @discardableResult
+    func saveToken(
+        _ cli: CLIHome, _ label: String, secret: String = Canary.all()[0].value
+    ) throws -> URL {
+        let file = try TokenPaths.fileURL(
+            context: ToolContext(home: cli.home, ambient: [:]), label: label)
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try "{\"env\":{\"\(ProtectedEnv.tokenVariable)\":\"\(secret)\"}}".write(
+            to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        return file
+    }
+
     @Test func pickJsonAnswersWithTheStableFields() throws {
         let cli = try setUp([login()])
         defer { cli.cleanup() }
@@ -100,14 +115,7 @@ import Testing
 
         let tokenCLI = try setUp([Account(label: "pool-a", kind: Kind.token, role: Role.pool)])
         defer { tokenCLI.cleanup() }
-        let context = ToolContext(home: tokenCLI.home, ambient: [:])
-        let file = try TokenPaths.fileURL(context: context, label: "pool-a")
-        try FileManager.default.createDirectory(
-            at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        try "{\"env\":{\"\(ProtectedEnv.tokenVariable)\":\"\(Canary.all()[0].value)\"}}".write(
-            to: file, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        try saveToken(tokenCLI, "pool-a")
         let token = try tokenCLI.run(["pick", "--json"])
         #expect(token.status == 0)
         let tokenAnswer = try object(token)
@@ -122,6 +130,53 @@ import Testing
 
         let bad = try login1.run(["pick", "--caller", "robot"])
         #expect(bad.status == 1)
+    }
+
+    /// A launcher reads these two fields of the launch file.
+    @Test func theLaunchFileKeepsHooksOnAndNamesThePickedAccount() throws {
+        let cli = try setUp([login(), Account(label: "pool-a", kind: Kind.token, role: Role.pool)])
+        defer { cli.cleanup() }
+        try saveToken(cli, "pool-a")
+        for (label, other) in [("main", "pool-a"), ("pool-a", "main")] {
+            for caller in ["launcher", "typed"] {
+                let out = try cli.run([
+                    "pick", "--json", "--caller", caller, "--exclude", other,
+                ])
+                #expect(out.status == 0, "\(label), \(caller)")
+                let answer = try object(out)
+                #expect(answer["label"] as? String == label, "\(label), \(caller)")
+                let args = try #require(answer["args"] as? [String])
+                #expect(args.count == 2 && args.first == "--settings", "\(label), \(caller)")
+                let file = try #require(
+                    JSONSerialization.jsonObject(
+                        with: Data(contentsOf: URL(fileURLWithPath: args[1]))) as? [String: Any])
+                #expect(file["disableAllHooks"] as? Bool == false, "\(label), \(caller)")
+                let env = try #require(file["env"] as? [String: Any])
+                #expect(env["AGENT_BALANCER_ACCOUNT"] as? String == label, "\(caller)")
+            }
+        }
+    }
+
+    @Test func excludingEveryAccountByRepeatedFlagsExitsTwo() throws {
+        let cli = try setUp([login(), Account(label: "pool-a", kind: Kind.token, role: Role.pool)])
+        defer { cli.cleanup() }
+        try saveToken(cli, "pool-a")
+        for caller in ["launcher", "typed"] {
+            let out = try cli.run([
+                "pick", "--json", "--caller", caller, "--exclude", "main", "--exclude", "pool-a",
+            ])
+            #expect(out.status == 2, "\(caller)")
+            let answer = try object(out)
+            #expect(answer["label"] is NSNull && answer["args"] is NSNull, "\(caller)")
+            let candidates = try #require(answer["candidates"] as? [[String: Any]])
+            #expect(candidates.compactMap { $0["label"] as? String } == ["main", "pool-a"])
+            #expect(
+                candidates.allSatisfy {
+                    $0["eligible"] as? Bool == false
+                        && $0["reason"] as? String == "excluded by caller"
+                }, "\(caller)")
+        }
+        #expect(cli.read("state/leases.json").isEmpty)
     }
 
     @Test func nothingEligibleExitsTwoWithNullRecipe() throws {
@@ -251,13 +306,7 @@ import Testing
         defer { cli.cleanup() }
         let secret = Canary.all()[0].value
         let context = ToolContext(home: cli.home, ambient: [:])
-        let file = try TokenPaths.fileURL(context: context, label: "pool-a")
-        try FileManager.default.createDirectory(
-            at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        try "{\"env\":{\"\(ProtectedEnv.tokenVariable)\":\"\(secret)\"}}".write(
-            to: file, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        let file = try saveToken(cli, "pool-a", secret: secret)
 
         for flags in [["--json"], [], ["--caller", "launcher", "--json"]] {
             let out = try cli.run(["pick"] + flags)

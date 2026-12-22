@@ -168,10 +168,7 @@ enum Gathered {
 
     /// The names of the canaries found in `data`, never their values.
     static func found(_ canaries: [Canary], in data: Data) -> [String] {
-        canaries.filter {
-            Data($0.value.utf8).isEmpty ? false : data.range(of: Data($0.value.utf8)) != nil
-        }
-        .map(\.name)
+        canaries.filter { LeakDetector.contains(data, canaries: [$0]) }.map(\.name)
     }
 }
 

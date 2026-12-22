@@ -108,6 +108,38 @@ extension ManageDetailTests {
         ),
     ]
 
+    /// Over every variant of the sessions in use: the sheet that asks about sharing names the
+    /// sessions the In use row names, one by one, and asks for them to be closed; for none it asks
+    /// nothing, and where the tool could not count them it says so.
+    @Test func theSharingSheetNamesTheSessionsOfTheInUseRow() throws {
+        let uncounted =
+            "The last check could not count the sessions on lab. Close any that run there first, because the tool changes nothing while one runs."
+        for (use, words) in Self.inUses {
+            let account = try Self.account(
+                #""label": "lab", "role": "pool", "kind": "folder", "state": "ok""# + use)
+            for on in [true, false] {
+                let sheet = ManageBuilder.sharingSheet(
+                    SharingDraft(label: "lab", on: on), accounts: [account])
+                switch words {
+                case "Not known":
+                    #expect(sheet.closeFirst == uncounted && sheet.sessions.isEmpty, "\(use)")
+                case "None": #expect(sheet.closeFirst == nil && sheet.sessions.isEmpty, "\(use)")
+                default:
+                    let count = try #require(words.split(separator: " ").first)
+                    let which = count == "1" ? "this session" : "these \(count) sessions"
+                    #expect(
+                        sheet.closeFirst?.hasPrefix("Close \(which) first, ") == true, "\(use)")
+                    let lead = words.prefix { $0 != ":" }
+                    let list = sheet.sessions.joined(separator: ", ")
+                    #expect(words == lead + (list.isEmpty ? "" : ": " + list), "\(use)")
+                }
+            }
+        }
+        // An account the status no longer lists has no count either.
+        let gone = ManageBuilder.sharingSheet(SharingDraft(label: "lab", on: true), accounts: [])
+        #expect(gone.closeFirst == uncounted && gone.sessions.isEmpty)
+    }
+
     static let limits: [(String, String)] = [
         ("", "No"),
         (#", "state": "limited""#, "Yes, until not known"),
@@ -309,6 +341,10 @@ extension ManageDetailTests {
         for text in words { #expect(!text.contains("sk-" + "ant-"), "\(text.count)") }
         #expect(panel.warnings.first?.value == "Read with [redacted] once.")
         #expect(panel.inUse.value == "1 session: [redacted] (1a2b3c4d)")
+        // Nor the sheet that names the same sessions.
+        let sheet = ManageBuilder.sharingSheet(
+            SharingDraft(label: "lab", on: true), accounts: [try Self.account(fields)])
+        #expect(sheet.sessions == ["[redacted] (1a2b3c4d)"])
     }
 
     // MARK: The display-safe pass on other window names

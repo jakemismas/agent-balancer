@@ -23,20 +23,21 @@ public enum RenderOutput {
     /// Folder names no output path may hold below the current folder, compared without case.
     static let toolFolderNames = Set(toolFolders)
 
-    /// HOME, or the default home when HOME is not set, and the home the user database names.
+    /// HOME and the home the user database names, which also stands in for a HOME that is not set.
     /// HOME is checked as written, by the rule every command shares (`ToolContext.isUsableHome`),
     /// before it becomes a path: a path made from a relative HOME is joined to the current folder
     /// with each `..` dropped by name, while the system resolves a `..` after a link from where the
     /// link points, and a path made from an empty HOME names the current folder
-    /// (`ToolContext.current()` reads an empty HOME as the default home).
-    static func homes(environment: [String: String]) throws -> [URL] {
-        let home = environment["HOME"] ?? NSHomeDirectory()
-        guard ToolContext.isUsableHome(home) else { throw toolFolderRefusal }
-        var homes = [URL(fileURLWithPath: home)]
-        if let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir {
-            homes.append(URL(fileURLWithPath: String(cString: dir)))
+    /// (`ToolContext.current()` reads an empty HOME as the home the user database names).
+    /// A test passes `userDatabaseHome` to stand in for the user database.
+    static func homes(
+        environment: [String: String], userDatabaseHome: () -> String? = Env.userDatabaseHome
+    ) throws -> [URL] {
+        let own = userDatabaseHome()
+        guard let home = environment["HOME"] ?? own, ToolContext.isUsableHome(home) else {
+            throw toolFolderRefusal
         }
-        return homes
+        return [home, own].compactMap { $0 }.map { URL(fileURLWithPath: $0) }
     }
 
     static func homes() throws -> [URL] { try homes(environment: Env.snapshot()) }

@@ -217,7 +217,7 @@ public struct ClaudeRunner: Sendable {
 
     /// Runs `claude setup-token` in the person's own environment with the terminal's input, and
     /// hands the child's raw output, standard output then standard error, to `rawOutput` once,
-    /// before any scrubbing. Only the `Tokens` module calls it, so the one unscrubbed
+    /// before any scrubbing. Only the `Tokens` module calls it, so its unscrubbed
     /// buffer stays there. What comes back has both scrub passes applied.
     func runSetupToken(timeout: TimeInterval, rawOutput: @escaping (Data) -> Void) throws
         -> RunOutput
@@ -259,6 +259,71 @@ public struct ClaudeRunner: Sendable {
         proc.waitUntilExit()
         if proc.terminationReason == .uncaughtSignal { return 128 + proc.terminationStatus }
         return proc.terminationStatus
+    }
+
+    /// What Claude Code says about `folder` for the account of `configDir` (nil is the default
+    /// folder), or nil when it gives no report or `folder` no longer names the same folder after it.
+    /// It starts in `folder`, loads user settings only and changes nothing.
+    func trustReport(
+        of folder: URL, configDir: URL?, passProxyEnv: Bool = false,
+        timeout: TimeInterval = TrustForm.reportSeconds
+    ) throws -> TrustReport? {
+        guard let place = TrustReport.Place(folder.path) else {
+            throw ToolError(
+                "The folder was not found, so its trust was not read.", code: .checkFailed)
+        }
+        let real = URL(fileURLWithPath: place.path)
+        var raw = Data()
+        let output = try execute(
+            arguments: EngineTable.ClaudeCommands.trustReport, configDir: configDir,
+            timeout: timeout, outputCap: TrustForm.outputCap, passProxyEnv: passProxyEnv,
+            workingDirectory: real, environment: .probe, inheritInput: false,
+            rawOutput: { raw = $0 })
+        guard let found = TrustForm.report(output, raw: raw),
+            TrustReport.Place(folder.path) == place
+        else { return nil }
+        return TrustReport(
+            trusted: found.trusted, folder: real, root: found.root ?? real, place: place,
+            accountHome: accountHome(configDir))
+    }
+
+    /// Has Claude Code record in the account of `configDir` the trust `report` shows in another
+    /// account. A report that does not say trusted, that comes from the same account, or whose
+    /// folder is no longer the one it was about, starts nothing. True means that Claude Code says it
+    /// recorded the trust; only a second report for this account confirms it.
+    func recordTrust(
+        from report: TrustReport, configDir: URL?, passProxyEnv: Bool = false,
+        timeout: TimeInterval = TrustForm.exchangeSeconds
+    ) throws -> Bool {
+        guard report.trusted, report.accountHome != accountHome(configDir) else {
+            throw ToolError(
+                "No other account reports that it trusts this folder, so no trust was recorded.",
+                code: .checkFailed)
+        }
+        let exe = try locateToStart()
+        let request = try TrustForm.request(folder: report.folder)
+        guard TrustReport.Place(report.place.path) == report.place else {
+            throw ToolError(
+                "This folder was replaced while its trust was copied, so nothing was recorded. Try again.",
+                code: .checkFailed)
+        }
+        let output = try ChildExchange.run(
+            executable: exe, program: "claude",
+            arguments: EngineTable.ClaudeCommands.trustExchange,
+            environment: ChildEnvironment.probe(
+                context: context, programFolder: exe.deletingLastPathComponent(),
+                configDir: configDir, passProxyEnv: passProxyEnv),
+            workingDirectory: report.folder, requests: [request],
+            responseID: .control(TrustForm.requestID), timeout: timeout,
+            outputCap: TrustForm.outputCap, lineCap: TrustForm.outputCap,
+            closeGrace: TrustForm.graceLeft(), graceUnanswered: true)
+        return TrustForm.recorded(output)
+    }
+
+    /// The folder a child is pointed at for `configDir`; nil for the default folder, however it is
+    /// written, so two names of one account compare as equal.
+    private func accountHome(_ configDir: URL?) -> String? {
+        ChildEnvironment.home(of: EngineTable.claude, folder: configDir, context: context)?.path
     }
 
     private func execute(
@@ -329,5 +394,137 @@ public enum ProbeForm {
             return Issue(.checkFailed, .error, "Check failed: \(shown)")
         }
         return nil
+    }
+}
+
+/// One account's answer about one folder, as Claude Code itself gave it. Only
+/// `ClaudeRunner.trustReport` makes one and nothing stores it, so `recordTrust` always follows a
+/// report of the same run.
+struct TrustReport: Equatable, Sendable {
+    let trusted: Bool
+    /// The folder that was asked about, by its real path.
+    let folder: URL
+    /// The folder Claude Code keeps the trust for: the main checkout of the repository, or `folder`
+    /// itself outside one.
+    let root: URL
+    /// What `folder` named before the report started.
+    fileprivate let place: Place
+    /// The account folder that was asked; nil for the default one. Being private to this file, it
+    /// keeps any other file from making a report.
+    fileprivate let accountHome: String?
+
+    /// The folder a path names now, by its real path, device and file number, so a link or another
+    /// folder put in its place is not taken for it. Nil when the path names nothing.
+    fileprivate struct Place: Equatable {
+        let path: String
+        let file: FileIdentity
+
+        init?(_ path: String) {
+            guard let real = FileFacts.resolve(path), let file = FileIdentity.of(path: real) else {
+                return nil
+            }
+            self.path = real
+            self.file = file
+        }
+    }
+}
+
+/// The two trust calls to Claude Code: the command line and the one request of the exchange, and
+/// the only fields the tool reads from the answers. Claude Code documents neither call, so an
+/// answer of any other shape counts as not trusted and as not recorded. The request is private to
+/// this file, so only `recordTrust` can send it.
+enum TrustForm {
+    /// User settings only, no MCP server, no saved session and, with safe mode, no hook, skill or
+    /// plugin. The safety scan allows the safe-mode flag in this file, which is why the list is here
+    /// and not in the engine table.
+    static let arguments = [
+        "-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose",
+        "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence",
+        "--safe-mode",
+    ]
+
+    /// The longest one report may take. Claude Code answers in less than a second.
+    static let reportSeconds: TimeInterval = 5
+    /// The longest the exchange may wait for its answer, which comes within a second or two.
+    static let exchangeSeconds: TimeInterval = 10
+    /// The longest a whole carry may take, every report and the exchange together. The caller holds
+    /// it to that with `ChildDeadline`.
+    static let carrySeconds: TimeInterval = 20
+    /// The least time Claude Code gets to end by itself once the exchange has closed its input.
+    static let closeGrace: TimeInterval = 2
+    /// The least time that has to be left for an exchange to start, so that one which starts late is
+    /// not stopped while Claude Code saves a renewed sign-in.
+    static let leastExchangeSeconds: TimeInterval = 5
+
+    /// How long Claude Code may take to end by itself once its input is closed, whether it answered or
+    /// not: all that is left of the carry. It can still be renewing the account's sign-in then, and
+    /// one that is killed before it saved the new one can leave the account signed out.
+    static func graceLeft(now: Date = Date()) -> TimeInterval {
+        max(closeGrace, ChildDeadline.allowed(carrySeconds, now: now))
+    }
+
+    /// The answer is one line that also describes the account and its models, so a line may be as
+    /// long as the whole output.
+    static let outputCap = 1_048_576
+
+    fileprivate static let requestID = "trust"
+
+    /// The only line the exchange sends. It holds no prompt, so no model is called. It names the
+    /// folder and never the main checkout: Claude Code finds the checkout itself, and records a
+    /// repository that covers the home folder only when a request names that repository.
+    fileprivate static func request(folder: URL) throws -> Data {
+        try JSONSerialization.data(
+            withJSONObject: [
+                "type": "control_request", "request_id": requestID,
+                "request": [
+                    "subtype": "initialize",
+                    "workspaceTrust": ["accepted": true, "directory": folder.path],
+                ],
+            ], options: [.sortedKeys, .withoutEscapingSlashes])
+    }
+
+    private struct Report: Decodable {
+        let trusted: Bool
+        let root: String?
+    }
+
+    /// The trusted value and the repository's main checkout, nil outside a repository. The scrubber
+    /// replaces a long folder name, so both come from `raw`, the standard output and then the
+    /// standard error as they were captured. Only standard output counts: all of it when nothing
+    /// follows it, else its whole lines, since a last one with no line break runs on into standard
+    /// error. The scrubber keeps every line break. The last line that is a report counts, as it does
+    /// for Claude Code's own editor extension. A run that says trusted and then fails contradicts
+    /// itself, so it gives no report.
+    static func report(_ output: RunOutput, raw: Data) -> (trusted: Bool, root: URL?)? {
+        guard !output.timedOut, !output.truncated else { return nil }
+        let own = output.stderr.isEmpty ? Int.max : output.stdout.utf8.count { $0 == 10 }
+        let reports = raw.split(separator: 10, omittingEmptySubsequences: false).prefix(own)
+            .compactMap {
+                try? BoundedJSON.decode(Report.self, from: Data($0), using: JSONDecoder())
+            }
+        guard let last = reports.last, output.status == 0 || !last.trusted else { return nil }
+        if let root = last.root, !root.hasPrefix("/") { return nil }
+        return (last.trusted, last.root.map { URL(fileURLWithPath: $0) })
+    }
+
+    private struct Answer: Decodable {
+        struct Response: Decodable {
+            let subtype: String
+            let response: Payload?
+        }
+        struct Payload: Decodable {
+            let recorded: Bool?
+            enum CodingKeys: String, CodingKey { case recorded = "workspace_trust_recorded" }
+        }
+        let response: Response
+    }
+
+    /// Whether the answer the exchange kept says that the trust is recorded.
+    fileprivate static func recorded(_ output: RunOutput) -> Bool {
+        guard !output.timedOut,
+            let answer = try? BoundedJSON.decode(
+                Answer.self, from: Data(output.stdout.utf8), using: JSONDecoder())
+        else { return false }
+        return answer.response.subtype == "success" && answer.response.response?.recorded == true
     }
 }

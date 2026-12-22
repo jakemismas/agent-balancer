@@ -129,11 +129,12 @@ struct StatusCommand: ParsableCommand {
             }
             if let error = a.error {
                 print(
-                    "  error \(Display.safe(error.code)): \(Display.safe(error.text, limit: 300))")
+                    "  error \(Display.safe(error.code)): \(Display.safe(error.text, limit: Shared.issueLimit))"
+                )
             }
             for warning in a.warnings {
                 print(
-                    "  warning \(Display.safe(warning.code)): \(Display.safe(warning.text, limit: 300))"
+                    "  warning \(Display.safe(warning.code)): \(Display.safe(warning.text, limit: Shared.issueLimit))"
                 )
             }
         }

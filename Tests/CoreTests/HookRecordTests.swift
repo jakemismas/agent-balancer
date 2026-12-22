@@ -214,6 +214,43 @@ import Testing
         #expect(!text.contains(command) && !text.contains("run-"))
         #expect(text.contains("commandHash"))
     }
+
+    @Test func aSessionsLinkIsSavedAndClearedForOneAccountAndTheRestStays() throws {
+        let t = try TestHome()
+        let hooks = HookRecord(context: t.context)
+        func entry(_ label: String, _ name: String, _ target: String = "/t") -> LinkEntry {
+            LinkEntry(
+                path: t.context.dataRoot.path + "/accounts/\(label)/.claude/\(name)",
+                target: target)
+        }
+        let link = SessionsLink(context: t.context)
+        try hooks.record(.empty)
+        try hooks.saveLinks(label: "a", entries: [entry("a", "skills")], linked: true)
+        func save(_ label: String, _ entry: LinkEntry?) throws {
+            try hooks.locked { try hooks.saveSessionsLinkHeld(label: label, entry: entry) }
+        }
+        try save("a", entry("a", "sessions"))
+        try save("b", entry("b", "sessions"))
+        // A second save for an account replaces its entry.
+        try save("a", entry("a", "sessions", "/new"))
+        #expect(link.entry(for: "a") == entry("a", "sessions", "/new"))
+        #expect(link.entry(for: "b") == entry("b", "sessions"))
+        #expect(hooks.listedSessionsLinks().count == 2)
+        #expect(hooks.isLinked("a") && hooks.entries(for: "a") == [entry("a", "skills")])
+        #expect(hooks.recorded() != nil)
+        try save("a", nil)
+        #expect(link.entry(for: "a") == nil && link.entry(for: "b") != nil)
+        #expect(hooks.isLinked("a") && hooks.recorded() != nil)
+        // With the last one gone the file is as a version that knows no such list writes it.
+        try save("b", nil)
+        let file = t.context.dataRoot.appendingPathComponent("links.json")
+        #expect(try !String(contentsOf: file, encoding: .utf8).contains("sessionsLinks"))
+        // A file that cannot be read whole is never written over.
+        try Data(#"{"schemaVersion":1,"sessionsLinks":[{"path":7}]}"#.utf8).write(to: file)
+        let bytes = try Data(contentsOf: file)
+        #expect(throws: ToolError.self) { try save("a", entry("a", "sessions")) }
+        #expect(try Data(contentsOf: file) == bytes)
+    }
 }
 
 @Suite struct HookFingerprintTests {

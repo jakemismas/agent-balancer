@@ -195,7 +195,6 @@ struct AddCommand: ParsableCommand {
             print("Its folder is \(context.display(dir)). Next:")
             print("  1. agent-balancer link \(label)")
             print("  2. agent-balancer login \(label)")
-            print("  3. \(Messages.trustStep)")
             print("Note: \(Messages.notCarriedOver)")
             print(Messages.oneAccountPerFolder)
         } else {

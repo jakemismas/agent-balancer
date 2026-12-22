@@ -3,7 +3,7 @@ import Foundation
 /// `uninstall` (docs/ARCHITECTURE.md section 12): what the tool made, and the removal of it. Every
 /// delete goes through the no-follow writer, and the token and launch folders are reached only
 /// through `TokenAccounts`. Account folders and logins are never touched except for the links the
-/// tool listed.
+/// tool listed, and the `sessions` folder a sessions link took the place of, which goes back.
 public enum Uninstall {
     /// The steps of `run`, in the order they happen.
     public enum Step: String, CaseIterable, Sendable {
@@ -15,6 +15,10 @@ public enum Uninstall {
     public struct Plan: Equatable, Sendable {
         public var links: Int
         public var linksIntact: Int
+        /// False when part of `links.json` cannot be read, so a link it lists there is not counted.
+        public var linksReadable: Bool
+        /// Accounts that get their own `sessions` folder back, also where the link is gone already.
+        public var sessionsFoldersGoingBack: Int
         public var hasLinksFile: Bool
         public var tokenFiles: Int
         /// The writer's temporary files in the token and launch folders, left by a write that
@@ -69,6 +73,14 @@ public enum Uninstall {
     public struct Result: Equatable, Sendable {
         public var linksRemoved = 0
         public var linksKept = 0
+        /// False when part of `links.json` could not be read, so a link it listed there stayed.
+        public var linksReadable = true
+        /// The sessions links that could not be taken out, each by its path as a person types it.
+        /// They are not in `linksKept`.
+        public var sessionsLinksLeft: [String] = []
+        /// The folders of sharing accounts that stayed set aside, each by its path as a person
+        /// types it.
+        public var sessionsFoldersLeft: [String] = []
         public var tokenFiles = 0
         /// Token files that could not be deleted. Each still holds its token.
         public var tokenFilesLeft = 0
@@ -108,7 +120,8 @@ public enum Uninstall {
     }
 
     /// What there is to remove, after `requireCheckable`, so a folder that cannot be checked is
-    /// refused instead of read as empty.
+    /// refused instead of read as empty. A session on an account that shares its sessions refuses
+    /// it too, here and in `run`, since the link goes.
     public static func plan(
         context: ToolContext, leaseMinutes: Int = PickerSettings().leaseMinutes,
         snapshot: SessionsSnapshot? = nil, now: Date = Date()
@@ -116,15 +129,20 @@ public enum Uninstall {
         try requireCheckable(context)
         let writer = NoFollowWriter(root: context.dataRoot)
         let hooks = HookRecord(context: context)
-        let links = hooks.listedLinks()
+        let links = hooks.listedLinks() + hooks.listedSessionsLinks()
+        let records = snapshot ?? SessionsReader.read(context: context)
+        let sharing = SessionsLink(context: context)
+        try sharing.requireNoneLive(records)
         let inventory = TokenAccounts.inventory(
-            context: context, leaseMinutes: leaseMinutes, snapshot: snapshot, now: now)
+            context: context, leaseMinutes: leaseMinutes, snapshot: records, now: now)
         func present(_ name: String) -> Bool { takeFile(writer, [], name, dryRun: true) }
         func count(_ top: [String]) -> Int { sweep(writer, top, dryRun: true, now: now).files }
         let state = sweep(writer, Layout.stateFolders, dryRun: true, now: now)
         let notFollowed = LaunchFiles.notFollowedEntryCount(context: context)
         return Plan(
             links: links.count, linksIntact: links.filter(hooks.isIntact).count,
+            linksReadable: (try? hooks.requireReadable()) != nil,
+            sessionsFoldersGoingBack: sharing.accountsWithAFolderToPutBack(),
             hasLinksFile: present(HookRecord.fileName), tokenFiles: inventory.tokenFiles,
             temporaries: TokenAccounts.temporariesForUninstall(context: context).count,
             otherCaseEntries: TokenAccounts.otherCaseEntryCount(context: context),
@@ -164,6 +182,7 @@ public enum Uninstall {
         let lock = try TokenAccounts.takeLock(context)
         do {
             let records = snapshot ?? SessionsReader.read(context: context)
+            try SessionsLink(context: context).requireNoneLive(records)
             let configured = (try? ConfigStore(context: context).load())?.picker.leaseMinutes
             let launch = try TokenAccounts.clearLaunchFilesForUninstall(
                 context: context, leaseMinutes: max(leaseMinutes, configured ?? leaseMinutes),
@@ -199,9 +218,13 @@ public enum Uninstall {
             }
 
             let hooks = HookRecord(context: context)
+            result.linksReadable = (try? hooks.requireReadable()) != nil
+            let sessions = SessionsLink(context: context).turnAllOff()
+            result.sessionsLinksLeft = sessions.linksLeft
+            result.sessionsFoldersLeft = sessions.foldersLeft
             let links = hooks.removeListedLinks()
-            result.linksRemoved = links.removed
-            result.linksKept = links.kept
+            result.linksRemoved = links.removed + sessions.removed
+            result.linksKept = links.kept + sessions.kept
             // A record that stays, such as after a stop here, must not claim a link. With no
             // record there is nothing to clear, and nothing is made.
             if isOwnRegularFile(writer, [], HookRecord.fileName) { try? hooks.forgetAllLinks() }
@@ -252,7 +275,8 @@ public enum Uninstall {
         }
         try TokenAccounts.requireCheckableForUninstall(context: context)
         let hooks = HookRecord(context: context)
-        let linked = Set(hooks.listedLinks().compactMap { hooks.location(of: $0)?.folders[1] })
+        let listed = hooks.listedLinks() + hooks.listedSessionsLinks()
+        let linked = Set(listed.compactMap { hooks.location(of: $0)?.folders[1] })
         try requireOtherFoldersCheckable(writer, linkedLabels: linked)
     }
 
@@ -469,11 +493,12 @@ extension Uninstall.Result {
 extension Uninstall {
     /// The names the tool writes in the folders `uninstall` empties, each from its writer:
     /// `state/` holds the status rebuild's `status.json`, `current.json`, token rejections and the sign-in notice record,
-    /// the events record and the copies it sets aside, the leases, the pick log, the settings
-    /// verdict, and the readings and their history in `readings/` and `history/`, one file per
-    /// label; `logs/` holds the log; `backups/` the config backups; `probe/` one `p-<16 hex>`
-    /// folder per probe, with whatever the probe left in it; `locks/` the pick, links, history,
-    /// token records and per-label probe locks. The writer's temporary files count where a
+    /// the events record and the copies it sets aside, the leases, the pick log and its older
+    /// copy, the settings verdict, and the readings and their history in `readings/` and
+    /// `history/`, one file per label; `logs/` holds the log and its older copy; `backups/` the
+    /// config backups; `probe/` one `p-<16 hex>` folder per probe, with whatever the probe left
+    /// in it; `locks/` the pick, links, history,
+    /// token records, per-label probe and trust locks. The writer's temporary files count where a
     /// whole-file write goes, and in `locks/` and `logs/`, where the check before a `login`
     /// sign-in makes one to test the folder. Anything else in those folders the tool did not make.
     enum OwnNames {
@@ -487,7 +512,8 @@ extension Uninstall {
                     StatusBuilder.statusName, StatusBuilder.currentName,
                     StatusBuilder.rejectionsName, SignInNoticeRecord.fileName, EventLog.fileName,
                     Layout.leasesName,
-                    Layout.picksLogName, Layout.settingsSeenName,
+                    Layout.picksLogName, NoFollowWriter.olderCopy(of: Layout.picksLogName),
+                    Layout.settingsSeenName,
                 ]
                 return fixed.contains(name) || EventLog.isSetAsideName(name) || temporary
             case Layout.readingsFolders:
@@ -495,7 +521,8 @@ extension Uninstall {
             case ReadingHistory.folders:
                 return isLabelName(name, prefix: "", suffix: ".jsonl") || temporary
             case Layout.logsFolders:
-                return name == Layout.logName || temporary
+                return [Layout.logName, NoFollowWriter.olderCopy(of: Layout.logName)].contains(name)
+                    || temporary
             case Layout.backupsFolders:
                 return ConfigStore.isBackupName(name) || temporary
             case Layout.locksFolders:
@@ -504,7 +531,7 @@ extension Uninstall {
                     StatusBuilder.recordsLockName,
                 ]
                 return fixed.contains(name) || isLabelName(name, prefix: "probe-", suffix: ".lock")
-                    || temporary
+                    || isTrustLock(name) || temporary
             default:
                 return false
             }
@@ -534,6 +561,13 @@ extension Uninstall {
             else { return false }
             return ConfigValidator.isValidLabel(
                 String(name.dropFirst(prefix.count).dropLast(suffix.count)))
+        }
+
+        /// Whether `name` is the lock of a trust copy, the way `Layout.trustLockName` builds it
+        /// from a hash.
+        private static func isTrustLock(_ name: String) -> Bool {
+            let hash = String(name.dropFirst("trust-".count).dropLast(".lock".count))
+            return HookEntry.isHash(hash) && name == Layout.trustLockName(hash)
         }
     }
 }

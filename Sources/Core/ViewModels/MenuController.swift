@@ -51,6 +51,8 @@ public final class MenuController {
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     /// True after the setup error failed a refresh begun with no config, which setup makes stale.
     @ObservationIgnored private var failedBeforeSetup = false
+    /// When the refresh whose failed line shows ended; nil while no failed line shows.
+    @ObservationIgnored private var refreshFailedAt: Date?
     /// Runs after each pass of the file loop, so an open Manage accounts window reads the same
     /// file on the same beat.
     @ObservationIgnored public var afterFileRead: (@MainActor () -> Void)?
@@ -88,16 +90,17 @@ public final class MenuController {
     public func reload() {
         let config = reader.validConfig()
         let tool = runner.lookup()
+        if failedBeforeSetup && config != nil {
+            failedBeforeSetup = false
+            refreshState = .idle
+            refreshFailedAt = nil
+        }
         let inputs = MenuInputs(
             configExists: reader.configExists(), configAccounts: config?.accounts.count,
             cliFound: tool.found != nil, cliTried: runner.triedPaths, status: reader.load(),
             now: clock(),
             backgroundMinutes: StatusReader.backgroundMinutes(config), cliRefusal: tool.refusal,
-            olderTool: runner.olderTool(at: tool.found))
-        if failedBeforeSetup && config != nil {
-            failedBeforeSetup = false
-            refreshState = .idle
-        }
+            olderTool: runner.olderTool(at: tool.found), refreshFailedAt: refreshFailedAt)
         let next = MenuBuilder.screen(inputs)
         if next != screen { screen = next }
         if case .loaded(let snapshot) = inputs.status, let center = signInNotices {
@@ -278,6 +281,7 @@ public final class MenuController {
         }
         let beforeSetup = !reader.configExists()
         refreshState = .running
+        refreshFailedAt = nil
         failedBeforeSetup = false
         let runner = self.runner
         let timeout = timing.refreshTimeoutSeconds
@@ -291,8 +295,7 @@ public final class MenuController {
             if output.timedOut {
                 refreshState = .failed("Refresh timed out.")
             } else if output.status != 0 {
-                let text = output.stderr.isEmpty ? output.stdout : output.stderr
-                let shown = Display.firstLine(text)
+                let shown = Self.failedLine(output)
                 refreshState = .failed(
                     shown.isEmpty ? "Refresh failed (exit \(output.status))." : shown)
                 // The shown line decides, so a clear never hides another error's text.
@@ -301,7 +304,23 @@ public final class MenuController {
                 refreshState = .idle
             }
         }
+        switch refreshState {
+        case .failed, .rejected: refreshFailedAt = clock()
+        case .idle, .running: refreshFailedAt = nil
+        }
         reload()
+    }
+
+    /// The first line of a failed refresh's error text. With none, the first account line that says
+    /// what failed, since `refresh` prints there the accounts it read too; else the first line.
+    private static func failedLine(_ output: RunOutput) -> String {
+        guard output.stderr.isEmpty else { return Display.firstLine(output.stderr) }
+        let failed = output.stdout.split(whereSeparator: \.isNewline).first { line in
+            guard let label = line.range(of: ": ") else { return false }
+            let result = line[label.upperBound...]
+            return ["Error ", "fable Error ", "unavailable ("].contains { result.hasPrefix($0) }
+        }
+        return Display.firstLine(failed.map(String.init) ?? output.stdout)
     }
 
     private static func runOffMain(

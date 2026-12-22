@@ -19,24 +19,49 @@ state and is slower. Never parse the menu bar app or the log files.
 
 1. Run `agent-balancer pick --json --model <model>` with a command timeout of at least 90 seconds,
    where `<model>` is the model your launch line starts. If your launch line names no model, leave
-   `--model` out; `pick` then skips accounts set to refuse Fable launches.
+   `--model` out; `pick` then skips accounts set to refuse Fable launches. The main account
+   refuses them unless the user ran `agent-balancer config set <label> fable-launches true`.
+   When a program starts `claude` instead of a typed line, add `--caller launcher`.
 2. Read the exit code.
-   - Exit 0: a recipe. Apply it.
+   - Exit 0: a recipe. Go on to the next step.
    - Exit 2: nothing fits. Do not launch. Leave the work waiting and show `reason` to the user.
-   - Exit 1: no pick. Report the error text and stop.
-3. Apply `env` and `args` (or the typed strings) the same way for every account. Your own flags
+   - Exit 1: no pick. If standard error starts with `Error: pick busy:`, wait 10 seconds and pick
+     again, for up to 5 minutes; otherwise report the error text and stop.
+3. Before a `claude --bg` or `claude -p` launch, run `agent-balancer trust ensure <label>` in the
+   folder the session starts in, with the `label` of the answer. For a launch with
+   `claude --add-dir <folder>`, run it in each added folder too. It copies the trust that the user
+   gave the folder on another of their accounts. An interactive session in a terminal does not need
+   this step: Claude Code asks the user itself.
+   - Exit 0: the account trusts the folder. Go on.
+   - Exit 1 for `claude --bg`, when `claude` is 2.1.281 or later: go on. It checks trust itself. Try
+     another account only when it ends with `Workspace not trusted` or refuses an added folder.
+   - Exit 1 for `claude -p`, or for an older `claude --bg`: try another account first, and go on
+     only after an exit 0. By Claude Code's own pages neither asks, and both run the project's
+     hooks. When `claude` is older than 2.1.353, no account gets an exit 0, so try none.
+   - To try another account, pick again with `--exclude <label>`, repeated for each refused label,
+     and run the command for the new account too. When that pick exits 2, none is left. Keep the
+     refused labels for more sessions in the same folder. Try none in the user's home folder or
+     above it: the command exits 1 for every account there.
+   - If `claude` asks for trust, or no account is left to try, start nothing more. Show the user
+     that and the last line of `trust ensure`: only they can do what it says, such as run
+     `agent-balancer run <label>` in this folder once, for any of their accounts, and accept Claude
+     Code's question.
+4. Apply `env` and `args` (or the typed strings) the same way for every account. Your own flags
    carry the same `--model <model>` you gave `pick`, or none when you gave it none.
    - Typing a line: type `<launchPrefix>claude <your own flags> <launchArgs> '<prompt>'` as one
      literal line. Copy `launchPrefix` and `launchArgs` exactly. Never rebuild them, never wrap
      the line in a script, never use a substitution. When `backgroundOnly` is true, the line must
      be a `claude --bg` launch.
-   - Starting `claude` from a program: run `pick --json --caller launcher`. Start `claude` with
+   - Starting `claude` from a program, with the answer of a `--caller launcher` pick: start it with
      your own environment minus every name in `unsetEnv` and each name of the protected families
      your environment holds (every `ANTHROPIC_*` name, every `CLAUDE_CODE_*` name but
-     `CLAUDE_CODE_CHILD_SESSION`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`,
-     `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name), plus every entry of `env`, and put `args` after
-     your own flags, as an argument array.
-4. One pick is for one launch, within a few minutes. If you did not launch, do nothing about it
+     `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`, and every
+     `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*`
+     name), plus every entry of `env`, and put `args` after your own flags, as an argument array.
+     Without the second kept name, "Rewind code" fails in an editor's chat. When your environment
+     has no `USER`, set it to your user name: without it, Claude Code calls a signed-in account
+     signed out.
+5. One pick is for one launch, within a few minutes. If you did not launch, do nothing about it
    and pick again. Use `--exclude <label>` for a label your own check refused or one that just
    hit a limit.
 
@@ -58,7 +83,7 @@ state and is slower. Never parse the menu bar app or the log files.
   carry on from the new cursor. An event can come more than once: read each one as the state it
   reports, never as a count. After a failed save an event can also be missing, and a label's last
   event and `status --json --cached` can disagree; either can be behind, and only `pick` decides.
-- Never run `agent-balancer run`, `uninstall`, `remove`, `login` or `link`. They are for the user's
-  own terminal. In a chat shell `run` only prints the line for the user to type.
+- Never run `agent-balancer run`, `uninstall`, `remove`, `login`, `link` or `share-sessions`. They
+  are for the user's own terminal. In a chat shell `run` only prints the line for the user to type.
 
 The full contract is in `docs/CONTRACT.md` of the agent-balancer repository.

@@ -131,13 +131,118 @@ import Testing
         }
     }
 
-    @MainActor @Test func aRowWithNoFiveHourReadingDrawsNoFiveHourLine() throws {
-        let with = try Self.picture(Self.account(five: 20, weekly: 41, stale: false), .light)
-        let without = try Self.picture(Self.account(five: nil, weekly: 41, stale: false), .light)
-        #expect(with.height > without.height, "\(with.height) \(without.height)")
+    /// The one row of `account`, read as a view value.
+    @MainActor static func body(_ account: String, copy: @escaping (String) -> Void = { _ in })
+        throws -> Any
+    {
+        RowView(
+            model: try #require(try models(status([account])).first), palette: .light, copy: copy
+        ).body
     }
 
-    @MainActor @Test func theRowsGrowByOneMeterLinePerMeter() throws {
+    /// The line of words in the code, so it holds on every system: the words where the meter would
+    /// be, then, with the advice, a Copy button for its command, with the date the advice counts
+    /// from as the line's help tag and the button's hint.
+    static func expectWordsInTheCode() throws {
+        let row = ColorSchemeTests.folded(try AppSurfaceTests.source("RowView.swift"))
+        #expect(
+            row.contains(
+                "if let note = m.noFiveHour { fiveHourNote(note) } ForEach(m.ordered, id: \\.name)")
+        )
+        let line = try #require(
+            AppSurfaceTests.block(after: "private func fiveHourNote(", in: row))
+        #expect(
+            line
+                == #"{ HStack(spacing: 8) { Text(note).font(.ui(11)).foregroundStyle(palette.text2).opacity(dim) Spacer(minLength: 0) if let hint = model.fiveHourHint { CopyChip(text: hint.command, what: "command", copy: copy, outlined: true) .accessibilityHint(hint.rowText) } } .help(model.fiveHourHint?.rowText ?? "") }"#
+        )
+    }
+
+    /// With no five-hour use reported the words stand where the meter would be, over the All
+    /// models bar, which keeps its place; with the setting they say there is no limit. A row with
+    /// the meter has no words, the setting or not. The model, the code and the picture prove it on
+    /// every system; the built line is read on macOS 27 and later.
+    @MainActor @Test func aRowWithNoFiveHourMeterSaysWhyInTheMetersPlace() throws {
+        try Self.expectWordsInTheCode()
+        let reported = Self.account(five: 20, weekly: 41, stale: false)
+        let missing = Self.account(five: nil, weekly: 41, stale: false)
+        func set(_ account: String) -> String {
+            account.replacingOccurrences(
+                of: #""state": "ok","#, with: #""state": "ok", "noLimit": ["five_hour"],"#)
+        }
+        let use = "No 5-hour use reported"
+        let limit = "No 5-hour limit"
+        let cases: [(account: String, words: String?)] = [
+            (reported, nil), (missing, use), (set(missing), limit), (set(reported), nil),
+        ]
+        for (account, words) in cases {
+            let model = try #require(try Self.models(Self.status([account])).first)
+            guard case .meters(let meters) = model.body else {
+                Issue.record("the row draws no meters")
+                continue
+            }
+            #expect(meters.noFiveHour == words)
+            // Below macOS 27 the tree readers cannot follow the line's help tag.
+            if #available(macOS 27, *) {
+                let texts = ViewTree.texts(in: try Self.body(account))
+                #expect(
+                    texts.filter { $0.contains("5-hour") } == (words.map { [$0] } ?? []),
+                    "\(texts)")
+            }
+        }
+        for (mode, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
+            let accent = try ColorSchemeTests.token(
+                try ColorSchemeTests.palette(mode), "accent", mode)
+            let with = try Self.picture(reported, scheme)
+            let without = try Self.picture(missing, scheme)
+            let both = try #require(with.box(of: accent, from: 0), "\(mode)")
+            let one = try #require(without.box(of: accent, from: 0), "\(mode)")
+            // At 2x: the box of the two bars ends where the one bar does and starts a line higher.
+            #expect(abs(both.maxY - one.maxY) <= 8, "\(mode): \(both) \(one)")
+            #expect(one.minY - both.minY >= 20, "\(mode): \(both) \(one)")
+        }
+    }
+
+    /// With the advice, the one line of words ends with a Copy button for exactly the advised
+    /// command, and the help tag and the button's hint keep the date the advice counts from. The
+    /// model and the code prove it on every system; the built line is read on macOS 27 and later.
+    @MainActor @Test(.localZone("America/Los_Angeles"))
+    func theAdviceAddsACopyButtonToTheWordsAndNoSecondLine() throws {
+        try Self.expectWordsInTheCode()
+        final class Copied { var made: [String] = [] }
+        let copied = Copied()
+        let advised = SignInRowLookTests.account(level: nil, suggestion: true, warning: false)
+        let plain = SignInRowLookTests.account(level: nil, suggestion: false, warning: false)
+        let since = "No 5-hour limit seen since Nov 20"
+        let command = "agent-balancer config set lab no-limit five_hour"
+        let given = try [advised, plain].map {
+            try #require(try Self.models(Self.status([$0])).first).fiveHourHint
+        }
+        #expect(given[0]?.rowText == since && given[0]?.command == command && given[1] == nil)
+        let grown =
+            SignInRowLookTests.height(try SignInRowLookTests.row(advised))
+            - SignInRowLookTests.height(try SignInRowLookTests.row(plain))
+        #expect(grown <= 8, "\(grown)")
+        // Below macOS 27 the tree readers cannot follow a help tag or a hint.
+        guard #available(macOS 27, *) else { return }
+        let body = try Self.body(advised) { copied.made.append($0) }
+        // The date is the help tag's text, never a line of its own.
+        #expect(
+            ViewTree.texts(in: body).filter { $0.contains("5-hour") && $0 != since }
+                == ["No 5-hour use reported"])
+        let chips = ViewTree.all(CopyChip.self, in: body)
+        try #require(chips.count == 1)
+        chips[0].copy(chips[0].text)
+        #expect(copied.made == [command])
+        #expect(ViewTree.all(CopyChip.self, in: try Self.body(plain)).isEmpty)
+        #expect(TipMarkTests.helpTags(in: body).contains([since]))
+        let hint = try #require(TipMarkTests.entryKey(Color.clear.accessibilityHint("x")))
+        #expect(
+            TipMarkTests.accessibility(in: body).filter { $0.key == hint }.flatMap(\.texts)
+                .contains(since))
+    }
+
+    /// The words take the meter's line, so only the Fable meter makes the row taller.
+    @MainActor @Test func theWordsTakeTheMetersLineAndFableAddsOne() throws {
         func height(five: Double?, fable: Bool) throws -> Int {
             let model = try #require(
                 try Self.models(
@@ -152,17 +257,16 @@ import Testing
         let one = try height(five: nil, fable: false)
         let two = try height(five: 20, fable: false)
         let three = try height(five: 20, fable: true)
-        #expect(two > one && three > two)
-        #expect(two - one >= 14 && two - one <= 24, "step \(two - one)")
-        #expect(abs((three - two) - (two - one)) <= 6, "steps \(two - one) and \(three - two)")
+        #expect(abs(two - one) <= 4, "\(one) and \(two)")
+        #expect(three - two >= 14 && three - two <= 24, "step \(three - two)")
     }
 
     /// The meter views are drawn in the order `MetersModel.ordered` holds, five hours, All models,
     /// Fable, and the five-hour meter is a MeterLine like the others, so it is spoken by its bar
     /// and silent in its texts.
     @Test func theRowDrawsItsMetersInTheModelsOrderThroughOneMeterLine() throws {
+        try Self.expectWordsInTheCode()
         let row = ColorSchemeTests.folded(try AppSurfaceTests.source("RowView.swift"))
-        #expect(row.contains("ForEach(m.ordered, id: \\.name)"))
         #expect(row.components(separatedBy: "MeterLine(").count - 1 == 1)
         let meter = try AppSurfaceTests.source("Meter.swift")
         let bar = try #require(AppSurfaceTests.block(after: "struct MeterBar: View", in: meter))

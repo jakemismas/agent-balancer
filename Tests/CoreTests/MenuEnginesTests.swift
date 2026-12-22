@@ -88,6 +88,14 @@ import Testing
         a?.sections.first { $0.engine == engine }
     }
 
+    /// The processor time `body` takes on the calling thread, which time spent waiting for a
+    /// processor leaves out.
+    static func threadSeconds(_ body: () -> Void) -> Double {
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        body()
+        return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9
+    }
+
     /// The account each line names, the text before its colon.
     static func named(_ lines: [String]) -> [String] {
         lines.map { String($0.prefix { $0 != ":" }) }
@@ -758,10 +766,27 @@ import Testing
             [#"{ "label": "\#(long)", "windows": [ \#(windows) ] }"#]
             + Array(repeating: row, count: 2_000)
         let text = Self.status([Self.claude("main")], codex: rows)
-        #expect(text.utf8.count <= NoFollowReader.defaultLimit)
-        let start = Date()
-        let a = try #require(Self.screen(text))
-        #expect(Date().timeIntervalSince(start) < 5)
+        let bytes = Data(text.utf8)
+        #expect(bytes.count <= NoFollowReader.defaultLimit)
+        // Processor time leaves out waiting for a processor. The unit, Foundation reading the
+        // same bytes on this thread just before and after, scales the bound to its speed.
+        func reads() -> Double {
+            Self.threadSeconds {
+                for _ in 0..<20 { _ = try? JSONSerialization.jsonObject(with: bytes) }
+            }
+        }
+        let before = reads()
+        var screen: AccountsScreen?
+        let clock = ContinuousClock()
+        let started = clock.now
+        let used = Self.threadSeconds { screen = Self.screen(text) }
+        let wall = started.duration(to: clock.now)
+        let unit = max(before, reads())
+        #expect(used < 60 * unit, "\(used) s to build against \(unit) s for 20 reads")
+        // A build that waits or works on another thread spends little processor time here; two
+        // minutes is eight times the slowest build seen under load, so load alone stays under it.
+        #expect(wall < .seconds(120), "\(wall) on the clock to build")
+        let a = try #require(screen)
         let shown = try #require(Self.section(a, Engine.codex)?.rows)
         #expect(shown.count == 2_001)
         #expect(shown[0].label == String(repeating: "x", count: 64) + "...")

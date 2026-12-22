@@ -112,6 +112,12 @@ public enum EngineTable {
         public static let authStatusText = ["auth", "status", "--text"]
         public static let authLogin = ["auth", "login"]
         public static let setupToken = ["setup-token"]
+        /// Reports whether Claude Code has a saved trust record for the folder it starts in.
+        public static let trustReport = [
+            "--setting-sources", "user", "workspace-trust", "--json", "--trust-only",
+        ]
+        /// The headless start that records a folder's trust, kept in `TrustForm` with its request.
+        public static let trustExchange = TrustForm.arguments
     }
 
     public enum CodexCommands {
@@ -136,6 +142,8 @@ public enum EngineTable {
                 "authStatusText": ClaudeCommands.authStatusText,
                 "authLogin": ClaudeCommands.authLogin,
                 "setupToken": ClaudeCommands.setupToken,
+                "trustReport": ClaudeCommands.trustReport,
+                "trustExchange": ClaudeCommands.trustExchange,
             ]
         case .codex:
             return [
@@ -155,6 +163,13 @@ public enum EngineTable {
             return nil
         }
         return low...high
+    }()
+
+    /// The part of that window whose versions have the trust report and the trust exchange. Claude
+    /// Code does not document either, so an older version is never asked.
+    static let claudeTrustTested: ClosedRange<VendorVersion>? = {
+        guard let low = VendorVersion("2.1.353"), let all = claudeTested else { return nil }
+        return low...all.upperBound
     }()
 
     /// The tested version window of `codex`: the minor line of the release whose app-server schema

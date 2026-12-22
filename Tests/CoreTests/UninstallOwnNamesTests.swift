@@ -26,18 +26,27 @@ extension UninstallTests {
             to: jobs.appendingPathComponent("state.json"))
     }
 
+    /// The lock a trust copy to the account `pool-a` takes for one folder.
+    var trustLock: String { TrustCarry.lockName(token(), root: "/work/app") }
+
     // MARK: Only the names the tool writes
 
     @Test func filesTheToolDidNotMakeInItsFoldersStayAndAreCounted() throws {
         let (t, _) = try setUp()
         let own: [URL] = [
             try plant(t, Layout.stateFolders, Layout.picksLogName, "line\n"),
+            try plant(
+                t, Layout.stateFolders, NoFollowWriter.olderCopy(of: Layout.picksLogName),
+                "line\n"),
             try plant(t, Layout.readingsFolders, "pool-a.json"),
             try plant(t, ReadingHistory.folders, "pool-a.jsonl"),
             try plant(t, Layout.logsFolders, Layout.logName, "line\n"),
+            try plant(
+                t, Layout.logsFolders, NoFollowWriter.olderCopy(of: Layout.logName), "line\n"),
             try plant(t, Layout.backupsFolders, "config-2026-11-13-2.json"),
             try plant(t, Layout.probeFolders + ["p-0123456789abcdef", "deep"], "x.jsonl"),
             try plant(t, Layout.locksFolders, Layout.lockName("pool-a"), ""),
+            try plant(t, Layout.locksFolders, trustLock, ""),
             // What a write check before a sign-in that could not delete its own file leaves.
             try plant(t, Layout.logsFolders, ".tmp-0123456789abcdef"),
             try plant(t, Layout.locksFolders, ".tmp-0123456789abcdef", ""),
@@ -52,11 +61,21 @@ extension UninstallTests {
             try plant(t, ReadingHistory.folders, "Not_A_Label.jsonl"),
             try plant(t, Layout.logsFolders, "mine.txt"),
             try plant(t, Layout.logsFolders, ".tmp-notes"),
+            // Only the one older copy of each log is the tool's.
+            try plant(t, Layout.stateFolders, Layout.picksLogName + ".2"),
+            try plant(t, Layout.logsFolders, Layout.logName + ".1.old"),
             try plant(t, Layout.backupsFolders, "config-mine.json"),
             try plant(t, Layout.probeFolders, "notes.txt"),
             try plant(t, Layout.locksFolders, "mine.txt"),
             try plant(t, Layout.locksFolders, "probe-.lock", ""),
             try plant(t, Layout.locksFolders, "xxxxxxpool-a.lock", ""),
+            // A trust lock is named by one whole hash in lowercase.
+            try plant(t, Layout.locksFolders, "trust-.lock", ""),
+            try plant(t, Layout.locksFolders, "trust-pool-a.lock", ""),
+            try plant(
+                t, Layout.locksFolders,
+                Layout.trustLockName(String(repeating: "AB", count: 32)), ""),
+            try plant(t, Layout.locksFolders, trustLock + ".old", ""),
         ]
         // A folder the tool never makes is counted once and never opened, whatever is inside,
         // and one with nothing in it is never removed.
@@ -78,8 +97,8 @@ extension UninstallTests {
             emptyProbe,
         ]
         let plan = try Uninstall.plan(context: t.context, leaseMinutes: 30)
-        #expect(plan.stateFiles == 3 && plan.logFiles == 2 && plan.backupFiles == 1)
-        #expect(plan.probeFiles == 1 && plan.lockFiles == 3)
+        #expect(plan.stateFiles == 4 && plan.logFiles == 3 && plan.backupFiles == 1)
+        #expect(plan.probeFiles == 1 && plan.lockFiles == 4)
         let done = try run(t)
         for url in own { #expect(!exists(url), "\(url.lastPathComponent)") }
         for url in mine + folders + [inside, alsoInside] {
@@ -131,6 +150,16 @@ extension UninstallTests {
             label: "pool-a")
         try StatusBuilder.rebuild(context: context, now: now)
         StatusBuilder.log(context, "one line")
+        // Each log full, so its next line under its lock moves it to its older copy.
+        let full = Data(repeating: 0x2E, count: NoFollowWriter.logCap)
+        let fill = NoFollowWriter(root: context.dataRoot)
+        try fill.append(full, folders: Layout.logsFolders, name: Layout.logName)
+        try fill.append(full, folders: Layout.stateFolders, name: Layout.picksLogName)
+        let historyLock = try #require(
+            try fill.acquireLock(
+                folders: Layout.locksFolders, name: StatusBuilder.lockName, wait: 5))
+        StatusBuilder.log(context, "moves the log", held: historyLock)
+        historyLock.release()
         // A rejection of the token's probe, recorded as the status rebuild records one.
         let rejection = StatusBuilder.RejectionsFile(tokens: [
             "pool-a": StatusBuilder.RejectionRecord(accountKey: token().accountKey, at: now)
@@ -162,10 +191,15 @@ extension UninstallTests {
         try writer.put(Data("{}".utf8), folders: Layout.probeFolders + [probe], name: "out.jsonl")
         try writer.put(
             Data("{}".utf8), folders: Layout.probeFolders + [probe, "inner"], name: "x.json")
+        // A child another test is starting can hold the lock the install let go for a moment.
         let probeLock = try #require(
             try writer.acquireLock(
-                folders: Layout.locksFolders, name: Layout.lockName("pool-a"), wait: 1))
+                folders: Layout.locksFolders, name: Layout.lockName("pool-a"),
+                wait: TokenAccounts.probeLockWait(nil)))
         probeLock.release()
+        let trustLockHeld = try #require(
+            try writer.acquireLock(folders: Layout.locksFolders, name: trustLock, wait: 0))
+        trustLockHeld.release()
         // What a write stopped before its rename leaves, wherever a whole-file write goes, from a
         // write that stopped two minutes ago, and what a write check before a sign-in that could
         // not delete its own file leaves in the lock and log folders.
@@ -182,10 +216,11 @@ extension UninstallTests {
             "state/status.json", "state/current.json", "state/token-rejections.json",
             "state/signin-notices.json",
             "state/events.jsonl", "state/leases.json",
-            "state/picks.log", "state/settings-seen.json", "state/readings/pool-a.json",
-            "state/history/pool-a.jsonl", "logs/agent-balancer.log", "locks/pick.lock",
+            "state/picks.log", "state/picks.log.1", "state/settings-seen.json",
+            "state/readings/pool-a.json", "state/history/pool-a.jsonl", "logs/agent-balancer.log",
+            "logs/agent-balancer.log.1", "locks/pick.lock",
             "locks/links.lock", "locks/history.lock", "locks/probe-pool-a.lock",
-            "probe/\(probe)/inner/x.json", "links.json", "config.json",
+            "locks/\(trustLock)", "probe/\(probe)/inner/x.json", "links.json", "config.json",
         ] {
             #expect(written.contains(path), "\(path)")
         }
@@ -303,9 +338,11 @@ extension UninstallTests {
     @Test func aRecordWrittenWhileUninstallWaitsForTheLockKeepsItsLaunchFile() throws {
         let (t, launch) = try setUp()
         let writer = NoFollowWriter(root: t.context.dataRoot)
+        // A child another test is starting can hold the lock setUp let go for a moment.
         let held = try #require(
             try writer.acquireLock(
-                folders: Layout.locksFolders, name: Layout.pickLockName, wait: 1))
+                folders: Layout.locksFolders, name: Layout.pickLockName,
+                wait: TokenAccounts.lockWaitSeconds))
         let context = t.context
         let finished = DispatchSemaphore(value: 0)
         let outcome = Box<Uninstall.Result>()

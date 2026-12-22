@@ -167,6 +167,186 @@ import Testing
         #expect(String(decoding: out.stderr, as: UTF8.self).contains("init"))
     }
 
+    /// A refresh that finds the same use shows its own time; a lower reply in the same window
+    /// changes neither the value nor the time.
+    @Test func aRefreshThatFindsTheSameUseShowsItsOwnTimeAndALowerOneChangesNothing() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        _ = try cli.run(["refresh"])
+        let store = ReadingStore(context: ToolContext(home: cli.home, ambient: [:]))
+        /// Moves the stored reading back, as if it was read `minutes` ago.
+        func age(_ minutes: Double) throws -> Date {
+            let at = Date(
+                timeIntervalSince1970: (Date().timeIntervalSince1970 - minutes * 60).rounded(.down))
+            var reading = try #require(try store.load(label: "main"))
+            reading.readAt = at
+            for name in reading.windows.keys { reading.windows[name]?.readAt = at }
+            try store.save(reading, label: "main")
+            return at
+        }
+        /// The use and the read time of every place a window has in the status.
+        func shown() throws -> [String: (used: Double?, readAt: Date?)] {
+            let out = try cli.run(["status", "--json"])
+            #expect(out.status == 0)
+            let row = try #require(try rows(out).first)
+            var found: [String: (used: Double?, readAt: Date?)] = [:]
+            func add(_ name: String, _ value: Any?) {
+                let value = value as? [String: Any]
+                found[name] = (
+                    value?["usedPercent"] as? Double,
+                    (value?["readAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+                )
+            }
+            add("weekly", row["weekly"])
+            add("fiveHour", row["fiveHour"])
+            for window in try #require(row["windows"] as? [[String: Any]]) {
+                add("windows." + (window["name"] as? String ?? "?"), window)
+            }
+            return found
+        }
+        let use = [
+            "weekly": 45.6, "windows.seven_day": 45.6, "fiveHour": 12.3, "windows.five_hour": 12.3,
+        ]
+        let before = try age(60)
+        let same = try cli.run(["refresh"])
+        #expect(same.status == 0)
+        let moved = try shown()
+        #expect(moved.mapValues(\.used) == use)
+        for (name, value) in moved {
+            #expect(try #require(value.readAt) > before.addingTimeInterval(50 * 60), "\(name)")
+        }
+        let kept = try age(60)
+        let lower = cli.fakeRecord("probe.jsonl").replacingOccurrences(of: "0.456", with: "0.4")
+            .replacingOccurrences(of: "0.123", with: "0.1")
+        try cli.fake("probe.jsonl", lower)
+        #expect(try cli.run(["refresh"]).status == 0)
+        let held = try shown()
+        #expect(held.mapValues(\.used) == use)
+        for (name, value) in held { #expect(value.readAt == kept, "\(name)") }
+        #expect(try #require(try store.load(label: "main")).readAt > kept)
+    }
+
+    /// The service puts every use back before its reset time. The first low refresh changes nothing
+    /// the status shows, nor does a forced one right after it; the next one shows the new use. The
+    /// Fable meter, read when little of the old week was used, shows its new use too, or the most
+    /// that the new week allows when its probe fails.
+    @Test(arguments: [true, false])
+    func limitsThatResetEarlyShowAtTheSecondLowRefresh(fableAnswers: Bool) throws {
+        let cli = try setUp { $0.fable.probe = true }
+        defer { cli.cleanup() }
+        let store = ReadingStore(context: ToolContext(home: cli.home, ambient: [:]))
+        let start = Int(Date().timeIntervalSince1970)
+        /// What the next probes answer. The week and the Fable window reset at `resets`.
+        func answer(five: Double, week: Double, fable: Double, resets: Int) throws {
+            let plain =
+                "\"five_hour\":{\"utilization\":\(five),\"resetsAt\":\(start + 10_000)},"
+                + "\"seven_day\":{\"utilization\":\(week),\"resetsAt\":\(resets)}"
+            let meter =
+                "\"\(WindowName.fable)\":{\"utilization\":\(fable),\"resetsAt\":\(resets)}"
+            for (name, windows) in [
+                ("probe.jsonl", plain), ("probe-fable.jsonl", plain + "," + meter),
+            ] {
+                try cli.fake(
+                    name,
+                    "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"unifiedWindows\":{"
+                        + windows + "}}}\n")
+            }
+        }
+        /// Moves the times of the stored reading back, as if the last refresh ran an hour ago.
+        func anHourPasses() throws {
+            var reading = try #require(try store.load(label: "main"))
+            reading.readAt.addTimeInterval(-3_600)
+            for name in reading.windows.keys {
+                reading.windows[name]?.readAt.addTimeInterval(-3_600)
+                reading.windows[name]?.lowerSince?.addTimeInterval(-3_600)
+            }
+            reading.fable?.readAt?.addTimeInterval(-3_600)
+            reading.fable?.lowerSince?.addTimeInterval(-3_600)
+            reading.fableProbedAt?.addTimeInterval(-3_600)
+            try store.save(reading, label: "main")
+        }
+        /// The row of the account, without the age that each refresh sets back.
+        func row() throws -> [String: Any] {
+            let out = try cli.run(["status", "--json"])
+            #expect(out.status == 0)
+            var row = try #require(try rows(out).first)
+            row["readingsAge"] = nil
+            return row
+        }
+        /// The use and the reset time of each meter.
+        func meters(_ row: [String: Any]) -> [String: [String]] {
+            ["fiveHour", "weekly", "fable"].reduce(into: [:]) { found, name in
+                let meter = row[name] as? [String: Any]
+                found[name] = ["usedPercent", "resetsAt"].map { "\(meter?[$0] ?? "none")" }
+            }
+        }
+        func limitsCleared() throws -> Int {
+            let out = try cli.run(["events", "--json", "--type", EventType.limitCleared])
+            return try #require(object(out)["events"] as? [Any]).count
+        }
+        func fableProbes() -> Int {
+            cli.fakeRecord("models.log").split(separator: "\n").filter { $0 == "fable" }.count
+        }
+
+        for (week, fable) in [(0.03, 0.06), (0.96, 0.9)] {
+            try answer(five: 0.5, week: week, fable: fable, resets: start + 200_000)
+            #expect(try cli.run(["refresh"]).status == 0)
+            try anHourPasses()
+        }
+        let full = try row()
+        #expect(full["state"] as? String == "limited")
+        let before = meters(full)
+        // The Fable meter is read once a day, so it shows the use it had at 3 percent of the week.
+        #expect(before.mapValues(\.first) == ["fiveHour": "50", "weekly": "96", "fable": "6"])
+
+        try answer(five: 0.03, week: 0.01, fable: 0.02, resets: start + 600_000)
+        if !fableAnswers { try cli.fake("probe-fable.jsonl", "not json\n") }
+        for arguments in [["refresh"], ["refresh", "--force"]] {
+            #expect(try cli.run(arguments).status == 0)
+            #expect(try row() as NSDictionary == full as NSDictionary, "\(arguments)")
+        }
+        #expect(try limitsCleared() == 0 && fableProbes() == 1)
+
+        try anHourPasses()
+        #expect(try cli.run(["refresh"]).status == (fableAnswers ? 0 : 1))
+        let free = try row()
+        #expect(free["state"] as? String == "ok")
+        let after = meters(free)
+        #expect(after["fiveHour"]?.first == "3" && after["weekly"]?.first == "1")
+        // The replies kept the five-hour reset time and named a later one for the other two.
+        #expect(after["fiveHour"]?.last == before["fiveHour"]?.last)
+        #expect(after["weekly"]?.last != before["weekly"]?.last)
+        let fable = try #require(free["fable"] as? [String: Any])
+        if fableAnswers {
+            #expect(after["fable"]?.first == "2")
+            #expect(after["fable"]?.last == after["weekly"]?.last)
+        } else {
+            #expect(fable["source"] as? String == ReadingSource.estimate)
+            #expect(fable["usedPercent"] is NSNull && fable["resetsAt"] is NSNull)
+            #expect(fable["guaranteedLeftPercentOfCap"] as? Double == 98)
+        }
+        #expect(fableProbes() == 2)
+        #expect(try cli.run(["refresh", "--force"]).status == 0)
+        #expect(try limitsCleared() == 1 && fableProbes() == 2)
+    }
+
+    /// A launcher reads `kind` from the cached form, which starts no child process.
+    @Test func theCachedStatusCarriesTheKindOfEveryAccount() throws {
+        let kinds = ["main": "login", "pool-a": "token", "spare": "folder"]
+        let cli = try setUp([
+            login(), Account(label: "pool-a", kind: Kind.token, role: Role.pool),
+            Account(label: "spare", kind: Kind.folder, role: Role.pool),
+        ])
+        defer { cli.cleanup() }
+        let out = try cli.run(["status", "--json", "--cached"])
+        #expect(out.status == 0)
+        let shown = try rows(out).map { ($0["label"] as? String, $0["kind"] as? String) }
+        #expect(shown.count == 3)
+        for (label, kind) in shown {
+            #expect(kind == kinds[label ?? ""], "\(label ?? "no label")")
+        }
+    }
+
     @Test func cachedStartsNoChildProcess() throws {
         let cli = try setUp()
         defer { cli.cleanup() }
@@ -368,7 +548,8 @@ import Testing
         while true {
             do {
                 if let lock = try writer.acquireLock(
-                    folders: Layout.locksFolders, name: StatusBuilder.lockName, wait: 5)
+                    folders: Layout.locksFolders, name: StatusBuilder.lockName,
+                    wait: min(5, end.timeIntervalSinceNow))
                 {
                     return lock
                 }
@@ -405,10 +586,15 @@ import Testing
         defer { NoFollowWriter.trace.stop(root) }
         let group = DispatchGroup()
         let failures = Counter()
+        let gaveUp = Counter()
         for _ in 0..<2 {
             group.enter()
             Thread {
-                do { try StatusBuilder.rebuild(context: context, lockWait: 20) } catch {
+                do {
+                    // Longer than the wait below for both to come to the lock.
+                    let built = try StatusBuilder.rebuild(context: context, lockWait: 240)
+                    if built == nil { gaveUp.add() }
+                } catch {
                     failures.add()
                 }
                 group.leave()
@@ -425,10 +611,42 @@ import Testing
             group.wait(timeout: .now() + 300) == .success,
             "the rebuilds still ran after five minutes")
         #expect(failures.value == 0)
+        #expect(gaveUp.value == 0, "a rebuild stopped waiting for the lock and saved nothing")
         let types = try EventLog(context: context).answer(EventsQuery(), now: Date()).events
             .map(\.type)
         #expect(types == ["account_added", "limited"])
         #expect(!types.contains("limit_cleared"))
+    }
+
+    /// The state file goes after the events and the status file last, so a rebuild that let the
+    /// lock go before any of its writes no longer holds it at one of these two.
+    @Test func aRebuildHoldsTheStatusLockUntilItsLastWrite() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let context = ToolContext(home: cli.home, ambient: [:])
+        let writer = NoFollowWriter(root: context.dataRoot)
+        let names = [StatusBuilder.currentName, StatusBuilder.statusName]
+        let writes = Counter()
+        let unlocked = Counter()
+        // Other tests write files of these names at the same time, each on another thread.
+        let mine = pthread_mach_thread_np(pthread_self())
+        for name in names {
+            NoFollowWriter.beforeRename.set(name) {
+                guard pthread_mach_thread_np(pthread_self()) == mine else { return }
+                writes.add()
+                if let free = try writer.acquireLock(
+                    folders: Layout.locksFolders, name: StatusBuilder.lockName, wait: 0)
+                {
+                    free.release()
+                    unlocked.add()
+                }
+            }
+        }
+        defer { for name in names { NoFollowWriter.beforeRename.set(name, nil) } }
+        #expect(try StatusBuilder.rebuild(context: context, lockWait: 240) != nil)
+        #expect(writes.value == names.count)
+        #expect(unlocked.value == 0, "the rebuild wrote after it let the status lock go")
+        #expect(try takeStatusLock(context) != nil, "the rebuild kept the status lock")
     }
 }
 

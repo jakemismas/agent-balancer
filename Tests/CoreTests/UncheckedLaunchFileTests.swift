@@ -465,14 +465,17 @@ extension RunSettingsVerdictTests {
         for (label, holdsToken) in [("pool-a", true), ("main", false)] {
             for holding in [false, true] {
                 let name = "\(label) holding the lock \(holding)"
-                let launch = try service.prepareRun(label: label, arguments: [])
+                // Only the abandon below waits briefly: a lock let go just before may stay held
+                // for a moment while a child another test is starting has it.
+                let launch = try base.prepareRun(label: label, arguments: [])
                 let file = launch.arguments[1]
                 chmod(["+a", NSUserName() + " deny readattr", file])
                 defer { chmod(["-N", file]) }
                 var lock: FileLock?
                 if holding {
                     lock = try NoFollowWriter(root: t.context.dataRoot).acquireLock(
-                        folders: Layout.locksFolders, name: Layout.pickLockName, wait: 5)
+                        folders: Layout.locksFolders, name: Layout.pickLockName,
+                        wait: base.lockWaitSeconds)
                     #expect(lock != nil, "\(name)")
                 }
                 let left = service.abandon(launch)

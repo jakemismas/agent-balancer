@@ -184,6 +184,56 @@ import Testing
         #expect(!pick.contains("(treated as all-models only)"))
     }
 
+    /// Every doc states the one default the code applies: with no `fable` key the main account
+    /// takes no Fable launch and a pool account may.
+    @Test func theDocsStateOneDefaultForFableLaunches() throws {
+        let config = try Self.section("### 7.1 Config", level: "###")
+        #expect(
+            config.contains("absent means off on the main account and allowed on a pool account"))
+        #expect(!config.contains("absent means allowed"))
+        #expect(
+            config.contains(
+                "`config set <label> fable-launches true|false` writes it on a Claude Code account, `config show` prints it under each Claude Code account with ` (default)` while the key is absent, and `init` and `config set-main` write no key."
+            ))
+        let rules = try Self.section("### 7.2 Rules, in order", level: "###")
+        #expect(
+            rules.contains(
+                "Skip any account whose Fable launches are off: `fable.allowLaunches: false`, or no `fable` key on the main account (7.1). For a model the tool cannot place, also skip any account whose Fable launches are off"
+            ))
+        let status = try Self.section("### 10.1 `agent-balancer status --json`", level: "###")
+        #expect(
+            status.contains(
+                "can also differ on an account whose Fable launches are off (`fable.allowLaunches: false`, or the main account with no `fable` key; 7.2 rule 4)."
+            ))
+        let pick = try Self.section("### 10.2 `agent-balancer pick --json`", level: "###")
+        #expect(
+            pick.contains(
+                "pick skips every account whose Fable launches are off (`fable.allowLaunches: false`, or the main account with no `fable` key)"
+            ))
+        let command = "`agent-balancer config set <label> fable-launches true`"
+        let contract = try Self.prose("docs/CONTRACT.md")
+        #expect(
+            contract.contains(
+                "The main account refuses Fable launches unless \(command) allows them, and a pool account takes them unless set to `false`. Upgrade note: a main account with no `fable` key in `config.json` used to take Fable launches."
+            ))
+        let orchestrators = try Self.prose("docs/ORCHESTRATORS.md")
+        #expect(
+            orchestrators.contains("The main account refuses them unless \(command) allows them."))
+        let skill = try Self.prose("skill/agent-balancer/SKILL.md")
+        #expect(skill.contains("The main account refuses them unless the user ran \(command)."))
+        let guide = try Self.prose("docs/GUIDE.md")
+        #expect(
+            guide.contains(
+                "The main account refuses Fable launches until you allow them with \(command) in your own terminal"
+            ))
+        #expect(
+            guide.contains("A pool account takes Fable launches unless you set it to refuse them"))
+        #expect(
+            guide.contains(
+                "While an account refuses them, `agent-balancer pick` also skips it for a launch that names no model, or a model name it cannot place, since such a session may run a Fable model. The next account in the menu and in `agent-balancer status` is judged for a model other than Fable, so it can be an account that a pick with no model skips: name your model with `agent-balancer pick --model <model>`."
+            ))
+    }
+
     @Test func theDuplicateRowStatesTheRuleTheToolApplies() throws {
         let errors = try Self.section("## 9. Errors and states", level: "##")
         #expect(
@@ -198,13 +248,98 @@ import Testing
             "### 7.4 Two budgets per account: the Fable reading and its fallback", level: "###")
         #expect(
             budgets.contains(
-                "Both count from the last Fable probe whose reply showed the stored use: a reply with a higher use, or with the same use in the same window"
+                "Both count from the last Fable probe whose reply showed the stored use or a higher one. That reply gives the reading its own `readAt` and `weeklyUsedPercentAtRead`, also when it names another reset time while the stored one holds (6.3)"
             ))
         let cache = try Self.section("### 6.3 Cache and age", level: "###")
         #expect(
             cache.contains(
-                "The Fable reading also takes the `readAt` of a reply that shows its stored use in the same window"
+                "The Fable reading follows the same rule, and the Fable age rule counts from its `readAt` (7.4)."
             ))
+    }
+
+    @Test func theDocsSayWhenOpenLeasesDoNotCountAndWhenAReadTimeMoves() throws {
+        let rules = try Self.section("### 7.2 Rules, in order", level: "###")
+        #expect(
+            rules.contains(
+                "When `--exclude` leaves out at least one of the accounts a `--caller launcher` pick judges and exactly one stays, open leases add nothing to that one"
+            ))
+        #expect(
+            rules.contains(
+                "The run room covers one worker. When a launcher's exclusions leave only the main account, open leases do not count (rule 7)"
+            ))
+        let contract = try Self.prose("docs/CONTRACT.md")
+        #expect(
+            contract.contains(
+                "When your labels leave a `--caller launcher` pick exactly one of the accounts it judges, open leases do not count against that account. Its own limits still do."
+            ))
+        #expect(
+            contract.contains(
+                "This holds for a main account too, so several workers started on one reading can fill its 5-hour window. A pick that judges no Claude Code account, such as `--engine codex`, always counts leases."
+            ))
+        #expect(
+            contract.contains(
+                "ISO 8601 time a reading last showed that window's value, so a refresh that finds the same use in the same window moves it."
+            ))
+        let cache = try Self.section("### 6.3 Cache and age", level: "###")
+        #expect(
+            cache.contains("One lower value changes neither the stored value nor its `readAt`"))
+    }
+
+    /// The gap, the fall and the refresh interval the documents name are the ones the code uses.
+    @Test func theDocsSayWhatTheToolDoesAfterAnEarlyResetAndHowLongItTakes() throws {
+        let gap = Int(ReadingMerge.earlyResetGap)
+        #expect(gap == 5 * 60)
+        let cache = try Self.section("### 6.3 Cache and age", level: "###")
+        for phrase in [
+            "Less use than the stored value, at least \(gap) seconds after `lowerSince`: the reading replaces the window as a whole",
+            "Less use, but sooner: `lowerSince` keeps the time of the first one",
+            "The stored use or more: `lowerSince` goes, and the merge rule applies.",
+            "The rule is the same for every window, and `refresh --force` follows it too. Neither this rule nor the merge rule holds for a Codex or Antigravity account: a new reading there replaces the stored windows at once.",
+            "An early reset of the week that drops the Fable reading takes it out (7.4).",
+            "The entries of one reply were read at one moment, so they never count as two readings.",
+            "The two low readings need not show the same use, only less than the stored one.",
+            "When the new use reaches the stored use before two readings have shown less, the tool does not see the reset",
+            "the reset itself can lie before `notBefore` and not between the two times.",
+        ] {
+            #expect(cache.contains(phrase), "\(phrase)")
+        }
+        #expect(!cache.contains("stored use never goes down"))
+        let budgets = try Self.section(
+            "### 7.4 Two budgets per account: the Fable reading and its fallback", level: "###")
+        for phrase in [
+            "A second lower Fable reply in a row replaces the reading (the early reset rule of 6.3).",
+            "at least \(Int(ReadingMerge.earlyResetFall)) points less than the stored weekly use, or less than half of it, or does not name the stored weekly reset time.",
+            "How much of the week was used when that Fable reading was taken does not matter.",
+            "The fallback below takes its place, counted from the use of the new week.",
+            "When that probe fails, a Fable pick has the guaranteed room of the fallback",
+            "When it resets only the week and that probe fails, the guaranteed room can be too high until the next Fable probe, for up to a day.",
+            "The low readings of the week do not count for it: two lower Fable replies in a row replace it, as they replace any other Fable reading.",
+        ] {
+            #expect(budgets.contains(phrase), "\(phrase)")
+        }
+        #expect(!budgets.contains("stored use never goes down"))
+        let probes = try Self.section("### 4A.6 Readings and in-use under each kind", level: "###")
+        for phrase in [
+            "An early reset of the week that drops the Fable reading makes one due at once (7.4), without waiting for the day or for the 10 minutes.",
+            "`refresh` runs one once a day by that count, and one more after an early reset of the week that drops the Fable reading.",
+        ] {
+            #expect(probes.contains(phrase), "\(phrase)")
+        }
+        // The estimate also stands in after an early reset, not only before a first reading.
+        let menu = try Self.section("## 11. Menu bar", level: "##")
+        #expect(menu.contains("With no Fable reading (7.4): a hatched span"))
+        #expect(MenuTips.fableMeter.contains("With no reading, the dashed span"))
+        let minutes = RefreshSettings().backgroundMinutes
+        let guide = try Self.prose("docs/GUIDE.md")
+        for phrase in [
+            "every pick keep the old numbers until two readings in a row, at least five minutes apart, show less use than before. Then the numbers of the second one count.",
+            "The two can differ, so a small dip and then one wrong reading can still show a full account as free, until the next reading.",
+            "With the default refresh interval of \(minutes) minutes, the new numbers show within about two hours of the reset while the app runs.",
+            "run `agent-balancer refresh --force`, wait five minutes and run it again.",
+            "When only the Fable limit is reset, the new number can take up to two days, and `agent-balancer refresh --force` does not read it sooner.",
+        ] {
+            #expect(guide.contains(phrase), "\(phrase)")
+        }
     }
 
     @Test func ruleSevenSaysThePickDecidesOnTheRegistryAsSavedUnderTheLock() throws {
@@ -245,7 +380,7 @@ import Testing
         let rules = try Self.section("### 7.2 Rules, in order", level: "###")
         #expect(
             rules.contains(
-                "With no registry saved by then, as after an `uninstall` that ran meanwhile, `pick` decides nothing: it exits 1"
+                "With no registry saved when `pick` takes the lock, as after an `uninstall` that ran meanwhile, it decides nothing: it exits 1"
             ))
     }
 
@@ -490,9 +625,78 @@ import Testing
             #expect(tool.contains(prefix), "\(prefix)")
         }
     }
+
+    /// Claude Code calls a signed-in account signed out without `USER`. A child the tool starts
+    /// gets it from the user record, and a launcher starts `claude` itself, so its texts say so.
+    @Test func theDocsSayWhereAChildAndALaunchersClaudeGetTheUserName() throws {
+        let contract = try Self.prose("docs/CONTRACT.md")
+        #expect(
+            contract.contains(
+                "Other names, such as `GEMINI_API_KEY`, pass, but `USER` and `LOGNAME` hold your own user name, whatever your environment says."
+            ))
+        let rule =
+            "When your environment has no `USER`, set it to your user name: without it, Claude Code calls a signed-in account signed out."
+        // The guide says it at step 3 and again in Launch Claude Code.
+        for (file, copies) in [
+            ("docs/CONTRACT.md", 1), ("docs/ORCHESTRATORS.md", 2),
+            ("skill/agent-balancer/SKILL.md", 1),
+        ] {
+            let found = try Self.prose(file).components(separatedBy: rule).count - 1
+            #expect(found == copies, "\(file)")
+        }
+        let tool = try #require(MCPTool.pick.definition["description"] as? String)
+        #expect(
+            tool.contains(
+                "with args after your own flags. " + rule.replacingOccurrences(of: "`", with: "")))
+        let callers = try Self.section("## 16. The contract callers use", level: "##")
+        #expect(callers.contains(rule))
+        let launcher = try Self.section("### 5.2 The orchestrator launch line", level: "###")
+        #expect(
+            launcher.contains(
+                "When that environment has no `USER`, it sets `USER` to the user's own name: without it, Claude Code calls a signed-in account signed out."
+            ))
+    }
 }
 
 extension ContractAndArchitectureTextTests {
+    /// Every text a launcher reads keeps the editor's file checkpoint switch and says why, and the
+    /// Python example keeps the same two names.
+    @Test func everyTextALauncherReadsKeepsTheFileCheckpointSwitch() throws {
+        let marker = ProtectedEnv.childSessionVariable
+        let kept = ProtectedEnv.checkpointVariable
+        for file in [
+            "docs/ORCHESTRATORS.md", "docs/CONTRACT.md", "docs/ARCHITECTURE.md",
+            "skill/agent-balancer/SKILL.md",
+        ] {
+            let text = try Self.prose(file)
+            #expect(text.contains("name but `\(marker)` and `\(kept)`, and every"), "\(file)")
+            #expect(!text.contains("name but `\(marker)`,"), "\(file)")
+            #expect(text.contains("\"Rewind code\" fails in"), "\(file)")
+        }
+        for file in ["docs/ORCHESTRATORS.md", "docs/CONTRACT.md"] {
+            #expect(
+                try Self.prose(file).contains(
+                    "Keep the second of those two, which `unsetEnv` never names"), "\(file)")
+        }
+        let tool = try #require(MCPTool.pick.definition["description"] as? String)
+        #expect(
+            tool.contains(
+                "and never \(kept), without which an editor's chat cannot rewind code"))
+        let page = try Self.prose("docs/ORCHESTRATORS.md")
+        #expect(page.contains("KEEP = (\"\(marker)\", \"\(kept)\")"))
+        #expect(page.contains("name.startswith(FAMILIES) and name not in KEEP"))
+        #expect(MCPTool.families.contains("name but \(marker) and \(kept), and every"))
+        let rule = try Self.section("### 4A.3 The ambient rule", level: "###")
+        #expect(
+            rule.contains(
+                "so `run`, the sign-ins and the probes drop it, and no launch file or caller's settings may carry it"
+            ))
+        // The opt-out goes with the family, which is a limit the section states.
+        let optOut = "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING"
+        #expect(Recipe.unsetNames(env: [:], ambient: [optOut: "1"]).contains(optOut))
+        #expect(rule.contains("`\(optOut)`, is not kept"))
+    }
+
     /// No line of the sources names a command for when `chmod -h -N` says Permission denied: the
     /// only `chmod` that clears such a list without opening the entry, plain `chmod -N`, acts on
     /// what a link points to.
@@ -537,9 +741,33 @@ extension ContractAndArchitectureTextTests {
         #expect(scanned > 50)
     }
 
+    /// Both release builds read the strings of what they built and refuse test code.
+    @Test(arguments: ["swiftpm-testing-helper", "AGENT_BALANCER_TEST_X"])
+    func noReleaseHoldsTestCode(name: String) throws {
+        let (status, printed, ran) = try CaptureGuardTests.buildApp(holding: "made up " + name)
+        #expect(status == 1 && !ran, "\(printed)")
+        #expect(printed.contains("the app binary holds test code of a debug build"), "\(printed)")
+
+        let dir = try Support.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let tool = dir.appendingPathComponent("tool")
+        let check = try ReleaseScriptTests.packagingLines(
+            from: #"strings -a "$CLI_BIN""#, to: "fi")
+        for (text, refused) in [("made up " + name, true), ("made up text", false)] {
+            try text.write(to: tool, atomically: true, encoding: .utf8)
+            let out = try ReleaseScriptTests.runPackagingCheck(
+                #"STAGE="$1" CLI_BIN="$1/tool""# + "\n" + check, in: dir)
+            let said = String(decoding: out.stderr, as: UTF8.self)
+            #expect(out.status == (refused ? 1 : 0), "\(said)")
+            #expect(said.contains("the tool holds test code of a debug build") == refused)
+        }
+    }
+
     /// Every test variable (`AGENT_BALANCER_TEST_` name) is named inside `#if DEBUG`, so a release
-    /// build reads no such variable. A new name is caught here too.
+    /// build reads no such variable. A new name is caught here too. So is the test run's own
+    /// program, where the walk over the tool's parents ends in a debug build: a release walks on.
     @Test func everyTestVariableIsReadOnlyInADebugBuild() throws {
+        let names = ["AGENT_BALANCER_TEST_", "swiftpm-testing-helper"]
         let dir = Support.root.appendingPathComponent("Sources")
         let walker = try #require(FileManager.default.enumerator(atPath: dir.path))
         var found: [String] = []
@@ -557,7 +785,7 @@ extension ContractAndArchitectureTextTests {
                     if !debug.isEmpty { debug[debug.count - 1] = false }
                 } else if trimmed.hasPrefix("#endif") {
                     _ = debug.popLast()
-                } else if line.contains("AGENT_BALANCER_TEST_") {
+                } else if names.contains(where: { line.contains($0) }) {
                     found.append(String(trimmed.split(separator: "\"").dropFirst().first ?? ""))
                     if !debug.contains(true) { Issue.record("\(path):\(number + 1)") }
                 }
@@ -565,6 +793,7 @@ extension ContractAndArchitectureTextTests {
         }
         #expect(
             found.sorted() == [
+                "/swiftpm-testing-helper",
                 "AGENT_BALANCER_TEST_AGY_WINDOW", "AGENT_BALANCER_TEST_DEADLINE_SECONDS",
                 "AGENT_BALANCER_TEST_FAIL_LEASE_DROP", "AGENT_BALANCER_TEST_STATUS_LOCK_SECONDS",
             ])
@@ -615,5 +844,589 @@ extension ContractAndArchitectureTextTests {
             layout.contains(
                 "each folder in `engines/codex/` whose name can be a label, one no account uses included"
             ))
+    }
+
+    /// Section 13 says every lock is let go by unlocking its handle before closing it, which
+    /// `PathsTests` shows for a lock file, a write and upkeep while children start.
+    @Test func sectionThirteenSaysEveryLockIsUnlockedBeforeItsHandleCloses() throws {
+        let layout = try Self.section("## 13. Data folder layout and permissions", level: "##")
+        for phrase in [
+            "Every lock the tool takes, on a lock file in `locks/`, a probe folder or a write's temporary file, is let go by unlocking its handle before closing it.",
+            "A child that another thread is starting holds a copy of every open handle until its program starts, so it cannot keep a lock the tool let go.",
+        ] {
+            #expect(layout.contains(phrase), "\(phrase)")
+        }
+    }
+
+    /// The menu's title after a failed refresh and the bar tone rule, as the docs state them,
+    /// beside the code they describe.
+    @Test func theDocsStateTheFailedRefreshTitleAndTheToneRuleTheCodeFollows() throws {
+        let menu = try Self.section("## 11. Menu bar", level: "##")
+        #expect(
+            menu.contains(
+                "shows its error until the next refresh, and the title says `Refresh failed <time> ago` in place of `Updated <time> ago` until then."
+            ))
+        #expect(
+            menu.contains(
+                "A usage bar turns critical at the lower of 95 percent and `picker.limitedAtPercent`, which the app reads from the status's `settings.limitedAtPercent` (95 when the field is missing or outside 1 to 100), so a bar is critical wherever `status` counts its window as limited, and warning from 80 percent below that; with the setting at 80 or less no bar shows a warning."
+            ))
+        #expect(
+            menu.contains(
+                "This holds for the 5-hour, weekly and other engines' bars in the menu and the bars in Manage accounts; the Fable bar stays normal."
+            ))
+        let status = try Self.section("### 10.1 `agent-balancer status --json`", level: "###")
+        #expect(status.contains(#""settings": { "limitedAtPercent": 95, "showFable": false }"#))
+        #expect(
+            status.contains(
+                #"`settings` is `{ "limitedAtPercent": <number>, "showFable": <boolean> }`: the `picker.limitedAtPercent` key of `config.json` (7.1), 95 when the key is missing, and the `menu.showFable` key, false when the key is missing."#
+            ))
+        let contract = try Self.prose("docs/CONTRACT.md")
+        for sentence in [
+            "`settings.limitedAtPercent` is the `picker.limitedAtPercent` setting: an account whose weekly or 5-hour use is at or above it counts as limited.",
+            "The menu turns a usage bar critical at it or at 95, whichever is lower, and warning from 80 below that, so a setting of 80 or less leaves no warning band.",
+            "The Fable bar keeps its own look.",
+            "A status without the field, or with a value outside 1 to 100, reads as 95.",
+        ] {
+            #expect(contract.contains(sentence), "\(sentence)")
+        }
+        let orchestrators = try Self.prose("docs/ORCHESTRATORS.md")
+        #expect(
+            orchestrators.contains(
+                "`limitedAtPercent` is the `picker.limitedAtPercent` setting: an account whose weekly or 5-hour use is at or above it counts as limited, and the menu turns a usage bar critical at it or at 95, whichever is lower."
+            ))
+        // The code the sentences describe.
+        #expect(PickerSettings().limitedAtPercent == 95)
+        #expect(SnapshotSettings.limitedAt(nil) == 95 && SnapshotSettings.limitedAt(0) == 95)
+        #expect(SnapshotSettings.limitedAt(101) == 95 && SnapshotSettings.limitedAt(1) == 1)
+        #expect(MenuBuilder.tone(84.9, limitedAt: 85) == .warn)
+        #expect(MenuBuilder.tone(85, limitedAt: 85) == .crit)
+        #expect(MenuBuilder.tone(94.9, limitedAt: 100) == .warn)
+        #expect(MenuBuilder.tone(95, limitedAt: 100) == .crit)
+        #expect(MenuBuilder.tone(79.9, limitedAt: 80) == .normal)
+        #expect(MenuBuilder.tone(80, limitedAt: 80) == .crit)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let status1 = StatusSnapshot.parse(
+            Data(
+                #"{ "schemaVersion": 1, "generatedAt": "2027-01-15T08:00:00Z", "accounts": [ { "label": "main", "role": "main", "state": "ok" } ] }"#
+                    .utf8))
+        for (failed, title) in [
+            (now.addingTimeInterval(-720), "Refresh failed 12 min ago"),
+            (nil, "Updated just now"),
+        ] {
+            let screen = MenuBuilder.screen(
+                MenuInputs(
+                    configExists: true, cliFound: true, cliTried: [], status: status1, now: now,
+                    backgroundMinutes: 60, refreshFailedAt: failed))
+            guard case .accounts(let a) = screen else {
+                Issue.record("no accounts screen")
+                continue
+            }
+            #expect(a.updatedText == title)
+        }
+    }
+}
+
+extension ContractAndArchitectureTextTests {
+    /// Both docs say a recovery is followed by the limit the error hid, and what to read when an
+    /// older version hid it. The layout says the current state keeps that limit through the error.
+    @Test func bothDocsSayARecoveryIsFollowedByTheLimitTheErrorHid() throws {
+        let sentence =
+            "A `recovered` is followed, in the same rebuild, by the `limited` or `limit_cleared` the error hid, so the label's last limit event says whether it is limited. It is the one case of two state events for one account in one rebuild. A limit that moves to another window or reset time, with or without an error between, writes no event and keeps its start time: `status --json` names the limit it has now."
+        let older =
+            "A limit that version 1.4.0 or earlier hid behind an error can end with `recovered` alone: after an upgrade, read `status --json` once the error is over."
+        let contract = try Self.prose("docs/CONTRACT.md")
+        #expect(contract.contains("so a repeat changes nothing. " + sentence))
+        #expect(contract.contains("read `status --json` after either. " + older))
+        let events = try Self.section("### 10.3 `agent-balancer events --json`", level: "###")
+        #expect(events.contains("then `login_expiring`. " + sentence))
+        #expect(events.contains(sentence + " " + older))
+        // Readings go on without showing some changes, so the last one can be newer than the change.
+        #expect(
+            events.contains(
+                "as the readings are frequent. But a change can lie before `notBefore` when readings go on without showing it. That holds for a change that an error hides, such as the `limited` or `limit_cleared` right after a `recovered`, for a `limit_cleared` after an early reset (6.3), and for a change that only a check of the sign-in or the settings finds, such as a `plan_changed` or `settings_changed` error or the `recovered` that ends it. `refresh` looks at the plan only after it records its new reading, so a plan change that it finds can lie before the reading of that same refresh."
+            ))
+        let layout = try Self.section("## 13. Data folder layout and permissions", level: "##")
+        #expect(
+            layout.contains(
+                "each label's current state, error code and since times and the limit it held while in error or ended,"
+            ))
+    }
+
+    /// A status rebuild writes events for Claude Code accounts alone. A Codex account's limit is
+    /// recorded only after its `run`, so its last event can be older than its reading.
+    @Test func theContractSaysWhenACodexAccountGetsALimitEvent() throws {
+        let contract = try Self.prose("docs/CONTRACT.md")
+        for phrase in [
+            "and a `limit_cleared` event when the read after a later `run` shows it open. `refresh` records neither.",
+            "`status --json` names the limit it has now. All this holds for Claude Code accounts. A Codex account gets a limit event only when an `agent-balancer run` of it ends, so its last one can be old: read `engines.codex.accounts[]` in `status --json` instead.",
+        ] {
+            #expect(contract.contains(phrase), "\(phrase)")
+        }
+    }
+
+    /// Each log's row says it moves to its one copy at 1 MiB, the cap the code holds, and the
+    /// uninstall steps name both copies.
+    @Test func theLayoutSaysEachLogMovesToItsOneCopyAtOneMebibyte() throws {
+        #expect(NoFollowWriter.logCap == 1_048_576)
+        let layout = try Self.section("## 13. Data folder layout and permissions", level: "##")
+        for phrase in [
+            "no line for a dry run; at 1 MiB it moves to `state/picks.log.1`, replacing the copy there",
+            "scrubbed lines from the status rebuild; at 1 MiB it moves to `logs/agent-balancer.log.1`, replacing the copy there",
+        ] {
+            #expect(layout.contains(phrase), "\(phrase)")
+        }
+        #expect(!layout.contains("rotation at 1 MB"))
+        let uninstall = try Self.section("## 12. Install, update, uninstall", level: "##")
+        for phrase in [
+            "`picks.log` and its copy `picks.log.1`,",
+            "`logs/`: `agent-balancer.log` and its copy `agent-balancer.log.1`,",
+        ] {
+            #expect(uninstall.contains(phrase), "\(phrase)")
+        }
+        let map = try Self.prose("docs/ARCHITECTURE.md")
+        #expect(
+            map.contains(
+                "(its `LogRotation.swift` extension holds the one rename that moves a full log to its older copy)"
+            ))
+    }
+
+    /// The changelog entry that names the copies says that an older version's `uninstall` does not
+    /// know them.
+    @Test func theChangelogSaysAnOlderUninstallLeavesTheLogCopies() throws {
+        let entries = try ReadmeTests.read("CHANGELOG.md").components(separatedBy: "\n- ")
+            .map(ReadmeTests.flat)
+        let words =
+            "An older version's `uninstall` leaves these copies: delete them by hand if you return to 1.4.0 and uninstall there."
+        #expect(entries.contains { $0.contains("`picks.log.1`") && $0.contains(words) })
+    }
+
+    /// The tool log's row says how long lines written without the history lock keep it past the
+    /// cap, and the threat model names what the move of a log leaves open.
+    @Test func theDocsSayWhenTheToolLogPassesTheCapAndWhatTheMoveLeavesOpen() throws {
+        let layout = try Self.section("## 13. Data folder layout and permissions", level: "##")
+        #expect(
+            layout.contains(
+                "replacing the copy there; lines written without the history lock, such as a skipped or failed rebuild's, can take it past 1 MiB until the next rebuild that loads the config moves it"
+            ))
+        let threats = try Self.section("## 14. Threat model", level: "##")
+        #expect(
+            threats.contains(
+                "and the move of a full log to its older copy checks the log and the copy right before its rename, so an entry put at either name in between is moved or replaced, never followed."
+            ))
+    }
+
+    /// The threat model names each reader of a program's output that comes before the token pass.
+    @Test func theThreatModelNamesEachReaderBeforeTheTokenPass() throws {
+        let threats = try Self.section("## 14. Threat model", level: "##")
+        for phrase in [
+            "Three readers look at the output before that pass. `TokenCapture` takes the new token",
+            "`ClaudeRunner.trustReport` takes the trusted value",
+            "`ChildExchange` parses each line of a Codex read or of the exchange that records trust to find the answers it waits for, and only those answers go on to the pass.",
+        ] {
+            #expect(threats.contains(phrase), "\(phrase)")
+        }
+    }
+}
+
+extension ContractAndArchitectureTextTests {
+    /// Sections 5.1 and 14, the contract and the guide: the texts that say who can reach whom.
+    static func sharingTexts() throws -> (
+        folders: String, threats: String, contract: String, guide: String
+    ) {
+        (
+            try section("### 5.1 Folder layout", level: "###"),
+            try section("## 14. Threat model", level: "##"),
+            try prose("docs/CONTRACT.md"), try prose("docs/GUIDE.md")
+        )
+    }
+
+    /// Every document that describes sharing holds the sentence a person agrees to, word for word
+    /// as the window's sheet says it, and what stays when one account stops while another shares.
+    /// The sentence names the login account and the token accounts, which have no switch.
+    @Test func theDocsHoldTheSentenceAPersonAgreesToBeforeSharing() throws {
+        let agreed =
+            "Any chat on lab, on your login account, on a token account and on any other account that shares can then send instructions to any of the others. This includes a chat that skips permission prompts."
+        #expect(
+            ManageBuilder.sharingSheet(SharingDraft(label: "lab", on: true), accounts: []).text
+                == agreed)
+        let stays =
+            "Chats on your login account, your token accounts and any other account that shares still reach each other."
+        let docs = try Self.sharingTexts()
+        for (name, text) in [
+            ("5.1", docs.folders), ("contract", docs.contract), ("guide", docs.guide),
+        ] {
+            #expect(text.contains("\"" + agreed + "\""), "\(name)")
+            #expect(text.contains("\"" + stays + "\""), "\(name)")
+            #expect(!text.contains("Any chat on an account that shares sessions"), "\(name)")
+        }
+        for text in [docs.folders, docs.contract] {
+            #expect(text.contains("with \"can now\" in place of \"can then\""))
+        }
+        #expect(
+            docs.folders.contains(
+                "The link leads to the folder that the `login` account and every `token` account use, and these have no switch of their own."
+            ))
+    }
+
+    /// The contract names both forms of the command, its exit codes and what stops it, the three
+    /// commands that take the link out too, and the calls the app keeps from an older tool.
+    @Test func theContractStatesTheCommandThatSharesSessions() throws {
+        let contract = try Self.sharingTexts().contract
+        for phrase in [
+            "agent-balancer share-sessions <label> on agent-balancer share-sessions <label> off",
+            "`share-sessions` is for a person too, in their own terminal or with Share sessions and Stop sharing in Manage accounts.",
+            "- **Exit 0:** sharing is on or off, as asked, whether or not it was before.",
+            "- **Exit 1:** refused, or not finished. Standard error says why. Nothing was changed, unless the text says what was.",
+            "- **Exit 64:** a wrong argument, such as a setting that is neither `on` nor `off`.",
+            "in a Claude Code chat shell, and when a program that it recognizes as Claude Code, Codex or Antigravity started it, directly or through a program that still runs above it;",
+            "when it cannot see which programs started it;",
+            "without a terminal, unless the menu app started it;",
+            "- for a label that is no Claude Code folder account; - while that account's folder is missing or the tool refuses it (the text names the fix);",
+            "for `on`, while the default folder has no `sessions` folder that it can share, or what is at the account's `sessions` is neither a folder nor the tool's own link;",
+            // The text on `unlink` and `remove` counts on these two being the last.
+            "- while a session runs on the account or may run on it, or a session record cannot be read; - while `links.json` cannot be read. The text names each session",
+            "`off` also exits 1 when the account's `sessions` is a link that `links.json` does not list, or one that took the place of the tool's: it names that link and leaves it, and the account shares until the person ends its chats and deletes the link.",
+            "`unlink` and `remove` take the link of an account that shares out and put its own `sessions` folder back, so both refuse in the last two cases too.",
+            "`uninstall` does the same and refuses while a session runs on such an account or may; a record that it cannot read does not stop it.",
+            "It also stops `share-sessions` and the `remove` of a Claude Code folder account. `share-sessions <label> off` never says that an account does not share from a file it cannot read.",
+            "When the whole file cannot be read, the text also says to end the chats of each account that shares, delete its `sessions` link and rename its earlier folder back to `sessions`, since the tool no longer knows that link once the file is moved aside.",
+            "the Fable meter setting, the daily sign-in check, the record of a sign-in notice, and Share sessions and Stop sharing in Manage accounts.",
+            "Unless `accounts[].sessionsShared` is false for the account, the list may also hold sessions of other accounts. That was not checked, so a session you find there does not show where the launch landed.",
+        ] {
+            #expect(contract.contains(phrase), "\(phrase)")
+        }
+    }
+
+    /// The documents say what the check of the caller stops and name the ways past it. None says
+    /// that no chat or program can do it, or that the tool refuses for the app, which never passes
+    /// the chat-shell variable on.
+    @Test func theDocsSayWhatTheCheckOfTheCallerStopsAndWhatItDoesNot() throws {
+        let docs = try Self.sharingTexts()
+        let orchestrators = try Self.prose("docs/ORCHESTRATORS.md")
+        for phrase in [
+            Messages.startedByChat, Messages.callerUnknown, Messages.needsPersonOrApp,
+            "This stops a chat that it can recognize and that runs the command in the ordinary way, also through a hook, an MCP server or a background job that is still below the chat's program.",
+            "It is advisory against code that runs as the user, and a chat that works around it on purpose is not stopped.",
+            "It detaches the command, drops the variable, gives it a terminal of its own and types the label.",
+            "It starts the tool, detached, from a program of its own whose path ends like the app's.",
+            "The typed label stops only the simple form of both.",
+            "It opens the app without the variable and clicks by controlling the screen.",
+            "It runs no command: it makes the link itself, and can list it in `links.json` too. While `links.json` lists no sessions link for the account, `verify`, `doctor`, `unlink` and `uninstall` say nothing of one that is there. `share-sessions <label> off` and `remove` name such a link and leave it.",
+            "That check is the only one on this route, because the app starts the tool without the variable.",
+            "An app opened from a chat without the variable, or a chat that controls the screen, is not detected.",
+            "`share-sessions <label> on|off` (of a folder account, after one confirmation)",
+            "`link --accept-source-change`, `share-sessions`, `uninstall`,",
+            "refuse to run in a chat shell, which stops a Claude Code chat that keeps its environment,",
+            "The tool knows no other chat program, such as an editor's own agent.",
+        ] {
+            #expect(docs.folders.contains(phrase), "\(phrase)")
+        }
+        #expect(!docs.folders.contains("so a chat cannot type the label"))
+        for phrase in [
+            "This is advisory: a chat that drops the variable, detaches and types into a terminal of its own passes every one of these checks (5.1)",
+            "an account's sessions can be shared with no command at all, by a link made in its folder by hand, and while `links.json` lists none for the account, `verify`, `doctor`, `unlink` and `uninstall` say nothing of it;",
+            "| T29 | A chat that was misled, or one that skips permission prompts, sends instructions to chats on other accounts through a shared `sessions/` folder |",
+            "| Sharing is off until a person turns it on for one account (T13 and T16 name the ways around that),",
+            "The tool neither reads nor filters messages.",
+        ] {
+            #expect(docs.threats.contains(phrase), "\(phrase)")
+        }
+        #expect(
+            docs.contract.contains(
+                "It is a guard against a chat that acts in the ordinary way, not a security boundary."
+            ))
+        for phrase in [
+            "The tool refuses to turn sharing on or off for a chat that it can recognize.",
+            "among the programs that started the command. It knows no other chat program, such as an editor's own agent.",
+            "It cannot stop a chat with shell access that works around this on purpose.",
+            "or make the link with no command at all.",
+            "Neither `agent-balancer verify <label>` nor `agent-balancer doctor` names a link that the tool did not list.",
+        ] {
+            #expect(docs.guide.contains(phrase), "\(phrase)")
+        }
+        #expect(
+            orchestrators.contains(
+                "Your program never turns it on: the command is for a person. The tool refuses a chat that it can recognize, and the [limits](GUIDE.md#limits) say what it cannot stop."
+            ))
+        // The names 5.1 lists are the ones the code looks for.
+        for name in ["claude", "claude.exe", "codex", "agy", "antigravity"] {
+            #expect(docs.folders.contains("`\(name)`"), "\(name)")
+            #expect(ConsentCaller.isChatProgram("/made/up/" + name), "\(name)")
+        }
+        for path in ["codex-x", "claude/versions/1", "claude.app/x", "codex.app/x"] {
+            #expect(ConsentCaller.isChatProgram("/made/up/" + path), "\(path)")
+        }
+        for name in ["codex-", "claude/versions/", "claude.app", "codex.app", "antigravity.app"] {
+            #expect(docs.folders.contains("`\(name)`"), "\(name)")
+        }
+        for text in [docs.folders, docs.threats, docs.contract, docs.guide, orchestrators] {
+            let words = text.lowercased()
+            for wide in [
+                "refuses anyway", "chat can never", "no chat can", "only you can", "verified app",
+                "cannot turn that on", "cannot turn it on",
+            ] {
+                #expect(!words.contains(wide), "\(wide)")
+            }
+        }
+    }
+
+    /// The documents name the versions with which a message was seen to arrive or wait, and all
+    /// four cases, as Claude Code's own rule. In one case its documentation says something else than
+    /// was seen, and they say both. They name the setting that keeps every message out.
+    @Test func theDocsSayWhichMessagesClaudeCodeHolds() throws {
+        let docs = try Self.sharingTexts()
+        for phrase in [
+            "In checks with 2.1.353 and 2.1.354, a message from a chat that skips permission prompts to one that asks was held for a person's approval there, and expired when nobody gave it.",
+            "Between two chats that both ask, or both skip, it was delivered. From one that asks to one that skips it was delivered too, although Claude Code's documentation says that it is held there. Auto mode counts as one that asks.",
+            "That documentation also says (`code.claude.com/docs/en/cross-session-messaging`):",
+            "A held one expires after five minutes unless a setting says otherwise. In a background session with no terminal attached, that time starts only when a person attaches.",
+            "`accept` takes every message, `hold` shows a notice only, and `refuse` keeps every message out.",
+        ] {
+            #expect(docs.folders.contains(phrase), "\(phrase)")
+        }
+        // The threat row names what gets through, not only what is held.
+        #expect(
+            docs.threats.contains(
+                "until a person approves it there. In checks with 2.1.353 and 2.1.354, one from a chat that asks to a chat that skips prompts was delivered, although Claude Code's documentation says that it is held there, and so was one between two that skip, so a misled chat can reach a chat that skips prompts and nobody is asked."
+            ))
+        for phrase in [
+            "This was seen with versions 2.1.353 and 2.1.354:",
+            "| asks for permission | asks for permission | Delivered |",
+            "| skips permission prompts | skips permission prompts | Delivered |",
+            "| skips permission prompts | asks for permission | Held until you approve it there. It expires when nobody does |",
+            "| asks for permission | skips permission prompts | Delivered, although Claude Code's documentation says that it is held |",
+            "Auto mode counts as a chat that asks.",
+            "A held one expires after five minutes unless you change that. In a background session with no terminal attached, the five minutes start only when you attach.",
+            "A message never answers a permission question,",
+            "accept takes every message, hold shows you a notice only, and refuse keeps every message out.",
+        ] {
+            #expect(docs.guide.contains(phrase), "\(phrase)")
+        }
+        let orchestrators = try Self.prose("docs/ORCHESTRATORS.md")
+        for phrase in [
+            "Its documentation says that a background session keeps the message until a person attaches a terminal, and that it also holds one from a session that asks to one that skips.",
+            "In checks with Claude Code 2.1.353 and 2.1.354 it held only the first kind. So start both in the same permission mode.",
+        ] {
+            #expect(orchestrators.contains(phrase), "\(phrase)")
+        }
+    }
+
+    /// Section 8 states when Claude Code makes the folder that shows where a session runs, which
+    /// sessions a change waits for, and the limit that follows. A finished background session whose
+    /// process still runs is one of them, and `on` waits for each live session in the folder that
+    /// moves. The other sections point there, and the contract and the guide say it too.
+    @Test func theDocsSayWhichAccountsAChangeToSharingWaitsFor() throws {
+        let sessions = try Self.section("## 8. In-use detection", level: "##")
+        for phrase in [
+            "With Claude Code 2.1.354 it was there from the chat's first start hook, before the chat's own record, and with no start hook from its first shell command. A chat with neither had none.",
+            "A background session whose job runs on one account may run only there.",
+            "Any other session may run on each account that holds it or cannot be checked, on each that has a running job of it, and, while none holds it, on every account that shares the folder.",
+            "So a chat that only another account holds stops nothing, except for `on` as said below. The change also waits for a background session whose job has ended while its process still runs (`SessionsSnapshot.ended`), on each account whose `jobs/` has that job, because a new message goes on in that same process. Such a session still counts for no account, so a refusal can name a session while the status shows none in use.",
+            "Each time `on` looks, it also reads that folder on its own. Every live session listed there stops it, whichever account holds it, and so does a record there that cannot be read: another account can lead into the folder by a link made by hand. `off` moves no record of a running session, so only the rule above applies to it.",
+            "A job in the state `blocked` has not ended, also when its process is gone. So a background session that left such a job behind and has finished on its new account counts for the account it left, until its process ends.",
+            "by the entry's `jobId` (the `jobs/<jobId>/` folder), and only that job says where the session runs and whether it ended.",
+            "never counts once its job is finished, stopped, failed or similar on every account that has it.",
+            "a chat that moved between two sharing accounts is seen on the new one from its first start hook or shell command there.",
+        ] {
+            #expect(sessions.contains(phrase), "\(phrase)")
+        }
+        #expect(!sessions.contains("In a shared folder that is every chat"))
+        let docs = try Self.sharingTexts()
+        for phrase in [
+            "- A session runs on the account or may run on it (`LiveSession.mayRun`, section 8), a background session whose job has ended there still has its process, or a session record cannot be read. For `on`, each live session listed in the account's own folder counts too, since that folder is about to move.",
+            "take the link out too and put the account's own folder back. Each refuses for the same sessions as `off` (section 8).",
+        ] {
+            #expect(docs.folders.contains(phrase), "\(phrase)")
+        }
+        #expect(
+            try Self.section("### 4A.4 The token kind", level: "###").contains(
+                "A session that `off` waits for (section 8), a session record that cannot be read or a `links.json` that cannot be read stops it there,"
+            ))
+        // Above the text on `unlink` and `remove`, this would read as its "last two cases".
+        #expect(
+            docs.contract.contains(
+                "a record that it cannot read does not stop it. A finished background session counts as running until its process ends, although the status no longer shows it. For `on`, every live session listed in the account's own `sessions` folder counts as running on the account."
+            ))
+        for phrase in [
+            "A background session that has finished can keep its process for a while. It stops the change too, although the menu does not count it.",
+            "A chat that moved between two sharing accounts is seen on the new one from its first start hook or shell command.",
+            "Until then it does not stop you from turning sharing off there. It can go on counting for the account it left for as long as it is open. The menu then shows it there, and for that account turning sharing off, `agent-balancer remove <label>` and `agent-balancer unlink <label>` wait for it.",
+            "Your accounts share one settings file, so a value there counts for every chat on every account. To keep messages out of one project's chats only, set hold or refuse in that project's `.claude/settings.local.json`.",
+        ] {
+            #expect(docs.guide.contains(phrase), "\(phrase)")
+        }
+    }
+
+    /// One record that cannot be read, on any account, stops a change to sharing. The documents say
+    /// that `doctor` names it, in the words that it prints.
+    @Test func theDocsSayThatDoctorNamesEachRecordItCannotRead() throws {
+        let said = "sessions: these records could not be read, so in-use is unknown: "
+        #expect(
+            try Self.prose("Sources/agent-balancer/Commands/Doctor.swift").contains(
+                "\"" + said + "\\(places).\", limit: 1200"))
+        let sessions = try Self.section("## 8. In-use detection", level: "##")
+        for phrase in [
+            "`doctor` then names each record, or each folder it could not list or check, once and with its account: \"\(said)`jobs/1a2b3c4d` of 'work'.\" A record of the default folder reads \"of the default folder\". The names pass the scrub, and the line is cut at 1,200 characters.",
+            "One such record on any account stops `share-sessions` for every account, and `unlink` and `remove` for each account that shares.",
+            "The name of such a folder is the one id of another shape that the tool prints: `doctor` names the folder, cut at \(Display.defaultLimit) characters.",
+        ] {
+            #expect(sessions.contains(phrase), "\(phrase)")
+        }
+        #expect(
+            try Self.sharingTexts().guide.contains(
+                "When the tool says that a session record cannot be read, `agent-balancer doctor` names the record."
+            ))
+    }
+
+    /// `sessionsShared` is null when the tool cannot say whether an account shares. Each text on the
+    /// field says so, so no caller reads null as not shared while the chats are in reach.
+    @Test func eachTextOnTheFieldOfSharingSaysWhatNullMeans() throws {
+        let map = try Self.prose("docs/ARCHITECTURE.md")
+        for phrase in [
+            "It is null for `login` and `token` accounts, and when the tool cannot say: for an account whose folder the folder checks refuse while `links.json` still lists its sessions link, and for one with no listed sessions link whose `sessions` is a link all the same. The system may still follow the first link, and the chats of the second account share the sessions its link leads to until the person deletes it. Neither adds a warning. A refused folder has its own error. In a folder that passes the checks, a link that took the place of the listed one reads false, with the warning `sessions_link_broken`",
+            "and \"Not known\" with Share sessions while that value is null or missing;",
+            "`sessionsShared` in `status --json` says whether it does, or null when the tool cannot say (10.1).",
+        ] {
+            #expect(map.contains(phrase), "\(phrase)")
+        }
+        #expect(!map.contains("whose folder the folder checks refuse reads false"))
+        #expect(
+            try Self.prose("docs/CONTRACT.md").contains(
+                "can message each other. False for any other folder account. Null for a login or token account, whose sessions are in the default folder, and when the tool cannot say: it refuses the account's folder while `links.json` lists a sessions link for it, or `links.json` lists none while the account's `sessions` is a link. Do not read null as not shared |"
+            ))
+        #expect(
+            try Self.prose("docs/ORCHESTRATORS.md").contains(
+                "`accounts[].sessionsShared` in `agent-balancer status --json --cached` says whether it is on (null when the tool cannot say)."
+            ))
+    }
+
+    /// The login account and the token accounts use one folder, for their sessions and for their
+    /// list of trusted folders. So no document gives each account a list of its own, the test plan
+    /// included, since the fake `claude` keeps its lists the same way.
+    @Test func theDocsSayWhichAccountsShareAListOfTrustedFolders() throws {
+        for file in ["docs/CONTRACT.md", "docs/ORCHESTRATORS.md"] {
+            #expect(
+                try Self.prose(file).contains(
+                    "Claude Code keeps one list of trusted folders for the login account and the token accounts, and one for each folder account."
+                ), "\(file)")
+        }
+        #expect(
+            try Self.section("## 15. Testing", level: "##").contains(
+                "It answers the two trust calls too, from one list of trusted folders per configuration folder, to which its exchange adds."
+            ))
+    }
+
+    /// The names a sharing account's own folder gets, what a stop part way leaves, that every
+    /// command that drops the account takes the link out, and the links that stay all the same.
+    @Test func theDocsSayWhatSharingChangesOnDiskAndWhatTakesItBack() throws {
+        let docs = try Self.sharingTexts()
+        let link = SessionsLink.folderName
+        let aside = SessionsLink.asideName
+        for phrase in [
+            "| `\(link)/` | per account until `share-sessions <label> on`, then shared |",
+            "`on` renames the account's own `\(link)/` to `\(aside)` beside it and makes the link in its place.",
+            "from `\(aside)-2` on, so the newest always has the highest.",
+            "Neither merges or deletes a folder or renames over another entry.",
+            "so no stop leaves a link that no list names.",
+            "`unlink`, `remove` and `uninstall` take the link out too and put the account's own folder back.",
+            "Every new account folder starts with sharing off. A folder that kept its `\(link)` link after `remove` (4A.4) still shares when its label is added again, and nobody is asked.",
+            "- The account's folder is missing or the folder checks refuse it. `remove` still works there (4A.4).",
+            "The text names it and says to end the account's chats and delete the link, because the account shares the sessions it leads to until then. While `links.json` still has an entry for the account, the text also says to run `off` again, which then puts the account's own folder back.",
+        ] {
+            #expect(docs.folders.contains(phrase), "\(phrase)")
+        }
+        let removing = try Self.section("### 4A.4 The token kind", level: "###")
+        #expect(
+            removing.contains(
+                "Two sessions links stay: one in an account folder that the folder checks refuse, which it only forgets, and one that `links.json` does not list. The remove, and each stop after that, then says that the link stays and that chats in that folder still share the sessions it leads to until you end those chats and delete the link."
+            ))
+        #expect(!docs.folders.contains("`\(link)/`, `daemon/`"))
+        #expect(!docs.folders.contains("and never touches the folder"))
+        #expect(SessionsLink.asideNumber(aside + "-2") == 2)
+        let drift = try Self.section("### 5.7 Drift checks that fail closed", level: "###")
+        #expect(
+            drift.contains(
+                "The link that shares an account's sessions (5.1) is none of these checks: an account without it, or with a broken one, passes them and stays in every pick,"
+            ))
+        #expect(
+            drift.contains(
+                "it reads the names alone and runs `lstat` only on `\(link)` and on names of the form `\(aside)` and `\(aside)-<n>`."
+            ))
+        let errors = try Self.section("## 9. Errors and states", level: "##")
+        #expect(
+            errors.contains(
+                "\"Session sharing is broken. To share again, press Share sessions in Manage accounts, or run `agent-balancer share-sessions spare on` in Terminal. To stop sharing and put the account's own sessions folder back, press Stop sharing, or run `agent-balancer share-sessions spare off`.\""
+            ))
+        let uninstall = try Self.section("## 12. Install, update, uninstall", level: "##")
+        for phrase in [
+            "It says how many accounts get their own `\(link)/` folder back, also where the link is gone already (step 5),",
+            "So does it name each sessions link that could not be taken out, as in a locked account folder, because that link leads into the default folder's sessions until you end the account's chats and then delete it.",
+            "a `\(link)` link that stays leads into the default folder's sessions until you end the account's chats and then delete it.",
+            "while a session runs on an account whose sessions link is in place, or may run on it",
+            "The sessions link of an account that shares goes the same way, before the others, and the account's own `\(link)/` goes back to its place (5.1).",
+        ] {
+            #expect(uninstall.contains(phrase), "\(phrase)")
+        }
+        let layout = try Self.section("## 13. Data folder layout and permissions", level: "##")
+        #expect(
+            layout.contains(
+                "One call moves a folder, `NoFollowWriter.moveFolder`: an account's own `\(link)/`, aside and back, in the account folder"
+            ))
+        for phrase in [
+            "The account's own folder stays beside the link, as `\(aside)/`, and goes back when you stop sharing.",
+            "Only the link to shared sessions goes when you remove the account, unless the tool says that it stays. An account that still shares gets its own `\(link)/` folder back,",
+            "the Shared sessions row says Broken. The tool still picks the account.",
+            "When the tool says that the link stays in the folder, end the account's chats, then delete the link yourself. Until then the folder still shares, also when you add the account again.",
+            "Turn sharing off before you go back to version 1.4.0 or earlier. Those versions forget the link when they save their own links. It then stays, and the account shares, until you end its chats and delete the link yourself.",
+            "`agent-balancer share-sessions <label> off` and `agent-balancer remove <label>` name such a link, and `agent-balancer unlink <label>` and `agent-balancer uninstall` say nothing of it.",
+        ] {
+            #expect(docs.guide.contains(phrase), "\(phrase)")
+        }
+        // Nobody has seen how chats do on an account whose link leads nowhere.
+        #expect(!docs.guide.contains("The account still works"))
+    }
+
+    /// Section 11 says what the window shows while a change of sharing runs and once it ended: the
+    /// line on the sheet, the whole answer in the bar, and that a timeout is no proof of no change.
+    @Test func sectionElevenSaysWhatTheWindowShowsWhileSharingChangesAndAfter() throws {
+        let menu = try Self.section("## 11. Menu bar", level: "##")
+        for phrase in [
+            "When one of these two worked, the bar shows every line of its answer, because the later lines say what stays,",
+            "`share-sessions` and `remove` get two minutes, because each can wait 30 seconds for each of three locks, the last one after the change.",
+            "\"The command timed out, so sharing may have changed. Wait for the next check, then look at the Shared sessions row.\"",
+            "When `remove` takes longer, the bar says \"The command timed out, so a part of the account may be gone already. Wait for the next check. If the account is still there, remove it again, or run `agent-balancer link <label>` in Terminal to keep it.\" The part on `link` is for a folder account only, since no other kind has links.",
+            "this sheet and the Remove sheet say \"Working. This can take up to two minutes.\" above the buttons,",
+        ] {
+            #expect(menu.contains(phrase), "\(phrase)")
+        }
+    }
+
+    /// What was true of messages between accounts before they could share is gone, and the module
+    /// map and the release checks name what sharing added.
+    @Test func noDocumentStillSaysThatAccountsNeverReachEachOther() throws {
+        let map = try Self.prose("docs/ARCHITECTURE.md")
+        for old in [
+            "messages between sessions do not cross config folders",
+            "it can report to a session in another folder only through a file",
+            "refuses on any broken or missing link,",
+        ] {
+            #expect(!map.contains(old), "\(old)")
+        }
+        for phrase in [
+            "While the folder accounts of both share their sessions (5.1), the two can message each other as well;",
+            "the look at the programs that started the tool (`ConsentCaller`, 5.1), which asks the kernel and reads no environment.",
+            "`Run`, `ShareSessions`, `SignInCheck`,",
+            "In a debug build the look at the programs above the tool (5.1) also ends at the program that runs the tests",
+            "`scripts/package-release.sh` and `scripts/build-app.sh` stop when what they built holds that name or an `AGENT_BALANCER_TEST_` name.",
+        ] {
+            #expect(map.contains(phrase), "\(phrase)")
+        }
+        let orchestrators = try Self.prose("docs/ORCHESTRATORS.md")
+        for phrase in [
+            "Your program never runs `run`, `uninstall`, `remove`, `login`, `link` or `share-sessions`.",
+            "A worker on a folder account can do so only while that account shares its sessions,",
+        ] {
+            #expect(orchestrators.contains(phrase), "\(phrase)")
+        }
     }
 }

@@ -3,13 +3,15 @@ import Foundation
 /// Where a reading came from.
 public enum ReadingSource {
     public static let probe = "probe"
+    /// The Fable fallback of section 7.4: only a Fable reading's source, never a whole reading's.
     public static let estimate = "estimate"
     /// A reading from an engine's own long-running program, such as `codex app-server`.
     public static let appServer = "app_server"
     /// A reading from an engine's usage command, such as `agy usage --json`.
     public static let usageCommand = "usage_command"
-    /// The sources a stored reading may name; any other reads as no reading.
-    public static let known: Set<String> = [probe, estimate, appServer, usageCommand]
+    /// The sources a reader writes, the only ones a stored reading may name; any other, `estimate`
+    /// included, reads as no reading. A new reader's source joins this set.
+    public static let known: Set<String> = [probe, appServer, usageCommand]
 }
 
 /// Window names the tool knows. Others a probe reports are kept under their own name.
@@ -54,12 +56,16 @@ public enum WindowName {
     }
 }
 
-/// One usage window: percent used (0 to 100, one decimal), when it resets and when the stored
-/// value was taken.
+/// One usage window: percent used (0 to 100, one decimal), when it resets and when a reading last
+/// showed the stored value.
 public struct WindowReading: Codable, Equatable, Sendable {
     public var usedPercent: Double
     public var resetsAt: Date?
     public var readAt: Date
+    /// The time of the first low reading, one with less use than the stored value, when every
+    /// reading after it was low too; nil otherwise. Only the merge reads it (docs/ARCHITECTURE.md
+    /// section 6.3).
+    public var lowerSince: Date? = nil
 
     public init(usedPercent: Double, resetsAt: Date?, readAt: Date) {
         self.usedPercent = usedPercent
@@ -67,15 +73,16 @@ public struct WindowReading: Codable, Equatable, Sendable {
         self.readAt = readAt
     }
 
-    enum CodingKeys: String, CodingKey { case usedPercent, resetsAt, readAt }
+    enum CodingKeys: String, CodingKey { case usedPercent, resetsAt, readAt, lowerSince }
 
-    /// A stored reset time that does not decode reads as unknown, so one bad value does not make
-    /// the whole file unreadable.
+    /// A stored reset time or `lowerSince` that does not decode reads as unknown, so one bad value
+    /// does not make the whole file unreadable.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         usedPercent = try c.decode(Double.self, forKey: .usedPercent)
         resetsAt = (try? c.decodeIfPresent(Date.self, forKey: .resetsAt)) ?? nil
         readAt = try c.decode(Date.self, forKey: .readAt)
+        lowerSince = (try? c.decodeIfPresent(Date.self, forKey: .lowerSince)) ?? nil
     }
 }
 
@@ -88,6 +95,8 @@ public struct FableReading: Codable, Equatable, Sendable {
     public var readAt: Date?
     /// All-models weekly use when the probe was read, for the recheck rule.
     public var weeklyUsedPercentAtRead: Double?
+    /// As in `WindowReading`; only Fable replies count for it.
+    public var lowerSince: Date? = nil
     /// Estimate only: the most Fable can have used, in percent of the week.
     public var upToPercentOfWeekly: Double?
     /// Estimate only: Fable room that is guaranteed, in percent of the Fable cap.
@@ -108,11 +117,11 @@ public struct FableReading: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case source, usedPercent, resetsAt, readAt, weeklyUsedPercentAtRead, upToPercentOfWeekly,
-            guaranteedRoomPercentOfCap
+        case source, usedPercent, resetsAt, readAt, weeklyUsedPercentAtRead, lowerSince,
+            upToPercentOfWeekly, guaranteedRoomPercentOfCap
     }
 
-    /// A stored reset time that does not decode reads as unknown.
+    /// A stored reset time or `lowerSince` that does not decode reads as unknown.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         source = try c.decode(String.self, forKey: .source)
@@ -121,6 +130,7 @@ public struct FableReading: Codable, Equatable, Sendable {
         readAt = try c.decodeIfPresent(Date.self, forKey: .readAt)
         weeklyUsedPercentAtRead = try c.decodeIfPresent(
             Double.self, forKey: .weeklyUsedPercentAtRead)
+        lowerSince = (try? c.decodeIfPresent(Date.self, forKey: .lowerSince)) ?? nil
         upToPercentOfWeekly = try c.decodeIfPresent(Double.self, forKey: .upToPercentOfWeekly)
         guaranteedRoomPercentOfCap = try c.decodeIfPresent(
             Double.self, forKey: .guaranteedRoomPercentOfCap)
@@ -151,7 +161,7 @@ public struct Reading: Codable, Equatable, Sendable {
     /// By window name. The Fable window is not here; it is in `fable`.
     public var windows: [String: WindowReading]
     public var fable: FableReading?
-    /// When the last Fable probe was tried, whether or not it gave a reading.
+    /// When the last Fable probe was tried, whether or not it gave a reading. Nil makes one due.
     public var fableProbedAt: Date?
     /// For a token account, the stamp of the token file the probe that fed this reading ran with
     /// (`TokenPaths.Facts.stamp`), so the reading shows which token worked; nil when not known.
@@ -195,7 +205,7 @@ public struct Reading: Codable, Equatable, Sendable {
 
     /// The reading without any stored use that is not a percent from 0 to 100, and without a
     /// window whose name a probe reply could not give. Such a value would hold a window at that
-    /// use, because stored use never goes down.
+    /// use.
     func sanitized() -> Reading {
         func valid(_ p: Double?) -> Bool { p.map { $0.isFinite && $0 >= 0 && $0 <= 100 } ?? true }
         var out = self

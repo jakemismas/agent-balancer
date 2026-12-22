@@ -146,14 +146,15 @@ enum RenderScenes {
         }
         """
 
-    @MainActor static func screen(_ json: String, cli: Bool = true, config: Bool = true)
-        -> MenuScreen
-    {
+    @MainActor static func screen(
+        _ json: String, cli: Bool = true, config: Bool = true, refreshFailedAt: Date? = nil
+    ) -> MenuScreen {
         MenuBuilder.screen(
             MenuInputs(
                 configExists: config, cliFound: cli,
                 cliTried: ["/opt/homebrew/bin/agent-balancer", "/usr/local/bin/agent-balancer"],
-                status: StatusSnapshot.parse(Data(json.utf8)), now: now, backgroundMinutes: 60))
+                status: StatusSnapshot.parse(Data(json.utf8)), now: now, backgroundMinutes: 60,
+                refreshFailedAt: refreshFailedAt))
     }
 
     @MainActor static func inputs(
@@ -183,8 +184,8 @@ enum RenderScenes {
             (
                 "menu-states",
                 panel(
-                    screen(moreStates), refresh: .failed("Refresh failed: a probe timed out."),
-                    steps: ["spare-b"])
+                    screen(moreStates, refreshFailedAt: now.addingTimeInterval(-120)),
+                    refresh: .failed("Refresh failed: a probe timed out."), steps: ["spare-b"])
             ),
             ("menu-engines", panel(screen(engines))),
             ("menu-engines-states", panel(screen(enginesUnread), steps: ["spare-b"])),

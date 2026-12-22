@@ -124,7 +124,7 @@ extension PickService {
         _ request: PickRequest, scope: EngineScope, caller: CallerSettings?,
         claudeRefusal: String? = nil
     ) throws -> PickResult {
-        let lock = try PickLock.take(context: context, wait: lockWaitSeconds, busy: "pick busy")
+        let lock = try PickLock.take(context: context, wait: lockWaitSeconds)
         defer { lock.release() }
         let now = clock()
         let config = try ConfigStore(context: context).loadRequired().active

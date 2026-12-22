@@ -425,6 +425,13 @@ import Testing
                     ]
                 ),
                 (
+                    "Sign-in warnings",
+                    [
+                        // The version of the recorded report, not one this release stands for.
+                        "In Claude Code 2.1.341, that report gives a range, \"Sign-in ends: between <date> and <date>\","
+                    ]
+                ),
+                (
                     "How it works",
                     [
                         "Other tools also switch accounts by remaining usage",
@@ -472,10 +479,11 @@ import Testing
                 (
                     "Uninstall",
                     [
-                        "Account folders and their logins stay",
+                        "Account folders stay, with the chats in them, and so do their logins",
                         "It removes each link it still lists in them that points where it made it point",
                         "A folder account you removed earlier is no longer listed, so its links stay",
                         "run `agent-balancer unlink <label>` before you remove a folder account",
+                        "Folder trust that the tool copied stays with Claude Code; the steps under Trust a folder once take it back.",
                     ]
                 ),
             ], in: guide)

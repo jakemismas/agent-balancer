@@ -264,7 +264,7 @@ import Testing
         _ = try w.refresh()
         let received = Set(w.home.fakeLines("agy-env-names.txt")).subtracting(
             FakeEngineTests.shellNames)
-        #expect(received == ["HOME", "PATH", "USER", "LANG"], "\(received.sorted())")
+        #expect(received == ["HOME", "PATH", "USER", "LOGNAME", "LANG"], "\(received.sorted())")
     }
 
     @Test func aFailedReadRemovesTheStoredReading() throws {

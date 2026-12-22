@@ -171,7 +171,7 @@ import Testing
         #expect(out.status == 0)
         let received = Set(Self.record(t.home, Self.envNamesFile(program))).subtracting(
             Self.shellNames)
-        var expected: Set<String> = ["HOME", "PATH", "USER", "LANG"]
+        var expected: Set<String> = ["HOME", "PATH", "USER", "LOGNAME", "LANG"]
         if let variable = spec.homeVariable { expected.insert(variable) }
         #expect(received == expected, "\(received.sorted())")
         // The one home variable it got names the account's folder, never the planted value.

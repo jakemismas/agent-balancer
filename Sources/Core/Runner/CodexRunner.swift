@@ -116,7 +116,7 @@ public struct CodexRunner: Sendable {
         return try ChildExchange.run(
             executable: exe, program: "codex", arguments: arguments,
             environment: environment(for: exe, home: home, passProxyEnv: passProxyEnv),
-            workingDirectory: context.home, requests: requests, responseID: responseID,
+            workingDirectory: context.home, requests: requests, responseID: .number(responseID),
             timeout: timeout, outputCap: 1_048_576)
     }
 }

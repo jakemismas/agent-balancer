@@ -27,15 +27,16 @@ import Testing
     /// Fails when a new verb needs a later interface than the build speaks, or when the build
     /// speaks a later one than any call needs.
     @Test func theInterfaceIsRaisedExactlyForTheNewCalls() {
-        let highest = Self.newCalls.map(ToolInterface.needed).max() ?? 0
+        let calls = Self.newCalls + [["share-sessions", "lab", "on"]]
+        let highest = calls.map(ToolInterface.needed).max() ?? 0
         #expect(ToolInterface.current >= highest)
         #expect(ToolInterface.current == highest)
-        #expect(ToolInterface.versionText == "\(Version.current)\ninterface 3")
+        #expect(ToolInterface.versionText == "\(Version.current)\ninterface 4")
     }
 
     @Test func aToolThatSpeaksInterface2IsNotCurrent() {
         #expect(!ToolVersion(release: "1.3.0", interface: 2).isCurrent)
-        #expect(ToolVersion(release: "1.4.0", interface: 3).isCurrent)
+        #expect(ToolVersion(release: "1.4.0", interface: 4).isCurrent)
     }
 
     @Test func theContractNamesTheInterfaceAndTheCallsItAdded() throws {
@@ -52,6 +53,11 @@ import Testing
             "engines", "`modelGroup` and `modelGroups`",
         ] {
             #expect(body.contains(name), "\(name)")
+        }
+        let latest = try #require(
+            body.components(separatedBy: "Interface 4 adds").dropFirst().first)
+        for name in ["`share-sessions`", "`sessionsShared` key of `status --json`"] {
+            #expect(latest.contains(name), "\(name)")
         }
     }
 }

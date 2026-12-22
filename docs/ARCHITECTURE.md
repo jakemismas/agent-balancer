@@ -29,6 +29,8 @@ numbered section wins.
 | An account kind, or the checks a kind makes at pick time | 4A.1, 4A.5 | `Sources/Core/Accounts/AccountKind.swift` | `Tests/CoreTests/KindFamiliesTests.swift` |
 | A token account, `login` or the token file | 4A.4, 13 | `Sources/Core/Tokens/TokenAccounts.swift` | `Tests/CLITests/TokenAccountsCLITests.swift` |
 | A folder account | 5.1, 5.7, 4A.5 | `Sources/Core/Accounts/FolderKind.swift` | `Tests/CoreTests/FolderAccountsTests.swift` |
+| Shared sessions: `share-sessions`, or who may ask for it | 5.1, 8, 14 (T13, T29) | `Sources/Core/Links/SessionsLink.swift` | `Tests/CoreTests/LinkApplyTests.swift` |
+| Folder trust: `trust ensure`, or the copy `run` makes | 5.8, 6.2, 14 (T28) | `Sources/Core/Trust/TrustCarry.swift` | `Tests/CLITests/TrustCLITests.swift` |
 | A Codex folder account, its `login`, `logout` or `remove` | Providers (Codex), 13 | `Sources/Core/Accounts/CodexFolder.swift` | `Tests/CLITests/CodexFolderCLITests.swift` |
 | A child process or the environment it gets | 6.2, rules 7 and 8 | `Sources/Core/Runner/ChildEnvironment.swift` | `Tests/CoreTests/ChildEnvironmentTests.swift` |
 | The probe or how a usage reading is read | 6.1, 6.2, 6.3 | `Sources/Core/Readers/ProbeReader.swift` | `Tests/CoreTests/ProbeReaderTests.swift` |
@@ -75,19 +77,23 @@ holds the file layout and the contracts, and section 13 the permission rules.
 Core, in `Sources/Core/`:
 
 - **Env**, `Sources/Core/Env/`: the one reader of the process environment (`Env`, `ToolContext`),
-  the shared list of environment names that never reach a child (`ProtectedEnv`) and the terminal
-  check for a typed consent (`ConsentTerminal`). Depends on: `Models` for messages and errors.
-  Used by: nearly every other folder.
+  the shared list of environment names that never reach a child (`ProtectedEnv`), the terminal
+  check for a typed consent (`ConsentTerminal`) and the look at the programs that started the tool
+  (`ConsentCaller`, 5.1), which asks the kernel and reads no environment. Depends on: `Models` for
+  messages and errors. Used by: nearly every other folder.
 - **Scrub**, `Sources/Core/Scrub/`: redacts token-like text (`Scrubber`) and makes labels and times
   safe to print (`Display`, `LocalTime`). Depends on: `Env`. Used by: most folders and every
   command's output.
 - **Models**, `Sources/Core/Models/`: plain data and the error vocabulary (`Account`, `Kind`,
   `Reading`, `StateCode`, `Issue`, `ToolError`, `Messages`, the `config.json` and `status.json`
-  shapes), and `BoundedJSON`, the one door from bytes to a JSON parser (threat T27). Depends on:
-  `Paths` and `Scrub` for a few helpers, and on types of `Accounts`, `Config`, `Launch`, `Links`
-  and `Readings` that its values name. Used by: every folder.
+  shapes), and `BoundedJSON`, the one door from bytes to a JSON parser (threat T27).
+  `MessagesSessions.swift` holds the texts of `Messages` about sharing sessions. Depends on:
+  `Paths` and `Scrub` for a few helpers, and on types of `Accounts`, `Config`, `Launch`, `Links`,
+  `Readers` and `Readings` that its values name. Used by: every folder.
 - **Paths**, `Sources/Core/Paths/`: every file read, write, delete and lock under the data folder.
-  `NoFollowWriter` is the only file that writes or deletes, `NoFollowReader` the only reader,
+  `NoFollowWriter` is the only file that writes or deletes (its `LogRotation.swift` extension
+  holds the one rename that moves a full log to its older copy) and holds the one call that moves a
+  folder (`moveFolder`, section 13), `NoFollowReader` the only reader,
   `Layout` names every folder and lock file, `AccessList` and `FileStamp` read modes and access
   lists, and `RenderOutput` checks the folder the app's render flags write into. Depends on: `Env`
   and `Models`. Used by: every folder that touches a file.
@@ -97,13 +103,14 @@ Core, in `Sources/Core/`:
   `ChildEnvironment` (the two child environments of section 6.2), `ProgramCheck` and
   `ToolInterface` (the version the app and the tool share). Depends on: `Env`, `Paths`, `Scrub`,
   `Models`, and `Picker` for the shell quoting of a path in a printed command. Used by:
-  `Accounts`, `Launch`, `Links`, `Readers`, `Readings`, `Tokens`, `Picker`, `ViewModels`.
+  `Accounts`, `Launch`, `Links`, `Readers`, `Readings`, `Tokens`, `Picker`, `Trust`, `ViewModels`.
 - **Readers**, `Sources/Core/Readers/`: turn `claude` output and session files into typed values:
   `AuthStatusReader`, `ProbeReader` and `SessionsReader` (the live sessions of the default
-  folder). Depends on: `Runner`, `Accounts`, `Config`, `Launch`, `Readings`, and `ViewModels` for
+  folder and of each folder account, and which account holds each). Depends on: `Runner`,
+  `Accounts`, `Config`, `Launch`, `Links`, `Readings`, and `ViewModels` for
   `SnapshotDates`, the one ISO 8601 reader. Used by: `Accounts`,
-  `Doctor`, `History`, `Launch`, `Picker`, `Readings`, `Status`, `Tokens`, `Uninstall`,
-  `ViewModels`.
+  `Doctor`, `History`, `Launch`, `Links`, `Models`, `Picker`, `Readings`, `Status`, `Tokens`,
+  `Uninstall`, `ViewModels`.
 - **Accounts**, `Sources/Core/Accounts/`: the checks that differ per account kind. `AccountKinds`
   serves a handler for a login or folder account (`LoginKind`, `FolderKind`); a token account has
   no handler there and is served by `TokenKind` and the Tokens folder, so a new kind needs both.
@@ -112,7 +119,7 @@ Core, in `Sources/Core/`:
   record. Depends on: `Config`, `History`, `Links`, `Readers`, `Runner`, `Status`, `Tokens`, and
   `ViewModels` for `SnapshotDates`. Used
   by: `Config`, `Doctor`, `History`, `Links`, `Models`, `Picker`, `Readers`, `Readings`,
-  `Status`, `Tokens`, `Uninstall`, `ViewModels`.
+  `Status`, `Tokens`, `Trust`, `Uninstall`, `ViewModels`.
 - **Config**, `Sources/Core/Config/`: load, validate and save `config.json` (`ConfigStore`,
   `ConfigValidator`, `ConfigLimits`). Depends on: `Accounts` and `Launch` for folder and caller
   setting checks. Used by: every command and most folders.
@@ -125,17 +132,29 @@ Core, in `Sources/Core/`:
   secret (`TokenStore`, `TokenSecret`), capture from `claude setup-token` or a paste
   (`TokenCapture`), `TokenLogin`, and add, replace and remove under the pick lock
   (`TokenAccounts`). Depends on: `Launch`, `Runner`, `Readers`, `Readings`, `Status`, `History`,
-  `Accounts`, `Config`, and `Picker` for `PickLock`, the one pick lock guard. Used by: the commands, `Accounts`, `Launch`, `Picker`, `Readings`,
-  `Status`, `Doctor`, `Uninstall`, `History`.
+  `Accounts`, `Config`, and `Picker` for `PickLock`, the one pick lock guard. Used by: the
+  commands, `Accounts`, `Launch`, `Links`, `Picker`, `Readings`, `Status`, `Doctor`, `Uninstall`,
+  `History`.
 - **Links**, `Sources/Core/Links/`: the hook record (`HookRecord`, the one reader of the default
-  folder's settings file), the links of folder accounts into the shared config (`Linker`) and
-  the verdict `verify` saves (`Verifier`). Depends on: `Accounts`, `Config`, `History`, `Runner`.
-  Used by: `Accounts`, `Picker`, `Status`, `History`, `Doctor`, `Uninstall`, `Models`.
+  folder's settings file), the links of folder accounts into the shared config (`Linker`), the
+  link that shares a folder account's sessions (`SessionsLink`, 5.1) and the verdict `verify` saves
+  (`Verifier`). Depends on: `Accounts`, `Config`, `History`, `Runner`, `Readers` for the live
+  sessions, and `Tokens` for the pick lock.
+  Used by: `Accounts`, `Picker`, `Readers`, `Status`, `History`, `Doctor`, `Trust`, `Uninstall`,
+  `Models`.
+- **Trust**, `Sources/Core/Trust/`: copies the trust a person gave a folder on one Claude Code
+  account to another (`TrustCarry`, section 5.8): which folders are refused, which accounts are
+  asked, one lock per trust list and folder, and the report that decides. It reaches Claude Code
+  through `ClaudeRunner.trustReport` and `ClaudeRunner.recordTrust` only. Depends on: `Runner`,
+  `Providers` for the version window and the runner, `Readings` for the version text and the
+  command's end, `Accounts` for the folder check, `Links` for the hash, `Config`. Used by: the
+  `trust` command and `Picker`, for `run`.
 - **Readings**, `Sources/Core/Readings/`: probes accounts in parallel, one lock per account, and
   saves one reading file each (`Refresher`, `ReadingStore`, `ReadingMerge`), with the bounds on
   reset times and the advice to turn off a five-hour window (`ResetBounds`, `FiveHourSuggestion`).
   Depends on: `Runner`, `Readers`, `Accounts`, `Config`, `History`, `Launch`, `Status`, `Tokens`.
-  Used by: `Picker`, `Status`, `Tokens`, `Launch`, `Readers`, `History`, `ViewModels`, `Models`.
+  Used by: `Picker`, `Status`, `Tokens`, `Launch`, `Readers`, `History`, `Trust`, `ViewModels`,
+  `Models`.
 - **History**, `Sources/Core/History/`: append-only readings history and events (`ReadingHistory`,
   `EventLog`), the change of state into events (`Transitions`) and the answers to `events` and
   `history` (`EventsQuery` and `HistoryQuery`, in `Queries.swift`). The files are written during a
@@ -152,7 +171,8 @@ Core, in `Sources/Core/`:
 - **Picker**, `Sources/Core/Picker/`: `Picker.decide` is the pure decision; `PickService` does the
   work around it (checks, refresh, the pick lock, the launch file, the lease); `RunService`
   prepares `run`; `PickResult` holds the result and the recipe. Depends on: `Readings`, `Launch`,
-  `Links`, `Accounts`, `Status`, `History`, `Readers`, `Runner`, `Tokens`, `Config`. Used by: the
+  `Links`, `Accounts`, `Status`, `History`, `Readers`, `Runner`, `Tokens`, `Config`, and `Trust` for
+  `run` alone. Used by: the
   `pick` and `run` commands, `Status`, `History`, `Tokens`, `ViewModels`, `Runner`.
 - **Providers**, `Sources/Core/Providers/`: the engine table (`EngineTable`, constants only: the
   programs, their argument lists, home variables, kinds and read policies) and the provider types
@@ -160,7 +180,7 @@ Core, in `Sources/Core/`:
   (`ClaudeProvider`), the Codex and Antigravity providers with the one shape each reads
   (`CodexContract`, `AntigravityShape`) and the one place that builds the runner
   (`ProviderSeam`). Depends on: `Models`, `Runner`, `Launch`, `Readers`, `Accounts`, `Picker`.
-  Used by: `Readings`, `Picker`,
+  Used by: `Readings`, `Picker`, `Trust`,
   `Status` and the commands. See "Providers" below.
 - **MCP**, `Sources/Core/MCP/`: the MCP server of `agent-balancer mcp` (`MCPServer`:
   newline-delimited JSON-RPC 2.0 on standard input and output, read by `MCPLineReader`, which
@@ -190,11 +210,12 @@ Core, in `Sources/Core/`:
 
 The command line tool, `Sources/agent-balancer/`: `main.swift` lists the commands, and
 `Commands/` holds one file per command (`Add`, `Config`, `Doctor`, `Events`, `History`, `Init`,
-`Link`, `Login`, `MCP`, `Pick`, `Refresh`, `Remove`, `Run`, `SignInCheck`, `SignInNoted`,
-`Status`, `Uninstall`, `Unlink`, `Verify`) and `Shared.swift` for what several share, such as the status
-rebuild that ends a writing command. It parses arguments, calls Core and prints. Depends on: Core
-and swift-argument-parser. Used by: people, scripts and, through `CLIRunner`, the app. Command and
-flag names are a contract (docs/CONTRACT.md).
+`Link`, `Login`, `Logout`, `MCP`, `Pick`, `Refresh`, `Remove`, `Run`, `ShareSessions`,
+`SignInCheck`, `SignInNoted`, `Status`, `Trust`, `Uninstall`, `Unlink`, `Verify`) and
+`Shared.swift` for what several share, such as the status rebuild that ends a writing command and
+the checks of who gives a consent (5.1). It parses arguments, calls Core and prints. Depends on:
+Core and swift-argument-parser. Used by: people, scripts and, through `CLIRunner`, the app. Command
+and flag names are a contract (docs/CONTRACT.md).
 
 The menu bar app, `Sources/AgentBalancerBar/`: SwiftUI views over `ViewModels`. `AppModel.swift`
 holds the app model and delegate, `StatusMenu.swift` the menu bar item and panel, `PanelView.swift`
@@ -267,7 +288,7 @@ a loose download lies elsewhere and is refused with an install hint.
 
 `refresh` reads each Codex account with `CodexReader`, one at a time, under the account's probe
 lock. It asks `codex --version`, then runs one `codex app-server` exchange (`ChildExchange`, a
-Runner file). `ChildExchange` sends four constant requests in order and waits for the answer to each
+Runner file). This exchange sends four constant requests in order and waits for the answer to each
 one with an `id` before it sends the next: `initialize` with both capability booleans false, the
 `initialized` notification, `account/read` with `refreshToken: false` and `account/rateLimits/read`
 with `excludeResetCreditDetails: true`. It never sends `supportsLunaReserve`. It stops at the last
@@ -500,7 +521,8 @@ These rules hold in every slice. Breaking one is a critical defect.
    `--settings` file.
 9. No executable path is read from config or any file in the data folder.
 10. Every write and delete goes through the no-follow `Paths` writer. The tool never follows a
-    symlink it did not make and deletes only files it made.
+    symlink it did not make and deletes only files it made. The one folder it moves that it did not
+    make is an account's own `sessions/`, aside and back (5.1).
 11. Every recipe carries exactly one `--settings <launch file>`. A caller's settings pass the
     allowlist of 4A.2 or the pick exits 1 and writes nothing.
 12. `pick` fails closed per kind (4A.5) and applies the ambient rule (4A.3).
@@ -530,8 +552,9 @@ engine option without a five-step scenario for that engine. The leak matrix runs
 the CLI's own list against four fake vendor replies: one that matches the registry, one where only
 the plan differs, one where the email, plan and probe differ, and one that adds noise to every call
 but a probe. Each reply carries a token, an email, an organization id, an account id, a plan name
-and a prompt, and every input channel of the leak test is planted. It fails when a command has no
-matrix entry, and when a vendor plan name reaches any output or file other than `config.json`, the
+and a prompt, and every input channel of the leak test is planted. Both trust answers of the fake
+`claude` (5.8) hold all of these as well, on standard output and on standard error. It fails when a
+command has no matrix entry, and when a vendor plan name reaches any output or file other than `config.json`, the
 status document and the output of `status`. A registry test needs each engine source in the table
 to have a documentation URL, a recorded fixture and a version window, and keeps an engine pending
 only while no provider of its name exists. An engine read in a shape derived from its vendor's
@@ -551,7 +574,7 @@ agent-balancer/
     Core/                    library, no UI
       Models/      Account, Window, Reading, AccountStatus, StatusFile, Config, BoundedJSON
       Config/      load, validate, migrate (schemaVersion), defaults
-      Paths/       data folder, account folders, 0700 and 0600 enforcement with the access list check (`AccessList`, libc's access list calls only), no-follow writer (NoFollowWriter.swift, the only file the safety scan lets write or delete), the vendor sign-in file names (CredentialDenylist.swift, the only file the credential-file scan exempts), the plans of the steps after a `login` sign-in and their checks before it (WritePlan.swift, 4A.4), `FileStamp` (a stat of a path: device, inode, size, modification and change time, never an open)
+      Paths/       data folder, account folders, 0700 and 0600 enforcement with the access list check (`AccessList`, libc's access list calls only), no-follow writer (NoFollowWriter.swift, the only file the safety scan lets write or delete, and its extension LogRotation.swift, whose one rename line, which moves a full log to its older copy, the scan lets through on that line only), the vendor sign-in file names (CredentialDenylist.swift, the only file the credential-file scan exempts), the plans of the steps after a `login` sign-in and their checks before it (WritePlan.swift, 4A.4), `FileStamp` (a stat of a path: device, inode, size, modification and change time, never an open)
       Runner/      Process with an argument array (never a shell), timeout, output size cap,
                    scrubber on every captured byte. `ClaudeRunner.runSetupToken` runs
                    `claude setup-token` with the person's environment and hands the raw output
@@ -571,17 +594,27 @@ agent-balancer/
                    included, without its folder tests, the probe environment, never `claude`.
                    `ChildProcess` is the one capture-and-timeout loop both runners share, with
                    `RunOutput`, the result it returns. `ChildExchange` is the one-shot exchange
-                   with a child over its standard input and output, which `CodexRunner` uses;
-                   `CodexRunner` also starts `codex login` and `codex logout` for a Codex folder
-                   account, with `CODEX_HOME` set to its folder
+                   with a child over its standard input and output, which `CodexRunner` and
+                   `ClaudeRunner.recordTrust` use. It matches an answer to its request by a
+                   numeric `id` (Codex) or by the `request_id` that a `control_response` repeats
+                   (Claude Code). `CodexRunner` also starts `codex login` and `codex logout` for
+                   a Codex folder account, with `CODEX_HOME` set to its folder
       Readers/     auth status reader, probe reader (stream-json parser), sessions reader
-                   (`SessionsReader`: the default folder's `sessions/` and `jobs/` records, section 8)
+                   (`SessionsReader`: the `sessions/` and `jobs/` records of the default folder
+                   and of each folder account, section 8)
       Readings/    reading cache (state/readings/<label>.json), the merge rule of 6.3, and the
                    refresher that runs probes under a lock per account
-      Env/         the one shared group of protected environment names (6.2)
+      Env/         the one shared group of protected environment names (6.2), and the two checks of
+                   who gives a consent: `ConsentTerminal` and `ConsentCaller` (5.1)
+      Links/       `HookRecord` (`links.json` and the hook fingerprint), `Linker` (the links to the
+                   shared settings), `SessionsLink` (the link to the default folder's `sessions/`)
+                   and `Verifier` (5.1, 5.7)
       Picker/      pure function: (config, readings, now, model) -> PickDecision; `PickResult.swift` holds
                    the result `PickService.pick` returns; `RunService.swift` adds
-                   `PickService.prepareRun`, the checks, lease and launch file of `run`
+                   `PickService.prepareRun`: the checks of `run`, the copy of the folder's trust,
+                   the lease and the launch file
+      Trust/       `TrustCarry`: `trust ensure`, which copies a folder's trust from one account
+                   to another through Claude Code's own report and exchange (5.8)
       Accounts/    AccountKind (login, token, folder): each kind's checks, probe context and
                    recipe parts. Other modules branch on kind too, by `Kind` and its families.
                    `CodexFolder` is a Codex folder account's folder and its one config file, and
@@ -603,7 +636,8 @@ agent-balancer/
                    used by the `doctor` command (the other checks stay in the command)
       Uninstall/   `Uninstall`: the plan `uninstall` lists and the removal after the typed word,
                    built on the uninstall steps of `TokenAccounts`, the listed-link removal of
-                   `HookRecord` and the name rules of section 12 (`Uninstall.OwnNames`)
+                   `HookRecord` and `SessionsLink` and the name rules of section 12
+                   (`Uninstall.OwnNames`)
       Tokens/      the token file: `TokenStore` (read, save, delete), `TokenCapture` (the capture and
                    the shape check), `TokenAccounts` (install, replace and remove under the pick
                    lock, with the launch files rewritten or deleted through `Launch`), `TokenLogin`
@@ -623,7 +657,8 @@ agent-balancer/
                    and `OneLineStatus` (the one line `status --line` prints from `status.json`)
     agent-balancer/          CLI (swift-argument-parser)
       Commands/    one file per command: Init, Doctor, Config, Link, Refresh, Pick, Status, Events,
-                   SignInCheck, History, Add, Login, Logout, Remove, Run, Uninstall, MCP, and the `Shared` helper that ends a writing command with the status
+                   SignInCheck, History, Add, Login, Logout, Remove, Run, ShareSessions, Uninstall,
+                   MCP, Trust, and the `Shared` helper that ends a writing command with the status
                    rebuild
     AgentBalancerBar/        SwiftUI menu bar app (LSUIElement): its menu bar item and borderless
                              menu panel (`StatusMenu.swift`), the views, the change animations'
@@ -675,16 +710,18 @@ agent-balancer/
   scripts/build-app.sh       build/AgentBalancerBar.app: release build, hand-made bundle, iconutil
                              icon, ad hoc signature, no Xcode; it refuses a written Info.plist
                              that declares a scripting, URL, service, document or extension key,
-                             and a binary whose strings hold README capture code, before that
-                             binary first runs
+                             and a binary whose strings hold README capture code or test code of
+                             a debug build (section 15), before that binary first runs
   scripts/package-release.sh the release files in build/release/: the app zip, the CLI archive,
                              SHA256SUMS and the formula filled from packaging/agent-balancer.rb;
+                             it stops when the strings of the built tool hold the same test code;
                              `--dry-run` publishes nothing and points the formula at the folder
   scripts/check-release.sh   the release check: the README's quick start, docs/RELEASING.md, the
                              release workflow and the formula template agree with what
                              scripts/package-release.sh makes; read as text, the workflow creates
-                             the tag and stops on one that names another commit; CI keeps its
-                             time limits and its concurrency group
+                             the tag and stops on one that names another commit, and installs the
+                             formula it built after Package and before Attest; CI keeps its time
+                             limits and its concurrency group
   scripts/release-version.sh the release version rules: `current` prints the Version.swift value,
                              and `check <version> <true|false>` takes that value with the switch
                              off, or that value plus -rcN with it on; the release workflow and
@@ -694,7 +731,8 @@ agent-balancer/
   packaging/agent-balancer.rb  the formula template: prebuilt CLI, skill folder in the share folder
   .github/workflows/release.yml  the release run started by hand (version input, prerelease switch);
                              it stops before it packages, and again before it publishes, when the
-                             tag already exists on origin at another commit
+                             tag already exists on origin at another commit, and installs the
+                             packaged formula from a local tap before it attests
   docs/RELEASING.md          cutting a release, the install smoke and the draft repository
                              description and topics for the public flip
   docs/GUIDE.md              the user guide the README links: the first open of the app, the
@@ -843,8 +881,9 @@ with the token the label has now ends a rejection of an earlier one, such as the
 `login` saves replaced once its first check works, also when that check's own rebuild saved no
 `state/current.json` (4A.5). `refresh` probes again an account whose sign-in
 a probe found rejected, as the status records it, even when its reading is fresh (6.2).
-The app reads `status.json`, checks whether `config.json` exists and how many accounts it
-registers (to choose the setup state), writes no file itself, and calls the CLI for actions.
+The app reads `status.json`. From `config.json` it takes whether the file is there, how many
+accounts it registers (to choose the setup state), the refresh interval and, before it sets no
+5-hour limit, the account's role. It writes no file itself, and calls the CLI for actions.
 
 ## 4A. Account kinds and the launch recipe
 
@@ -856,7 +895,7 @@ This section wins where sections 5 to 10 differ from it.
 |---|---|---|---|---|
 | `login` | The login Claude Code already stores for the default folder | The default folder | Nothing | Yes |
 | `token` | A one-year token the user makes with `claude setup-token` | The default folder, with the token set for that one session | The token, in `tokens/<label>.json` | No |
-| `folder` | One Claude Code config folder per account, signed in once by the user | That folder, with its own supervisor, sessions, trust list, MCP servers and plugins | The links the user approved (section 5) | Yes |
+| `folder` | One Claude Code config folder per account, signed in once by the user | That folder, with its own supervisor, sessions (until it shares them, 5.1), trust list, MCP servers and plugins | The links the user approved (section 5) | Yes |
 
 A setup-token can only make model requests. It cannot establish Remote Control sessions or fetch
 claude.ai connectors, so a token session has fewer skills and no connectors.
@@ -1018,17 +1057,24 @@ stored login in a foreground launch and does not reach a background worker. A to
 1. `pick --caller typed` (the default) offers a prefix-less candidate (`login` or `token`) only
    where the caller's own folder is shown to be the default one. A `folder` account is always
    offered, because its literal prefix overrides whatever the caller holds. The `login` and
-   `token` candidates are skipped when any of these holds, judged from variable and file names
-   only (never a file's content):
+   `token` candidates are skipped when any of these holds, judged from variable and file names,
+   and in rule c, once accounts share a `sessions/` folder, also from the session id and the job
+   id in the caller's own record (no other value of any file):
    a. `CLAUDE_CONFIG_DIR` is set, empty included: reason `ambient CLAUDE_CONFIG_DIR set`.
    b. `CLAUDE_JOB_DIR` is set and is not exactly `<home>/.claude/jobs/<one segment>`, checked as
       text (absolute, no `.` or `..` segment, no link resolved), in any shell: reason
       `ambient session folder not default`.
    c. The shell is a chat shell (5.1) with neither variable set, unless a file named
       `<CLAUDE_PID>.json` (`CLAUDE_PID` all digits) is found by name in the default folder's
-      `sessions/` and in no folder account's `sessions/`: reason `chat folder not confirmed
-      default`. A missing or non-numeric `CLAUDE_PID`, an unreadable `sessions/` and two matches
-      all skip.
+      `sessions/` and in no `sessions/` that a folder account keeps to itself: reason `chat folder
+      not confirmed default`. While folder accounts share the default folder's `sessions/`, that
+      name shows a chat of any of them, so the tool then reads the session id in that file, and
+      the default folder must hold it while no sharing account does (section 8, the rule the
+      counts use). A missing or non-numeric `CLAUDE_PID`, an unreadable `sessions/`, two matches,
+      a file with no plain session id, a file with a job id (a background session says its folder
+      in rule b), an id no account holds and a holder that cannot be checked all skip. The account
+      a chat runs on holds it by the chat's first shell command at the latest (section 8), so a
+      `pick` typed in a chat of a sharing account skips these candidates.
    With no candidate left, `pick` exits 2. `run --print-command` uses the same predicate, and
    `doctor` prints one line for the session folder (`default`, `folder <label>` or
    `not confirmed`), by label only. It names a folder account only for a `CLAUDE_CONFIG_DIR` that
@@ -1056,12 +1102,20 @@ stored login in a foreground launch and does not reach a background worker. A to
 3. `pick --caller launcher` skips nothing and returns `unsetEnv`. The launcher removes from the
    child's environment every name in it and each name of the protected families its own
    environment holds: every `ANTHROPIC_*` name, every `CLAUDE_CODE_*` name but
-   `CLAUDE_CODE_CHILD_SESSION`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`,
-   `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name. So no protected name (6.2), `CLAUDE_JOB_DIR`,
+   `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`, and every
+   `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name. An
+   editor sets the second of the two (`ProtectedEnv.checkpointVariable`) to turn file checkpoints
+   on, and without it "Rewind code" fails in the chat the launcher starts. It is an on or off
+   switch that holds no account, address, credential or hook setting. It stays in the protected
+   group, so `run`, the sign-ins and the probes drop it, and no launch file or caller's settings
+   may carry it. The opt-out, `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING`, is not kept, so in the
+   environment alone it does not reach that chat, and an editor's chat takes checkpoints: set the
+   opt-out in the `env` of a settings file, which the recipe does not change. This combination is
+   not tested. Except for the two kept names, no protected name (6.2), `CLAUDE_JOB_DIR`,
    `CLAUDE_PID` or `CLAUDE_CODE_*` name the caller's environment holds reaches the child.
    `unsetEnv` is a fixed list, less `CLAUDE_CONFIG_DIR` when `env` sets it, plus every other
-   protected name and `CLAUDE_CODE_*` name the environment the pick runs in holds. The fixed list
-   is `CLAUDE_CONFIG_DIR`, the Claude Code token variable, `ANTHROPIC_API_KEY`,
+   protected name and `CLAUDE_CODE_*` name, except those two, that the environment the pick runs in
+   holds. The fixed list is `CLAUDE_CONFIG_DIR`, the Claude Code token variable, `ANTHROPIC_API_KEY`,
    `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`,
    `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_USE_MANTLE`, the two
    stored-login names of rule 5, the hooks-off names and settings sources of rule 6,
@@ -1177,7 +1231,8 @@ and nothing is written: an account keeps one end marker (7.1).
    deletes, `tokens/` marked as excluded from backups, the token file and `config.json` it writes
    over, and each launch file of the label it rewrites or deletes, with the leftovers there), the
    first check's (`Refresher.checkPlan`: its probe lock, a probe folder made and removed in
-   `probe/`, the config and the stored reading it reads, and the reading it writes over), and the
+   `probe/`, the config and the stored reading it reads, the reading it writes over, and the log,
+   which gets a line when the file it replaces was not a reading, 6.3), and the
    status rebuild's (`StatusBuilder.rebuildPlan`: its lock, the config and the state files it
    reads, writes over or adds lines to, each history file there, new files in `state/` and
    `state/history/`, and the log). Each target gets the check of what the step does to it. A
@@ -1436,8 +1491,20 @@ rebuild records `limit_cleared` for the limit it showed (6.3) and the next probe
 anew. A `folder` account that was linked has its links forgotten just before (a) (5.1), so each
 stop from (a) to (f) also says that they were forgotten and that `agent-balancer link <label>`
 records them again. Stop (g) is the exception: the registry no longer holds the account, so for a
-`folder` account it says instead, as a remove that finishes does, that the folder stays with its
-login and the links in it. A stop at (c) or (d) keeps the leases, so a rerun still keeps a recent
+`folder` account it says instead, as a remove that finishes does, that the folder stays, with the
+account's chats and the links in it, that its login stays too, and that deleting the folder deletes
+those chats. An account that shares its sessions stops sharing right before its links
+are forgotten: the remove takes the sessions link out and puts the account's own folder back (5.1).
+A session that `off` waits for (section 8), a session record that cannot be read or a `links.json`
+that cannot be read stops it there, before it changes anything. Each stop from (a) to (f) then also
+says that the account no longer shares its sessions and that
+`agent-balancer share-sessions <label> on` shares them again. Two sessions links stay: one in an
+account folder that the folder checks refuse, which it only forgets, and one that `links.json` does
+not list. The remove, and each stop after that, then says that the link stays and that chats in that
+folder still share the sessions it leads to until you end those chats and delete the link. A remove
+that finishes also names
+each folder that stays set aside, and says which chats still reach each other while another account
+shares. A stop at (c) or (d) keeps the leases, so a rerun still keeps a recent
 pick's file as a tombstone, and its text says it kept the token file or the config entry only when
 that one is there. The texts name no command that clears a lock a program
 set on an entry whose access list denies you `readattr`: `chflags` cannot check that entry, and
@@ -1579,7 +1646,7 @@ used (section 13).
 |---|---|
 | `login` | `auth status` shows the default folder logged in as the configured email and plan |
 | `token` | The token file exists, is a regular file owned by the user with mode 0600 and an access list that lets no other user or group in (section 13), holds a token that parses, and its last probe did not end in an auth error. While its probe's `login_rejected` stands and the status has seen its latest reading (only a probe that works stores a newer one), it is skipped as `login rejected` before any probe, even on a fresh reading. `pick` and `run` read the rejection again under the pick lock right before they decide, `pick` after its sign-in checks there, and `pick` also skips the account when its own probe, still running at its deadline, ends with an auth error before the pick decides (6.4). A rejection whose command has not finished its status rebuild by then is not seen, except a token account's rejection that `refresh` keeps as its probe answers (6.4), nor is the pick's own probe while it still runs. The rejection ends once the status sees a stored reading newer than the time the rejection is dated to (section 4), or, when the rebuild has no stored reading it can read and decode, records a probe that works with a newer reading (a `refresh` probes it again, 6.2, and so does `login` when it saves a new token). A `login` that saves a new token also ends a rejection recorded before the save once its first check of that token works, whatever the reading times: in the status rebuild that records that check, or, when that rebuild is skipped at its 30 second wait for the history lock, saves no `state/current.json` or fails, at the first later rebuild that saves the file. Each rejection a rebuild records, and each one `refresh` keeps, carries the stamp of the token file the label had when its probe ran (the file's number, modification time and change time from one `lstat`, never its content), and each stored reading the stamp of the token file its probe ran with. Every token save writes a new file, so a new token never has the stamp of an earlier one, and a rebuild that reads a stored reading made with the token file the label has now ends a rejection recorded for another stamp, in `state/current.json` and in `state/token-rejections.json`: the probe that stored that reading ran after every probe of an earlier token. A move, like any other change to the file, sets its change time, which no ordinary call puts back, so a token file moved away and back has a new stamp, and a reading made before the move ends no rejection recorded after it. A rejection of the token the label has now, recorded after the first check by any probe, keeps that token's stamp and stands, whatever the clock read. A stamp that is not known ends nothing: a rejection an earlier version recorded, a token file `lstat` cannot check, or a stored reading that cannot be read or was made before its token file last changed. So a rejection dated to a reading stored while the wall clock ran ahead keeps the token out, once the clock is set right, until the clock passes that time, even when the token works again; a `login` with a new token whose first check works brings the account back at the next rebuild that saves `state/current.json`. Otherwise the order of probes is judged by reading times, and no rebuild moves a standing rejection's time back, so neither a reading file put back in an older form nor an older working probe whose rebuild lands late after the wall clock is set back ends it while the stored reading can be read. Two routes remain. With the wall clock set back before a rejection, a reading or a working probe from before the step that no rebuild had seen can look newer than the rejection, when the stored reading cannot be read at the rebuild that records the rejection or at that probe's own late rebuild. And a process that runs as the user can write a reading newer than the rejection, or hide one no rebuild had seen while the rejection is recorded and put it back later (T16). A `state/current.json` that cannot be read, is of another schema version or is unsound counts as no rejection; a `state/token-rejections.json` that is there but cannot be read as one counts as a rejection of every token account, no rebuild writes over it, and `status` and `doctor` name it with its fix, as `run` does when it refuses a token account (section 13) |
-| `folder` | `verify` passes (5.7): every link in the manifest is intact and no hook entry recorded at link time is gone. A folder account must be linked, always: a never-linked folder is refused with the reason `not linked`, because a folder without the shared settings runs with no hooks. A user with nothing to share still runs `link` once; it records an empty manifest |
+| `folder` | `verify` passes (5.7): every link that `link` recorded is intact and no hook entry recorded at link time is gone. A broken sessions link is no failure (5.7). A folder account must be linked, always: a never-linked folder is refused with the reason `not linked`, because a folder without the shared settings runs with no hooks. A user with nothing to share still runs `link` once; it records an empty manifest |
 
 `init` always writes the hook record of the default folder, empty when there are no hooks. A
 `login` or `token` account is refused with `settings_changed` when a recorded hook is later gone
@@ -1633,8 +1700,7 @@ file. Replace it with a file or remove it, then run `agent-balancer doctor` in T
 record that is missing or changed gives the texts above. Every account is refused with
 `key_in_settings` when the verdict says the settings carry a key. A change time cannot be put back
 by an ordinary call, so a same-size edit with the modification time restored still refuses. Every
-settings edit therefore makes `run` refuse until a reader records it again. This verdict is not the
-`verify` cache of 5.7.
+settings edit therefore makes `run` refuse until a reader records it again.
 
 `pick --full-login` offers only `login` and `folder` accounts, for a session that needs
 connectors, Remote Control or the claude.ai skills. Without it every kind competes on the picker
@@ -1651,21 +1717,25 @@ rules of section 7.
   Fable reading is older than that, or when all-models use has risen by
   `fable.recheckAfterWeeklyRisePercent` (default 5) since the reading, or when the Fable window
   has reset. The rise and reset rechecks wait at least 10 minutes after the last Fable probe
-  counted as tried, so a failing probe is not repeated on every pick. A Fable probe counts as
-  tried only once its command takes its result (6.2). One still running when its pick rebuilds
-  the status, or when its command's process ends, as when the menu ends a `refresh`, is not
-  counted, and neither is one whose reading or time a file error keeps from being saved: it runs
-  again at the next Fable pick, and at the next `refresh` once a day has passed since the last one
-  counted. A pick for another model, or for one the tool cannot place (7.2 rule 4), runs no Fable
-  probe at all; `refresh` runs one once a day by that count. A Fable probe has its own
-  budget and timeout, `fable.probeBudgetUsd` (default 0.50) and `fable.probeTimeoutSeconds`
-  (default 20), set from the check recorded in 6.2, because a cold Fable probe costs more than
-  the 0.05 cap of the plain probe and a cap below the cold cost still spends it and returns no
-  reading. The estimate of 7.4 is the
-  fallback for an account with no Fable reading yet, or with `fable.probe` switched off.
+  counted as tried, so a failing probe is not repeated on every pick. An early reset of the week
+  that drops the Fable reading makes one due at once (7.4), without waiting for the day or for the
+  10 minutes. A Fable probe counts as tried only once its command takes its result (6.2). One still
+  running when its pick
+  rebuilds the status, or when its command's process ends, as when the menu ends a `refresh`, is
+  not counted, and neither is one whose reading or time a file error keeps from being saved: it
+  runs again at the next Fable pick, and at the next `refresh` once a day has passed since the
+  last one counted. A pick for another model, or for one the tool cannot place (7.2 rule 4), runs
+  no Fable probe at all; `refresh` runs one once a day by that count, and one more after an early
+  reset of the week that drops the Fable reading. A Fable probe has its own budget and timeout,
+  `fable.probeBudgetUsd` (default 0.50) and `fable.probeTimeoutSeconds` (default 20), set from the
+  check recorded in 6.2, because a
+  cold Fable probe costs more than the 0.05 cap of the plain probe and a cap below the cold cost
+  still spends it and returns no reading. The estimate of 7.4 is the fallback for an account with
+  no Fable reading, or with `fable.probe` switched off.
 - **In use:** a session counts toward the account named by the launch file in its saved flags. A
   session in the default folder with no launch file counts toward the `login` account. A session
-  in an account folder counts toward that folder's account.
+  in an account folder counts toward that folder's account. In a `sessions/` folder that accounts
+  share, a session counts once, toward the account that holds it (section 8).
 - **Launch file upkeep:** `pick` and `refresh` run it under the pick lock, so it never removes the
   file of a pick in progress. The tool reads session records (section 8) and works from one of two
   cases.
@@ -1736,8 +1806,10 @@ rules of section 7.
   nothing under `accounts/`, `probe/`, a folder inside a folder in `engines/codex/` or a
   vendor's own folder is touched.
 - **Trust and messages:** `login` and `token` sessions share the default folder, so a project
-  trusted once is trusted for all of them and messages between their sessions work. Only `folder`
-  accounts need the per-folder trust step and the file-only reports of 5.2.
+  trusted once is trusted for all of them and messages between their sessions work. Each `folder`
+  account keeps a trust list of its own, to which 5.8 copies a folder's trust. Its sessions and
+  those of another account message each other only while it shares its sessions (5.1); without that
+  it needs the file-only reports of 5.2.
 
 ### 4A.7 What ships for other people's Claude
 
@@ -1774,12 +1846,13 @@ Root is `~/.agent-balancer/`, outside `~/.claude`. The shared source is the conf
 |---|---|---|---|---|
 | Account folder `~/.agent-balancer/accounts/<label>/.claude` | per account | empty folder; the inner name `.claude` is deliberate so path rules written for Claude settings apply to its `settings.json` | `agent-balancer add <label> --kind folder` | the user runs `add`; the tool prints the login step and never logs in |
 | Login (Keychain entry keyed to the folder) | per account | not touched by the tool | the user | the user's own `/login` |
-| `.claude.json`, `sessions/`, `daemon/`, `jobs/`, `backups/`, `projects/`, `plugins/`, `stats-cache.json` | per account, never linked or copied | Claude Code makes them on first run | Claude Code | none; trust lives in `.claude.json`, which the tool never reads, so `doctor` repeats the trust step |
+| `.claude.json`, `daemon/`, `jobs/`, `session-env/`, `backups/`, `projects/`, `plugins/`, `stats-cache.json` | per account, never linked or copied | Claude Code makes them as it runs | Claude Code | none; trust lives in `.claude.json`, which the tool never opens: Claude Code itself reports and records it (5.8) |
+| `sessions/` | per account until `share-sessions <label> on`, then shared | one-hop folder symlink to the real path of the default folder's `sessions/`; the account's own folder stays beside it under another name and comes back with `off` (Shared sessions, below) | Claude Code makes the folder, and `agent-balancer share-sessions <label> on` the link | the confirmation in the menu app, or the label typed back at a terminal, each after the sentence that says what sharing allows |
 | `settings.json` | shared | one-hop symlink to the real file in `sharedSource`; a source that is itself a link is resolved to its real target first; refused if that target is not owned by the user or the destination exists | `agent-balancer link <label>` | a dry run lists every path, target and `lstat`; applying needs a terminal and the label typed back; no `--yes` flag |
 | `CLAUDE.md` | shared | one-hop symlink, same checks | same | same |
 | `skills/`, `agents/`, `commands/` | shared | one-hop folder symlinks, same checks | same | same |
 | Hook scripts | shared by path | not in any folder; hook commands in settings use absolute paths | existing setup | none |
-| Link manifest `~/.agent-balancer/links.json` | tool data | each link, its target, and the hook fingerprint of `settings.json` at link time (5.7) | `link` on apply | written only on apply; `unlink` removes a listed path only while it is still a symlink inside a configured account folder with the recorded target (section 13), so it is reversible and never deletes a regular file |
+| Link manifest `~/.agent-balancer/links.json` | tool data | each link, its target, and the hook fingerprint of `settings.json` at link time (5.7) | `link` on apply, and `share-sessions` for the sessions link | written only on apply, and as `share-sessions` turns sharing on or off; `unlink` removes a listed path only while it is still a symlink inside a configured account folder with the recorded target (section 13), so it is reversible and never deletes a regular file |
 
 A source that does not exist is skipped with a printed note, not refused. Running `link <label>`
 again later adds links for sources that exist by then. A source that is itself a symlink is
@@ -1799,7 +1872,8 @@ the account counts as not linked. In this version `sharedSource` must be the def
 because the hook record covers that folder's settings; any other value makes `link` refuse. A
 folder is also refused when it is a link or is not owned by the user. `remove` on a folder account
 deletes the registry entry, the label's launch files (a recent pick's file included, because none
-holds a token) and its leases, forgets the label's manifest entries, and never touches the folder.
+holds a token) and its leases, forgets the label's manifest entries, and leaves the folder as it is,
+except for the sessions link of an account that shares, which it takes out (Shared sessions, below).
 It leaves a launch file of another account's open pick under the label, such as one that a renamed
 `login` account's pick left there, as that pick wrote it, and when such a file may hold a token at
 the first check it stops before it changes anything, the links included (4A.4, Renaming); one
@@ -1810,20 +1884,114 @@ as not linked, which fails closed, and when the account was linked, the stop's t
 were forgotten and that `agent-balancer link <label>` records them again. A stop after the
 registry save removed the account names the folder that stays instead (4A.4, Removing (g)).
 
-Consent commands (`link`, `unlink`, `link --repair`, `link --accept-source-change`, `uninstall`,
-`config set-main`, `config clear-main`, `config set`, `remove`) refuse to run in a chat
-shell, so a chat cannot type the label through a pseudo terminal. `run` and `login` never start
-`claude` in a chat shell either, and `login` and `logout` never start `codex` there for a Codex
-folder account. `run` there prints the command to type in your own terminal,
+**Shared sessions.** Claude Code finds the other sessions of this Mac, to list them and to message
+them, only in the `sessions/` folder of its own configuration folder. The `login` account and every
+`token` account run in the default folder, so their chats reach each other. A `folder` account has
+its own `sessions/`, so its chats reach only each other, until `share-sessions <label> on` puts a
+link to the default folder's `sessions/` in its place. Every new account folder starts with sharing
+off. A folder that kept its `sessions` link after `remove` (4A.4) still shares when its label is
+added again, and nobody is asked. With Claude Code 2.1.353 and 2.1.354, chats on two folder accounts
+that shared one `sessions/` through such a link listed each other, and messages went both ways, also
+between a chat and a background session.
+
+Sharing one account joins more than two. The link leads to the folder that the `login` account and
+every `token` account use, and these have no switch of their own. So a person agrees to this
+sentence, here for an account labelled `lab`: "Any chat on lab, on your login account, on a token
+account and on any other account that shares can then send instructions to any of the others. This
+includes a chat that skips permission prompts." The window's sheet holds it (section 11), and at a
+terminal `on` prints it before it asks for the label. Once sharing is on, the command prints it
+again with "can now" in place of "can then". `off`, `unlink` and `remove` end the sharing of one
+account, and while another still shares they say: "Chats on your login account, your token accounts
+and any other account that shares still reach each other."
+
+Which message arrives is Claude Code's own rule, the same within one account, and the tool changes
+no setting for it. In checks with 2.1.353 and 2.1.354, a message from a chat that skips permission
+prompts to one that asks was held for a person's approval there, and expired when nobody gave it.
+Between two chats that both ask, or both skip, it was delivered. From one that asks to one that
+skips it was delivered too, although Claude Code's documentation says that it is held there. Auto
+mode counts as one that asks. That documentation also says
+(`code.claude.com/docs/en/cross-session-messaging`):
+
+- Messages between sessions need 2.1.224 or later. A held one expires after five minutes unless a
+  setting says otherwise. In a background session with no terminal attached, that time starts only
+  when a person attaches.
+- A message never answers a permission question, and the chat that gets it keeps its own rules.
+- `crossSessionInbound` in the settings of the chat that gets the message comes before the rule:
+  `accept` takes every message, `hold` shows a notice only, and `refuse` keeps every message out.
+- An app built on the Agent SDK that sets `CLAUDE_CONFIG_DIR` and leaves out the user settings can
+  refuse messages from another configuration folder, from 2.1.349 on, unless that setting is
+  `accept`.
+
+`on` and `off` take the label of a Claude Code folder account. In the cases below they refuse and
+change nothing. They check before `on` asks and again under their locks, and `on` looks for a
+running session once more right before the account's folder moves:
+
+- A session runs on the account or may run on it (`LiveSession.mayRun`, section 8), a background
+  session whose job has ended there still has its process, or a session record cannot be read. For
+  `on`, each live session listed in the account's own folder counts too, since that folder is about
+  to move. Claude Code keeps a session's record by its path, so a folder that changes under a
+  running session loses that record. The text names each session by its kind and the first 8
+  characters of its id, never by its name.
+- `links.json` cannot be read. The readers show such a file as one that lists nothing, so `off`
+  never takes that for an answer.
+- For `off`: the account's `sessions` is a link that `links.json` does not list, also one that took
+  the place of the tool's link. The text names it and says to end the account's chats and delete the
+  link, because the account shares the sessions it leads to until then. While `links.json` still has
+  an entry for the account, the text also says to run `off` again, which then puts the account's own
+  folder back.
+- For `on`: the default folder has no `sessions/`, which the tool never makes, or one that is not a
+  folder of the user's own or that leads into this account's folder; or the account's `sessions` is
+  neither a folder nor the link the tool listed.
+- The account's folder is missing or the folder checks refuse it. `remove` still works there (4A.4).
+
+On disk, `on` renames the account's own `sessions/` to `sessions-before-sharing` beside it and makes
+the link in its place. With a folder of that name there already, the new one gets the next number,
+from `sessions-before-sharing-2` on, so the newest always has the highest. `off` removes the link
+while it is still the one `links.json` lists, and renames the newest folder set aside back. Neither
+merges or deletes a folder or renames over another entry. A folder or a file that took the place of
+the link stays as it is, and `off` says so. It also names each folder that stays set aside.
+
+`links.json` lists the link before the account's own folder moves and before the link is made, and
+forgets it after everything there is back, so no stop leaves a link that no list names. After a stop
+part way the account's own folder is whole under one of its two names, and the status calls the
+sharing broken (section 9). `on` then finishes the change, and `off` puts the folder back. When
+Claude Code made a new `sessions/` in between, `on` sets that one aside too, and `off` leaves it in
+place; the first folder then stays set aside. `on` takes `locks/pick.lock` and then
+`locks/links.lock`, because `remove` and `uninstall` hold the first while they drop an account.
+`off` takes `locks/links.lock`.
+
+An account folder that stays would still lead into the default folder's sessions, so `unlink`,
+`remove` and `uninstall` take the link out too and put the account's own folder back. Each refuses
+for the same sessions as `off` (section 8). A session record that cannot be read stops `unlink`
+and `remove` too, but not `uninstall`, so nobody is kept from uninstalling. `unlink` lists the
+sessions link with the others, takes it out first, and refuses when it changed since the list was
+shown. `remove` takes it out before it forgets the account's links (4A.4, Removing).
+
+Consent commands (`link`, `unlink`, `link --repair`, `link --accept-source-change`,
+`share-sessions`, `uninstall`, `config set-main`, `config clear-main`, `config set`, `remove`)
+refuse to run in a chat shell, which stops a Claude Code chat that keeps its environment, also one
+that types the label through a pseudo terminal (T13). `run` and `login` never start `claude` in a
+chat shell either, and `login` and `logout` never start `codex` there for a Codex folder account.
+`run` there prints the command to type in your own terminal,
 `agent-balancer run <label> -- <arguments>`, and writes nothing. The Manage accounts window
-(section 11) runs `add`, `remove` (of a pool account), `config set <label> ends|ending-soon`,
-`config set-main <label>` (Add main role) and `login` for a person who clicks, and App Settings
-runs `config set menu.showFable`. Of the consent commands it runs only `config set-main`, which
-adds the main role and its reserve to an account and never moves the role, so other main
-accounts keep theirs and no account loses protection; `config clear-main`, `link`, `unlink` and
-the removal of a main account stay typed in a terminal. The window turns itself off when the
-app's own environment carries the chat-shell variable, where each of those commands refuses
-anyway.
+(section 11) runs `add`, `remove` (of a pool account),
+`config set <label> ends|ending-soon`, `config set <label> no-limit five_hour` (of a pool account
+the status advises it for), `config set-main <label>` (Add main role),
+`share-sessions <label> on|off` (of a folder account, after one confirmation) and `login` for a
+person who clicks, and App Settings runs `config set menu.showFable`. Of the commands that change a
+role or a protection it runs only
+`config set-main`, which adds the main role and its reserve to an account and never moves the role,
+so other main accounts keep theirs and no account loses protection; `config clear-main`, `link`,
+`unlink`, the removal of a main account and `no-limit` on one, which lifts its 5-hour guard (7.2
+rule 10), stay typed in a terminal. A pool account keeps `no-limit` when it gets the main role, so
+two clicks can still leave a main account without that guard, and the panel says so under Add main
+role while the setting is on (section 11). The window makes one link, the sessions link, and only
+through `share-sessions`: the tool makes it, and the window makes none itself. `remove` takes that
+link out with the account. The window turns itself off when the app's own environment carries the
+chat-shell variable. That check is the only one on this route, because the app starts the tool
+without the variable. For `share-sessions` the tool also looks at the programs that started the app,
+and refuses a chat it can recognize (Who may share sessions, below). An app opened from a chat
+without the variable, or a chat that controls the screen, is not detected.
 
 Applying a change also needs a person at a terminal. `link <label>` and `link --repair <label>`
 (after the list), `link --accept-source-change [--all]` (after the printed hook entries) and
@@ -1846,13 +2014,15 @@ without this check.
 
 While the person reads the list, nothing is locked. After the typed answer, `link`, `link
 --repair` and `unlink` take `locks/links.lock`, read the account's entries and its linked mark
-again and write only if they equal what the list was built from; otherwise they refuse, writing
+again (`unlink` the sessions link it listed too) and write only if they equal what the list was
+built from; otherwise they refuse, writing
 nothing, and say to run the command again (the approval was for that list). `link` and `link
 --repair` also check the default folder's settings verdict again under that lock (5.7).
 `link --accept-source-change` does the same with the default folder's hook record, and reads the
-settings again to check they are still the ones it showed. `remove` and `uninstall` only clear
-entries and check nothing against the list; `uninstall` reads the session records, the lease
-window and every file again once it holds the pick lock (section 12).
+settings again to check they are still the ones it showed. `remove` and `uninstall` check nothing
+against a list. They clear entries, and take out the sessions link of an account that shares only
+after they looked for a running session under their locks; `uninstall` reads the session records,
+the lease window and every file again once it holds the pick lock (section 12).
 
 The chat-shell test is `CLAUDE_CODE_CHILD_SESSION` present with any value, empty included. Claude
 Code sets it in the subprocesses of its shell tools, hook commands and status line commands, and
@@ -1860,6 +2030,53 @@ IDE extensions do not set it, so it tells a nested session from a top-level `cla
 IDE-integrated terminal. `CLAUDECODE` alone is the wrong test, because IDE extensions set it in
 their integrated terminals. The refusal message is "Run this in your own terminal, outside a
 Claude Code session." Neither the tool nor its README ever suggests unsetting a variable.
+
+**Who may share sessions.** The chat-shell variable says nothing of a chat of another engine, or of
+a helper that drops it. `share-sessions` widens what one chat can reach, so it also asks which
+programs started it (`Shared.requirePerson`). The other consent commands know a chat by the variable
+alone. For `on` and for `off`, the checks run in this order:
+
+1. The chat-shell variable is set: refused, like every consent command.
+2. The programs above the tool, from its parent up to the first process, as the kernel names them
+   (`ConsentCaller`). With a program of Claude Code, Codex or Antigravity among them: refused, "A
+   chat program started this command or the app that ran it. Run it in your own terminal, or quit
+   the app and open it from Finder. Nothing was changed." With no whole answer in three passes, as
+   when the file of one of them is gone: refused, "The tool could not see which program started it.
+   Quit and reopen the app, or use a new Terminal window outside tmux or screen. Nothing was
+   changed."
+3. The program that started the tool, with nothing between them, is the menu app: let through, since
+   its window has asked (section 11).
+4. Anything else needs a terminal on standard input. Without one: refused, "This needs a person: run
+   it in your own terminal, or use Manage accounts in the menu app. Nothing was changed." There `on`
+   says what sharing allows and asks for the label, and `off` asks nothing.
+
+A program counts by the path of its file, never by its title or its arguments: a file named
+`claude`, `claude.exe`, `codex`, `agy` or `antigravity`, one whose name starts with `codex-`, one
+below `claude/versions/`, and any file in `claude.app`, `codex.app` or `antigravity.app`. The names
+for Codex and Antigravity have not been checked on a Mac that has these programs. The tool knows no
+other chat program, such as an editor's own agent. The menu app is a file at
+`Contents/MacOS/AgentBalancerBar`, whatever its bundle is called.
+
+This stops a chat that it can recognize and that runs the command in the ordinary way, also through
+a hook, an MCP server or a background job that is still below the chat's program. It is advisory
+against code that runs as the user, and a chat that works around it on purpose is not stopped. Known
+ways past it, of which the first two were tried with a probe in place of the tool and the others
+follow from the checks:
+
+- It detaches the command, drops the variable, gives it a terminal of its own and types the label.
+- It starts the tool, detached, from a program of its own whose path ends like the app's.
+- It types into a terminal that the person has open, or leaves a line in a start file of the
+  person's shell. The typed label stops only the simple form of both.
+- It opens the app without the variable and clicks by controlling the screen.
+- It runs no command: it makes the link itself, and can list it in `links.json` too. While
+  `links.json` lists no sessions link for the account, `verify`, `doctor`, `unlink` and `uninstall`
+  say nothing of one that is there. `share-sessions <label> off` and `remove` name such a link and
+  leave it.
+
+The checks also refuse some callers who are a person: one in a terminal inside the Claude, Codex or
+Antigravity app, one whose shell or app lost its program file to an update, and a script or an `ssh`
+command with no terminal. A new Terminal window, or the app opened again, passes. So does the
+integrated terminal of an editor, where a chat runs beside the shell and not above it.
 
 **Accepted residuals of the launch file.** A token account's setup-token sits in the launch
 file's `env`, so the launched session holds it and exports it to the subprocesses of its shell
@@ -1908,13 +2125,21 @@ Conditions:
 
 1. After launch, the caller confirms the folder with
    `CLAUDE_CONFIG_DIR='<configDir>' claude agents --json`. A session missing there means the
-   launch did not land in that folder, so the caller stops launching onto that account and
-   reports it.
-2. Workers in a different account folder than their orchestrator report only through a receipt
-   file, because messages between sessions do not cross config folders.
+   launch did not land in that folder, so the caller stops launching onto that account and reports
+   it. A `claude --bg` launch that ended for lack of trust is no such case: step 7 of the launcher
+   in this section says what to do. While the account shares its sessions (5.1), the list may hold
+   sessions of the other accounts too. That was not checked, so a session listed there does not
+   prove the folder.
+2. A worker in another account folder than its orchestrator reports through a receipt file, because
+   Claude Code finds other sessions only in its own `sessions/` folder. While the folder accounts of
+   both share their sessions (5.1), the two can message each other as well; a `login` or `token`
+   session needs no switch. Claude Code holds some of these messages for a person (5.1), so the
+   receipt file stays the way that works each time.
 3. A session in an account folder has only the MCP servers and plugins added in that folder (5.1),
-   and the project folder must be trusted on that account first. An untrusted folder can stall a
-   `--bg` launch.
+   and the project folder must be trusted on that account first. Where it cannot ask a person, Claude
+   Code 2.1.281 or later refuses a `--bg` launch in an untrusted folder, and an older version starts
+   there and runs the project's hooks. A `claude -p` launch never asks and runs them too. So the
+   caller runs `agent-balancer trust ensure <label>` there before it (5.8).
 
 **The launcher.** A launcher never hands a command line to a shell or a chat. A program that
 reserves or prints a line that a chat or shell then runs is a typing caller. What the tool asks of
@@ -1924,20 +2149,43 @@ a launcher:
    `label`, `env`, `args` and `unsetEnv`.
 2. Start `claude` with the launcher's own environment minus every name in `unsetEnv` and each name
    of the protected families it holds (4A.3 rule 3), plus every entry of `env`, as an environment
-   beside an argument array, never pasted into a shell string. It never sets the default folder
-   path by hand. Its own arguments carry the same `--model <model>` as step 1, or none when step 1
-   named none.
+   beside an argument array, never pasted into a shell string. When that environment has no `USER`,
+   it sets `USER` to the user's own name: without it, Claude Code calls a signed-in account signed
+   out. It never sets the default folder path by hand. Its own arguments carry the same
+   `--model <model>` as step 1, or none when step 1 named none.
 3. Never build an account folder path, never read `config.json` or any file under
    `~/.agent-balancer/`, and never keep a folder for a label from an earlier pick. One pick is
    good for one launch, within `leaseMinutes`.
 4. Record `label` as the account in its own launch record.
 5. Confirm the launch with the environment of step 2, never an inherited value.
-6. Exit 2: launch nothing and park the item with `reason`. Exit 1: no pick; report the error.
+6. Exit 2: launch nothing and park the item with `reason`. Exit 1: no pick; retry a `pick busy:`
+   error by the retry rule of `docs/CONTRACT.md` and report any other error.
+7. Between the pick and the start, run `agent-balancer trust ensure <label>` in the folder the
+   session starts in (5.8). For a start with `claude --add-dir <folder>`, run it in each added folder
+   too. When it exits 1, the next step depends on the session:
+   - An interactive session: start it anyway, since Claude Code asks the person when it needs to.
+   - `claude --bg` with Claude Code 2.1.281 or later: start it anyway. Claude Code checks trust
+     itself: it asks for it first, or ends with `Workspace not trusted` where nobody can answer. Try
+     another account only when it ends that way or refuses an added folder.
+   - `claude --bg` with an older version, or `claude -p`: start only after an exit 0, so try another
+     account first. By Claude Code's change list and its page on permissions, neither asks, and both
+     run the project's hooks in a folder that nobody trusted.
+   - A session that a program starts with `--input-format stream-json`, such as an editor chat: it
+     asks nothing itself, and the project's hooks run. Start it anyway when the program asked the
+     person first, as Claude Code's own editor extension does. Otherwise start it only after an
+     exit 0.
+
+   To try another account, pick again with `--exclude <label>`, repeated for each refused label, and
+   run the command for the new account too. When that pick exits 2, start nothing more and show the
+   person the last line of `trust ensure`. With Claude Code older than 2.1.353, no account gets an
+   exit 0, so try no other one for a start that needs it: start nothing and show the line. For more
+   sessions in the same folder, keep the refused labels: every pick takes a lease on its account,
+   started or not.
 
 ### 5.7 Drift checks that fail closed
 
-`verify <label>` runs before `pick` returns any account (cached 60 seconds in process memory only,
-never on disk) and before `run`. Each check is a refusal that removes the account from `pick`:
+`verify <label>` runs before `pick` returns any account and before `run`. Each check is a refusal
+that removes the account from `pick`:
 
 1. every link is still a symlink to the recorded target, and the default folder's item, while it
    exists, still resolves to that target;
@@ -1950,6 +2198,16 @@ never on disk) and before `run`. Each check is a refusal that removes the accoun
    so adding a hook passes and removing or changing one fails;
 4. `claude auth status --json` shows the folder's own `configDirectory` and the expected login;
 5. for `pick` only, a reading is fresh enough.
+
+The link that shares an account's sessions (5.1) is none of these checks: an account without it, or
+with a broken one, passes them and stays in every pick, since its settings and hooks do not depend
+on it. `verify` and `doctor` print one line for it: `sessions: shared with the default folder`, or
+the warning `sessions_link_broken` with its text (section 9) when the listed link is gone or
+changed, or the default folder's `sessions/` no longer resolves to its target. They print none for
+an account that does not share, nor for one whose folder the folder checks refuse, which gets that
+error. An account folder holds Claude Code's sign-in files too. So when the tool looks for a folder
+set aside there, it reads the names alone and runs `lstat` only on `sessions` and on names of the
+form `sessions-before-sharing` and `sessions-before-sharing-<n>`.
 
 `verify <label>` prints each failure with its code and exits 1 when any check fails (a login or
 token label is refused: it verifies folder accounts only). Check 4 compares the folder that
@@ -2021,7 +2279,8 @@ set, `settings_changed` with the `--all` text of section 9.
 
 `run` and `login` use `verify --no-reading` (checks 1 to 4), so a new account can be started
 before its first reading. For the default folder, `run` takes check 3 from the saved verdict of
-4A.5 and does not read `settings.json`; that verdict is a file, and is not the cache above. Missing, stale or unreadable counts as failed. `link --repair` re-links
+4A.5 and does not read `settings.json`; that verdict is a file. Missing, stale or unreadable counts
+as failed. `link --repair` re-links
 only after the same typed approval. `link <label>` and `link --repair <label>` take the settings
 verdict when they build the plan and refuse to ask while it fails; after the typed label, under
 the links lock and before any link changes, they check it again and refuse, changing nothing,
@@ -2049,6 +2308,131 @@ in `links.json`, and check 3 runs on it as on every linked folder. `init` always
 record, an empty one when the user has no hooks. After `init`, a missing or unreadable record
 fails these accounts with `settings_changed` and the text in 4A.5. The check compares command
 strings only, so editing the script a command points to is not seen.
+
+### 5.8 Folder trust
+
+Claude Code asks a person once whether they trust a project folder, and keeps the answer in the
+account's own list: for the main checkout of a repository, worktrees included, or for the folder
+itself outside one. The default folder has one list, which the `login` account and every `token`
+account share, and each `folder` account has its own. From version 2.1.281 on, `claude --bg` checks
+trust before it starts: it asks for it, or refuses where it cannot ask a person. By Claude Code's
+change list, an older version started a background session in a folder that nobody trusted and ran the
+project's hooks.
+
+An answer covers more than the tool counts. Outside a repository it also covers every folder below
+it, except a repository in it. The hooks, `env` values and helper commands of such a folder run, and a
+terminal session asks there only for what needs an answer for that very folder, such as allow rules
+(`code.claude.com/docs/en/permissions`, "Project allow rules and workspace trust"). The report that
+the tool reads (6.2) counts a folder by its own entry alone. Seen with 2.1.354 in a plain folder below
+a trusted one: the report said not trusted, and `claude` on a terminal asked nothing. So the command
+can exit 1 in a folder where Claude Code asks nothing. No page says whether trust in a folder above is
+enough for `claude --bg`, and it was not seen, so no text here claims it either way. The guide advises
+a person to accept the project's own folder. For a caller, exit 1 does not always end the launch: step
+7 of the launcher in 5.2 says what comes next.
+
+`agent-balancer trust ensure <label>` makes an account trust the current folder when another Claude
+Code account of the registry trusts it (`TrustCarry`). Claude Code reports and records the trust
+itself, through the two calls its own editor extension uses (6.2), so the tool never opens Claude
+Code's configuration file. The command takes no path. It is none of the consent commands of 5.1: the
+consent is the answer the person gave Claude Code on the other account, so the rule is the same in a
+chat and outside one. Its steps, in this order:
+
+1. Before it starts any program, it refuses a folder that is gone, the home folder, every folder
+   above it, and the data folder with everything in it. Trust for a folder that holds the home
+   folder would cover all of the user's files. Folders are compared by device and inode, because a
+   firmlink spells one folder in two ways. The mount point of the home folder's volume, such as
+   `/System/Volumes/Data`, and the folders above that count as above the home folder too.
+2. It asks `claude --version`. It copies trust only with 2.1.353 and later 2.1 versions, because
+   Claude Code documents neither call. With an older version, or one it cannot read, it asks nothing
+   more and exits 1, and the line says to update Claude Code or to look at `claude --version`. A newer
+   version goes as far as step 3, whose report only reads: Claude Code updates itself, and that must
+   not stop every launch in a folder that the account trusts.
+3. It asks for the account's report. When the account trusts the folder, the command exits 0 and
+   nothing else runs. When it does not, a newer version ends the command here with exit 1. Otherwise
+   the command refuses a main checkout that step 1 would refuse: with the home folder in a
+   repository, trust for any folder of it would cover everything there. A home folder that is a linked
+   worktree of another repository is not recognized there: the main checkout lies elsewhere, so trust
+   for it is copied, and that covers the home folder too.
+4. It takes the lock `locks/trust-<64 hex>.lock` and asks for the report again, since the call that
+   held the lock may have recorded the trust. The name is a hash of the account's label and the main
+   checkout, or the folder outside a repository, so it holds no path; the accounts of the default
+   folder share one. Two calls for the same list and folder run one after the other, and calls for
+   different ones never wait for each other.
+5. It asks the other accounts in the order of the registry, each list once, until one reports that
+   it trusts the same folder. With no such report it records nothing and exits 1. The line says that
+   no other account trusts the folder only when each of them answered. Otherwise it names one that did
+   not: an account whose folder the checks refuse, with the fix, or one with no usable report. An
+   account whose folder is missing has no list to ask.
+6. With at least 5 seconds left, it has Claude Code record the trust in the account's list, then asks
+   for the account's report once more. Only that report decides, whatever the answer to the request
+   said: exit 0 when it says trusted, exit 1 otherwise.
+
+`ClaudeRunner.recordTrust` takes only a report that `ClaudeRunner.trustReport` made in the same run,
+that says trusted and that comes from another account. Only that file can build the request, so no
+other code can record trust; `ChildExchangeScanTests` holds this. A report belongs to the folder it
+was about, not to its path alone: the tool notes the folder's real path, device and file number
+before each report, compares them after it, and compares them again right before it records. A folder
+that a link or another folder replaced by then gives no report or gets no trust. A swap that is
+undone while a report runs, or one in the moment after the last comparison, stays unseen; either
+needs a program that can change the folder's parent.
+
+One gap can leave more trust than a person gave. The request names the folder, and Claude Code finds
+its repository when it starts. When a `.git` appears in a folder above between the report of the
+other account and that moment, less than a second later as a rule, Claude Code records that whole
+repository, as it does for any subfolder of one. This needs a program that can write in a folder
+above, and it was not tried. The account's last report then names another main checkout, so the
+command exits 1. It and `run` say that the account may trust that repository now, and that the guide
+says how to take the trust back. The command says first to start nothing there yet. `run` says to end
+its session, because that starts right after the line. Later calls do not see the gap: every report
+names the wider repository from then on, so a call for another account takes that trust for the
+person's answer and copies it, and one for the same account exits 0. The person has to take it back on
+every account. When such a change, or a swap of the folder, is undone before the last report, the
+command and `run` say only that Claude Code did not confirm the trust, although it was recorded for
+another folder.
+
+Seen with Claude Code 2.1.354, for the folder the two calls run in: `.env` files and a `bunfig.toml`
+file changed nothing in the report. A folder whose `.git` names another repository, as a file, as a
+link or through its `commondir`, counted as itself and could not borrow the trust of that repository;
+only a worktree that the repository itself knows counted through its main checkout. A `git` placed
+first on the search path noted the git commands of both calls. The report, the one call that runs in
+a folder which no account trusts, started none. The exchange that recorded the trust of a plain
+folder started none either. In a repository only an exchange that carried no trust was watched: it
+started one, with hooks and the file monitor switched off by Claude Code. The git commands of an
+exchange that records trust in a repository were not seen. A program that Claude Code starts by its
+full path would not show there.
+
+Every step together, the wait for the lock included, ends 20 seconds after the start, and a program
+cut off there gets at most 8 more to end. A failure prints one line that says what to do and does not
+name the folder. The terminate signal ends the program the command started before the command itself,
+as for `refresh` (6.4). The lock file is all the command writes, so it rebuilds no status.
+
+Claude Code can still be renewing the account's sign-in when it has answered the exchange, and a slow
+renewal may keep the answer itself back, which was not seen. A program that is ended before it saved
+the new sign-in can leave the account signed out. Claude Code's change list says that 2.1.352 fixed
+such a case, but after a kill signal no program can save anything. So Claude Code gets all the time
+that is left to end by itself, with or without an answer (6.2). Two ends can still cut a renewal off:
+the 20 seconds, which a renewal on a slow connection can outlast, and a caller that ends the command
+early. After the terminate signal the program then has 2 seconds before the kill signal, or 1.5 when
+a caller ended the command.
+
+`run` makes the same copy after its first checks and before it waits for the pick lock. So the checks
+that it repeats under that lock follow both waits, and a `run` that is stopped during the copy leaves
+no launch file and no lease. It sends the program it had started no signal: a report ends once it is
+printed, and the exchange once its input closes. No failure of the copy stops the start.
+
+`run` shows at most one line, what it copied or why it could not, and only when standard output is a
+terminal, since the session shares that output. After most failures the line says that Claude Code asks
+if it needs to, and never that it asks now, because with `-p` or below a trusted plain folder it does
+not. The line leaves those words out for trust that landed on another repository, for a folder that is
+gone or was replaced right before the record, and for any other error, which shows in its own words. It
+names a step where no session settles the matter, as in the first two cases and for a refused account
+folder. When a check after the copy refuses the run, no session follows. Then the error ends with what
+the copy changed, in the words of `trust ensure`, on a terminal or not. `run` starts no trust program
+with `--print-command`, for a Codex account, in a folder that step 1 refuses, or when no other account
+has a list that can be asked. `pick` never asks for trust, so a recipe says nothing about the folder.
+
+Trust is copied and never taken back. A person who removes it on one account gets it again from
+another that still has it, so they remove it on every account (`docs/GUIDE.md`).
 
 ## 6. Usage readings
 
@@ -2211,7 +2595,11 @@ claude -p "Reply with the single word OK." --model haiku --tools "" --disallowed
   else is dropped, including the protected group and an ambient `CLAUDE_CONFIG_DIR`, so a stray
   key or token can never bill the wrong account or fool a check. Proxy variables (`HTTPS_PROXY`,
   `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`) pass only when
-  `probe.passProxyEnv` is true (default false). Person launches (`login`, `run`) are interactive
+  `probe.passProxyEnv` is true (default false). Both environments take `USER` and `LOGNAME` from
+  the system's user record (`Env.userRecord()`), whatever the caller has, because
+  `claude auth status` calls a signed-in account signed out when `USER` is missing. When the system
+  returns no record, the caller's own two values pass as they are, and a missing `USER` stays
+  missing. Person launches (`login`, `run`) are interactive
   sessions, so they get the user's own environment minus the protected group (an ambient
   `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` included), `CLAUDE_JOB_DIR` and
   `CLAUDE_PID`, with the terminal attached. The same launch also drops every engine's home
@@ -2236,6 +2624,24 @@ claude -p "Reply with the single word OK." --model haiku --tools "" --disallowed
   protected variables exist in the user's shell.
 - `--tools` does not cover MCP tools, so the probe also denies `mcp__*` tools and passes
   `--strict-mcp-config` with no `--mcp-config`.
+- The two trust calls (5.8) use the probe environment above and run in the project folder itself:
+
+  ```
+  claude --setting-sources user workspace-trust --json --trust-only
+  claude -p --output-format stream-json --input-format stream-json --verbose
+         --setting-sources user --strict-mcp-config --no-session-persistence --safe-mode
+  ```
+
+  The first is the report. The tool reads its `trusted` value and its `root`, the main checkout, and
+  waits at most 5 seconds. The second is the exchange (`ChildExchange`), whose limits are its own and
+  not those of a Codex read: one `initialize` request, which names the folder and holds no prompt, so
+  no model is called; 1 MiB for the line of the answer and for all output; 10 seconds for the answer;
+  and then, with or without one, what is left of the 20 seconds of the whole copy, but at least 2, for
+  Claude Code to end by itself. It can still be saving a renewed sign-in then (5.8), so no exchange
+  starts with less than 5 seconds left. The answer also describes the account. The tool reads only
+  whether the trust was recorded and keeps nothing of the rest. User settings alone, no MCP server and
+  safe mode keep the project's hooks, `env` values, key helper and MCP servers from running. The whole
+  copy, the version check, every report and the wait for its lock included, ends after 20 seconds.
 - The runner finds `claude` only in a fixed list (`~/.local/bin`, `/opt/homebrew/bin`,
   `/usr/local/bin`), uses the path found there (not a versioned real target, so a Claude Code
   update does not break it), and refuses a file whose real target is not owned by the user or
@@ -2350,19 +2756,23 @@ claude -p "Reply with the single word OK." --model haiku --tools "" --disallowed
 ### 6.3 Cache and age
 
 Each reading carries `source`, a `readAt` (when the last probe that fed it finished, which the age
-rule reads) and one entry per window with its own `readAt` (when the stored value was taken). A
-lower value that does not replace the stored one leaves the window's `readAt` where it was. The
-Fable reading also takes the `readAt` of a reply that shows its stored use in the same window, since
-the Fable age rule counts from it (7.4).
+rule reads) and one entry per window with its own `readAt` (when a reading last showed the stored
+value). A reading that shows the stored value again in the same window moves that window's `readAt`
+to its own time, so a refresh that finds no new use still shows when it ran. One lower value changes
+neither the stored value nor its `readAt` (the early reset rule below). The Fable reading follows
+the same rule, and the Fable age rule counts from its `readAt` (7.4).
 `state/readings/<label>.json` is a fixed set of keys that a golden test pins: `schemaVersion`,
 `source`, `readAt`, `windows`, `fable` and `fableProbedAt`, and for a token account `tokenStamp`,
 the stamp of the token file the probe that fed it ran with (4A.5). `fable` has `source` `probe`
 (with `usedPercent` as a share of the Fable cap, `resetsAt`, `readAt`, `weeklyUsedPercentAtRead`)
-or `estimate` (with `upToPercentOfWeekly` and `guaranteedRoomPercentOfCap`, section 7.4).
+or `estimate` (with `upToPercentOfWeekly` and `guaranteedRoomPercentOfCap`, section 7.4). A window,
+or a `probe` Fable reading, whose last reading showed less use also holds `lowerSince` (the early
+reset rule below, and 7.4). Version 1.4.0 and earlier ignore that key.
 `fableProbedAt` is the time read once the account's plain step ended, before the last Fable probe
 counted as tried began; in `refresh` the status rebuild that records the plain step comes between
 (6.4). It is noted once the command takes that probe's result (6.2), so the once-a-day limit holds
-when one fails, and a probe that is not counted leaves it as it was. `refresh` takes a result that
+when one fails, and a probe that is not counted leaves it as it was. An early reset of the week
+that drops the Fable reading takes it out (7.4). `refresh` takes a result that
 holds a probe's rejection only once a status rebuild has saved it in `state/current.json`, so a
 Fable probe whose rejection the status could not record is not counted, and the next `refresh`
 runs it again (6.4). `refresh --force` does not lift that limit.
@@ -2439,20 +2849,22 @@ it lets that account's probe lock go, after the plain step and again after a Fab
 the history lock (section 13), so while other rebuilds hold that lock, a probe lock can stay held
 past that wait, and the command refuses as above.
 
-The rebuild that an email change or a token save runs records no `limit_cleared` for the label
-whose reading it deleted, as a removed account's records none (10.3): that limit belonged to the
-old sign-in or token and did not clear. Another rebuild that runs while one of these commands
-works, such as one during the email change's own sign-in check or the token save's first check,
-does not know of the delete and can record one. A command that stops once it has deleted the reading
-runs its own status rebuild with that reading marked as dropped before it exits 1: an email change
-or a rename that the registry save refuses (4A.4, 12), a token save whose token file write fails
-after the delete (4A.4), and a `remove` whose lease save or registry save fails after it (4A.4).
-Each keeps the account in the registry, with its email, plan, `noLimit` and label, and its token
-file unless `remove` deleted it, but with no stored reading, so the next probe reads the account
-anew, and no later rebuild records `limit_cleared` for the limit that reading showed. Only a command
-killed between its delete and that rebuild, or a rebuild of its own that does not run, as when the
-history lock stays held past its 30-second wait (section 13), leaves the next rebuild to record one.
-A rename that the save accepts moves the reading, so the account's state stays as it was.
+The rebuild that an email change or a token save runs records no `limit_cleared` for the label whose
+reading it deleted, as a removed account's records none (10.3): that limit belonged to the old
+sign-in or token and did not clear. A limit that the account's entry kept through an error goes in
+the same rebuild, so a limit of the new sign-in is a new one, with its own start. Another rebuild
+that runs while one of these commands works, such as one during the email change's own sign-in check
+or the token save's first check, does not know of the delete and can record one. A command that
+stops once it has deleted the reading runs its own status rebuild with that reading marked as
+dropped before it exits 1: an email change or a rename that the registry save refuses (4A.4, 12), a
+token save whose token file write fails after the delete (4A.4), and a `remove` whose lease save or
+registry save fails after it (4A.4). Each keeps the account in the registry, with its email, plan,
+`noLimit` and label, and its token file unless `remove` deleted it, but with no stored reading, so
+the next probe reads the account anew, and no later rebuild records `limit_cleared` for the limit
+that reading showed. Only a command killed between its delete and that rebuild, or a rebuild of its
+own that does not run, as when the history lock stays held past its 30-second wait (section 13),
+leaves the next rebuild to record one. A rename that the save accepts moves the reading, so the
+account's state stays as it was.
 
 `status` shows the age; the menu greys a row whose
 reading is older than twice the refresh interval, all but the main badge, to keep its contrast.
@@ -2462,20 +2874,22 @@ younger (unless `refresh --force`). If that refresh fails, the candidate is skip
 `stale reading, refresh failed`. For the protected account a stale reading is treated as worst
 case (not eligible), never as zero use.
 
-Readings merge by one rule: within one window (the same `resetsAt`, to the minute) stored use
-never goes down, so each new reading is merged as the maximum for that window. A reading that
-claims a later `resetsAt` before the stored reset time has passed is discarded. Whether a stored
+Readings merge by one rule: within one window (the same `resetsAt`, to the minute) one reading never
+lowers the stored use, so each new reading is merged as the maximum for that window. A reading that
+claims a later `resetsAt` before the stored reset time has passed is discarded. Only a second low
+reading in a row ends the hold sooner (the early reset rule below). Whether a stored
 reset time has passed is judged at the new reading's own time (its `readAt`, the clock read when
 its probe ended), never at a later read of the clock. So a reset time
-decides how long a stored use holds, and a fake one that passes the range of 6.2 holds its window
-the same way: the merge keeps the stored use, and discards every reading with another reset
-time, until that reset time has passed. For `five_hour`, `seven_day` and the Fable window, the
-windows a pick reads, a held window keeps its reset time but never less use than the newest reply
-gives: a higher use in a discarded reading still raises it, with that reading's `readAt`, so a
-hold never shows less use than the reply says. The reset time it keeps still counts: a main
-account's reserve line (7.2 rule 2) reads the days to the held weekly reset, so a held reset
-sooner than the reply's can give a higher line than the reply's own reset would, by up to 40
-points on the standard reserve, until it passes. When one reply names one
+decides how long a stored use holds at most, and a fake one that passes the range of 6.2 holds its
+window the same way: the merge keeps the stored use, and discards every reading with another reset
+time, until that reset time has passed or a second low reading in a row replaces the window. For
+`five_hour`, `seven_day` and the Fable window, the windows a pick reads, a held window keeps its
+reset time but never less use than the newest reply gives: a discarded reading with the stored use
+or a higher one still gives the window its use and its `readAt`, so a hold never shows less use than
+the reply says, and a reply with the same use keeps the window fresh. The reset time it keeps still
+counts: a main account's reserve line (7.2 rule 2) reads the days to the held weekly reset, so a
+held reset sooner than the reply's can give a higher line than the reply's own reset would, by up to
+40 points on the standard reserve, until it passes. When one reply names one
 of these windows more than once, its entries merge by the same rule, and because they were read
 at one moment the highest use among them stands, in any order, with one exception, also in any
 order: an entry whose reset time had passed when the reply was read is left out when another
@@ -2488,8 +2902,13 @@ the next reading with a later reset time replaces it. A stored `resetsAt` more t
 length plus 600 seconds after the new reading's time (a file from before the bounds of 6.2, an
 edited one, or a reading taken while the clock ran ahead) is not trusted, so the next valid
 reading replaces it at once. A stored file that does not decode as a whole, or whose `source` is
-not `probe` or `estimate`, reads as no reading, and the next good probe writes a new one; a stored
-reset time that does not decode reads as unknown, and a stored use outside 0 to 100 is dropped. A
+not one a reader writes (`probe`, `app_server` or `usage_command`), reads as no reading, and the
+next good probe writes a new one; `estimate` is only ever a Fable reading's `source` (7.4), so a
+whole reading that names it reads as no reading for every account, and `pick` probes a Claude Code
+account before it judges it. When a reader saves over a stored file that was there and did not read
+as a reading, the log gets one line, `replaced the stored reading of <label>, which was not a
+reading this tool writes`; reading such a file logs nothing. A stored reset time that does not
+decode reads as unknown, and a stored use outside 0 to 100 is dropped. A
 stored file that cannot be read at all (for example a link, a file that is not regular, or one
 over 1 MiB) is neither read nor replaced: every refresh of that account fails until the file can
 be read, and `pick` skips the account as `no weekly reading`. A reading whose
@@ -2508,6 +2927,41 @@ recorded by its plain step (6.4). `pick` does not wait for a probe left running 
 deadline, and its process ends with its answer, so what that probe reads is saved only if the
 probe ends before that process does; an auth error it gets before the pick's status rebuild is
 recorded all the same (6.4).
+
+**The early reset rule.** The service can put a window's use back before its reset time. The merge
+rule alone would then hold the old use until that time, up to 7 days. But one reading with less use
+can also be a mistake of the service, and it must not make a full account look free. So it takes two
+in a row. The first low reading changes no use, no `resetsAt` and no `readAt` of the window. Only
+its own time stays, in the window's `lowerSince`, which no pick, status, event or history line
+reads. The next reading of the window decides:
+
+- Less use than the stored value, at least 300 seconds after `lowerSince`: the reading replaces the
+  window as a whole, with its use, its `resetsAt` (the old one, another one or none) and its
+  `readAt`.
+- Less use, but sooner: `lowerSince` keeps the time of the first one, so refreshes close together do
+  not put the moment off.
+- The stored use or more: `lowerSince` goes, and the merge rule applies. Two low readings with this
+  one between them change nothing.
+
+The two low readings need not show the same use, only less than the stored one. So a small dip and
+then one mistaken reading of 0 percent do show a full account as free, until the next reading with
+its real use. When the new use reaches the stored use before two readings have shown less, the tool
+does not see the reset: the old reset time stays until it passes, and the Fable reading follows its
+usual rules (7.4).
+
+The rule is the same for every window, and `refresh --force` follows it too. Neither this rule nor
+the merge rule holds for a Codex or Antigravity account: a new reading there replaces the stored
+windows at once. The rule counts from the readings' own times. A `lowerSince` ahead of the new
+reading's time, as after a clock that ran ahead
+is set right, counts as none, and the new reading's time takes its place. The entries of one reply
+were read at one moment, so they never count as two readings. A stored window with no reset time
+holds nothing against a reading that names one, so one low reading replaces it. Apart from
+`--force` and the cases 6.1 lists, a probe runs only once the stored reading is
+`picker.maxReadingAgeMinutes` old, so with the defaults the next one is late enough: the background
+refresh (6.4) shows the new use within about two hours of the reset, and a pick can find it sooner.
+The account stops being `limited` with one `limit_cleared` event (10.3). The `notBefore` of that
+event is the time of the reading before, which was a low one too, so the reset itself can lie before
+`notBefore` and not between the two times.
 
 Stored window names that no reading reports are evicted, and the rule is the same for every name.
 When a probe reading is merged before it is saved, each stored window that the reading does not
@@ -2559,9 +3013,10 @@ recorded by its plain step alone, a fresh stored reading or a plain probe that f
 does not wait for that Fable probe, and its process ends with its answer, so what the Fable probe
 reads is saved by the usual rules only if the probe ends before that process does. A probe still
 running at the deadline that ends with an auth error before the pick's status rebuild is
-recorded as the account's `login_rejected` in place of the above, also when the pick ends
-`pick busy`, and when it ends so before the pick decides, while the pick waits for the pick lock
-or checks sign-ins again under it, the pick skips the account as `login rejected`. A Fable probe
+recorded as the account's `login_rejected` in place of the above, also when the pick ends with
+the `pick busy:` refusal (7.2 rule 7), and when it ends so before the pick decides, while the
+pick waits for the pick lock or checks sign-ins again under it, the pick skips the account as
+`login rejected`. A Fable probe
 still running when the pick rebuilds the status is not
 counted as tried (6.3), so it stays due instead of waiting a day.
 
@@ -2715,10 +3170,14 @@ is never mixed with the old one. `config set` finds the account it changed again
 an account whose `accountKey` another account shares, it changes nothing and exits 1 with a text
 that names those accounts by label.
 
-An account may also carry `"fable": { "allowLaunches": false }` (7.2 rule 4; absent means
-allowed). An account's `endsAt` date is its last day: the account counts as ended once that local
-day is over. The validator refuses every number outside its range, with a message that names the
-field and the range, so a hand-edited value never reaches arithmetic that cannot hold it:
+An account may also carry `"fable": { "allowLaunches": false }` or `true` (7.2 rule 4; absent
+means off on the main account and allowed on a pool account).
+`config set <label> fable-launches true|false` writes it on a Claude Code account, `config show`
+prints it under each Claude Code account with ` (default)` while the key is absent, and `init` and
+`config set-main` write no key. An account's `endsAt` date is its last day: the account counts as
+ended once that local day is over. The validator refuses every number outside its range, with a
+message that names the field and the range, so a hand-edited value never reaches arithmetic that
+cannot hold it:
 
 | Field | Range |
 |---|---|
@@ -2746,7 +3205,8 @@ other value, the empty list included. `config set <label> no-limit five_hour` ad
 earlier version ignores and keeps it. It changes a pick only while the stored reading holds no
 5-hour window (7.2 rules 5, 9 and 10). When an account's readings span at least 7 days and none
 carried a 5-hour window, its status row and `status --json` suggest the command (10.1,
-`fiveHourSuggestion`); nothing runs it.
+`fiveHourSuggestion`); only a person runs it, in a terminal or, for a pool account, with the button
+in Manage accounts (11).
 
 `menu.showFable` is `true` or `false` (default `false`) and says whether the menu shows the Fable
 meter. `config set menu.showFable true|false` changes it, and `config show` lists it.
@@ -2774,15 +3234,15 @@ the last point at which a launch may start. A validator refuses any point above 
    `--model`, `default`, `best` and every other name are a model the tool cannot place. For a Fable
    launch, also require Fable room (7.4): with a Fable reading,
    `100 - usedPercent >= fable.minRoomPercentOfCap`, both in percent of the Fable cap; with no
-   reading, the guaranteed room of the fallback `>= minRoomPercent`. Skip any account with
-   `fable.allowLaunches: false`. For a model the tool cannot place, also skip any account with
-   `fable.allowLaunches: false`
+   reading, the guaranteed room of the fallback `>= minRoomPercent`. Skip any account whose Fable
+   launches are off: `fable.allowLaunches: false`, or no `fable` key on the main account (7.1).
+   For a model the tool cannot place, also skip any account whose Fable launches are off
    (`Model unknown, and Fable launches not allowed on the main account.`, or `on this account.`),
    check no Fable room and start no Fable probe; a pick then carries
    `Model unknown, so Fable room not checked.` where a Fable note goes. The reason: such a session
-   starts on a model the tool does not read, which can be a Fable model, and `allowLaunches: false`
-   is the user's own rule, so it holds when the tool cannot tell, as rule 10 holds the main account
-   to the worst case. Fable room only decides whether one run has room, needs a Fable reading that a
+   starts on a model the tool does not read, which can be a Fable model, and an account's Fable
+   setting is the user's own rule, so it holds when the tool cannot tell, as rule 10 holds the main
+   account to the worst case. Fable room only decides whether one run has room, needs a Fable reading that a
    paid probe keeps fresh (4A.6, 7.4), and would refuse accounts for runs that may never use Fable,
    so the pick says it did not check it. The tool trusts the name it is given: a caller starts
    `claude` with the model it named to `pick`, or names none to either. It reads no model setting
@@ -2798,12 +3258,21 @@ the last point at which a launch may start. A validator refuses any point above 
 6. Nothing eligible: return `label: null` with one reason per account; exit code 2. Never fall
    back past the line.
 7. Lease: `pick` runs its refreshes first, then holds an exclusive lock on `locks/pick.lock` (wait
-   up to 30 seconds, else exit 1 with `pick busy`) while it reads `state/leases.json`, decides and
+   up to 30 seconds, else exit 1 with
+   `pick busy: another command is picking or changing accounts. Try again in a moment.`, the one
+   text every command gives that exits 1 because the lock is held) while it reads
+   `state/leases.json`, decides and
    writes its lease (an internal id for the pick log, label, model, time). A caller that did not
    launch does nothing; the lease lapses after `picker.leaseMinutes`, and a lease dated in the
    future is dropped. For `picker.leaseMinutes` (default 10) each open lease adds
    `picker.expectedRunPercent` (default 5) to that account's weekly used and 5-hour used before
-   rules 2 to 4, so an account near its limit is not handed out again seconds later. Rule 5 still
+   rules 2 to 4, so an account near its limit is not handed out again seconds later. When
+   `--exclude` leaves out at least one of the accounts a `--caller launcher` pick judges and
+   exactly one stays, open leases add nothing to that one: there is no other account to spread to,
+   and the launcher's own earlier picks would get it refused, as when an editor reloads a window
+   with several chats. The account's own limits still apply, and the pick writes its lease, which
+   other picks count. With `--task`, the accounts of every engine the task lists are judged. A pick
+   that judges no `claude` account, such as `--engine codex`, always counts leases. Rule 5 still
    ranks the soonest expiry first within each group, so two callers picking seconds apart can land
    on the same account. `pick --dry-run` takes the lock but writes no lease. Once it holds the lock,
    `pick` reads the registry again and decides on it as saved then, not as it read it before its
@@ -2817,23 +3286,34 @@ the last point at which a launch may start. A validator refuses any point above 
    and email (the email compared without letter case), so a rename and an `add` under the old label
    made while its probes ran never get the renamed account judged by the new account's reading. An
    account added meanwhile is neither probed nor judged in that pick; the next pick checks it.
-   `run <label>` refuses a changed account the same way and starts nothing. With no registry saved
-   by then, as after an `uninstall` that ran meanwhile, `pick` decides nothing: it exits 1 with
-   "Setup has not run. Run `agent-balancer init`." and writes no launch file, lease or `picks.log`
-   line. A registry it cannot read stops it the same way, with the text any command gives for that
-   registry at its start. A command that
+   `run <label>` refuses a changed account the same way and starts nothing. Once it holds the lock,
+   `pick` also reads the default folder's settings verdict and each folder account's links again,
+   just before it decides, and leaves out any account they now refuse, with the reason it would
+   get before its probes. The probes take up to `picker.deadlineSeconds` (45 by default) and the
+   lock wait up to 30 seconds. The second read reads the settings file once and saves its verdict
+   for `run`, as every read of that file does, then reads the link record again for each folder
+   account not yet left out and checks that account's links as checks 1 and 2 of 5.7 do, by path
+   and metadata only; it starts no child process. An edit made after `pick` answers and before the
+   caller launches is not seen; `run` refuses on its stamped verdict instead. `run` checks that
+   verdict, and a folder account's links, again once it holds the lock. It takes the lock after it
+   copied the folder's trust (5.8), so these checks follow that wait too. With no registry
+   saved when `pick` takes the lock, as after an `uninstall` that ran meanwhile, it decides
+   nothing: it exits 1 with "Setup has not run. Run `agent-balancer init`." and writes no launch
+   file, lease or `picks.log` line. A registry it cannot read stops it the same way, with the text
+   any command gives for that registry at its start. A command that
    changes which sign-in a label stands for can hold the lock while it waits for that label's probe
-   lock, up to 140 seconds with the default timeouts (6.3), so a `pick` that starts then can exit 1
-   with `pick busy` after its 30 seconds, and `run` with
-   `Another pick is running. Try again in a moment.`
+   lock, up to 140 seconds with the default timeouts (6.3), so a `pick` or `run` that starts then
+   can exit 1 with that `pick busy:` text after its 30 seconds.
 8. Units: the probe's `utilization` (0 to 1, a value above 1 counting as 1) is stored as percent
    0 to 100 with one decimal before any rule runs.
 9. A protected account also needs a 5-hour window and
    `fiveHour used + expectedRunPercent < limitedAtPercent`, so a worker cannot lock the user out
-   of the main account until the 5-hour reset. A window with a use and no reset time is present.
-   Without one it is not eligible: `No 5-hour reading, which the main account needs.` A protected
-   account whose `noLimit` lists `five_hour` needs no 5-hour window (rule 10); a window its reading
-   holds still needs the run room.
+   of the main account until the 5-hour reset. The run room covers one worker. When a launcher's
+   exclusions leave only the main account, open leases do not count (rule 7), so several workers
+   started on one reading can still fill that window. A window with a use and no reset time is
+   present. Without one it is not eligible: `No 5-hour reading, which the main account needs.` A
+   protected account whose `noLimit` lists `five_hour` needs no 5-hour window (rule 10); a window
+   its reading holds still needs the run room.
 10. No 5-hour reading. A protected account whose stored reading, the one under its current label
     (6.3), holds no 5-hour window and whose `noLimit` does not list `five_hour` is never picked
     (rule 9), and with nothing else eligible the pick returns `label: null` (rule 6);
@@ -2876,8 +3356,9 @@ the last point at which a launch may start. A validator refuses any point above 
     reasons says `5-hour use unknown.` While its stored reading holds a 5-hour window, that window
     counts as for any account, a reply without it is still refused, and a reply that names
     `five_hour` with no value still fails the probe (6.2). Only `config set` sets `noLimit`, in the
-    user's own terminal (5.1). On a protected account the setting gives up rule 9's guard, so
-    workers can use up a 5-hour limit the service does not report.
+    user's own terminal or, for a pool account, from its button in Manage accounts (5.1). On a
+    protected account the setting gives up rule 9's guard, so workers can use up a 5-hour limit the
+    service does not report.
 
 The line applies only to `pick`. The user's own chats on the main account never call `pick` and
 are never gated.
@@ -2919,15 +3400,44 @@ sides. `fable.capPercentOfWeekly` is used only by the fallback, so the unconfirm
 ratio never decides a pick that has a reading. A Fable reading is stale for a Fable pick when its
 `readAt` is older than a day or all-models use has risen by `fable.recheckAfterWeeklyRisePercent`
 since its `weeklyUsedPercentAtRead`. Both count from the last Fable probe whose reply showed the
-stored use: a reply with a higher use, or with the same use in the same window (the same reset time,
-to the minute), gives the reading its own `readAt` and `weeklyUsedPercentAtRead`, so a probe that
-confirms the use keeps the reading fresh. A reply with a lower use in the same window changes
-nothing, its time included, because stored use never goes down (6.3), and neither does one that
-names another reset time while the stored one holds, unless its use is higher.
+stored use or a higher one. That reply gives the reading its own `readAt` and
+`weeklyUsedPercentAtRead`, also when it names another reset time while the stored one holds (6.3),
+so a probe that confirms the use keeps the reading fresh. One reply with a lower use changes neither
+the use nor its time. A second lower Fable reply in a row replaces the reading (the early reset rule
+of 6.3). With one Fable probe a day, that can take two days.
 
-**The fallback.** It applies only to an account with no Fable reading yet, or with `fable.probe`
-switched off. The tool then knows only that Fable used `F` sits between 0 and `min(T, 50)` percent
-of the week, where `T` is all-models used. So:
+**After an early reset of the week.** Fable use counts in the week, so an early reset of the week
+ends the Fable window with it. When the second low reading replaces the weekly window (6.3), the
+tool drops a stored Fable reading of the old week, so neither the status nor a pick counts its use
+again:
+
+- A Fable reading with a `readAt` before the `lowerSince` of the weekly window is one of the old
+  week when the low reading shows at least 5 points less than the stored weekly use, or less than
+  half of it, or does not name the stored weekly reset time. How much of the week was used when that
+  Fable reading was taken does not matter.
+- A Fable reading taken since then can already be one of the new week. It is one of the old week
+  only when the low reading shows that much less than its `weeklyUsedPercentAtRead`.
+
+The fallback below takes its place, counted from the use of the new week. `fableProbedAt` goes too,
+so the next Fable probe waits neither for the day nor for the 10 minutes of 4A.6: the `refresh` or
+the Fable pick that takes the new week runs it as well, and after a pick for another model the next
+`refresh` does. Its reply stands, whatever its use. When that probe fails, a Fable pick has the
+guaranteed room of the fallback, as before an account's first Fable reading. The rule assumes that
+the service resets the week and the Fable limit together. When it resets only the week and that
+probe fails, the guaranteed room can be too high until the next Fable probe, for up to a day.
+
+A smaller fall with the same reset time can also be a correction of the weekly use, so the Fable
+reading stays and no extra probe runs. The low readings of the week do not count for it: two lower
+Fable replies in a row replace it, as they replace any other Fable reading. If one were enough, a
+small dip of the week and then one mistaken Fable reply could free an account that is at its Fable
+limit. A real reset seldom shows so small a fall unless little of the week was used. After one that
+does, a Fable pick finds the reading stale and skips the account from the first lower Fable reply to
+the second.
+
+**The fallback.** It applies only to an account with no Fable reading, because none was taken yet or
+an early reset of the week dropped it, or with `fable.probe` switched off. The tool then knows only
+that Fable used `F` sits between 0 and `min(T, 50)` percent of the week, where `T` is all-models
+used. So:
 
 - Guaranteed Fable room = `max(0, 50 - T)` percent of the week, which is `max(0, 100 - 2T)`
   percent of the Fable cap.
@@ -2941,34 +3451,101 @@ of the week, where `T` is all-models used. So:
 The menu shows the Fable meter only while `menu.showFable` is true (7.1); the picker, `pick` and the
 `fable` field of the status do not read that setting.
 
-The menu shows a solid Fable meter when there is a reading. Only before an account's first Fable
-reading does it draw the possibly-used span hatched and label the row "Fable: up to 82% used
-(est.)". It never shows a single made-up number.
+The menu shows a solid Fable meter when there is a reading. Only while the fallback applies does it
+draw the possibly-used span hatched and label the row "Fable: up to 82% used (est.)". It never shows
+a single made-up number.
 
 ## 8. In-use detection
 
-A session counts toward an account by the launch file its records name (4A.6). The default folder
-and the folder of each folder account are read, one pass each. A session whose record sits in an
-account's own folder counts toward that account, whatever launch file it names, and the launch
-files its records name are protected like any other.
+A session counts toward an account by the launch file its records name (4A.6). Each `sessions/`
+folder, the default folder's and each folder account's, is read in one pass, and accounts that share
+one are read together. A session whose record sits in an account's own folder counts toward that
+account, whatever launch file it names, and the launch files its records name are protected like any
+other.
+
+Accounts whose `sessions/` is one and the same folder (by device and inode, whether or not the tool
+made the link) share it. The tool reads a shared folder once and counts each session in it once:
+
+- The account that holds a session is the one whose own `session-env/` has a folder named by the
+  whole session id. Claude Code makes that folder in the configuration folder a session runs from.
+  With Claude Code 2.1.354 it was there from the chat's first start hook, before the chat's own
+  record, and with no start hook from its first shell command. A chat with neither had none.
+  The tool checks the name by `lstat` and reads nothing in it (`SessionFolder.holds`).
+- One rule places the session (`SessionFolder.holder`), for the counts, for rule 1c of 4A.3 and for
+  the session folder line of `doctor`. A session a folder account holds counts toward that
+  account. One the default folder holds counts by the launch file rule above. A session that no
+  account holds is unplaced (`LiveSession.unplaced`) and counts the same way, so toward the `login`
+  account when it names no launch file. `doctor` lists each of these by its kind and short id.
+- A background session is on the one account whose `jobs/` has its job in a state that is not ended,
+  whatever `session-env/` says. A session that moves keeps its id, which names its job too, and
+  leaves the old job behind. So the tool looks for the job in the `jobs/` of every account that
+  shares the folder, and the session counts for no account only when every job it finds has ended.
+  When the job runs on several accounts, or on none that the tool finds, the account that holds the
+  session decides, as for a chat. A job in the state `blocked` has not ended, also when its process
+  is gone. So a background session that left such a job behind and has finished on its new account
+  counts for the account it left, until its process ends.
+- A chat that moved from one account to another is held by both, and nothing the tool reads shows
+  which of them has it now. It counts once, toward a folder account before the default folder, and
+  toward the first label of several folder accounts. So the count can name the account a chat left.
+  The tool never judges by the time of a `session-env/` folder.
+- A chat takes its name, and the launch files of a job that has not ended, from a job of the same
+  `sessionId` in its holder's `jobs/`, or in any of them when no account holds the chat.
+- A `session-env/` that cannot be checked makes the pass unclean, except for a session whose job
+  runs on one account, where the tool does not look at it.
+- A change to an account's `sessions/` (`share-sessions`, `unlink`, `remove` and `uninstall`, 5.1)
+  is refused while a live session may run on that account (`LiveSession.mayRun`). A background
+  session whose job runs on one account may run only there. Any other session may run on each
+  account that holds it or cannot be checked, on each that has a running job of it, and, while none
+  holds it, on every account that shares the folder. So a chat that only another account holds stops
+  nothing, except for `on` as said below. The change also waits for a background session whose job
+  has ended while its process still runs (`SessionsSnapshot.ended`), on each account whose `jobs/`
+  has that job, because a new message goes on in that same process. Such a session still counts for
+  no account, so a refusal can name a session while the status shows none in use.
+- One limit follows: a chat that moved between two sharing accounts is seen on the new one from its
+  first start hook or shell command there. Until then it counts for the account it left, and does
+  not stop a change to the new one.
+- `share-sessions <label> on` looks once more right before it moves the account's own `sessions/`
+  aside. A chat that starts after that look is not seen, and its record moves aside with the folder.
+  Each time `on` looks, it also reads that folder on its own. Every live session listed there stops
+  it, whichever account holds it, and so does a record there that cannot be read: another account
+  can lead into the folder by a link made by hand. `off` moves no record of a running session, so
+  only the rule above applies to it.
+
+`session-env/` decides nothing for a folder only one account lists. Claude Code's documentation of
+its folders names it, and does not say when a session's folder is made there. If Claude Code stops
+making it, the chats of accounts that share count toward the `login` account, each of them stops a
+change to every account that shares, a typed pick from a chat offers folder accounts only, and other
+picks do not change.
 
 - Records are `sessions/*.json` (one per running session) and `jobs/*/state.json` in the default
-  folder. The tool reads ids, names, state and launch file names from them and drops every other
-  value as it reads. Other files there, such as `.key` files, are ignored. A missing `sessions/`
-  or `jobs/` folder is an empty, clean read. A record that cannot be opened or read, is not a
-  regular file (a link included), or is over 1 MiB makes the pass unclean.
+  folder and in the folder of each folder account. The tool reads ids, names, state and launch file
+  names from them and drops every other value as it reads. Other files there, such as `.key` files,
+  are ignored. A missing `sessions/` or `jobs/` folder is an empty, clean read. A record that cannot
+  be opened or read, is not a regular file (a link included), or is over 1 MiB makes the pass
+  unclean. `doctor` then names each record, or each folder it could not list or check, once and with
+  its account: "sessions: these records could not be read, so in-use is unknown: `jobs/1a2b3c4d` of
+  'work'." A record of the default folder reads "of the default folder". The names pass the scrub,
+  and the line is cut at 1,200 characters. One such record on any account stops `share-sessions` for
+  every account, and `unlink` and `remove` for each account that shares.
 - A `sessionId`, `resumeSessionId` or `jobId` is read only when it has the shape of a job folder
   name, which is the job id: 1 to 128 letters, digits, dots, underscores or hyphens, starting with
   a letter or digit. A record with any other id is treated as unreadable: the id is never printed
   or stored, the record's launch file names still count as named, and the pass is unclean. An
   entry of `jobs/` whose name has another shape, such as a hidden file, is not a job record. A
   folder whose name has those characters but more than 128 of them is read as a record with
-  another id: its launch file names count as named, and the pass is unclean.
+  another id: its launch file names count as named, and the pass is unclean. The name of such a
+  folder is the one id of another shape that the tool prints: `doctor` names the folder, cut at 120
+  characters.
 - A session is live when its `sessions/<pid>.json` entry names a process that is alive. A `pid`
   that is a boolean or not a whole number names no process: the record counts as one without a
   pid, which never makes a session live and still names its launch files. A live background
-  session links to its job record by the entry's `jobId` (the `jobs/<jobId>/` folder) or an equal
-  `sessionId`. A job whose state is finished, stopped, failed or similar never counts.
+  session links to its job record by the entry's `jobId` (the `jobs/<jobId>/` folder), and only that
+  job says where the session runs and whether it ended. Without one, the session takes its name and
+  launch files as a chat does. A background session, one whose entry has a `jobId`, never counts
+  once its job is finished, stopped, failed or similar on every account that has it. A chat you open
+  again from a finished background session has no `jobId`, so it counts like any other chat while
+  the old job's record is still there. It does not run with the launch file that job names, so that
+  file decides nothing for it and is still protected.
   Sessions are told apart by `sessionId`, so two sessions that share one launch file count twice.
 - A record names a launch file when any string in it, after `\/` is unescaped, contains
   `launch/<label>/l-<8 hex>.json`, whatever the JSON shape. The label comes from that path, never
@@ -3019,6 +3596,7 @@ short scrubbed text the menu shows as is.
 | `stale` (warning) | reading older than twice the refresh interval | ok | "Last read 2 h ago." |
 | `launch_file_missing` (warning, no event) | a live session's records name a launch file that does not exist (section 8); the text carries a count only, never a session name or a path | unchanged | "1 live session names a launch file that is gone." |
 | `launch_file_unchecked` (warning, no event) | a live session's records name a launch file that `lstat` cannot check, which may hold a token (section 8); the text carries a count only, never a session name or a path, and names `doctor` | unchanged | "1 live session names a launch file that cannot be checked. Run `agent-balancer doctor` in Terminal." |
+| `sessions_link_broken` (warning, no event) | a folder account's listed sessions link is gone or changed, or the default folder's `sessions` no longer resolves to its target; an account whose folder the folder checks refuse shows that error alone | unchanged | "Session sharing is broken. To share again, press Share sessions in Manage accounts, or run `agent-balancer share-sessions spare on` in Terminal. To stop sharing and put the account's own sessions folder back, press Stop sharing, or run `agent-balancer share-sessions spare off`." |
 
 A rejected login on an account marked `endingSoon` stays `login_rejected`, because the tool cannot
 tell an ended subscription from an expired login, but its text says both. When several errors apply
@@ -3057,6 +3635,7 @@ numbers 0 to 100 with one decimal.
       "accountKey": "key-pool-a",
       "endingSoon": false,
       "linked": null,
+      "sessionsShared": null,
       "state": "ok",
       "stateSince": "2026-11-05T02:03:10Z",
       "limited": null,
@@ -3087,7 +3666,7 @@ numbers 0 to 100 with one decimal.
     "all":   { "label": "pool-a", "reason": "Soonest weekly reset: resets Wed 6:00 PM." },
     "fable": { "label": "pool-a", "reason": "Soonest weekly reset: resets Wed 6:00 PM. Fable room guaranteed at 56% of cap." }
   },
-  "settings": { "showFable": false }
+  "settings": { "limitedAtPercent": 95, "showFable": false }
 }
 ```
 
@@ -3109,7 +3688,9 @@ Field rules:
   `inUse` is `{ "count", "sessions" }`, or with
   an unreadable record `{ "count": null, "sessions": [], "unknown": true }` (section 8).
 - `state` is one of `ok | limited | error | ended`. `error` is null or
-  `{ "code": ..., "text": ... }`. `source` is one of `probe | estimate | none`. A probe's result,
+  `{ "code": ..., "text": ... }`. A usage window's `source` (`weekly`, `fiveHour` and each entry
+  of `windows`) is one of `probe | app_server | usage_command | none`, and `fable.source` is one of
+  `probe | estimate | none`. A probe's result,
   like a sign-in check (`planTier` below), counts only for the account it was made for: it carries
   that account's `accountKey`, and a rebuild that finds the label holding another account, as
   after a rename, or a `remove` and an `add`, while a `pick` or `refresh` probed, takes nothing
@@ -3123,15 +3704,17 @@ Field rules:
 - `fiveHour` is null when the stored reading holds no 5-hour window, whether or not the plan has
   one (7.2).
 - `noLimit` is on a row only while its account's entry in `config.json` carries it (7.1), as the
-  same list; other rows have no such key, and the menu app does not read it.
+  same list; other rows have no such key. The menu app reads it for the words it shows in place of
+  the 5-hour meter and for the setting's row in Manage accounts (11).
 - `windows` is every usage window of the account's stored reading (6.3), one entry per name,
   each `{ "name", "usedPercent", "resetsAt", "readAt", "source" }`, in this order: `five_hour`,
   `seven_day`, the Fable window `seven_day_overage_included`, then the other names sorted. The
   reading keeps `five_hour`, `seven_day`, the Fable window and at most 14 other names (6.2).
   `usedPercent` is rounded to one decimal; `resetsAt` is null when the reading holds none;
-  `readAt` is when that window's value was stored; `source` is the reading's `probe` or
-  `estimate`. The Fable window is listed only from a Fable probe reading, with `readAt` of that
-  reading and `usedPercent` as a share of the Fable cap (7.4), and the estimate is not a window.
+  `readAt` is when a reading last showed that window's value (6.3); `source` is the reading's
+  `probe`, `app_server` or `usage_command`. The Fable window is listed only from a Fable probe
+  reading, with `readAt` of that reading and `usedPercent` as a share of the Fable cap (7.4), and
+  the estimate is not a window.
   A row with no reading has an empty list. `weekly`, `fable` and `fiveHour` keep their rules.
 - `signIn` is null when no end is known and the sign-in is not rejected or signed out, and
   otherwise `{ "endsAt", "latestEndsAt", "endsSource", "level", "command", "notifiedEndsAt" }`.
@@ -3167,8 +3750,9 @@ Field rules:
   status rebuild reads one history file for each account that has no 5-hour window in its
   reading and no `noLimit`; a missing or unreadable file gives null. Nothing sets `noLimit`
   from it: only `config set` does (7.1). `status` prints one line under the row with the advice.
-- `settings` is `{ "showFable": <boolean> }`, the `menu.showFable` key of `config.json` (7.1),
-  false when the key is missing.
+- `settings` is `{ "limitedAtPercent": <number>, "showFable": <boolean> }`: the
+  `picker.limitedAtPercent` key of `config.json` (7.1), 95 when the key is missing, and the
+  `menu.showFable` key, false when the key is missing.
 - `stateSince` is when the tool first saw the current `state` with its error code. It is null for
   an `ok` account until a rebuild has read a reading of it or dated a probe's rejection of it
   (section 4), so an account whose rejection was recorded before its first reading, such as a
@@ -3223,6 +3807,17 @@ Field rules:
   status.
 - Each account also carries `accountKey` (7.1), `endingSoon` and `linked` (true or false for a
   `folder` account; null for `login` and `token` accounts).
+- `sessionsShared` is true for a `folder` account whose `sessions` folder is the recorded link to the
+  default folder's (section 13, `sessionsLinks`), and false for any other `folder` account. It is
+  null for `login` and `token` accounts, and when the tool cannot say: for an account whose folder
+  the folder checks refuse while `links.json` still lists its sessions link, and for one with no
+  listed sessions link whose `sessions` is a link all the same. The system may still follow the
+  first link, and the chats of the second account share the sessions its link leads to until the
+  person deletes it. Neither adds a warning. A refused folder has its own error. In a folder that
+  passes the checks, a link that took the place of the listed one reads false, with the warning
+  `sessions_link_broken` (section 9), as any other broken link does. The field says nothing about
+  `linked`: an account that shares no sessions, or whose sessions link is broken, is still linked. A
+  status written before this field has no key.
 - The document carries a top-level `next` object (`label` is null when nothing fits),
   `{ "all": { "label", "reason" }, "fable": { "label", "reason" } }`, computed with the picker
   rules but without leases and without the age rule of `picker.maxReadingAgeMinutes`, the main
@@ -3230,8 +3825,8 @@ Field rules:
   main account's probe-source rule stays: a main account whose reading is not a probe reading is
   not picked for `next`. `pick` confirms, and its answer can differ while a lease is open or a
   reading is old. `all` is the answer for a model placed as not Fable, so a pick that names no
-  model, or one `pick` cannot place, can also differ on an account with `fable.allowLaunches: false`
-  (7.2 rule 4).
+  model, or one `pick` cannot place, can also differ on an account whose Fable launches are off
+  (`fable.allowLaunches: false`, or the main account with no `fable` key; 7.2 rule 4).
 - Top-level `engines` and `tasks` exist only while an account of an engine other than `claude`
   exists; with `claude` alone the document keeps the bytes it has. `engines.<engine>.accounts[]`
   rows carry `label`, `kind`, `signIn` (`ok`, `signed_out` or `unknown`), `windows[]` in the shape
@@ -3285,17 +3880,19 @@ The same pick landing on a folder account differs in two fields:
 `login rejected`, `no weekly reading`, `window reset, refresh failed`,
 `stale reading, refresh failed` and `Fable reading is stale, refresh failed`; their text is
 informational and not stable. Every refused flag or caller settings exit 1 with a message on
-stderr and write nothing. The `pick busy` refusal (lock not taken within 30 seconds) exits 1 with a
-message on stderr and writes no lease, launch file or pick log line; the status records what its
-probes found.
+stderr and write nothing. The `pick busy` refusal (lock not taken within 30 seconds) exits 1 with
+`Error: pick busy: another command is picking or changing accounts. Try again in a moment.` on
+stderr and writes no lease, launch file or pick log line; the status records what its probes
+found.
 
 `label: null` with `reason` when nothing fits (exit 2); then `env`, `args`, `launchPrefix`,
 `launchArgs` and `unsetEnv` are null, `backgroundOnly` is false and no launch file is written.
 `--model` names the model the session starts with, and only 7.2 rule 4 reads it: a name with `fable`
 in it gets the Fable rules, one with `opus`, `sonnet` or `haiku` in it gets none, and with no
 `--model`, or with `default`, `best` or any other name, the session may run a Fable model, so the
-pick skips every account with `fable.allowLaunches: false`, checks no Fable room, starts no Fable
-probe and says `Model unknown, so Fable room not checked.` in `reason`. The answer does not carry
+pick skips every account whose Fable launches are off (`fable.allowLaunches: false`, or the main
+account with no `fable` key), checks no Fable room, starts no Fable probe and says
+`Model unknown, so Fable room not checked.` in `reason`. The answer does not carry
 the kind, whether it is a full login, the readings age, the account key or any organization
 grouping; `status --json` carries them per account (10.1). A caller applies `env` and `args` (or the
 two typed strings) the same way for every kind and never branches on the kind (4A.2).
@@ -3321,8 +3918,10 @@ Flags:
   `unsetEnv` and makes `launchPrefix` and `launchArgs` null (4A.3). Any other value exits 1.
 - `--exclude <label>` (repeatable): leaves those labels out of this pick with the reason
   `excluded by caller`, for a caller whose own check refused a folder or whose worker just hit a
-  limit there. There is no `release` command and no lease id in the answer: a caller that did not
-  launch does nothing, and the lease lapses after `picker.leaseMinutes`.
+  limit there. When they leave a launcher exactly one of the accounts the pick judges, open leases
+  do not count against it (7.2 rule 7). There is no `release` command and no lease id in the
+  answer: a caller that did not launch does nothing, and the lease lapses after
+  `picker.leaseMinutes`.
 - `--dry-run`: writes no lease, no launch file and no pick log line, and returns `candidates` with
   `label` and `eligible` for every account. The answer has `dryRun: true`, the chosen `label`
   when one fits (exit 0, or exit 2 when none), and `env`, `args`, `launchPrefix`, `launchArgs` and
@@ -3374,17 +3973,26 @@ The record of state changes. It answers "what changed since I last looked": the 
   `launch_file_unchecked` write no event.
   New types may appear; a caller skips types it does not know. A state change writes at most one
   event per account in one rebuild, chosen in this order: a new error code (`error`), a cleared
-  error (`recovered`), `limited`, `limit_cleared`, then `login_expiring`. `account_added` and
-  `account_removed` come from comparing `accountKey`s with `state/current.json`, so a renamed label
-  writes none and a label removed and added again for another account writes both. The rebuild
-  that an email change or a token save runs writes no `limit_cleared` for the reading it deleted,
-  as a removed account's writes none; another rebuild that runs during the command, such as during
-  the email change's own sign-in check or the token save's first check, can write one, and so can
-  the next rebuild after a command that was killed between its delete and its own rebuild, or
-  whose own rebuild did not run, as when the history lock stayed held past its wait (6.3). A
-  registry save that refuses an email change, a rename or a `remove` keeps the account but not its
-  reading, so the next probe that finds the same limit writes a second `limited` for it, with no
-  `limit_cleared` between.
+  error (`recovered`), `limited`, `limit_cleared`, then `login_expiring`. A `recovered` is
+  followed, in the same rebuild, by the `limited` or `limit_cleared` the error hid, so the label's
+  last limit event says whether it is limited. It is the one case of two state events for one
+  account in one rebuild. A limit that moves to another window or reset time, with or without an
+  error between, writes no event and keeps its start time: `status --json` names the limit it has
+  now. A limit that version 1.4.0 or earlier hid behind an error can end with `recovered` alone:
+  after an upgrade, read `status --json` once the error is over. All this holds for Claude Code
+  accounts. A Codex account gets a limit event only when an `agent-balancer run` of it ends, so its
+  last one can be old: read `engines.codex.accounts[]` in `status --json` instead. `account_added`
+  and `account_removed` come from comparing `accountKey`s with `state/current.json`, so a renamed
+  label writes none and a label removed and added again for another account writes both. The rebuild
+  that an email change or a token save runs writes no `limit_cleared` for the reading it deleted, as
+  a removed account's writes none, and when it finds the account in error, the recovery from that
+  error writes none either; another rebuild that runs during the command, such as during the email
+  change's own sign-in check or the token save's first check, can write one, and so can the next
+  rebuild after a command that was killed between its delete and its own rebuild, or whose own
+  rebuild did not run, as when the history lock stayed held past its wait (6.3). A registry save
+  that refuses an email change, a rename or a `remove` keeps the account but not its reading, so the
+  next probe that finds the same limit writes a second `limited` for it, with no `limit_cleared`
+  between.
 - `seq` rises by one per event. A damaged record (a line in the middle that does not parse, a
   `seq` that does not rise, or a missing header) is set aside as `events-damaged-<time>.jsonl`,
   starts a new `recordId`, and `seq` restarts at 1; there is no counter file. Upkeep keeps the
@@ -3430,7 +4038,12 @@ The record of state changes. It answers "what changed since I last looked": the 
 - `at` is when the tool first saw the change. `notBefore` is the time of the last reading that
   still showed the old state (or, after a probe's rejection, the time that rejection is dated to,
   section 4), or null. The real change lies between the two, so "limited since" is only as exact
-  as the readings are frequent.
+  as the readings are frequent. But a change can lie before `notBefore` when readings go on without
+  showing it. That holds for a change that an error hides, such as the `limited` or `limit_cleared`
+  right after a `recovered`, for a `limit_cleared` after an early reset (6.3), and for a change that
+  only a check of the sign-in or the settings finds, such as a `plan_changed` or `settings_changed`
+  error or the `recovered` that ends it. `refresh` looks at the plan only after it records its new
+  reading, so a plan change that it finds can lie before the reading of that same refresh.
 - `window` and `resetsAt` are set on `limited` and `limit_cleared` only. `login_expiring` is
   written once for each earliest end day (`signIn.endsAt`, 10.1), with the text of the row's
   warning.
@@ -3611,11 +4224,12 @@ empty lists, and the events record keeps only each label's newest line.
   command line tool is out of date. Update it to use every feature: brew upgrade agent-balancer".
   The menu and App Settings show one notice, drawn by one view: those words beside a
   warning triangle, then `brew upgrade agent-balancer` with a Copy button, then a small line with
-  both versions, such as "Tool 1.3.0 (interface 1), app 1.3.0 (interface 3).", left out when the
+  both versions, such as "Tool 1.3.0 (interface 1), app 1.3.0 (interface 4).", left out when the
   tool named no release. The menu shows it under the title; App Settings shows it under the Show
-  Fable meter checkbox, which it turns off. Nothing else turns off: the other calls of an
-  out-of-date tool run as before, and a tool at the app's interface or a later one is never shown
-  the notice. A failed command whose answer is the tool's own usage text (a line that is its
+  Fable meter checkbox, which it turns off. Nothing else turns off: Share sessions and Stop sharing,
+  which need interface 4, then fail with that one line in the Manage accounts bar, the other calls
+  of an out-of-date tool run as before, and a tool at the app's interface or a later one is never
+  shown the notice. A failed command whose answer is the tool's own usage text (a line that is its
   parser's `Usage: agent-balancer` line, or that starts `Error: Usage:`) fails with the same one
   line when the tool is out of date or unjudged. When the last check found the tool at the app's
   interface or later, which lacks no call, it fails as a rejection instead: one view draws "The
@@ -3649,13 +4263,15 @@ empty lists, and the events record keeps only each label's newest line.
   right-aligned. The column is as wide as the widest value text, "up to 99.9% used (est.)", with
   2 points to spare, so every bar in the panel ends at the same x, however short its value. The
   reset line under the meters starts 72 points in, under the bars. The 5-hour meter shows
-  only while the account's reading holds a five-hour window and its `noLimit` does not list
-  `five_hour`. The Fable meter is hidden unless `menu.showFable` is true (`settings.showFable` in
-  the status, 10.1), and the setting changes nothing else about the row. When the status carries a
-  `fiveHourSuggestion` for the account, a line under its row and in the Manage accounts window
-  names the `no-limit five_hour` command, with a Copy button. Error rows show the error text and a
-  fix action; an ending account shows "ends Nov 16". The row does not show the account's kind; the
-  Manage accounts window does.
+  only while the account's reading holds a five-hour window, whatever its `noLimit` says, since the
+  tool counts such a window (7.2 rule 10). In its place a Claude account's row says "No 5-hour use
+  reported", or "No 5-hour limit" while its `noLimit` lists the window. The Fable meter is hidden
+  unless `menu.showFable` is true (`settings.showFable` in the status, 10.1), and the setting
+  changes nothing else about the row. When the status carries a `fiveHourSuggestion` for the
+  account, the words end with a Copy button for the `no-limit five_hour` command, and their help tag
+  and the button's VoiceOver hint say since when, such as "No 5-hour limit seen since Nov 20". Error
+  rows show the error text and a fix action; an ending account shows "ends Nov 16". The row does not
+  show the account's kind; the Manage accounts window does.
 - **Text rule for every screen:** short labels. A ? icon beside a label shows one or two sentences,
   and only where the label does not explain itself: as the system's help tag on hover, and in a
   small popover on a click, or on Space when keyboard navigation reaches it, and Escape closes the
@@ -3665,12 +4281,13 @@ empty lists, and the events record keeps only each label's newest line.
 - **Fable meter:** shown only while `menu.showFable` is true (false by default; the Show Fable
   meter checkbox in App Settings, or `config set menu.showFable`): a solid meter from
   the Fable reading. The picker's Fable choice and the menu's Next launch Fable row work whatever
-  the setting is. Only before an account's first Fable
-  reading: a hatched span for "possibly used" and the label "up to N% used (est.)" (7.4).
+  the setting is. With no Fable reading (7.4): a hatched span for "possibly used" and the label
+  "up to N% used (est.)".
 - **Actions:** one section at the bottom of the menu, as system menus end theirs, each row with its
   shortcut: Refresh now (Command-R; runs `agent-balancer refresh`, shows progress, then the
-  rebuilt status or the first line of the CLI's error text, with tokens scrubbed and through the
-  display-safe pass, cut at 240 characters, as the Manage accounts bar shows it), Add account...
+  rebuilt status or the first line of the CLI's error text (with none, the first account line that
+  says what failed), with tokens scrubbed and through the display-safe pass, cut at 240
+  characters, as the Manage accounts bar shows it), Add account...
   (Command-N; opens Manage accounts, then its Add sheet unless another sheet is up or a command
   is running), Manage accounts... (Command-comma) and Quit agent-balancer (Command-Q). The menu
   has no Open at login or Open usage page item: Open at login is in App Settings, and Open usage
@@ -3705,13 +4322,18 @@ empty lists, and the events record keeps only each label's newest line.
   yet" or "Not documented"): **Account** (label; kind, as login, token or folder with what that is;
   role, main or pool, a pool account's row ending with Add main role, and a main account's followed
   by "To remove the main role, run this in Terminal." and `agent-balancer config clear-main <label>`
-  with its Copy button; for a main account its reserve: whether the reserve line lets a launch go to
-  it now ("Launches allowed" or "Held for you"), the line and margin of weekly use, and the days to
-  the weekly reset; email; plan, the plan tier a check reported, which a token never reports);
-  **Usage** (one row per window: 5 hours, Weekly all models and Fable, whatever the menu's Fable
-  setting, then every other window the status's `windows` list holds, by its own words through the
-  display-safe pass, each with the menu's bar, tone and mark at one width, so every bar ends at the
-  same point, its percentage used and its reset; then "Limited", the window whose limit holds the
+  with its Copy button; under a pool account's row, while its `noLimit` lists `five_hour`, that the
+  main role would have no guard for 5-hour use the tool cannot read, and `agent-balancer config set
+  <label> no-limit none` with its Copy button; for a main account its reserve: whether the reserve
+  line lets a launch go to it now ("Launches allowed" or "Held for you"), the line and margin of
+  weekly use, and the days to the weekly reset; email; plan, the plan tier a check reported, which a
+  token never reports); **Usage** (one row per window: 5 hours, Weekly all models and Fable,
+  whatever the menu's Fable setting, then every other window the status's `windows` list holds, by
+  its own words through the display-safe pass, each with the menu's bar, tone and mark at one width,
+  so every bar ends at the same point, its percentage used and its reset, or, for 5 hours with no
+  window, "No limit, by your setting" while the account's `noLimit` lists the window, and otherwise,
+  with a weekly reading, the menu's "No 5-hour use reported"; then "Limited", the window whose limit
+  holds the
   account and until when, or "No"; "In use", the live sessions, each by its name and the start of
   its id; and "Last checked" with the time of the newest reading); **Sign-in** (the state with its ?
   and Sign in button or Terminal command, the state wrapping whole rather than cut at the window's
@@ -3721,14 +4343,20 @@ empty lists, and the events record keeps only each label's newest line.
   a row signed out or with no token an error whatever its `signIn` says, and an ended account whose
   sign-in has no level "Account ended" with the error mark, never none; "Fix", the status's command
   with a Copy button while the sign-in has a level and no other line shows it; a folder's shared
-  settings; and the problem the row names); **Warnings** (every warning the row carries, such as
+  settings; "Shared sessions" on a folder account, by its `sessionsShared` (10.1): Off with a Share
+  sessions button, On with Stop sharing, "Broken" with both under the `sessions_link_broken`
+  warning, where Share sessions is the repair, and "Not known" with Share sessions while that value
+  is null or missing; and the problem the row names); **Warnings** (every warning the row
+  carries, such as
   `possible_duplicate`, `stale`, `fable_limited`, `key_in_settings`, `login_expiring` and the two
   launch file warnings, each named by its code and read in its own words, or "None"); and
   **Details** (the end choices and date, which a login account's panel shows in words, since the
-  window changes no login account's end; "No 5-hour limit" with the five-hour suggestion when there
-  is one; and a folder's path with its Copy button). Every word from the status passes the token
-  pass and the display-safe pass. Remove ends the panel. VoiceOver reads each group's title as a
-  header and each row as one element, its name first, such as "Weekly all models, 42 percent used,
+  window changes no login account's end; "No 5-hour limit", On or Off, and under it, while the
+  status suggests the setting, since when no window was seen, with a Set no 5-hour limit button on a
+  pool account and the command with a Copy button on any other; and a folder's path with its Copy
+  button). Every word from the status passes the token pass and the display-safe pass. Remove ends
+  the panel. VoiceOver reads each group's title as a header and each row as one element, its name
+  first, such as "Weekly all models, 42 percent used,
   resets Monday 9 AM"; a row's ?, button and Copy follow it on their own, and the end choices and
   the fix are groups named "Ends" and "Fix". A sign-in rejected or signed out before its end was
   read keeps its `signIn`, an error with its command and no end, which reads as such, and a
@@ -3768,18 +4396,22 @@ empty lists, and the events record keeps only each label's newest line.
     email with `auth status`; a folder `auth status` finds signed in already is refused, and that
     answer is recorded as a sign-in check before the command exits, unless a probe's
     `login_rejected` stands, when it signs the folder in again), the folder path with Copy,
-    shared-settings state, Ends, Remove.
+    shared-settings state, shared-sessions state with Share sessions or Stop sharing, Ends, Remove.
   - The `login` account shows its sign-in state and role and its end in words; while it is a
-    pool account its Role row offers Add main role, and nothing else changes here.
-  - **Consent:** the window runs eight command shapes only: `add`, `add --kind folder`, `remove`,
+    pool account its Role row offers Add main role, and while the status advises it, Set no 5-hour
+    limit stands under that setting; nothing else changes here.
+  - **Consent:** the window runs ten command shapes only: `add`, `add --kind folder`, `remove`,
     `config set <label> ends|ending-soon`, `login <label>` (a token account),
-    `login <label> --browser` (a folder account), `config set menu.showFable` (App Settings) and
-    `config set-main <label>` (Add main role). Remove asks for the label typed into its sheet. The
-    window may run `config set-main`, with no sheet, because it only adds the main role and its
-    reserve to an account: it never moves the role, so other main accounts keep theirs, and it
-    takes protection from no account; a second Add main role on another account leaves two main
-    accounts, and the button's tip says so ("Gives this account the main role and its reserve.
-    Other main accounts keep theirs."). It reads the status again first and runs nothing for an
+    `login <label> --browser` (a folder account), `config set menu.showFable` (App Settings),
+    `config set-main <label>` (Add main role), `config set <label> no-limit five_hour` (Set no
+    5-hour limit) and `share-sessions <label> on|off` (Share sessions and Stop sharing, a folder
+    account). Remove asks for the label typed into its sheet. The window may run
+    `config set-main`, with no sheet, because it takes protection from no account: it adds the main
+    role and its reserve, which also turns off Fable launches on an account with no `fable` key (7.2
+    rule 4), and it never moves the role, so a second Add main role on another account leaves two
+    main accounts. The button's tip says all of it ("Gives this account the main role and its
+    reserve, and turns its Fable launches off unless you allowed them. Other main accounts keep
+    theirs."). It reads the status again first and runs nothing for an
     account that is gone or main already. Taking the role off stays in Terminal: a main account's
     Role row shows "To remove the main role, run this in Terminal." and `agent-balancer config
     clear-main <label>` with a Copy button, and the window never runs it. Anything that shares
@@ -3787,10 +4419,44 @@ empty lists, and the events record keeps only each label's newest line.
     `link`, `unlink`, a change of email or label, removing a main account and the rest are not in
     the window, which shows the command with a Copy button where it names one, such as
     `clear-main` and `remove` of a main account, or `link`.
-    `config set <label> no-limit`, which can lift the main account's 5-hour guard (7.2 rule 10), is
-    not in the window either, and the window shows no command for it.
-    The app has no scripting surface, and it turns management off, with a one-line reason, when
-    its own environment carries the chat-shell variable (5.1).
+    The window makes a link only through `share-sessions`, after one confirmation. The tool makes
+    that link, which shares no hooks, and the window makes none itself. Stop sharing takes the link
+    out again, and so does Remove, whose sheet says so while the account shares its sessions. A
+    click on Share sessions or Stop sharing opens a sheet and runs nothing. For Share sessions the
+    sheet says "Any chat on <label>, on your login account, on a token account and on any other
+    account that shares can then send instructions to any of the others. This includes a chat that
+    skips permission prompts."; for Stop sharing it says that the account's chats then list and
+    message only each other, and, while another account shares, that chats on your login account,
+    your token accounts and any other account that shares still reach each other. Both name the
+    account's live sessions from the status, each by its name and the start of its id, and ask you
+    to close them first. That list can be a minute old, so it never holds your answer back: the tool
+    reads the sessions again and decides, and the bar shows its refusal whole. `share-sessions` and
+    `remove` get two minutes, because each can wait 30 seconds for each of three locks, the last one
+    after the change. When `remove` takes longer, the bar says "The command timed out, so a part of
+    the account may be gone already. Wait for the next check. If the account is still there, remove
+    it again, or run `agent-balancer link <label>` in Terminal to keep it." The part on `link` is
+    for a folder account only, since no other kind has links.
+    When `share-sessions` takes longer, the bar says "The command timed out, so
+    sharing may have changed. Wait for the next check, then look at the Shared sessions row." The
+    tool lets this
+    run through because the app itself started it, so the app starts the tool with no shell or
+    helper between them. The tool refuses a chat that it can recognize (5.1). An app opened from a
+    chat without the chat-shell variable, or a chat that controls the screen, is not detected.
+    Set no 5-hour limit runs with no sheet, only where the status carries the account's
+    `fiveHourSuggestion` (10.1) and only on a pool account. Before the account's week is read the
+    panel shows neither the advice nor the button, because the history it comes from can be an
+    earlier sign-in's. A pool account has no 5-hour guard, so the setting takes no protection from
+    it: the account only ranks by its weekly reset with the others (7.2 rule 10). On a main account
+    the same setting lifts the guard that keeps workers out of a 5-hour limit the tool cannot read,
+    so its panel shows the command with a Copy button and the window never runs it. `no-limit none`,
+    which the button's tip names, stays in Terminal too. The setting is the user's word on the plan,
+    so an account that gets the main role later keeps it, as it keeps one typed in Terminal, and its
+    panel shows "No 5-hour limit" On. That account has no 5-hour guard, so while the setting is on,
+    a pool account's Role row says under Add main role: "While No 5-hour limit is on, the main role
+    has no guard for 5-hour use the tool cannot read. To put the guard back, run this in Terminal.",
+    with the `no-limit none` command and its Copy button. The app has no scripting surface, and it
+    turns management off, with a one-line reason, when its own environment carries the chat-shell
+    variable (5.1).
   - **Checked again when it runs:** the role can change while a sheet is open (`config set-main`
     in Terminal, or a rewritten status file), so Remove reads `status.json` again when it is
     confirmed and runs `remove <label>` only when the account is still listed, its role is
@@ -3801,16 +4467,25 @@ empty lists, and the events record keeps only each label's newest line.
     fails, such as one another `remove` got to first, also closes the sheet, and the bar shows
     the CLI's text whole. Every other change reads the
     status again before it runs: the
-    end choice runs only for an account still listed whose kind is not `login`, Sign in and the
-    Add sheet's step buttons check the kind, the link and the sign-in state, and `add` and `login`
+    end choice runs only for an account still listed whose kind is not `login`, Set no 5-hour limit
+    only for one still in the pool whose status still suggests it and whose role in `config.json` is
+    `pool` too, since `config set-main` saves the role before the status is written again (when it
+    is not, the bar says the saved settings do not show a pool account), Share sessions and Stop
+    sharing only while the label still names a folder account with the email the sheet was opened
+    for (when it does not, the bar says so), Sign in and the Add sheet's
+    step buttons check the kind, the link and the sign-in state, and `add` and `login`
     leave the label and kind checks to the CLI. The CLI is the enforcement point: `remove` of a main
     account refuses with no terminal (5.1), which is how the app runs it.
   - **No file writes:** every change is one CLI command, run with an argument array; a bar at the
     bottom of the window shows the last command and its result or error text: the first line of
     its error output (of its output when it failed with none, or when it worked), with tokens
     scrubbed and through the display-safe pass, cut at 240 characters, except a failed
-    `remove`'s, which the bar shows whole and wrapped. For `login <label> --browser`, which prints
-    its one-account-per-folder advice first, the bar shows the first line that starts with
+    `remove`'s, which the bar shows whole and wrapped. It shows a failed `share-sessions`'s the same
+    way, since that names each session to end. When one of these two worked, the bar shows every
+    line of its answer, because the later lines say what stays, such as the chats that still reach
+    each other or a link in the account's folder. After any other command that worked it draws a
+    check mark and the command, and the line is in its tip. For `login <label> --browser`, which
+    prints its one-account-per-folder advice first, the bar shows the first line that starts with
     "Error " when the command failed, or the "Signed in." line when it worked, and the first line
     when there is no such line. For a token account's `login <label>`, which prints its opening
     line first, the bar shows the line that says the token was saved and the last first-check
@@ -3942,12 +4617,16 @@ empty lists, and the events record keeps only each label's newest line.
   - **Add sheet:** the folder steps follow the status: Share settings reads done once the folder
     is linked, and Sign in stays off until then, while the folder reads as another account's or
     as not confirmed, and while its expected email fails the plain-email rule, when the step gives
-    the panel's reason, and reads done only while the window counts the folder as signed in. The
-    sheet shows why Add is off once management is off, in place of an earlier run's error, as
-    when the CLI goes missing while the sheet is open.
+    the panel's reason, and reads done only while the window counts the folder as signed in. Sign
+    in is the last step: once the folder is linked and counts as signed in, every step reads done,
+    so the sheet shows the setup as complete. It shows why Add is off once management is off, in
+    place of an earlier run's error, as when the CLI goes missing while the sheet is open.
     Cancel and Esc are off on both sheets while their command runs, and the view model refuses to
     close a sheet then; a sheet replaced while a command runs keeps the new form and starts no
-    sign-in.
+    sign-in. The third sheet, which asks about sharing sessions, follows the same rule: its Cancel
+    and Esc are off while `share-sessions` runs. While its command runs, this sheet and the Remove
+    sheet say "Working. This can take up to two minutes." above the buttons, in room kept for that
+    line. The sheet then closes, and VoiceOver is told what the bar says.
   - **Renders and the design frame:** the render scenes draw the system's menu material,
     window background, bordered buttons and text fields as flat stand-ins, since
     the render tool cannot draw them, and otherwise draw the window as design/render.html does,
@@ -3957,12 +4636,15 @@ empty lists, and the events record keeps only each label's newest line.
     as the live sheet disables all four, where the frame draws them on. Every scene row is one
     the status writer can produce, so the folder frame's signed-out folder reads "Not known" in
     its Plan row, where the frame shows "Ultra" beside its email: the writer keeps no tier while a
-    check or probe says the sign-in is gone. The shared-settings tip reads as the frame's.
+    check or probe says the sign-in is gone. A folder's row leaves `sessionsShared` out, as one
+    written before that field does, so its Shared sessions row reads "Not known". The
+    shared-settings tip reads as the frame's.
   - **Display-safe text:** every string from `status.json` that the menu or the window shows
     (labels, emails, end dates, error and warning codes and texts, the banner, the next-launch
     labels) passes the display-safe pass, so a control or bidi character shows as an
     escape and an over-long value is cut, and so does the tool's output in the bar, cut at 240
-    characters except a failed `remove`'s, which the bar shows whole and wrapped. The window
+    characters except a failed `remove`'s, which the bar shows whole and wrapped. A failed
+    `share-sessions`'s shows whole too, and so does the answer of either one that worked. The window
     lists only accounts whose label is a plain label, shows a plan tier only in the plain tier
     shape, and shows and copies a folder path it makes from the label and the data folder, never
     the status file's `configDir`. A signed-out account shows when the tool first saw it signed
@@ -3986,8 +4668,9 @@ empty lists, and the events record keeps only each label's newest line.
   account's name line from its first meter and each meter from the next, 5 points the last meter
   from the reset line, and 14 points one account from the next. The account settings in the
   window sit in titled groups on the window background, and its checkboxes and fields are the
-  system's own, as are its buttons, apart from the outlined Remove, Copy, Open usage page and Add
-  main role buttons, the copper primary buttons and the radio choices. The accent is the
+  system's own, as are its buttons, apart from the outlined Remove, Copy, Open usage page, Add main
+  role, Set no 5-hour limit, Share sessions and Stop sharing buttons, the copper primary buttons and
+  the radio choices. The accent is the
   icon's copper, flat: the usage bars, the main mark, the radio controls and the pointer's row take
   it, and the copper under white text (the selected row and the primary button) keeps that text at
   4.5:1; the bars and marks are a lighter copper in dark mode and a darker one in light mode. A bar
@@ -3995,7 +4678,13 @@ empty lists, and the events record keeps only each label's newest line.
   (a macOS 14 VM, light and dark) and the window; over a see-through material a floor holds only on
   the backdrops it was measured on, so the contrast tests name the source of each reference. The
   normal, warning and critical bars stay apart by color, and a warning or critical bar shows its
-  mark beside its percentage, so the three never differ by hue alone. MAIN, POOL and the end date
+  mark beside its percentage, so the three never differ by hue alone. A usage bar turns critical
+  at the lower of 95 percent and `picker.limitedAtPercent`, which the app reads from the status's
+  `settings.limitedAtPercent` (95 when the field is missing or outside 1 to 100), so a bar is
+  critical wherever `status` counts its window as limited, and warning from 80 percent below that;
+  with the setting at 80 or less no bar shows a warning. This holds for the 5-hour, weekly and
+  other engines' bars in the menu and the bars in Manage accounts; the Fable bar stays normal.
+  MAIN, POOL and the end date
   are text alone (`BadgeStyle` switches them to a fill). The end date shows its year once it is a
   year or more from today, before or after. The badge warns from 3 days before its end date
   (calendar days before the date it shows, from local midnight) and once the end has passed; ending
@@ -4008,10 +4697,10 @@ empty lists, and the events record keeps only each label's newest line.
   "warning", "near limit" (a critical bar below 100 percent), "limit reached" or "error", and skips
   it where the words beside it already say so. A stale row dims its text only; its bars, dots and
   marks keep full strength.
-- **Data:** reads `~/.agent-balancer/state/status.json` and counts the accounts in `config.json`.
-  A percent in `status.json` that is not a finite number from 0 to 100 reads as missing: a
-  missing weekly share draws no meter, a missing Fable share no solid Fable meter, and an estimate
-  whose guaranteed share is missing shows its worst case, "up to 100% used (est.)".
+- **Data:** reads `~/.agent-balancer/state/status.json`, and takes from `config.json` only what
+  section 4 names. A percent in `status.json` that is not a finite number from 0 to 100 reads as
+  missing: a missing weekly share draws no meter, a missing Fable share no solid Fable meter, and an
+  estimate whose guaranteed share is missing shows its worst case, "up to 100% used (est.)".
   The menu reads `status.json` every 5 seconds. While the Manage accounts window is open it reads
   the file on the same beat, when the window or one of its sheets becomes key, and after every
   command it runs, so a sheet follows a `link` run in Terminal. The timed reads stand in for a file
@@ -4026,7 +4715,8 @@ empty lists, and the events record keeps only each label's newest line.
   (Setup, above), and that failure ends at the first read that finds a
   valid `config.json`, with or without a status file, with no refresh or probe run for it. Any
   other failed refresh, such as one whose tool is not found or is refused, one that
-  timed out or one with another error, shows its error until the next refresh.
+  timed out or one with another error, shows its error until the next refresh, and the title says
+  `Refresh failed <time> ago` in place of `Updated <time> ago` until then.
 
 ## 12. Install, update, uninstall
 
@@ -4122,8 +4812,8 @@ empty lists, and the events record keeps only each label's newest line.
   (a new account starts before its first reading), refuses when they fail even for an explicit
   label (`token_missing` for a missing or widened token file, one whose access list may let
   others in, or a refused token folder, `login_rejected` for a logged-out
-  login or a token whose probe's `login_rejected` stands), takes a lease and writes one launch
-  file under the pick lock as `pick` does, and starts
+  login or a token whose probe's `login_rejected` stands), copies the folder's trust to the account
+  (5.8), takes a lease and writes one launch file under the pick lock as `pick` does, and starts
   `claude` with the terminal attached and the environment of 6.2 for a person: the user's own minus
   the protected group. The settings checks come from the verdict a reader saved, and `run` refuses
   when it is missing or older than the file (4A.5); it opens no settings file. The argument array is
@@ -4159,6 +4849,9 @@ empty lists, and the events record keeps only each label's newest line.
   makes when it is missing, so it can delete one or two more files than it listed, and a temporary
   file in `state/` that turned a minute old while the list was on screen (step 4). It says so when
   the session records or the lease file cannot be read, since every launch file is then kept. It
+  says how many accounts get their own `sessions/` folder back, also where the link is gone already
+  (step 5), and says when `links.json`
+  cannot be read in full, since a link it lists may then stay in an account folder. It
   says how many temporary files in `state/` a save may still be using (step 4), so a data folder
   that holds only such a file is not reported as having nothing to remove. It also says how many
   entries in `tokens/` or `launch/` have the name of a token file or of a label's folder only in
@@ -4226,10 +4919,14 @@ empty lists, and the events record keeps only each label's newest line.
   cannot check gets the same commands, which only that user or an administrator can run on it:
   have that user or an administrator run them, or move the entry out of `~/.agent-balancer`, then
   run `agent-balancer uninstall` again.
+  It refuses in the same two places while a session runs on an account whose sessions link is in
+  place, or may run on it (section 8), because step 5 changes the folder that holds that session's
+  record. The text names each such session by its kind and the first 8 characters of its id. A
+  session record that it cannot read does not stop it.
   When it cannot take the pick lock after the typed word, it removes nothing and exits 1. When
-  another command holds the lock for more than 30 seconds, it says "Another pick is running. Try
-  again in a moment." When `locks/` fails the folder checks, the run is refused before the typed
-  word with that folder's text above. When the lock file is missing and cannot be made in
+  another command holds the lock for more than 30 seconds, it says "pick busy: another command
+  is picking or changing accounts. Try again in a moment." When `locks/` fails the folder checks,
+  the run is refused before the typed word with that folder's text above. When the lock file is missing and cannot be made in
   `locks/`, as a lock, an access list or a mode on `locks/` makes it, the text names the lock file
   and `locks/` and says to run `chflags nouchg,nouappnd`, then `chmod -N`, then `chmod 700` on
   `locks/`. When a flag locks the lock file, the text names it and the `chflags` that clears the
@@ -4250,8 +4947,9 @@ empty lists, and the events record keeps only each label's newest line.
   config as the first run does; a run that finishes has deleted the config, so a rerun starts from
   the default of 10 minutes, and the closing text names the minutes a rerun will use (each run
   overwrites a kept file again, so a rerun inside the window keeps it). `uninstall` exits 0 once the
-  removal is done or when there is nothing to remove, and 1 when it refuses (in a chat shell, or a
-  folder it cannot check), when the typed word is not `uninstall`, when it stops before the token
+  removal is done or when there is nothing to remove, and 1 when it refuses (in a chat shell, on a
+  folder it cannot check, or while a session runs on an account that shares its sessions), when the
+  typed word is not `uninstall`, when it stops before the token
   files (such as at the read-back of step 1, or on a pick lock it cannot take), or when a token file
   or a temporary file that may hold a token could not be checked or deleted, or it left an entry
   that may hold one unopened (one named like a token file or a label's folder in other letter case,
@@ -4315,7 +5013,8 @@ empty lists, and the events record keeps only each label's newest line.
        rebuild; `refresh` also writes `token-rejections.json`), `signin-notices.json`
        (`signin-noted`), `events.jsonl` and the damaged
        records it sets aside, `events-damaged-<seconds>-<4 hex>.jsonl`, `leases.json`,
-       `picks.log`, `settings-seen.json`, `readings/<label>.json` and `history/<label>.jsonl`, and
+       `picks.log` and its copy `picks.log.1`, `settings-seen.json`, `readings/<label>.json` and
+       `history/<label>.jsonl`, and
        the writer's temporary files in `state/`, `readings/` and `history/` once they are a minute
        old. Their writers (the status rebuild, a reading save, the settings verdict save) hold
        another lock than the pick lock, or none, so a younger one, or one dated ahead of the
@@ -4324,18 +5023,19 @@ empty lists, and the events record keeps only each label's newest line.
        ahead of the clock, a run a minute or more after that date. While such files are all that
        is left, `uninstall` lists them and does not say there is nothing to remove; the closing
        text says to quit the menu bar app and run `agent-balancer uninstall` again in a minute.
-     - `logs/`: `agent-balancer.log`, and the writer's temporary files, which only a write
+     - `logs/`: `agent-balancer.log` and its copy `agent-balancer.log.1`, and the writer's
+       temporary files, which only a write
        check before a `login` sign-in that could not delete its own file leaves there.
      - `backups/`: `config-<yyyy-MM-dd>.json` and `config-<yyyy-MM-dd>-<n>.json`, and the writer's
        temporary files.
      - `probe/`: each `p-<16 hex>` folder a probe made, with every regular file in it and in its
        folders.
-     - `locks/`, in step 7: `pick.lock`, `links.lock`, `history.lock`, `token-records.lock` and
-       `probe-<label>.lock`,
+     - `locks/`, in step 7: `pick.lock`, `links.lock`, `history.lock`, `token-records.lock`,
+       `probe-<label>.lock` and `trust-<64 hex>.lock`,
        and the writer's temporary files, as in `logs/`.
 
-     `<label>` is a label the tool accepts (5.2), and `<16 hex>` and `<4 hex>` are 16 and 4 of the
-     ASCII characters `0-9a-f`. `<yyyy-MM-dd>` is a real date of the Gregorian calendar with a
+     `<label>` is a label the tool accepts (5.2), and `<64 hex>`, `<16 hex>` and `<4 hex>` are 64, 16
+     and 4 of the ASCII characters `0-9a-f`. `<yyyy-MM-dd>` is a real date of the Gregorian calendar with a
      four-digit year, `<n>` a number from 2 up and `<seconds>` a whole number, each written the
      way its writer writes it, with no leading zero, no `+` and no `-0`. Those two rules take a
      name apart and build it again with the writer's own code, and only the same name passes, so
@@ -4348,9 +5048,18 @@ empty lists, and the events record keeps only each label's newest line.
      is counted.
   5. Each link listed in `links.json` goes only while `lstat` shows a symlink directly inside
      `accounts/<label>/.claude/` with the recorded target. A path that is now a regular file, a
-     folder or a link to somewhere else stays. The links and linked labels in `links.json` are
-     then cleared, so a file that stays lists none; a `links.json` that cannot be saved, such as
-     one of another schema version, is not cleared and does not stop the run.
+     folder or a link to somewhere else stays. The sessions link of an account that shares goes the
+     same way, before the others, and the account's own `sessions/` goes back to its place (5.1). A
+     folder that cannot go back stays set aside, and the closing text names it by its path. So does
+     it name each sessions link that could not be taken out, as in a locked account folder, because
+     that link leads into the default folder's sessions until you end the account's chats and then
+     delete it. The links and linked
+     labels in `links.json` are then cleared, so a file that stays lists none, except a sessions
+     link that could not be taken out; a `links.json` that cannot be saved, such as one of another
+     schema version, is not cleared and does not stop the run. When `links.json` cannot be read in
+     full, the closing text says that a link it lists may stay, and that a `sessions` link that
+     stays leads into the default folder's sessions until you end the account's chats and then
+     delete it.
   6. `links.json` goes, then `config.json`, the last file deleted under the pick lock.
   7. The pick lock is let go, and the lock files go.
   8. The data folder goes when nothing is left in it, through one `rmdir` that never follows a
@@ -4401,8 +5110,11 @@ empty lists, and the events record keeps only each label's newest line.
   launch/<label>/<leaseId>.json    0600   one per pick: label, the caller's allowlisted settings,
                                           and for a token account the token (4A.2); removed by the
                                           upkeep rule in 4A.6
-  accounts/<label>/.claude/        0700   folder accounts only (section 5.1); the tool writes only
-                                          the links listed in links.json
+  accounts/<label>/.claude/        0700   folder accounts only (section 5.1); the tool makes only
+                                          the links listed in links.json there, and moves only the
+                                          account's own `sessions/`: to `sessions-before-sharing`
+                                          or `sessions-before-sharing-<n>` while the account
+                                          shares its sessions, and back
   engines/codex/<label>/           0700   Codex folder accounts only (Providers, Codex): the
                                           account's CODEX_HOME. Codex keeps its own files here,
                                           its sign-in included, which the tool never opens,
@@ -4414,11 +5126,17 @@ empty lists, and the events record keeps only each label's newest line.
                                           cli_auth_credentials_store = "file"; never a credential
   links.json                       0600   link manifest: `links` (each a `path` and the `target` it
                                           points to), `linkedLabels` (the folder accounts a `link`
-                                          run finished for, an empty list of links included) and
+                                          run finished for, an empty list of links included),
+                                          `sessionsLinks` (the link of each folder account that
+                                          shares its sessions, saved before the link is made and
+                                          dropped after it is out; apart from `links`, so it never
+                                          decides whether an account is linked; a list that does
+                                          not decode reads as none; 1.4.0 and earlier save the
+                                          file without this list and leave the link) and
                                           the hook fingerprint at link time. Every change takes
                                           `locks/links.lock` for the whole read and write, and a
                                           change refuses, writing nothing, when the schema
-                                          version is not 1 or the link list or the linked labels
+                                          version is not 1 or a link list or the linked labels
                                           do not decode (and, for a links change, when the hook
                                           record does not decode or holds a hash that is not 64
                                           lowercase hex digits). `link --accept-source-change`
@@ -4431,12 +5149,14 @@ empty lists, and the events record keeps only each label's newest line.
                                           and for a token account the stamp of the token file its
                                           probe ran with (4A.5)
   state/picks.log                  0600   one line per pick: time, model, label or none, lease id
-                                          or `-`, scrubbed reason; no line for a dry run
+                                          or `-`, scrubbed reason; no line for a dry run; at 1 MiB
+                                          it moves to `state/picks.log.1`, replacing the copy there
   state/history/<label>.jsonl      0600   readings history, one JSON line per changed reading (10.4)
   state/events.jsonl               0600   a header line with the record id, then state changes, one
                                           numbered JSON line each (10.3)
-  state/current.json               0600   each label's current state, error code and since times, the
-                                          last sign-in and probe errors, what the last sign-in check
+  state/current.json               0600   each label's current state, error code and since times and
+                                          the limit it held while in error or ended, the last
+                                          sign-in and probe errors, what the last sign-in check
                                           saw and the digest of the account and email it was made
                                           for (SHA-256 of the account key, a NUL and the lowercased
                                           email; never the email), the label the last duplicate
@@ -4465,8 +5185,17 @@ empty lists, and the events record keeps only each label's newest line.
                                           after the history lock and inside any probe lock held,
                                           never the other way
   locks/links.lock                 0600   one writer at a time for links.json
-  logs/agent-balancer.log          0600   scrubbed lines from the status rebuild (rotation at 1 MB
-                                          is not built yet)
+  locks/trust-<64 hex>.lock        0600   one trust copy at a time for a trust list and a folder
+                                          (5.8). The name is a hash of the two and holds no path;
+                                          each stays, empty, until `uninstall`. Taken while no
+                                          other lock is held
+  logs/agent-balancer.log          0600   scrubbed lines from the status rebuild; at 1 MiB it moves
+                                          to `logs/agent-balancer.log.1`, replacing the copy there;
+                                          lines written without the history lock, such as a skipped
+                                          or failed rebuild's, can take it past 1 MiB until the next
+                                          rebuild that loads the config moves it. It also gets one
+                                          line from a reader's save that replaced a stored file that
+                                          was not a reading (6.3)
   backups/config-<date>.json       0600   before every migration; upkeep keeps the newest 5 (4A.6)
 
 Every mode above also means no access list entry that lets another user or group in.
@@ -4487,11 +5216,18 @@ The tool sets `umask 077` at start. The `Paths` module opens the data root and e
 whose access list lets another user or group in or cannot be read, and does every create, append,
 rename, lock and mode change relative to those folder handles (`openat`, `renameat`, `fchmod`), with
 `O_NOFOLLOW` on the final name and `O_EXCL` on temporary names chosen at random, so a planted
-symlink can never redirect a write. A refusal is logged and the write is skipped. `unlink` and
-`uninstall` remove a path only when `lstat` shows a symlink whose parent is a configured account
-folder under the data root and whose target equals the recorded target; they never remove a regular
-file or anything outside the data root. Nothing is written under `~/.claude` or any account folder
-except what the user approves in section 5.
+symlink can never redirect a write. A refusal is logged and the write is skipped. `unlink`,
+`uninstall`, `remove` and `share-sessions` remove a link only when `lstat` shows a symlink whose
+parent is a configured account folder under the data root and whose target equals the recorded
+target; they never remove a regular file there or anything outside the data root. Nothing is written
+under `~/.claude` or any account folder except what the user approves in section 5. One call moves a
+folder, `NoFollowWriter.moveFolder`: an account's own `sessions/`, aside and back, in the account
+folder. It moves only a real folder of the user's that `lstat` shows, never over an entry that has
+the new name (`renameatx_np` with `RENAME_EXCL`), and opens and lists nothing in it.
+
+Every lock the tool takes, on a lock file in `locks/`, a probe folder or a write's temporary file,
+is let go by unlocking its handle before closing it. A child that another thread is starting holds
+a copy of every open handle until its program starts, so it cannot keep a lock the tool let go.
 
 Access lists count as much as modes. On macOS an access list can let in a user or group that the
 mode leaves out, and a new file or folder takes the inheritable entries of its folder whatever its
@@ -4690,31 +5426,33 @@ file deletion outside the no-follow writer.
 | # | Threat | Mitigation |
 |---|---|---|
 | T1 | The tool reads or leaks a credential it was never given | No code path opens the Keychain, `.credentials.json` or `.claude.json`. The one credential it holds, a token account's setup-token, is covered by T20 to T23. The safety script enforces structure, not behavior; tests cover the rest |
-| T2 | A token-like string lands in output or logs (for example echoed in a `claude` error) | The scrubber's token pass works on whole captured buffers after the size cap and before parsing, so a token split across two reads is still caught. A second pass (email addresses, UUIDs, `/Users/<name>`) runs only on stderr, error texts and log lines, never on the JSON fields the readers map. The leak test plants canaries in every input |
+| T2 | A token-like string lands in output or logs (for example echoed in a `claude` error) | The scrubber's token pass works on whole captured buffers after the size cap and before parsing, so a token split across two reads is still caught. Three readers look at the output before that pass. `TokenCapture` takes the new token from the output of `claude setup-token` (T20 to T23). `ClaudeRunner.trustReport` takes the trusted value and the folder root from Claude Code's trust report, because the pass replaces a long folder name, and it keeps nothing else of that text. `ChildExchange` parses each line of a Codex read or of the exchange that records trust to find the answers it waits for, and only those answers go on to the pass. A second pass (email addresses, UUIDs, `/Users/<name>`) runs only on stderr, error texts and log lines, never on the JSON fields the readers map. The leak test plants canaries in every input |
 | T3 | Network exfiltration or telemetry | No networking code; the safety script fails if `URLSession`, `Network` or socket APIs appear; the only network user is the `claude` binary |
 | T4 | Command injection through config | `Process` with argument arrays only, never a shell; labels and folders must match the patterns in 5.2, and folders must be owned by the user |
 | T5 | A fake `claude` earlier on `PATH` | The runner looks for `claude` only in the fixed list in 6.2 and refuses a binary whose real target is not owned by the user or root, or that another user or group can change through its mode or its access list, and `~/.local/bin` the same way when the binary sits there, and the folder that holds the real target unless it is one of Homebrew's bin folders (6.2); `pick` and `run --print-command` refuse such a binary before they write a launch file, but the line they hand out starts the `claude` your shell finds on its own `PATH`, which the tool does not check, so for that line this threat is not mitigated; `doctor` shows the path, and the `chmod -N` or `chmod go-w` that clears it where one is known to; 6.2 lists what these checks leave unjudged |
 | T6 | A shared settings link gives chats a second path to edit the settings that apply to every session | Section 5: where links live, and the user's own path rules for settings files |
 | T7 | Probe runaway spends capacity | Lock per account folder, the reading-age skip rule (6.2), `--max-budget-usd 0.05`, timeout |
-| T8 | Two callers pick the same account at once | `pick` decides and writes its lease under an exclusive lock (7.2 rule 7), so the next pick sees the first one |
+| T8 | Two callers pick the same account at once | `pick` decides and writes its lease under an exclusive lock (7.2 rule 7), so the next pick sees the first one. A launcher whose `--exclude` leaves exactly one of the accounts the pick judges gets that account again, up to its own limits |
 | T9 | Supply chain | One dependency (swift-argument-parser, pinned to an exact version); Dependabot; pinned action SHAs; release checksums in the formula; attestations at public release |
 | T10 | Wrong account logged into a folder | Email and plan check on every refresh; `wrong_account` error; `pick` skips it |
 | T11 | Files readable by others | 0700 and 0600, `umask 077`, mode check on write. Access lists count as much as modes (section 13): an access list entry that lets another user or group in, inherited or not, counts as a mode wider than 0700 or 0600, so a folder of the tool's with one is refused and a token file with one is not used; every file and folder the writer makes under the data folder has such a list cleared before anything is written to it, also when its folder passes entries on; and `doctor` names each such folder and file with `chmod -N`, a folder wider than 0700 with `chmod 700`, and a folder that is a link, a file or another user's folder with its move, and exits 1. Before a `login` sign-in, a folder whose new files would keep a list the owner cannot read is refused with `chmod -N`. An entry that only denies, or only allows the user, changes nothing while the user can read the list; an entry that keeps the user from reading it, one that denies the user `readsecurity` or `readattr`, makes a list that cannot be read, which counts as one that lets others in |
 | T12 | An inherited key, token or ambient `CLAUDE_CONFIG_DIR` reaches a child | Allowlisted child environment (6.2); `pick` skips the default-folder candidate under an ambient variable, unless the caller is a launcher that sets the child's environment itself (5.2) |
-| T13 | A chat forges consent through a pseudo terminal | Consent commands, `run` and `login` refuse in a chat shell (5.1); the user's own policy can also refuse those commands in chats |
+| T13 | A chat forges consent through a pseudo terminal | Consent commands, `run` and `login` refuse in a chat shell (5.1); the user's own policy can also refuse those commands in chats. `share-sessions` also refuses a chat it can recognize by the programs that started the tool, and otherwise takes only the menu app or a terminal, where `on` asks for the label. This is advisory: a chat that drops the variable, detaches and types into a terminal of its own passes every one of these checks (5.1) |
 | T15 | Public docs or history leak private labels, paths or tooling details | This document is public-safe; issue bodies, PR text and release notes pass a local banned-string list before they are posted |
-| T16 | A same-user process, a chat included, edits files under `~/.agent-balancer/` to skip consent, pass `verify`, move the main role, drop the reserve, forge a reading, or make the tool run a program of its choosing | No executable path is read from any file in the data folder; the `verify` cache lives in process memory only; config changes that give or move protection (`set-main`, `set`, `remove`) refuse in a chat shell. Against code that runs as the user this is advisory, and these bounds are left: the probe starts `claude` in its probe folder by path, so a process that swaps that folder for a link in between chooses where it starts; a render that a change of a home's tool folder stops leaves the output folder it made, empty when the change came before the first file; and `remove` takes a label only, so an account removed and added again with the same label, kind and email between the window's read and the run is the one removed. A token file moved away and back is not among them: the move sets the file's change time, part of the stamp a rejection and a stored reading carry, so a reading made before the move ends no later rejection (4A.5) |
+| T16 | A same-user process, a chat included, edits files under `~/.agent-balancer/` to skip consent, pass `verify`, move the main role, drop the reserve, forge a reading, or make the tool run a program of its choosing | No executable path is read from any file in the data folder; config changes that give or move protection (`set-main`, `set`, `remove`) refuse in a chat shell, and `share-sessions` refuses a chat it can recognize (5.1). Against code that runs as the user this is advisory, and these bounds are left: an account's sessions can be shared with no command at all, by a link made in its folder by hand, and while `links.json` lists none for the account, `verify`, `doctor`, `unlink` and `uninstall` say nothing of it; the probe starts `claude` in its probe folder by path, so a process that swaps that folder for a link in between chooses where it starts; a render that a change of a home's tool folder stops leaves the output folder it made, empty when the change came before the first file; `remove` takes a label only, so an account removed and added again with the same label, kind and email between the window's read and the run is the one removed; and the move of a full log to its older copy checks the log and the copy right before its rename, so an entry put at either name in between is moved or replaced, never followed. A token file moved away and back is not among them: the move sets the file's change time, part of the stamp a rejection and a stored reading carry, so a reading made before the move ends no later rejection (4A.5) |
 | T17 | A planted symlink redirects one of the tool's writes or deletes | No-follow, handle-relative writes and symlink-only removal (section 13) |
 | T18 | The history and events files expose usage patterns, or a same-user process forges or deletes lines to mislead a caller | 0600 files that hold labels, percentages, times and scrubbed texts only; a retention cap; the leak test reads both files. The files are information, never authority: `pick` and `verify` decide from live checks (for a token account, `pick` also from the probe rejection that `state/current.json` or `state/token-rejections.json` records) and never read the history |
-| T19 | A chat uses the Manage accounts window to add, remove, re-date or sign in an account, or to add the main role to one: it starts the app itself, or drives the window by scripting the screen | The window runs eight command shapes only: its one role change is `config set-main`, which adds the main role and its reserve to an account, never moves the role and takes protection from no account, and none of them shares hooks or moves protection (`config clear-main`, `link`, `unlink` and the removal of a main account stay typed in a terminal, `clear-main` shown with Copy on a main account's Role row and never run); it turns management off when its environment carries the chat-shell variable, where `config set-main` refuses too; the app has no scripting surface |
+| T19 | A chat uses the Manage accounts window to add, remove, re-date or sign in an account, to add the main role to one, to set no 5-hour limit on one, or to share an account's sessions or stop it: it starts the app itself, or drives the window by scripting the screen | The window runs ten command shapes only: its one role change is `config set-main`, which adds the main role and its reserve to an account, never moves the role and takes protection from no account, and none of them shares hooks or moves protection (`config clear-main`, `link`, `unlink` and the removal of a main account stay typed in a terminal, `clear-main` shown with Copy on a main account's Role row and never run); it sets `no-limit five_hour` only on a pool account, which has no 5-hour guard to lose, and while that setting is on it says under Add main role that the main role would have no such guard; it makes a link only through `share-sessions`, after one confirmation that says what sharing lets chats do, and takes that link out again only for Stop sharing and Remove; for `share-sessions` the tool also looks at the programs that started the app and refuses a chat it can recognize (5.1); it turns management off when its environment carries the chat-shell variable, and that check is the window's own, because the app starts the tool without the variable; an app opened from a chat without the variable, or a chat that controls the screen, is not detected; the app has no scripting surface |
 | T20 | A stored token is read by another process that runs as the user, by a backup or by a sync tool, and stays usable for up to a year | 0600 files in 0700 folders; `tokens/` and `launch/` are marked as excluded from backups; `doctor` warns when the data folder sits inside a synced folder. Against code that runs as the user this is advisory, and it is the same exposure as Claude Code's own fallback credential file |
 | T21 | A token reaches output: `pick`'s JSON, an error text, a log line, the history, the app, a crash report | Only the `Tokens` and `Launch` modules read a token, and they return paths, never values. `pick` prints the launch file's path only. The scrubber runs on every captured buffer; `TokenCapture` reads the `claude setup-token` child's raw output first |
 | T22 | A caller's settings JSON carries a key that switches hooks off, changes permissions or chooses another account, into a launch file not visible in the typed line | `pick` accepts only allowlisted top-level keys (`env` by default) and only `env` names listed in `launch.envNames` (empty by default), never the protected names such as `CLAUDE_CONFIG_DIR`, the login locations, any `CLAUDE_CODE_*` name, `PATH`, `NODE_OPTIONS`, loader, proxy and certificate variables, and refuses without writing anything (4A.2). The config lists may hold only those keys and names, checked when the config loads and at pick time |
 | T23 | Launch files pile up, each with a token, or one outlives its account | The upkeep rule in 4A.6; `remove` deletes every file of the label, or stops, keeping the account, while a file it cannot check or delete may hold a token (4A.4), and leaves the launch file of another account's open pick under the label only while its bytes are exactly the bytes a pick under that label writes, or a tombstone's; a token replace rewrites them, or names each one it could not check, rewrite or delete and `login` exits 1; `uninstall` removes both folders, or says what it left that may hold a token and exits 1; `pick` and `run` name a launch file they wrote and could not check or delete; a write that stops names its temporary file when it cannot delete it, `refresh` names each one its upkeep could not delete, and `doctor` names each one a delete would fail on and exits 1; `doctor` prints the count, each launch file it cannot check included where it can list the folder or a session names the file, names each launch folder it cannot check, and prints the oldest age, never a file's content |
-| T24 | Something in the caller's environment beats the recipe: a worker bills another account, or lands in a folder with no hooks | The ambient rule (4A.3): folder-only picks under an inherited `CLAUDE_CONFIG_DIR`, `backgroundOnly` under an inherited credential name, a refused typed line under a stored-login name or a hooks-off name, `unsetEnv` for launchers, and a person launch without the protected group. The post-launch check in section 16 item 4 catches a launch that landed in the wrong folder. The profile base folders `HOME` and `XDG_CONFIG_HOME` stay (6.2) |
-| T25 | A folder account with a missing link runs sessions with no hooks | `pick` runs `verify` on a folder account before every recipe and refuses on any broken or missing link, and a never-linked folder is always refused; `run` refuses the same way |
+| T24 | Something in the caller's environment beats the recipe: a worker bills another account, or lands in a folder with no hooks | The ambient rule (4A.3): folder-only picks under an inherited `CLAUDE_CONFIG_DIR`, `backgroundOnly` under an inherited credential name, a refused typed line under a stored-login name or a hooks-off name, `unsetEnv` for launchers, and a person launch without the protected group. The post-launch check in section 16 item 4 catches a launch that landed in the wrong folder, but may miss one between accounts that share their sessions (5.2). The profile base folders `HOME` and `XDG_CONFIG_HOME` stay (6.2) |
+| T25 | A folder account with a missing link runs sessions with no hooks | `pick` runs `verify` on a folder account before every recipe and refuses on any broken or missing link that `link` makes (a broken sessions link is a warning, since no hook depends on it, 5.7), and a never-linked folder is always refused; `run` refuses the same way |
 | T26 | Any chat that can run `pick` learns the path of a file that holds a token, and can read it; a token session can print its own token | Not prevented by the tool, and said so. Same-user limit as T16 and T20: the user's own policy is the boundary. The Limits section of `docs/GUIDE.md` gives a deny-rule snippet for `~/.agent-balancer/tokens/` and `~/.agent-balancer/launch/` |
 | T27 | A file the tool reads, a child's reply, a session record or a request line holds JSON nested a few hundred levels deep, which runs the parser out of stack and ends the CLI, the menu app or the MCP server | Every JSON parse goes through `BoundedJSON`: bytes nested more than 64 arrays or objects deep (8 times the deepest JSON in the test fixtures), or holding a zero byte, never reach the parser and read as bytes that do not parse, with the same error. Caller settings keep their own refusal, nested too deeply. `BoundedJSONTests` and `BoundedJSONReaderTests` hold this for every reader, and a source scan in them fails on a parse anywhere else |
+| T28 | A chat, or a program that runs as the user, makes an account trust a folder the person never accepted, so the hooks, `env` values, key helper, MCP servers and allow rules of that project count there | Trust is only copied (5.8): Claude Code must report, in the same run, that another account of the registry trusts the same folder. Only `ClaudeRunner.recordTrust`, which takes such a report and nothing else, can build the request, and only a second report counts as success. The report is tied to the folder by device and file number, so a folder put in its place gets no trust, short of the gaps 5.8 names. One of them leaves the account trusting a wider repository that nobody accepted, when a `.git` appears in a folder above between that report and the record: the command then exits 1 and, while that `.git` is still there, says so and names the way to take the trust back. A later copy takes that trust for the person's answer, so it has to be taken back on every account. The command takes no path and refuses the home folder, the folders above it and the data folder, as the folder and as the main checkout, but it does not recognize a home folder that is a linked worktree of another repository. Both calls load user settings alone, and the one that records also starts no MCP server and runs in safe mode. With Claude Code 2.1.354, two hooks, an `env` value, a key helper and an MCP server planted in a project did not run in either call; 5.8 says what else was seen. Against code that runs as the user this is advisory: such code can edit Claude Code's configuration file or send the same request itself, and a later copy takes its answer for the person's |
+| T29 | A chat that was misled, or one that skips permission prompts, sends instructions to chats on other accounts through a shared `sessions/` folder | Sharing is off until a person turns it on for one account (T13 and T16 name the ways around that), and the question names the chats that then reach each other, those on the login account and the token accounts included. Claude Code decides which message arrives, as it does within one account (5.1): it holds one from a chat that skips permission prompts to a chat that asks until a person approves it there. In checks with 2.1.353 and 2.1.354, one from a chat that asks to a chat that skips prompts was delivered, although Claude Code's documentation says that it is held there, and so was one between two that skip, so a misled chat can reach a chat that skips prompts and nobody is asked. By its documentation, a message never answers a permission question, and a chat whose settings hold `crossSessionInbound` with `refuse` gets none. The tool neither reads nor filters messages. `off` takes one account out again, and while another still shares it says which chats still reach each other |
 
 Threat numbers are not reused or renumbered.
 
@@ -4734,9 +5472,16 @@ Threat numbers are not reused or renumbered.
   status lock wait. Each variable is read inside `#if DEBUG` only, a source scan test checks every
   `AGENT_BALANCER_TEST_` name in the sources, and a release build such as
   `swift build -c release` and the package reads no such variable and uses the constants.
+  In a debug build the look at the programs above the tool (5.1) also ends at the program that runs
+  the tests, `swiftpm-testing-helper`, so a test gives the same answer whether a chat or a person
+  started the run. That name stands inside `#if DEBUG` only, and the same scan checks it.
+  `scripts/package-release.sh` and `scripts/build-app.sh` stop when what they built holds that name
+  or an `AGENT_BALANCER_TEST_` name.
 - **Fake `claude`:** a small executable that answers `--version`, `--help`, `auth status` (exit 0
   logged in, exit 1 logged out, both with JSON) and `-p` from a scenario file: logged in, logged
-  out, wrong email, plan changed, 401, timeout, no `rate_limit_event`, Fable window present. Tests
+  out, wrong email, plan changed, 401, timeout, no `rate_limit_event`, Fable window present. It
+  answers the two trust calls too, from one list of trusted folders per configuration folder, to
+  which its exchange adds. Tests
   place it at `.local/bin/claude` under the temporary `HOME`, the first entry of the runner's fixed
   list, and one test asserts the runner resolved the fake. No automated test calls a live `claude`.
 - **Leak test:** `Tests/CLITests/LeakTests.swift` plants a canary of each shape (an OAuth-shaped
@@ -4770,7 +5515,8 @@ Threat numbers are not reused or renumbered.
   rebuilds racing for the lock without a lost or doubled `seq`.
 - **Caller flag tests:** `pick --caller launcher` returns `launchPrefix: null`; without the flag,
   under an ambient `CLAUDE_CONFIG_DIR`, the default folder is skipped; any other `--caller` value
-  exits 1; `--exclude <label>` never returns that label; a lease dated in the future is dropped.
+  exits 1; `--exclude <label>` never returns that label; open leases do not count against the one
+  account a launcher's exclusions leave; a lease dated in the future is dropped.
 - **Contract tests for both callers:** every exit 0 `pick` output carries `label`, `env` and
   `args`; `args` is exactly `--settings` and a path under `launch/<label>/` that exists with mode
   0600; `env` holds `CLAUDE_CONFIG_DIR` exactly for a folder account; the typed strings render the
@@ -4838,7 +5584,8 @@ public copy.
    `agent-balancer pick --json --model <model> [--settings '<your settings JSON>'] [--full-login]`,
    with a command timeout of at least 90 seconds (`pick` may refresh stale readings for up to 45
    seconds and wait up to 30 seconds for the pick lock). Exit 2: do not launch; leave the item
-   waiting and show `reason`. Exit 1: no pick; report the error. Exit 0: a recipe.
+   waiting and show `reason`. Exit 1: no pick; retry a `pick busy:` error by the retry rule of
+   `docs/CONTRACT.md` and report any other error. Exit 0: a recipe.
 2. **Apply the recipe, the same way for every account:**
    - **Typing caller:** type `<launchPrefix>claude --bg <your own flags> <launchArgs> '<prompt>'`
      as one literal line. Copy the two strings exactly; never rebuild them, wrap the line in a
@@ -4847,7 +5594,8 @@ public copy.
    - **Launcher:** add `--caller launcher`. Start `claude` with your own environment, minus every
      name in `unsetEnv` and each name of the protected families your environment holds (4A.3 rule
      3), plus every entry of `env`, and with `args` after your own flags, as an argument array.
-     Never paste any of it into a shell string.
+     Never paste any of it into a shell string. When your environment has no `USER`, set it to your
+     user name: without it, Claude Code calls a signed-in account signed out.
    - Your own flags carry the same `--model <model>` you gave `pick`, or none when you gave it none
      (7.2 rule 4).
 3. **Never:** pass your own `--settings` to `claude` (give it to `pick`); branch on the account
@@ -4856,10 +5604,12 @@ public copy.
    `leaseMinutes`.
 4. **Check the launch:** `<launchPrefix>claude agents --json` lists the new session, matched by
    its session id, not by its presence in the list (a launcher runs the same check with the
-   environment of item 2, never an inherited one). A short worker may have finished before the
-   check, and the plain list shows finished background sessions only with `--all`. If the session
-   is missing, the launch did not land where the recipe pointed: stop launching onto that label
-   and report it.
+   environment of item 2, never an inherited one). While the account shares its sessions, a session
+   in the list does not prove the account it runs on (5.2). A short worker may have finished before
+   the check, and the plain list shows finished background sessions only with `--all`. If the
+   session is missing, the launch did not land where the recipe pointed: stop launching onto that
+   label and report it. A `claude --bg` launch that ended for lack of trust is no such case: step 7
+   of the launcher in 5.2 says what to do.
 5. **If you did not launch** after an exit 0 pick (your own check refused it, the launch or its
    check failed, or your timeout fired after the answer): do nothing about the lease, which lapses
    after `leaseMinutes`; pick again, with `--exclude <label>` for a label you refused or one that
@@ -4892,16 +5642,18 @@ public copy.
 11. **Per kind, for whoever sets accounts up** (a caller does not need this to launch): `login` and
     `token` sessions share the default folder, so they have one trust list, one list of
     background sessions, working messages between sessions, and the user's own hooks, skills and
-    MCP servers. A `folder` session has its own trust list (a person opens `claude` there once per
-    project, or a `--bg` launch can stall), only the MCP servers and plugins added in that folder,
-    and it can report to a session in another folder only through a file (5.2).
+    MCP servers. A `folder` session has its own trust list (item 15) and only the MCP servers and
+    plugins added in that folder. It can message a session of another account only while its account
+    shares its sessions (5.1); otherwise it reports to one through a file (5.2). `sessionsShared` in
+    `status --json` says whether it does, or null when the tool cannot say (10.1).
 12. **Separate callers** are serialized only by the pick lock and the lease: launch within
     `leaseMinutes` or pick again.
 
 13. **Commands for people, not callers:** `run`, `uninstall`, `remove`, `login` and `link` are for a
     person in their own terminal. `docs/CONTRACT.md` says so, and the skill file tells a user's
     Claude never to run them. In a chat shell `run` prints the command to type in a terminal and
-    writes nothing.
+    writes nothing. `share-sessions` is for a person too, in their own terminal or in the menu app
+    (5.1).
 14. **The MCP server:** `agent-balancer mcp` serves this contract to an MCP client as exactly two
     tools over newline-delimited JSON-RPC 2.0 on standard input and output. `status` answers with
     the document of `status --json --cached` without each account's `email` and `planTier`, each
@@ -4920,10 +5672,18 @@ public copy.
     whose servers must take batches, and a request that names another under `params._meta` gets
     -32022. Standard output carries only its replies, a line over 1 MiB is refused unread, and it
     exits when its input closes. `docs/CONTRACT.md` has the full form.
+15. **Folder trust:** `agent-balancer trust ensure <label>`, run in the folder a session starts in,
+    copies the folder's trust to the account from another one (5.8). Exit 0: the account trusts the
+    folder. Exit 1: the command found no trust there or could not check it. It copies only an answer
+    that a person gave Claude Code, and cannot stop another program that runs as the person (T28).
+    `pick` does not check trust. A caller runs it between the pick and a `claude --bg` launch, which
+    Claude Code 2.1.281 or later refuses in an untrusted folder where it cannot ask a person, or a
+    `claude -p` launch, which never asks. Step 7 of the launcher in 5.2 says what a caller does on
+    exit 1.
 
 Notes for the caller's side: the caller's own policy must allow `--settings <launch file>` in a
 typed line; its launch check must ask the supervisor the recipe points at, not the default one;
 its messaging features must work with workers that can report only through a file when they sit in
-a folder account; and a caller that itself runs on a token account gets `backgroundOnly: true` on
-every pick, while one inside a folder account is offered only folder accounts by a typed pick
-(4A.3).
+a folder account that does not share its sessions; and a caller that itself runs on a token account
+gets `backgroundOnly: true` on every pick, while one inside a folder account is offered only folder
+accounts by a typed pick (4A.3).

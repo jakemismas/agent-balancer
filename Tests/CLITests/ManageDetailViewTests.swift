@@ -74,7 +74,7 @@ import Testing
 
     static let folder = #"""
         "label": "lab", "email": "lab@example.com", "role": "pool", "kind": "folder", "state": "ok",
-        "linked": true, "planTier": "max_5x", "signInCheck": "signed_in",
+        "linked": true, "sessionsShared": true, "planTier": "max_5x", "signInCheck": "signed_in",
         "signIn": { "endsAt": "2026-11-20T08:00:00Z", "latestEndsAt": null,
           "endsSource": "auth-json", "level": "notice", "command": "agent-balancer login lab" },
         "warnings": [ { "code": "login_expiring", "text": "Login expires Nov 20." } ],
@@ -154,7 +154,12 @@ import Testing
         #expect(
             signIn.contains(
                 "detailRow(panel.latestEnd) warningRow if let command = panel.fixCommand {"))
-        #expect(signIn.hasSuffix("if panel.kind == .folder { shared } problemBox } }"))
+        #expect(
+            signIn.hasSuffix(
+                "if panel.kind == .folder { shared } if let sharing = panel.sharedSessions { sharedSessions(sharing) } problemBox } }"
+            ))
+        #expect(
+            try block("private func sharedSessions(").hasPrefix("{ detailRow(control.row) {"))
         #expect(
             try block("private var warningRow: some View").hasSuffix(
                 ".accessibilityElement(children: .ignore) .accessibilityLabel(panel.warning.spoken) }"
@@ -242,6 +247,7 @@ import Testing
             if panel.fixCommand != nil { expected.append("Fix") }
             if panel.kind == .folder {
                 expected.append("Shared settings, \(panel.sharedText ?? "")")
+                expected.append("Shared sessions, On")
             }
             expected.append(panel.kind != .login ? "Ends" : panel.endsText.spoken)
             expected.append(panel.noLimit.spoken)

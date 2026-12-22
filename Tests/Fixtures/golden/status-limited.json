@@ -42,6 +42,7 @@
       "readingsAge" : 240,
       "reserve" : null,
       "role" : "pool",
+      "sessionsShared" : null,
       "signIn" : null,
       "state" : "limited",
       "stateSince" : "2026-11-09T21:10:00Z",
@@ -86,6 +87,7 @@
   },
   "schemaVersion" : 1,
   "settings" : {
+    "limitedAtPercent" : 95,
     "showFable" : false
   }
 }

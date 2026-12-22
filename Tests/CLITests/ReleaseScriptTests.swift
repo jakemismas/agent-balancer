@@ -55,8 +55,8 @@ import Testing
     }
 
     /// The release this tree builds and the one before it. A new version changes both.
-    static let release = "1.4.0"
-    static let previous = "1.3.0"
+    static let release = "1.5.0"
+    static let previous = "1.4.0"
 
     @Test func theVersionIsThisRelease() throws {
         #expect(Version.current == Self.release)
@@ -158,7 +158,7 @@ import Testing
         let sha256: String
     }
 
-    /// Each shipped entry's notes at its release; only the newest may grow, and only at its end.
+    /// Each shipped entry's notes at its last tag. None may change once the version is past it.
     static let shippedNotes = [
         "1.0.0": Pin(
             bytes: 40519,
@@ -172,6 +172,9 @@ import Testing
         "1.3.0": Pin(
             bytes: 53090,
             sha256: "9cb1714b6d8951b523ec1cdff8eff4de743603a2015af34d965046ea0d85bb8d"),
+        "1.4.0": Pin(
+            bytes: 15864,
+            sha256: "17df92a18c40ab70a06afad02f0e1090b1653d2b5f30020f166abc0d519c43e1"),
     ]
 
     /// What a pin step prints when it read no notes.
@@ -524,6 +527,39 @@ import Testing
             ))
     }
 
+    /// The guide says when a moved changelog line may change, adds a pin in the next release's
+    /// change and shows it laid out as the pins in this file, which the format lint reads. It names
+    /// no release of its own, so none goes stale.
+    @Test func theGuidePinsAnEntryInTheNextReleaseAndNamesNoVersion() throws {
+        let guide = try Self.releasingGuide()
+        // The examples use 1.0.0. Any other number names a release and goes stale.
+        #expect(
+            guide.matches(of: /[0-9]+\.[0-9]+\.[0-9]+/).allSatisfy { $0.output == "1.0.0" })
+        let cut = ReadmeTests.flat(try ReadmeTests.section("Cut a release", of: guide))
+        let order = [
+            "Change a moved line only when it is wrong under the new heading: put the new version where the line names the shipped release as the current one, and correct a line that a later change made false.",
+            "Add the shipped entry's pin as step 3 says. Then land all of it as one change.",
+            "Pin the entry it released in the change that starts the next release (step 1), not in a change of its own",
+            "A run builds the commit that `main` is at, so land nothing on `main` between the two runs.",
+        ]
+        let miss = ReadmeTests.outOfOrder(order, in: cut)
+        #expect(miss == nil, "\(miss ?? "")")
+        let source = try String(
+            contentsOf: Support.root.appendingPathComponent(
+                "Tests/CLITests/ReleaseScriptTests.swift"), encoding: .utf8
+        ).split(separator: "\n", omittingEmptySubsequences: false)
+        let pin = try #require(Self.shippedNotes[Self.previous])
+        let start = try #require(source.firstIndex { $0 == "        \"\(Self.previous)\": Pin(" })
+        let written = source[start..<start + 3].map {
+            $0.dropFirst(8).replacingOccurrences(of: Self.previous, with: "<version>")
+                .replacingOccurrences(of: "\(pin.bytes)", with: "<count>")
+                .replacingOccurrences(of: pin.sha256, with: "<SHA-256>")
+        }
+        let shown = try Self.guideBlock(
+            "Cut a release", startingWith: "\"<version>\": Pin(")
+        #expect(shown == written, "\(shown)\n\(written)")
+    }
+
     /// The make-public steps name no commit count, set the `main` ruleset Active, and give the
     /// organization path for restricting tag creation: an app the organization owns, its key in
     /// an environment only the release job reads, the workflow changed first, and the rulesets
@@ -671,6 +707,12 @@ import Testing
             drift(
                 "packaging/agent-balancer.rb", "class AgentBalancer < Formula",
                 "class Other < Formula", "class AgentBalancer < Formula"),
+            drift(
+                "packaging/agent-balancer.rb", "  url \"@URL@\"\n", "  url \"@URL@/x\"\n",
+                "packaging/agent-balancer.rb lacks the line:   url \"@URL@\""),
+            drift(
+                "packaging/agent-balancer.rb", "  url \"@URL@\"\n", "   url \"@URL@\"\n",
+                "packaging/agent-balancer.rb lacks the line:   url \"@URL@\""),
         ]
     }
 
@@ -940,6 +982,403 @@ import Testing
         let refusal = "package-release: the packaged tool links a library outside"
         #expect(out.status == (refuses ? 1 : 0), "\(printed)")
         #expect(printed.contains(refusal) == refuses, "\(printed)")
+    }
+
+    // MARK: The release run installs what it built
+
+    static let smokeName = "Install the release formula from a local tap"
+    static let smokeRefusal =
+        "FAIL release: .github/workflows/release.yml must install the formula it built from a"
+        + " local tap after Package and before Attest"
+    static let defaultsRefusal =
+        "FAIL release: .github/workflows/release.yml has a defaults: key on line "
+
+    static func workflow(_ name: String) throws -> String {
+        try String(
+            contentsOf: Support.root.appendingPathComponent(".github/workflows/\(name)"),
+            encoding: .utf8)
+    }
+
+    /// The step names of a workflow's job, in order.
+    static func stepNames(_ workflow: String) -> [String] {
+        let head = "      - name: "
+        return workflow.split(separator: "\n").compactMap {
+            $0.hasPrefix(head) ? String($0.dropFirst(head.count)) : nil
+        }
+    }
+
+    /// The text of the step `name`, from its name line up to the next step.
+    static func stepText(_ name: String, in workflow: String) throws -> String {
+        let start = try #require(workflow.range(of: "      - name: \(name)\n"), "\(name)")
+        let rest = workflow[start.upperBound...]
+        let end = rest.range(of: "\n      - ")?.lowerBound ?? rest.endIndex
+        return String(workflow[start.lowerBound..<end]) + "\n"
+    }
+
+    /// The lines of the `run: |` script of the step `name`, with the script's indent taken off.
+    static func stepScript(_ name: String, in workflow: String) throws -> [String] {
+        let lines = try stepText(name, in: workflow).split(
+            separator: "\n", omittingEmptySubsequences: false
+        ).map(String.init)
+        let run = try #require(lines.firstIndex(of: "        run: |"), "\(name)")
+        return lines[(run + 1)...].filter { !$0.isEmpty }.map { String($0.dropFirst(10)) }
+    }
+
+    /// The release run installs the formula it packaged, from a local tap, after Package and
+    /// before Attest, runs CI's checks on it and removes it, with no permission, secret, action
+    /// or condition of its own.
+    @Test func theReleaseRunInstallsWhatItBuiltBetweenPackageAndAttest() throws {
+        let release = try Self.workflow("release.yml")
+        let names = Self.stepNames(release)
+        let package = try #require(names.firstIndex(of: "Package"))
+        #expect(Array(names[package...]) == ["Package", Self.smokeName, "Attest", "Publish"])
+        let step = try Self.stepText(Self.smokeName, in: release)
+        #expect(
+            step.hasPrefix(
+                "      - name: \(Self.smokeName)\n        env:\n"
+                    + "          HOMEBREW_NO_AUTO_UPDATE: \"1\"\n"
+                    + "          HOMEBREW_NO_INSTALL_FROM_API: \"1\"\n        run: |\n"), "\(step)")
+        for word in ["uses:", "secrets", "permissions", "token", "if:", "continue-on-error"] {
+            #expect(!step.contains(word), "\(word)")
+        }
+        let script = try Self.stepScript(Self.smokeName, in: release).joined(separator: "\n")
+        let checks = try Self.stepScript(
+            "Check the installed tool", in: try Self.workflow("ci.yml"))
+        #expect(checks.count == 6)
+        let order =
+            [
+                "Expected one tool archive in build/release.", "brew tap-new --no-git local/ab",
+                "brew trust --formula local/ab/agent-balancer",
+                "brew install local/ab/agent-balancer",
+            ] + checks + ["brew uninstall local/ab/agent-balancer"]
+        let miss = ReadmeTests.outOfOrder(order, in: script)
+        #expect(miss == nil, "\(miss ?? "")")
+    }
+
+    /// A change that would let a release attest, publish and tag a formula it never installed.
+    enum SmokeBreak: String, CaseIterable, Sendable {
+        case removed, afterAttest, beforePackage, noFileURL, noInstall, noTest, noUninstall
+        case skipped, mayFail, endsEarly, attestAlways, attestMayFail
+        case stepShell, workflowDefaults, jobDefaults
+
+        var setsDefaults: Bool { self == .workflowDefaults || self == .jobDefaults }
+    }
+
+    static func broken(_ workflow: String, by change: SmokeBreak) throws -> String {
+        let step = try stepText(smokeName, in: workflow)
+        let without = workflow.replacingOccurrences(of: step, with: "")
+        let name = "      - name: \(smokeName)\n"
+        let install = "          brew install local/ab/agent-balancer\n"
+        let attest = "      - name: Attest\n"
+        func replaced(_ line: String, by text: String) -> String {
+            #expect(workflow.components(separatedBy: line).count == 2, "\(line)")
+            return workflow.replacingOccurrences(of: line, with: text)
+        }
+        func cut(_ line: String) -> String { replaced(line, by: "") }
+        switch change {
+        case .removed: return without
+        case .afterAttest:
+            return without.replacingOccurrences(
+                of: "      - name: Publish\n", with: step + "      - name: Publish\n")
+        case .beforePackage:
+            return without.replacingOccurrences(
+                of: "      - name: Package\n", with: step + "      - name: Package\n")
+        case .noFileURL: return workflow.replacingOccurrences(of: "file://", with: "")
+        case .noInstall: return cut(install)
+        case .noTest: return cut("          brew test local/ab/agent-balancer\n")
+        case .noUninstall: return cut("          brew uninstall local/ab/agent-balancer\n")
+        case .skipped:
+            return workflow.replacingOccurrences(of: name, with: name + "        if: false\n")
+        case .mayFail:
+            return workflow.replacingOccurrences(
+                of: name, with: name + "        continue-on-error: true\n")
+        case .endsEarly: return replaced(install, by: "          exit 0\n" + install)
+        case .attestAlways: return replaced(attest, by: attest + "        if: always()\n")
+        case .attestMayFail:
+            return replaced(attest, by: attest + "        continue-on-error: true\n")
+        // A shell of its own runs the script without the stop on error.
+        case .stepShell:
+            return workflow.replacingOccurrences(of: name, with: name + "        shell: bash {0}\n")
+        case .workflowDefaults:
+            return replaced(
+                "\njobs:\n",
+                by: "\ndefaults:\n  run:\n    shell: bash {0}\n\njobs:\n")
+        case .jobDefaults:
+            return replaced(
+                "    steps:\n",
+                by: "    defaults:\n      run:\n        shell: bash {0}\n    steps:\n")
+        }
+    }
+
+    @Test(arguments: SmokeBreak.allCases)
+    func aReleaseRunThatCouldAttestWhatItNeverInstalledFails(change: SmokeBreak) throws {
+        let fm = FileManager.default
+        let root = try Support.makeTempDir()
+        defer { try? fm.removeItem(at: root) }
+        try Self.copy(to: root)
+        let url = root.appendingPathComponent(".github/workflows/release.yml")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let changed = try Self.broken(text, by: change)
+        #expect(changed != text)
+        try changed.write(to: url, atomically: true, encoding: .utf8)
+        let out = try Self.runCheck(in: root)
+        let printed = String(decoding: out.stderr, as: UTF8.self)
+        #expect(out.status == 1, "\(printed)")
+        // The install step is in its place when only a defaults: key is refused.
+        #expect(printed.contains(Self.smokeRefusal) != change.setsDefaults, "\(printed)")
+        #expect(printed.contains(Self.defaultsRefusal) == change.setsDefaults, "\(printed)")
+    }
+
+    /// A tail such as `|| true` on any command of the install step lets that command fail and the
+    /// run go on to attest, so the check matches each command line whole.
+    @Test func aTailOnAnyCommandOfTheInstallStepFails() throws {
+        let fm = FileManager.default
+        let root = try Support.makeTempDir()
+        defer { try? fm.removeItem(at: root) }
+        try Self.copy(to: root)
+        let url = root.appendingPathComponent(".github/workflows/release.yml")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let step = try Self.stepText(Self.smokeName, in: text)
+        let lines = step.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let run = try #require(lines.firstIndex(of: "        run: |"))
+        let commands = lines.indices.filter { index in
+            let line = lines[index].trimmingCharacters(in: .whitespaces)
+            return index > run && !line.isEmpty && !line.hasPrefix("#")
+        }
+        for line in [
+            "          brew install local/ab/agent-balancer",
+            "          brew test local/ab/agent-balancer",
+            "          test ! -e \"$HOME/.agent-balancer\"",
+        ] {
+            #expect(commands.contains { lines[$0] == line }, "\(line)")
+        }
+        for index in commands {
+            var changed = lines
+            changed[index] += " || true"
+            try text.replacingOccurrences(of: step, with: changed.joined(separator: "\n"))
+                .write(to: url, atomically: true, encoding: .utf8)
+            let out = try Self.runCheck(in: root)
+            let printed = String(decoding: out.stderr, as: UTF8.self)
+            #expect(out.status == 1, "\(lines[index]): \(printed)")
+            #expect(printed.contains(Self.smokeRefusal), "\(lines[index]): \(printed)")
+        }
+    }
+
+    /// What one run of the install step's script did: its exit status, its errors, each call
+    /// the fake `brew` received and the formula it wrote into the tap.
+    struct SmokeRun {
+        var status: Int32
+        var stderr: String
+        var calls: [String]
+        var tapFormula: String?
+    }
+
+    static let fakeBrew = """
+        #!/bin/bash
+        printf '%s\\n' "$*" >> "$FAKE/calls.log"
+        case "$1" in
+          tap-new) mkdir -p "$FAKE/tap" ;;
+          --repository) echo "$FAKE/tap" ;;
+          --prefix) echo "$FAKE/prefix" ;;
+          trust) if [ "$2" = --help ]; then [ "$FAKE_TRUST" = 1 ]; exit; fi ;;
+          install)
+            [ "$FAKE_INSTALL" = ok ] || exit 1
+            mkdir -p "$FAKE/prefix/bin" "$FAKE/prefix/share/agent-balancer/skill/agent-balancer"
+            printf '#!/bin/bash\\necho 1.0.0\\n' > "$FAKE/prefix/bin/agent-balancer"
+            chmod 755 "$FAKE/prefix/bin/agent-balancer"
+            : > "$FAKE/prefix/share/agent-balancer/skill/agent-balancer/SKILL.md" ;;
+          info) echo 'Run `agent-balancer uninstall` in your own terminal.' ;;
+          test | uninstall) ;;
+          *) exit 2 ;;
+        esac
+        """
+
+    /// The formula the Package step writes, from the real template, for version 1.0.0.
+    static func packagedFormula() throws -> String {
+        try String(
+            contentsOf: Support.root.appendingPathComponent("packaging/agent-balancer.rb"),
+            encoding: .utf8
+        )
+        .replacingOccurrences(of: "@OWNER@", with: "example")
+        .replacingOccurrences(
+            of: "@URL@",
+            with: "https://github.com/example/agent-balancer/releases/download/1.0.0/a.tar.gz"
+        )
+        .replacingOccurrences(of: "@VERSION@", with: "1.0.0")
+        .replacingOccurrences(of: "@SHA256@", with: String(repeating: "ab", count: 32))
+    }
+
+    /// Runs the install step's script in a checkout `work` whose build/release holds the given
+    /// archives and formula, with a fake `brew` first on a PATH that holds no real Homebrew.
+    static func runSmoke(
+        archives: [String] = ["agent-balancer-1.0.0-arm64.tar.gz"], formula: String? = nil,
+        trust: Bool = true, install: Bool = true
+    ) throws -> (run: SmokeRun, work: URL, before: [String: Data], after: [String: Data]) {
+        let fm = FileManager.default
+        let work = try Support.makeTempDir()
+        let fake = try Support.makeTempDir()
+        defer { try? fm.removeItem(at: fake) }
+        let release = work.appendingPathComponent("build/release")
+        try fm.createDirectory(at: release, withIntermediateDirectories: true)
+        for name in archives {
+            try Data("archive \(name)".utf8).write(to: release.appendingPathComponent(name))
+        }
+        try Data("zip".utf8).write(to: release.appendingPathComponent("AgentBalancerBar.zip"))
+        try (formula ?? packagedFormula()).write(
+            to: release.appendingPathComponent("agent-balancer.rb"), atomically: true,
+            encoding: .utf8)
+        func files() throws -> [String: Data] {
+            var all: [String: Data] = [:]
+            for name in try fm.contentsOfDirectory(atPath: release.path) {
+                all[name] = try Data(contentsOf: release.appendingPathComponent(name))
+            }
+            return all
+        }
+        let before = try files()
+        let bin = fake.appendingPathComponent("bin")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try fm.createDirectory(
+            at: fake.appendingPathComponent("home"), withIntermediateDirectories: true)
+        try fakeBrew.write(
+            to: bin.appendingPathComponent("brew"), atomically: true, encoding: .utf8)
+        try fm.setAttributes(
+            [.posixPermissions: 0o755], ofItemAtPath: bin.appendingPathComponent("brew").path)
+        let script = try stepScript(smokeName, in: try workflow("release.yml"))
+        let out = try Support.run(
+            URL(fileURLWithPath: "/bin/bash"),
+            ["-e", "-c", (["cd \"$1\""] + script).joined(separator: "\n"), "smoke", work.path],
+            env: [
+                "PATH": "\(bin.path):\(fake.path)/prefix/bin:/usr/bin:/bin",
+                "HOME": fake.appendingPathComponent("home").path, "FAKE": fake.path,
+                "FAKE_TRUST": trust ? "1" : "0", "FAKE_INSTALL": install ? "ok" : "fail",
+            ])
+        let calls =
+            (try? String(
+                contentsOf: fake.appendingPathComponent("calls.log"), encoding: .utf8)) ?? ""
+        let run = SmokeRun(
+            status: out.status, stderr: String(decoding: out.stderr, as: UTF8.self),
+            calls: calls.split(separator: "\n").map(String.init),
+            tapFormula: try? String(
+                contentsOf: fake.appendingPathComponent("tap/Formula/agent-balancer.rb"),
+                encoding: .utf8))
+        return (run, work, before, try files())
+    }
+
+    static let installCalls = [
+        "tap-new --no-git local/ab", "--repository local/ab", "trust --help",
+        "trust --formula local/ab/agent-balancer", "install local/ab/agent-balancer", "--prefix",
+        "--prefix", "test local/ab/agent-balancer", "info local/ab/agent-balancer",
+        "uninstall local/ab/agent-balancer",
+    ]
+
+    /// The tap formula is the packaged one with only its url pointed at the archive in
+    /// build/release, so Homebrew checks the bytes that ship; the step writes nothing there.
+    @Test func theInstallStepPointsOnlyTheURLAtTheArchiveAndWritesNothingInTheBuild() throws {
+        let smoke = try Self.runSmoke()
+        defer { try? FileManager.default.removeItem(at: smoke.work) }
+        #expect(smoke.run.status == 0, "\(smoke.run.stderr)")
+        #expect(smoke.run.calls == Self.installCalls)
+        let packaged = try Self.packagedFormula().components(separatedBy: "\n")
+        let written = try #require(smoke.run.tapFormula).components(separatedBy: "\n")
+        let url = try #require(packaged.firstIndex { $0.hasPrefix("  url \"") })
+        var want = packaged
+        want[url] =
+            "  url \"file://\(smoke.work.path)/build/release/agent-balancer-1.0.0-arm64.tar.gz\""
+        #expect(written == want)
+        #expect(packaged.contains("  sha256 \"\(String(repeating: "ab", count: 32))\""))
+        #expect(smoke.after == smoke.before)
+    }
+
+    @Test(
+        arguments: [
+            [], ["agent-balancer-1.0.0-arm64.tar.gz", "agent-balancer-1.0.1-arm64.tar.gz"],
+        ] as [[String]])
+    func theInstallStepStopsUnlessExactlyOneArchiveIsThere(archives: [String]) throws {
+        let smoke = try Self.runSmoke(archives: archives)
+        defer { try? FileManager.default.removeItem(at: smoke.work) }
+        #expect(smoke.run.status == 1)
+        #expect(smoke.run.stderr == "Expected one tool archive in build/release.\n")
+        #expect(smoke.run.calls.isEmpty)
+        #expect(smoke.after == smoke.before)
+    }
+
+    /// A template with no url line, or two, would install something other than the archive.
+    @Test(arguments: [0, 2])
+    func theInstallStepStopsUnlessExactlyOneLineChanges(urlLines: Int) throws {
+        let packaged = try Self.packagedFormula().components(separatedBy: "\n")
+        let url = try #require(packaged.firstIndex { $0.hasPrefix("  url \"") })
+        var lines = packaged
+        if urlLines == 0 { lines.remove(at: url) } else { lines.insert(packaged[url], at: url) }
+        let smoke = try Self.runSmoke(formula: lines.joined(separator: "\n"))
+        defer { try? FileManager.default.removeItem(at: smoke.work) }
+        #expect(smoke.run.status == 1)
+        #expect(
+            smoke.run.stderr
+                == "The tap formula must differ from build/release/agent-balancer.rb in its url line only.\n"
+        )
+        #expect(smoke.run.calls == ["tap-new --no-git local/ab", "--repository local/ab"])
+    }
+
+    /// An older Homebrew without `brew trust` installs without it; a failed install stops the
+    /// step before its checks and the removal.
+    @Test func theInstallStepTrustsOnlyWhereHomebrewCanAndStopsOnAFailedInstall() throws {
+        let untrusted = try Self.runSmoke(trust: false)
+        defer { try? FileManager.default.removeItem(at: untrusted.work) }
+        #expect(untrusted.run.status == 0, "\(untrusted.run.stderr)")
+        #expect(
+            untrusted.run.calls
+                == Self.installCalls.filter { $0 != "trust --formula local/ab/agent-balancer" })
+        let failed = try Self.runSmoke(install: false)
+        defer { try? FileManager.default.removeItem(at: failed.work) }
+        #expect(failed.run.status != 0)
+        #expect(failed.run.calls == Array(Self.installCalls.prefix(5)))
+    }
+
+    /// No workflow runs on a push: CI runs on pull requests and by hand, the release by hand.
+    @Test func noWorkflowRunsOnAPush() throws {
+        let ci = try Self.workflow("ci.yml")
+        #expect(ci.contains("\non:\n  pull_request:\n  workflow_dispatch:\n\n"))
+        let release = try Self.workflow("release.yml")
+        #expect(release.contains("\non:\n  workflow_dispatch:\n    inputs:\n"))
+        let folder = Support.root.appendingPathComponent(".github/workflows")
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(files.contains("ci.yml") && files.contains("release.yml"))
+        for file in files where file.hasSuffix(".yml") || file.hasSuffix(".yaml") {
+            let text = try String(
+                contentsOf: folder.appendingPathComponent(file), encoding: .utf8)
+            #expect(text.contains("\non:\n"), "\(file)")
+            #expect(text.firstMatch(of: /(?m)^on:[ \t]*[^ \t\n#]/) == nil, "\(file)")
+            #expect(
+                text.firstMatch(of: /(?m)^[ \t]*-?[ \t]*["']?push["']?[ \t]*(:|$)/) == nil,
+                "\(file)")
+        }
+    }
+
+    /// The release guide, the contributing guide and the architecture say which runs cover
+    /// `main` and the release.
+    @Test func theDocsSayWhichRunsCoverMainAndTheRelease() throws {
+        let runs =
+            "CI runs on every pull request and by hand (Run workflow); a push to `main` starts no"
+            + " run, and the release run repeats the full check before it packages anything."
+        let check = ReadmeTests.flat(
+            try ReadmeTests.section("Check the files locally", of: Self.releasingGuide()))
+        #expect(check.contains(runs))
+        let contributing = ReadmeTests.flat(
+            try String(
+                contentsOf: Support.root.appendingPathComponent("CONTRIBUTING.md"), encoding: .utf8
+            ))
+        #expect(contributing.contains(runs))
+        let cut = ReadmeTests.flat(
+            try ReadmeTests.section("Cut a release", of: Self.releasingGuide()))
+        #expect(
+            cut.contains(
+                "Before it attests anything, the run installs the formula it built from a local tap, pointed at the archive it will publish, runs `brew test` and removes it. When that fails, the run stops and no release or tag is made."
+            ))
+        let architecture = try ContractAndArchitectureTextTests.prose("docs/ARCHITECTURE.md")
+        #expect(
+            architecture.contains(
+                "when the tag already exists on origin at another commit, and installs the packaged formula from a local tap before it attests"
+            ))
     }
 
     // MARK: CI's time limits and concurrency

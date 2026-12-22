@@ -136,7 +136,7 @@ import Testing
         #expect(hooks.isLinked("spare"))
         #expect(hooks.entries(for: "spare").count == 3)
         #expect(hooks.sharesSettings("spare"))
-        // Never linked: the per-account state and the session records.
+        // `link` leaves the per-account state and the session records alone.
         for name in ["projects", "plugins", "sessions", ".claude.json"] {
             #expect(try destination(context, name) == nil)
         }

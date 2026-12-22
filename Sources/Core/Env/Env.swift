@@ -6,12 +6,23 @@ public enum Env {
         ProcessInfo.processInfo.environment
     }
 
-    /// The real user's home folder as the user database names it, or nil when it names none. No
-    /// environment variable moves it, `CFFIXED_USER_HOME` included.
-    static func userDatabaseHome() -> String? {
-        guard let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir else { return nil }
-        return String(cString: dir)
+    /// The real user's name and home folder.
+    public struct UserRecord: Equatable, Sendable {
+        public let name: String
+        public let home: String
     }
+
+    /// The real user as the user database names them, or nil when it holds no record. The one place
+    /// the tool reads that database. No environment variable moves it, `CFFIXED_USER_HOME` included.
+    public static func userRecord() -> UserRecord? {
+        guard let entry = getpwuid(getuid()), let name = entry.pointee.pw_name,
+            let dir = entry.pointee.pw_dir
+        else { return nil }
+        return UserRecord(name: String(cString: name), home: String(cString: dir))
+    }
+
+    /// The home folder of that record.
+    static func userDatabaseHome() -> String? { userRecord()?.home }
 }
 
 /// Where the tool runs: the home folder and the environment it was started with.

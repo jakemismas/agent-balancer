@@ -23,6 +23,10 @@ public enum ProtectedEnv {
     /// The one `CLAUDE_CODE_` name that is not protected: it marks a chat's tool shell.
     public static let childSessionVariable = "CLAUDE_CODE_CHILD_SESSION"
 
+    /// The editor's on or off switch for file checkpoints, which "Rewind code" needs. It is
+    /// protected, but a launcher keeps it: it holds no account, address, credential or hook setting.
+    public static let checkpointVariable = "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"
+
     /// Claude Code's variable for the job folder of the session a command runs in.
     public static let jobDirVariable = "CLAUDE_JOB_DIR"
 
@@ -89,8 +93,8 @@ public enum ProtectedEnv {
         behaviorNames.contains(name) || settingsSourceNames.contains(name)
     }
 
-    /// Names a launcher removes whether or not they are set, besides what `isProtected` finds in
-    /// the ambient environment.
+    /// Names a launcher removes whether or not they are set, besides what `Recipe.unsetNames` finds
+    /// in the ambient environment.
     public static var baselineUnset: [String] {
         [configDirVariable, tokenVariable] + keyNames
             + [

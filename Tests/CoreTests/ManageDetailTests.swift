@@ -68,7 +68,7 @@ import Testing
 
     static let folder = #"""
         "label": "lab", "email": "lab@example.com", "role": "pool", "kind": "folder", "state": "ok",
-        "linked": true, "planTier": "max_5x", "signInCheck": "signed_in",
+        "linked": true, "sessionsShared": true, "planTier": "max_5x", "signInCheck": "signed_in",
         "signIn": { "endsAt": "2026-11-20T08:00:00Z", "latestEndsAt": null,
           "endsSource": "auth-json", "level": "notice", "command": "agent-balancer login lab" },
         "warnings": [ { "code": "login_expiring", "text": "Login expires Nov 20." } ],
@@ -149,6 +149,7 @@ import Testing
         #expect(panel.signIn == nil && panel.fixCommand == "agent-balancer login lab")
         #expect(panel.folderPath == "~/.agent-balancer/accounts/lab/.claude")
         #expect(panel.sharedText == "Linked \u{00B7} checked 3 min ago")
+        #expect(panel.sharedSessions?.row.spoken == "Shared sessions, On")
     }
 
     // MARK: Without each value
@@ -183,7 +184,9 @@ import Testing
                         panel.limited, panel.inUse, panel.latestEnd, panel.endsText,
                     ]
                 rows += panel.warnings
+                rows += panel.sharedSessions.map { [$0.row] } ?? []
                 let place = "\(kind) \(bits)"
+                #expect((panel.sharedSessions != nil) == (kind == Kind.folder), "\(place)")
                 for row in rows {
                     #expect(!row.name.isEmpty && !row.value.isEmpty, "\(place): \(row)")
                     #expect(row.spoken == row.name + ", " + row.value, "\(place)")
@@ -209,9 +212,11 @@ import Testing
                 #expect(
                     panel.usage[1].value == (has("weekly") ? "42% used" : "No reading yet"),
                     "\(place)")
+                // A week with a reading had a reply, so the menu's words stand in for the window.
+                let unread = has("weekly") ? "No 5-hour use reported" : "No reading yet"
                 let five =
                     has("fiveHour")
-                    ? "18% used" : (has("noLimit") ? "No limit, by your setting" : "No reading yet")
+                    ? "18% used" : (has("noLimit") ? "No limit, by your setting" : unread)
                 #expect(panel.usage[0].value == five, "\(place)")
                 #expect(
                     panel.usage[2].value

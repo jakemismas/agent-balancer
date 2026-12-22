@@ -127,6 +127,10 @@ struct MatrixRun: Sendable {
     var input: String? = nil
     var rule: String? = nil
     var before: [[String]] = []
+    /// The one account that trusts the folder of the run, in place of the default folder's.
+    var trusting: String? = nil
+    /// Whether the account `spare` shares its sessions before the run.
+    var sharing = false
 }
 
 @Suite struct LeakMatrixTests {
@@ -156,6 +160,10 @@ struct MatrixRun: Sendable {
             ],
             "unlink": [MatrixRun(args: ["unlink", "spare"])],
             "verify": [MatrixRun(args: ["verify", "spare"]), MatrixRun(args: ["verify", "cx"])],
+            "share-sessions": [
+                MatrixRun(args: ["share-sessions", "spare", "on"], input: "spare\n"),
+                MatrixRun(args: ["share-sessions", "spare", "off"], sharing: true),
+            ],
             "refresh": [
                 MatrixRun(args: ["refresh"]), MatrixRun(args: ["refresh", "--force"]),
                 MatrixRun(args: ["refresh", "--force", "--label", "cx"]),
@@ -205,6 +213,8 @@ struct MatrixRun: Sendable {
                 MatrixRun(args: ["run", "--print-command", "main"]),
                 MatrixRun(args: ["run", "main"]), MatrixRun(args: ["run", "cx"]),
                 MatrixRun(args: ["run", "cfx"]),
+                // A reader saves the settings verdict first, so this one copies trust and starts.
+                MatrixRun(args: ["run", "main"], before: [["doctor"]], trusting: "spare"),
             ],
             "uninstall": [MatrixRun(args: ["uninstall"])],
             "signin-check": [MatrixRun(args: ["signin-check"])],
@@ -227,6 +237,7 @@ struct MatrixRun: Sendable {
                     input: mcpSession(MCPWire.call(1, "pick", "{\"task\":\"mix\"}"))),
                 MatrixRun(args: ["mcp", "--print-config"]),
             ],
+            "trust ensure": [MatrixRun(args: ["trust", "ensure", "spare"])],
         ]
     }
 
@@ -305,6 +316,30 @@ struct MatrixRun: Sendable {
         try cli.fake("codex-stdout.txt", vendor)
         try plantCodexReplies(cli, canaries, reply)
         try plantAgyReplies(cli, canaries, reply)
+        try plantTrustReplies(cli, canaries)
+    }
+
+    /// What the fake `claude` answers to the two trust calls. Claude Code describes the account in
+    /// both answers, so each holds every planted fact, on standard output and on standard error. The
+    /// default folder trusts the folder the matrix runs in and `spare` does not, so
+    /// `trust ensure spare` goes all the way.
+    static func plantTrustReplies(_ cli: CLIHome, _ canaries: [Canary]) throws {
+        let facts = canaries.enumerated().map { "\"fact\($0)\":\"\($1.value)\"" }
+            .joined(separator: ",")
+        try cli.fake("version.txt", "2.1.354 (Claude Code)\n")
+        try letOnly("default", trust: FileManager.default.currentDirectoryPath, cli)
+        try cli.fake("trust-extra.txt", facts)
+        try cli.fake("trust-report-stderr.txt", "{\(facts)}\n")
+        try cli.fake("control-noise.txt", "{\"type\":\"system\",\(facts)}\n")
+        try cli.fake("control-reply.json", "{\(facts),\"workspace_trust_recorded\":true}")
+        try cli.fake("control-stderr.txt", "{\(facts)}\n")
+    }
+
+    /// Makes `account`, `default` or `spare`, the only one that trusts the folder `path`.
+    static func letOnly(_ account: String, trust path: String, _ cli: CLIHome) throws {
+        for name in ["default", "spare"] {
+            try cli.fake("trusted-\(name).txt", name == account ? path + "\n" : "")
+        }
     }
 
     /// What the fake `agy` answers: a reply in the reader's shape, with the planted email,
@@ -406,6 +441,10 @@ struct MatrixRun: Sendable {
         let token = LeakMatrix.named(canaries, "oauth-token").value
         try cli.settings("{\"env\":{\"AB_PLANTED\":\"\(token)\"}}")
         try EngineHomes.plant(EngineHomes.signIns(), under: cli.home)
+        // What `share-sessions` shares, so its runs reach the change.
+        try FileManager.default.createDirectory(
+            at: context.defaultClaudeFolder.appendingPathComponent("sessions"),
+            withIntermediateDirectories: true)
         let env = environment(canaries)
         _ = try cli.run(["add", "tok"], env: env)
         _ = try cli.run(["login", "tok", "--paste"], env: env, stdin: token + "\n")
@@ -480,6 +519,14 @@ struct MatrixRun: Sendable {
                 defer { cli.cleanup() }
                 try Self.plantReplies(cli, canaries, reply)
                 for step in Self.beforeSteps(run, canaries) { _ = try cli.run(step, env: env) }
+                if let account = run.trusting {
+                    let here = FileManager.default.currentDirectoryPath
+                    try Self.letOnly(account, trust: here, cli)
+                }
+                if run.sharing {
+                    let link = SessionsLink(context: ToolContext(home: cli.home, ambient: [:]))
+                    #expect(try link.turnOn("spare") == .on(kept: nil))
+                }
                 var args = run.args
                 let token = LeakMatrix.named(canaries, "oauth-token").value
                 if let index = args.firstIndex(where: { $0.contains("%@") }) {
@@ -504,17 +551,24 @@ struct MatrixRun: Sendable {
 
     // MARK: the scan itself
 
-    @Test func theScanFindsEveryCanaryWhereItIsNotAllowedAndMasksIt() {
+    /// Each canary as text, as the tool writes it into JSON, and in JSON that is the text of another
+    /// JSON string, as in an MCP reply.
+    @Test func theScanFindsEveryCanaryWhereItIsNotAllowedAndMasksIt() throws {
         let canaries = LeakMatrix.canaries()
+        let encoder = StatusDocument.encoder()
         for canary in canaries {
-            let places = ["stdout": Data(("x " + canary.value + " y").utf8)]
-            let found = LeakMatrix.findings(
-                places, canaries: canaries, command: "doctor", label: "doctor")
-            let isAllowed = LeakMatrix.allowed(canary.name, place: "stdout", command: "doctor")
-            #expect(found.isEmpty == isAllowed, "\(canary.name)")
-            let shown = found.map { LeakMask.masked($0, canaries) }.joined()
-            let leaked = shown.contains(canary.value)
-            #expect(!leaked, "\(canary.name) printed")
+            let text = Data(("x " + canary.value + " y").utf8)
+            let json = try encoder.encode([canary.value])
+            let nested = try encoder.encode([String(decoding: json, as: UTF8.self)])
+            for (form, data) in [("text", text), ("JSON", json), ("JSON in JSON", nested)] {
+                let found = LeakMatrix.findings(
+                    ["stdout": data], canaries: canaries, command: "doctor", label: "doctor")
+                let isAllowed = LeakMatrix.allowed(canary.name, place: "stdout", command: "doctor")
+                #expect(found.isEmpty == isAllowed, "\(canary.name) as \(form)")
+                let shown = found.map { LeakMask.masked($0, canaries) }.joined()
+                let leaked = LeakDetector.contains(Data(shown.utf8), canaries: [canary])
+                #expect(!leaked, "\(canary.name) as \(form) printed")
+            }
         }
     }
 
@@ -907,5 +961,80 @@ struct MatrixRun: Sendable {
             contentsOf: cli.home.appendingPathComponent(Self.defaultSettings), encoding: .utf8)
         let inSettings = settings.contains(token)
         #expect(inSettings)
+    }
+
+    /// Both rows that copy trust read each answer and record it, so their clean scan is not the scan
+    /// of a command that stopped early. `run` checks the sign-in first and copies nothing after a
+    /// failed check, so only the matching reply takes it all the way. Each row then runs once more
+    /// with a report that holds every fact and no trusted value, so its refusal is scanned too.
+    @Test(arguments: Reply.allCases)
+    func bothTrustRowsReadAnswersThatHoldEveryFactAndLeakNone(reply: Reply) throws {
+        let canaries = LeakMatrix.canaries()
+        var rows = [
+            (
+                args: ["trust", "ensure", "spare"], from: "default", to: "spare",
+                refusal: "Error: Claude Code gave no usable trust report for 'spare'"
+            )
+        ]
+        if reply == .matching {
+            rows.append(
+                (
+                    args: ["run", "main"], from: "spare", to: "default",
+                    refusal: "Warning: Claude Code gave no usable trust report for 'main'"
+                ))
+        }
+        for row in rows {
+            let note = row.args.joined(separator: " ") + " " + reply.rawValue
+            let cli = try Self.seed(canaries)
+            defer { cli.cleanup() }
+            try Self.plantReplies(cli, canaries, reply)
+            for answer in [
+                "trust-extra.txt", "trust-report-stderr.txt", "control-reply.json",
+                "control-stderr.txt",
+            ] {
+                let held = Gathered.found(canaries, in: Data(cli.fakeRecord(answer).utf8))
+                #expect(Set(held) == Set(canaries.map(\.name)), "\(answer)")
+            }
+            // In a folder of its own, wherever the test run starts.
+            let folder = cli.home.appendingPathComponent("project")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let resolved = try #require(realpath(folder.path, nil))
+            defer { free(resolved) }
+            let real = String(cString: resolved)
+            try Self.letOnly(row.from, trust: real, cli)
+            var env = ["HOME": cli.home.path, "PATH": "/usr/bin:/bin"]
+            env.merge(Self.environment(canaries)) { $1 }
+            // `run` starts only once a reader has saved its verdict on the settings.
+            _ = try cli.run(["doctor"], env: Self.environment(canaries))
+            func expectNoLeak(_ out: Support.Output, _ note: String) {
+                let found = LeakMatrix.findings(
+                    Self.places(cli, out), canaries: canaries, command: row.args[0], label: note)
+                #expect(found.map { LeakMask.masked($0, canaries) }.isEmpty, "\(found)")
+            }
+            let out = try TestChild(
+                cli.exe, row.args, env: env, in: folder, input: .bytes(Data())
+            ).finish()
+            #expect(out.status == 0, "\(note)")
+            #expect(cli.fakeRecord("trusted-\(row.to).txt") == real + "\n", "\(note)")
+            expectNoLeak(out, note)
+
+            try cli.fake("trust-report-\(row.to).txt", cli.fakeRecord("trust-report-stderr.txt"))
+            // `run` shows its line on a terminal only, and starts the session all the same.
+            let isRun = row.args[0] == "run"
+            // Held open, since the terminal would show the end of its input.
+            let keys = Pipe()
+            defer { try? keys.fileHandleForWriting.close() }
+            let refused = try TestChild(
+                isRun ? URL(fileURLWithPath: "/usr/bin/script") : cli.exe,
+                (isRun ? ["-q", "/dev/null", cli.exe.path] : []) + row.args, env: env, in: folder,
+                input: .handle(keys.fileHandleForReading)
+            ).finish()
+            #expect(refused.status == (isRun ? 0 : 1), "\(note)")
+            let lines = String(decoding: refused.stdout + refused.stderr, as: UTF8.self)
+                .split(whereSeparator: \.isNewline)
+            let isNamed = lines.contains { $0.hasPrefix(row.refusal) }
+            #expect(isNamed, "\(note): no line starts with \(row.refusal)")
+            expectNoLeak(refused, note + " with no usable report")
+        }
     }
 }

@@ -102,7 +102,10 @@ import Testing
         let context = ToolContext(home: URL(fileURLWithPath: "/tmp/ab-env-home"), ambient: ambient)
         let env = ChildEnvironment.person(spec: EngineTable.codex, context: context, configDir: nil)
         // Another vendor's keys are not this child's credentials, so they pass.
-        #expect(Set(env.keys) == ["TERM", "GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY"])
+        #expect(
+            Set(env.keys) == [
+                "USER", "LOGNAME", "TERM", "GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY",
+            ])
     }
 
     @Test func aHomeVariableIsSetOnlyToAFolderThatIsNotTheDefault() {
@@ -111,12 +114,13 @@ import Testing
         let standard = home.appendingPathComponent(".codex", isDirectory: true)
         let made = home.appendingPathComponent(
             ".agent-balancer/engines/codex/cx", isDirectory: true)
+        let name = ["USER": NSUserName(), "LOGNAME": NSUserName()]
         #expect(
             ChildEnvironment.person(spec: EngineTable.codex, context: context, configDir: standard)
-                .isEmpty)
+                == name)
         let env = ChildEnvironment.person(
             spec: EngineTable.codex, context: context, configDir: made)
-        #expect(env == ["CODEX_HOME": made.path])
+        #expect(env == name.merging(["CODEX_HOME": made.path]) { $1 })
     }
 
     // MARK: Codex reads wait as long as Claude's
@@ -244,6 +248,24 @@ import Testing
         let launch = try service.prepareRun(label: "cx", arguments: [])
         #expect(service.abandon(launch) == nil)
         #expect(try LeaseStore(context: w.context).current(now: Date(), leaseMinutes: 60).isEmpty)
+    }
+
+    @Test func aRunWhileThePickLockIsHeldGivesTheOneBusyTextAndTakesNoLease() throws {
+        let (w, base) = try world()
+        var service = base
+        service.lockWaitSeconds = 0
+        let held = try #require(
+            try NoFollowWriter(root: w.context.dataRoot).acquireLock(
+                folders: Layout.locksFolders, name: Layout.pickLockName, wait: 0))
+        defer { held.release() }
+        do {
+            _ = try service.prepareRun(label: "cx", arguments: [])
+            Issue.record("the run started while the lock was held")
+        } catch {
+            #expect(ToolError.text(of: error) == Messages.pickBusy)
+        }
+        #expect(try LeaseStore(context: w.context).current(now: Date(), leaseMinutes: 60).isEmpty)
+        #expect(w.home.fakeLines("codex-args.log").isEmpty)
     }
 
     // MARK: the limit check after a run

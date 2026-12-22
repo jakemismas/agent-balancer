@@ -1,5 +1,178 @@
 # Changelog
 
+## 1.5.0
+
+- Chats on different accounts can now list each other and exchange messages. `agent-balancer
+  share-sessions <label> on` lets a folder account use the default folder's sessions folder, and
+  `off` ends it. Any chat on that account, on your login account, on a token account and on any
+  other account that shares can then send instructions to any of the others. This includes a chat
+  that skips permission prompts, so sharing is off until you turn it on. At a terminal the command
+  says so and asks for the label. It refuses a chat it can recognize, but it cannot stop one that
+  works around the check on purpose. It changes nothing while a session runs on the account, which
+  it names. A finished background session counts here too while its process still runs. When a
+  session record cannot be read, it changes nothing either, and `agent-balancer doctor` names the
+  record. The account's own sessions folder is kept and comes back with `off`. A broken link is a
+  warning, and the account stays in every pick. `unlink`, `remove` and `uninstall` take the link out
+  too.
+- Manage accounts can share a folder account's sessions, with no terminal. The account's panel has a
+  Shared sessions row that says On, Off or Broken, or Not known when the tool cannot tell. The row
+  has a Share sessions button, Stop sharing while it is on, and both while it is broken. Each click
+  opens one sheet and changes nothing until you confirm. The Share sessions sheet says who can then
+  send instructions to each other: any chat on the account, on your login account, on a token
+  account and on any other account that shares, including a chat that skips permission prompts. The
+  Stop sharing sheet says which chats still reach each other while another account shares. Both
+  sheets name the account's running sessions and ask you to close them first, because nothing
+  changes while one runs; the bar at the bottom then shows which. When sharing is broken, Share
+  sessions repairs it and Stop sharing gives it up. Removing an account also ends its sharing, and
+  the Remove sheet says so. With an older command line tool, the bar tells you to update it.
+- After you remove a folder account, the tool says that the folder that stays holds the account's
+  chats and that deleting it deletes them for good. It used to name only the login and the links,
+  and an `unlink` that no longer works by then. Manage accounts shows the same answer in its
+  bottom bar.
+- If you share sessions, turn sharing off before you return to 1.4.0. That version does not know the
+  link, so it counts each shared session once for every account that shares. It also forgets the
+  link when it saves its own links. The account then shares until you delete the link yourself.
+- Trust a project folder once, and your other Claude Code accounts can honor it. Claude Code keeps
+  one list of trusted folders for your login account and your token accounts, and one for each
+  folder account. After you added a folder account, it asked you again for each project you already
+  trust, and from version 2.1.281 on a background session in such a project asked for the trust
+  first, or ended with `Workspace not trusted` where nobody could answer. `agent-balancer run` now
+  copies the trust you gave a folder on one account to the account it starts. On a terminal it says
+  in one line what it copied or why it could not, except for a folder whose trust is never copied,
+  or when no other account has a list that can be asked. When one has, each `run` asks Claude Code
+  about the folder first, which usually takes under 2 seconds. For a session you start another way,
+  also with the line that `agent-balancer run --print-command` prints, run `agent-balancer trust
+  ensure <label>` in the folder first. A launcher can do the same between a pick and a launch: exit
+  code 0 means that the account trusts the folder, and `docs/CONTRACT.md` says what to do on exit
+  code 1. The tool copies trust only when Claude Code itself reports, in the same run, that another
+  of your accounts trusts that folder, and Claude Code records it. When none of your accounts trusts
+  the folder, the tool records nothing, and Claude Code asks you if it needs to. A trusted folder
+  above does not count for the tool, and it never copies trust for your home folder. Claude Code
+  keeps your "don't ask again" answers in the project's own folder, so they count on every account
+  that trusts the folder. To take trust back, remove it on every account: `docs/GUIDE.md` says how,
+  and why one account is not enough. This works with Claude Code 2.1.353 and later 2.1 versions.
+  With any other version the tool copies nothing and says so. With a newer one, a folder that the
+  account already trusts goes on working. `add` and `doctor` no longer ask you to open `claude` once
+  in each project folder. The tool leaves empty lock files, `~/.agent-balancer/locks/trust-*.lock`,
+  that an older version's `uninstall` does not delete: delete them by hand if you return to 1.4.0
+  and uninstall there.
+- The Add an account sheet in Manage accounts shows a folder account's setup as complete once its
+  settings are shared and its sign-in is confirmed: every step then has a check mark. The sheet used
+  to end with a fourth step, to trust each project in Terminal, that never read done.
+- The skill file now has the trust step: before a `claude --bg` or `claude -p` launch, it tells your
+  Claude to run `agent-balancer trust ensure <label>` in the folder the session starts in.
+- The menu says why an account has no five-hour meter, and Manage accounts can set a plan as having
+  no five-hour limit. In the meter's place the menu shows `No 5-hour use reported`, or `No 5-hour
+  limit` once you set it, and Manage accounts says `No 5-hour use reported` too for an account whose
+  week was read. An account with the setting shows the meter again while its reading still holds a
+  five-hour window, because the tool counts that window. When the tool advises `no-limit five_hour`
+  for a pool account, Manage accounts shows a Set no 5-hour limit button that runs it, and the
+  account then ranks by its weekly reset like the others. In the menu the advice is now a Copy
+  button on that line, not a row of its own. Both wait until the account's week was read. The main
+  account keeps the command to copy, because the setting lifts the guard on its five-hour use. While
+  the setting is on, a line under Add main role says that the main role would have no such guard and
+  shows the command that puts it back. The tip of Add main role now says that the role turns the
+  account's Fable launches off unless you allowed them. An account with no five-hour window used to
+  look as if a reading was missing, and only a command in a terminal could say that its plan has no
+  limit.
+- When Claude resets an account's limit before its usual time, the tool now takes the new numbers.
+  It used to keep the highest use it had read until the old reset time, for up to 7 days, so the
+  menu and `agent-balancer status` showed a full account that had room, and every pick sent new
+  chats to your other accounts. One low reading can also be a mistake, so the lower use counts once
+  two readings in a row, at least five minutes apart, show less than before. With the default
+  refresh interval, the new numbers show within about two hours of the reset while the app runs. To
+  see them sooner, run `agent-balancer refresh --force`, wait five minutes and run it again. The
+  Fable meter is read about once a day. When only the Fable limit is reset, the new number can take
+  up to two days, and `refresh --force` does not read it sooner. After an early reset of the week,
+  the old Fable use goes too, unless the week's use fell only a little. When it goes, the next
+  refresh reads the Fable meter again without waiting for its daily probe. Picks for a Fable model
+  also no longer skip an unused account for days after Claude gave its week a new reset time.
+- A main account with no Fable setting now takes no Fable launch. It used to take them. It also
+  takes no pick that names no model, or a model the tool cannot place, because that session can
+  start on a Fable model. So such a pick finds no account (exit 2) more often when your other
+  accounts are full. To allow them again, run `agent-balancer config set <label> fable-launches
+  true`. The same command with `true` or `false` works for each Claude Code account. `config show`
+  prints the setting, with (default) while unset, and `config set-main` says so when the new main
+  account has none.
+- A running `agent-balancer mcp` server keeps the version it started with. After the upgrade,
+  restart each chat or client that uses it.
+- After an account recovers from an error or an end, the events record also says what happened to
+  the limit the error hid: `limit_cleared` or `limited` right after `recovered`. `state/picks.log`
+  and `logs/agent-balancer.log` move to one older copy (`picks.log.1`, `agent-balancer.log.1`) at 1
+  MiB, replacing the copy there, and keep a line another command writes during the move; `uninstall`
+  removes the copies and `doctor` checks them. An older version's `uninstall` leaves these
+  copies: delete them by hand if you return to 1.4.0 and uninstall there.
+- `pick`, `run`, a Codex `run` and every command that changes an account answer a held pick lock
+  with one text, `pick busy: another command is picking or changing accounts. Try again in a
+  moment.` (exit 1), in place of `pick busy` and `Another pick is running. Try again in a moment.`;
+  a match on `pick busy` still works. The contract, the orchestrators page and the skill say to wait
+  10 seconds and pick again, for up to 5 minutes. `pick` reads the default folder's settings and
+  each folder account's links again just before it decides, so an edit made while its probes ran
+  keeps out every account the edit refuses. A stored reading counts only when its source is one a
+  reader writes (`probe`, `app_server`, `usage_command`), so a hand-made `estimate` reading no
+  longer makes a pool account look free; when a refresh of any engine replaces such a file, the log
+  notes it once.
+- While a refresh error shows, the menu's title says when the refresh failed instead of "Updated
+  just now". A usage bar turns red at `picker.limitedAtPercent` when that is below 95, where the
+  tool counts the account as limited. With the default of 95 nothing changes. `status --json` and
+  `state/status.json` add `settings.limitedAtPercent`, the `picker.limitedAtPercent` setting.
+- When a refresh fails, the menu now shows the line of the account that failed. It could show the
+  line of an account that was read well. `agent-balancer run` now checks the settings and a folder
+  account's links again after it waits for another command. It starts nothing when a link no longer
+  holds, or when the settings file was edited meanwhile and neither `agent-balancer doctor` nor a
+  pick has read the edit yet. The skill and the orchestrators page now give the exact text of a busy
+  pick, and the Python example on that page waits 10 seconds and picks again, for up to 5 minutes,
+  in place of ending at the first busy answer. The release check also refuses a workflow that gives
+  the install step a shell of its own, which could let a failed install pass.
+- `doctor`, `refresh`, `pick` and the menu no longer report `Login rejected` for a signed-in account
+  when the program that started them passed no user name. Claude Code answers "signed out" when
+  `USER` is missing from its environment. The tool used to pass `USER` on only when its own caller
+  had it. Every program the tool starts now gets `USER` and `LOGNAME` from your Mac's user record,
+  whatever the caller passes. An account that is signed out for real still reads `Login rejected`.
+  If your own program starts `claude` from a recipe and has no `USER`, set it to your user name.
+- A launcher that excludes every account but one is no longer refused because of its own earlier
+  picks. Each pick reserves part of an account's week for a few minutes, so that picks spread over
+  your accounts, and `pick --caller launcher` used to count those reservations even when `--exclude`
+  left a single account. An editor that reopened several chats at once could then hear that no
+  account has room. The account's own limits still apply, and picks with two or more accounts left
+  count reservations as before. This also holds when the one account left is your main account, so
+  several launches on one reading can fill its five-hour window. A pick of another engine only, such
+  as `--engine codex`, still counts its reservations. A refresh that finds the same use in the same
+  window now moves the time shown for that reading, in `status --json` and in Manage accounts; it
+  used to keep the older time, so an account looked unread after a check that worked. One lower
+  reply in the same window still changes neither the value nor its time.
+- "Rewind code to here" works again in an editor chat that a launcher starts from a pick. An editor
+  turns file checkpoints on with one environment variable,
+  `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`. `pick --caller launcher` and the MCP `pick` no longer
+  list that name in `unsetEnv`, and the launcher texts now say to keep it. Every other
+  `CLAUDE_CODE_*` name but `CLAUDE_CODE_CHILD_SESSION` is still removed, and `run`, the sign-ins and
+  the probes still drop this one. Edits made in a chat that ran without checkpoints cannot be
+  rewound. The text of the MCP `pick` also tells a launcher to set `USER` when its environment has
+  none.
+- When accounts share their Claude Code sessions, `status` and the menu count each session once. A
+  background session counts for the account where its job runs, and a finished one counts for no
+  account, even while its process still runs. A chat counts for the account that holds it. A chat
+  that you moved between accounts is held by both, so it can count for the account it left. A chat
+  you open again from a finished background session counts as in use; it was missing before. `status
+  --json` says for each folder account whether it shares its sessions (`sessionsShared`), and null
+  when the tool cannot tell. A broken sharing link is a warning and never keeps the account out of a
+  pick. The tool interface is now 4.
+- A lock the tool lets go is free at once, even while the tool is starting another program, so a
+  command that needs it next no longer waits for that start.
+- Tests that take a lock again right after it is let go now wait as the tool does, so a busy machine
+  fails them far less often.
+- The release run installs the formula it built from a local tap, runs `brew test` and removes it
+  before it attests anything; when that fails, no release or tag is made. The release check holds
+  the release run's install step to its exact commands and refuses a condition on Attest, so a
+  release cannot attest or publish an archive whose install, checks or `brew test` failed.
+- The release guide pins a shipped changelog entry in the change that starts the next release, not
+  in a change of its own, and shows the pin on the three lines the format lint accepts. Step 1 of
+  Cut a release now says when to change a moved changelog line: only when it is wrong under the new
+  heading. The section After the flip is gone: it named the release in flight, so each version
+  change had to edit it, and most of its steps stand in Cut a release and Update the tap. Its checks
+  for an install from the tap, the attestation among them, are now the last step of Update the tap,
+  and Cut a release says that the final release runs from the same commit as its prerelease.
+
 ## 1.4.0
 
 - The README covers each engine and its status, picking across engines, the MCP server, the status

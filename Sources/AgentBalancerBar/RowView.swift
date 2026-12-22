@@ -160,15 +160,6 @@ struct RowView: View {
                     model: signIn, label: model.label, palette: palette, copy: copy, dim: dim,
                     stepsOpen: stepsOpen)
             }
-            if let hint = model.fiveHourHint {
-                HStack(spacing: 8) {
-                    Text(hint.rowText).font(.ui(10.5)).foregroundStyle(palette.text2)
-                        .lineLimit(1).truncationMode(.tail).opacity(dim)
-                    Spacer(minLength: 0)
-                    CopyChip(text: hint.command, what: "command", copy: copy, outlined: true)
-                }
-                .padding(.top, 3).padding(.leading, 72)
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // Inside the row's one element, so VoiceOver keeps its place while the row sharpens.
@@ -202,10 +193,26 @@ struct RowView: View {
         }
     }
 
+    /// The words in the five-hour meter's place. While the tool advises the no-limit setting,
+    /// the line ends with a Copy button for its command, and the help tag and the button's
+    /// VoiceOver hint say since when no window was seen.
+    private func fiveHourNote(_ note: String) -> some View {
+        HStack(spacing: 8) {
+            Text(note).font(.ui(11)).foregroundStyle(palette.text2).opacity(dim)
+            Spacer(minLength: 0)
+            if let hint = model.fiveHourHint {
+                CopyChip(text: hint.command, what: "command", copy: copy, outlined: true)
+                    .accessibilityHint(hint.rowText)
+            }
+        }
+        .help(model.fiveHourHint?.rowText ?? "")
+    }
+
     @ViewBuilder private var bodyView: some View {
         switch model.body {
         case .meters(let m):
             VStack(alignment: .leading, spacing: MenuMetrics.meterGap) {
+                if let note = m.noFiveHour { fiveHourNote(note) }
                 ForEach(m.ordered, id: \.name) { meter in
                     MeterLine(
                         model: meter, palette: palette,

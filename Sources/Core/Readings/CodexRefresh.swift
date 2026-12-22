@@ -118,6 +118,7 @@ public struct CodexReader: Sendable {
                 .file(
                     Layout.readingsFolders, Layout.readingName(account.label),
                     [.read, .replace, .delete]),
+                .file(Layout.logsFolders, Layout.logName, [.append]),
             ] + own)
         return NoFollowWriter.run(context.dataRoot, plan) {
             do {
@@ -189,7 +190,7 @@ public struct CodexReader: Sendable {
             reading.vendorVersion = version
             // A vendor's "no answer" never lifts a limit it reported before.
             if reading.allowed == nil, stored?.allowed == false { reading.allowed = false }
-            try store.save(reading, label: account.label)
+            try store.saveFromReader(reading, label: account.label)
             return .read(reading)
         }
     }

@@ -22,6 +22,9 @@ public enum StateCode: String, Codable, Sendable, CaseIterable {
     /// A live session names a launch file that `lstat` cannot check, so it may hold a token. A
     /// count only: no event, no path.
     case launchFileUnchecked = "launch_file_unchecked"
+    /// A folder account's sessions link is gone or changed. A warning only: no event, and the
+    /// account stays in every pick.
+    case sessionsLinkBroken = "sessions_link_broken"
 }
 
 public enum Severity: String, Sendable {
@@ -150,6 +153,13 @@ public enum Messages {
 
     public static func linkBroken(_ label: String) -> String {
         "A shared link is broken. Run `agent-balancer link --repair \(Display.safe(label, limit: 32))` in Terminal. If repair refuses, fix the item it names, in the default folder or in the account folder, then run it again."
+    }
+
+    /// The account still works; only the chats of other accounts are out of its sight.
+    public static func sessionsLinkBroken(_ label: String) -> String {
+        let command = "`agent-balancer share-sessions \(Display.safe(label, limit: 32))"
+        return
+            "Session sharing is broken. To share again, press Share sessions in Manage accounts, or run \(command) on` in Terminal. To stop sharing and put the account's own sessions folder back, press Stop sharing, or run \(command) off`."
     }
 
     /// What `verify` adds to the broken-link text when a listed link's default folder item now
@@ -398,8 +408,105 @@ public enum Messages {
             : items.joined()
     }
 
-    public static let trustStep =
-        "Open `claude` once in each project folder on that account, so the folder is trusted there."
+    // MARK: Folder trust. No text names the folder, so none can carry its path.
+
+    static func trustCopied(_ label: String, from other: String) -> String {
+        "'\(Display.safe(label, limit: 32))' now trusts this folder, as '\(Display.safe(other, limit: 32))' does."
+    }
+
+    static func trustedAlready(_ label: String) -> String {
+        "'\(Display.safe(label, limit: 32))' already trusts this folder."
+    }
+
+    static func trustedNowhere(_ label: String) -> String {
+        "No other account of yours trusts this folder, so '\(Display.safe(label, limit: 32))' got no trust."
+    }
+
+    /// How the person gives the folder an answer of its own. Without a label, any account will do.
+    /// The step names `run`, because a typed `claude` starts on the default folder.
+    /// Claude Code asks nothing in a plain folder below a trusted one, so the text also says what to
+    /// do when no question comes. That leaves the check to Claude Code, so no version older than the
+    /// tested ones may get this text.
+    static func acceptTrust(on label: String?) -> String {
+        let step =
+            label.map {
+                "Run `agent-balancer run \(Display.safe($0, limit: 32))` in this folder once and accept Claude Code's question."
+            }
+            ?? "Run `agent-balancer run <label>` in this folder once, for any of your accounts, and accept Claude Code's question."
+        return step
+            + " If it asks nothing there, this folder or one above it is already trusted; then start an interactive or `claude --bg` session, and Claude Code decides."
+    }
+
+    /// What `run` says in place of that step. It never says that Claude Code asks: with `-p`, or
+    /// below a trusted plain folder, it does not.
+    static let trustAskedIfNeeded = "Claude Code asks you if it needs to."
+
+    /// `asked` is the account whose folder the checks refuse.
+    static func trustNotAsked(_ asked: String) -> String {
+        "'\(Display.safe(asked, limit: 32))' was not asked whether it trusts this folder, so no trust was copied."
+    }
+
+    /// `oldest` is the first version whose trust calls were tested, such as 2.1.353. Later versions
+    /// of its first two numbers count too.
+    static func trustVersionUntested(_ version: String, oldest: VendorVersion) -> String {
+        let parts = oldest.parts.map(String.init)
+        let line = parts.prefix(2).joined(separator: ".")
+        return
+            "Trust is copied only with Claude Code \(parts.joined(separator: ".")) and later \(line) versions, and this is \(version)."
+    }
+
+    static let trustVersionUnread = "Claude Code did not say its version, so no trust was copied."
+
+    /// The steps for a version that is asked nothing, where an answer in the folder changes nothing.
+    static let trustUpdate = "Update Claude Code with `claude update`, then run this again."
+    static let trustCheckVersion = "Check that `claude --version` shows one, then run this again."
+
+    /// `asked` is the account that gave no answer.
+    static func trustUnanswered(_ asked: String) -> String {
+        "Claude Code gave no usable trust report for '\(Display.safe(asked, limit: 32))', so its trust could not be checked and none was copied."
+    }
+
+    /// It may have been recorded all the same, so the text does not say that nothing changed.
+    static func trustUnconfirmed(_ label: String) -> String {
+        "Claude Code did not confirm that '\(Display.safe(label, limit: 32))' trusts this folder now."
+    }
+
+    /// The last report says trusted, but for another repository than the one another account trusts.
+    static func trustMoved(_ label: String) -> String {
+        "This folder belongs to another repository now, and '\(Display.safe(label, limit: 32))' may trust that whole repository."
+    }
+
+    static let trustStartNothing = "Start nothing in this folder yet."
+    static let trustTakeBack = "If you did not mean that, end any session here and " + takeBack
+    static let trustEndSession = "End this session if you did not mean that, and " + takeBack
+
+    /// Every account, because the next copy takes that trust for the person's own answer. The guide
+    /// has no path here: an installed tool comes without it.
+    private static let takeBack =
+        "take the trust back on every account. The guide of agent-balancer says how, under \"Trust a folder once\"."
+
+    static func trustBusy(_ label: String) -> String {
+        "Another command is still copying this folder's trust to '\(Display.safe(label, limit: 32))'."
+    }
+
+    static func trustOutOfTime(_ label: String) -> String {
+        "The time to copy this folder's trust to '\(Display.safe(label, limit: 32))' ran out, so nothing was recorded."
+    }
+
+    static let trustTryAgain = "Try again in a moment."
+
+    static func trustOtherEngine(_ label: String, _ engine: String) -> String {
+        "'\(Display.safe(label, limit: 32))' is a \(Display.safe(engine, limit: 32)) account. Trust is copied only between Claude Code accounts."
+    }
+
+    static let trustHomeFolder =
+        "This is your home folder or a folder above it, so trust here would cover all your files and is never copied. Run this in a project folder."
+    static let trustHomeRepository =
+        "This folder belongs to a repository that holds your home folder, so its trust would cover all your files and is never copied. Run `agent-balancer run <label>` in this folder and answer Claude Code's question yourself."
+    static let trustOwnFolder =
+        "This folder belongs to agent-balancer, so its trust is never copied. Run this in a project folder."
+    static let trustFolderGone = "This folder no longer exists. Run this in a project folder."
+
     public static let notCarriedOver =
         "MCP servers and plugins do not carry over to a folder account. Add them in that folder."
 
@@ -442,6 +549,11 @@ public enum Messages {
     /// `status` exits 1 with this when another command held the history lock past the wait.
     public static let statusBusy =
         "status busy: another command is updating the status. Try again."
+
+    /// Every command that takes the pick lock exits 1 with this when another command held it past
+    /// the wait: `pick`, `run`, a Codex `run` and each command that changes an account.
+    public static let pickBusy =
+        "pick busy: another command is picking or changing accounts. Try again in a moment."
 
     /// Printed by `refresh` and `pick` when the status rebuild at their end saved nothing because
     /// another command held the status lock.

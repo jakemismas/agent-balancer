@@ -21,7 +21,14 @@ seconds and wait up to 30 seconds for the pick lock.
 |---|---|---|
 | 0 | A recipe, or none with `--dry-run` | Apply the recipe. With `--dry-run` there is none: `env`, `args`, `launchPrefix`, `launchArgs` and `unsetEnv` are null, so launch nothing |
 | 2 | Nothing fits | Do not launch. Leave the item waiting and show `reason` |
-| 1 | No pick: a refused flag, refused settings, a busy lock or another error | Report the error text. No lease was written, and a launch file stays only when the error names it: never use that file; the commands the error names are for a person in their own terminal |
+| 1 | No pick: a refused flag, refused settings, a busy lock or another error | Retry a `pick busy:` error as the rule below says; report any other error text. No lease was written, and a launch file stays only when the error names it: never use that file; the commands the error names are for a person in their own terminal |
+
+Exit 1 with standard error starting `Error: pick busy:`, or an MCP error text starting
+`pick busy:`, means another agent-balancer command held the pick lock past the 30-second wait,
+and no lease or launch file was written; the status records what its probes found. Wait 10 seconds
+and pick again with the same arguments. A command that changes an account can hold the lock while
+that account's check finishes, up to about 5 minutes with the default timeouts, so stop and report
+the text 5 minutes after the first busy answer. Report any other exit 1 text and do not retry it.
 
 ### Fields stable in schema version 1
 
@@ -51,7 +58,12 @@ A folder account is offered only when its folder is shown to be its own: the sig
 an absolute `configDirectory` that is that folder, and a missing or unclear report refuses the
 account. A shared source that appeared after `link` also refuses it until `link --repair`. If repair
 refuses, its message names the item to fix and the command to run again.
-A damaged `links.json` (including a hook record with a malformed hash) stops `link` and `unlink`, which write nothing and name the command that clears it.
+A damaged `links.json` (including a hook record with a malformed hash) stops `link` and `unlink`,
+which write nothing and name the command that clears it. It also stops `share-sessions` and the
+`remove` of a Claude Code folder account. `share-sessions <label> off` never says that an account
+does not share from a file it cannot read. When the whole file cannot be read, the text also says
+to end the chats of each account that shares, delete its `sessions` link and rename its earlier
+folder back to `sessions`, since the tool no longer knows that link once the file is moved aside.
 
 `configDir` is not a contract field. A caller never builds an account folder path from anything it
 reads.
@@ -66,7 +78,11 @@ reads.
   connectors, Remote Control or claude.ai skills.
 - `--caller typed|launcher`: how the recipe is applied. The default is `typed`.
 - `--exclude <label>`: leave that account out of this pick. Repeat the flag for more labels. Use
-  it for a label your own check refused, or one whose worker just hit a limit.
+  it for a label your own check refused, or one whose worker just hit a limit. When your labels
+  leave a `--caller launcher` pick exactly one of the accounts it judges, open leases do not count
+  against that account. Its own limits still do. This holds for a main account too, so several
+  workers started on one reading can fill its 5-hour window. A pick that judges no Claude Code
+  account, such as `--engine codex`, always counts leases.
 - `--dry-run`: decide only. It writes no lease and no launch file and returns no recipe. A dry run
   refuses a `claude` the tool refuses, as a pick does.
 - `--model <name>`: the model the session starts with. Start `claude` with the same model, or leave
@@ -75,6 +91,13 @@ reads.
   cannot place, such as `default` or `best`, the session may run a Fable model, so `pick` skips
   every account set to refuse Fable launches, does not check Fable room, and says so in `reason`.
   `pick` trusts the name: it does not read what a model name maps to.
+
+The main account refuses Fable launches unless
+`agent-balancer config set <label> fable-launches true` allows them, and a pool account takes them
+unless set to `false`. Upgrade note: a main account with no `fable` key in `config.json` used to
+take Fable launches. It now takes no pick for a Fable model, and no pick with no `--model` or a
+name `pick` cannot place, until that command sets it `true`, so such a pick exits 2 more often
+when the pool is full.
 
 ## Pick across engines
 
@@ -250,15 +273,16 @@ agent-balancer run <label>
 
 starts Codex in your own terminal, with the terminal attached, no argument and your environment
 minus `OPENAI_API_KEY`, `CODEX_API_KEY`, every account home variable (`CLAUDE_CONFIG_DIR`,
-`CODEX_HOME`) and Claude Code's protected group. Other names, such as `GEMINI_API_KEY`, pass. A
-folder account's run then sets `CODEX_HOME` to its folder.
+`CODEX_HOME`) and Claude Code's protected group. Other names, such as `GEMINI_API_KEY`, pass, but
+`USER` and `LOGNAME` hold your own user name, whatever your environment says. A folder account's run
+then sets `CODEX_HOME` to its folder.
 `run` takes no arguments for Codex, and a chat shell gets the line
 to type and exits 1, as for Claude Code. When the session ends, `run` reads the account's usage
 again, as `refresh` does, and records a `limited` event when the vendor says ordinary use is closed
-or a window has reached `picker.limitedAtPercent`, and a `limit_cleared` event when a later read
-shows it open. A failed read records nothing and does not change the exit status, which is the one
-Codex gave. `agent-balancer run --print-command <label>` prints `codex`, for a folder account
-`CODEX_HOME='<folder>' codex`, and starts nothing. It
+or a window has reached `picker.limitedAtPercent`, and a `limit_cleared` event when the read after a
+later `run` shows it open. `refresh` records neither. A failed read records nothing and does not
+change the exit status, which is the one Codex gave. `agent-balancer run --print-command <label>`
+prints `codex`, for a folder account `CODEX_HOME='<folder>' codex`, and starts nothing. It
 refuses and exits 1 while your shell holds `CODEX_HOME`, `OPENAI_API_KEY` or `CODEX_API_KEY`, which
 a typed line cannot remove; another vendor's key does not refuse it. A background read of a Codex
 account waits as long as one of Claude Code does: a reading younger than
@@ -360,15 +384,93 @@ a substitution.
 `claude` with your own environment, minus every name in `unsetEnv` and each name of the protected
 families your environment holds, plus every entry of `env`, and with `args` after your own flags,
 as an argument array. The protected families are every `ANTHROPIC_*` name, every `CLAUDE_CODE_*`
-name but `CLAUDE_CODE_CHILD_SESSION`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`,
-`CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name. `unsetEnv` names every account home variable `env` does
-not set and every credential and sign-in name the tool lists by name, whatever any environment
-holds, but any other family name only when the environment `pick` runs in holds it, and the MCP
-`pick` runs in the server's.
-Never paste any of it into a shell string.
+name but `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`, and every
+`CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name. Keep
+the second of those two, which `unsetEnv` never names: an editor sets it to turn file checkpoints
+on, and without it "Rewind code" fails in the chat you start. `unsetEnv` names every account home
+variable `env` does not set and every credential and sign-in name the tool lists by name, whatever
+any environment holds, but any other family name only when the environment `pick` runs in holds it,
+and the MCP `pick` runs in the server's.
+Never paste any of it into a shell string. When your environment has no `USER`, set it to your user
+name: without it, Claude Code calls a signed-in account signed out.
 
 The tool checks only the `claude` it would start itself, the first of its fixed list that exists
 (docs/ARCHITECTURE.md section 6.2), not the one your typed line or your launcher starts.
+
+## Copy a folder's trust
+
+```
+agent-balancer trust ensure <label>
+```
+
+Claude Code keeps one list of trusted folders for the login account and the token accounts, and one
+for each folder account. `pick` does not check them. From
+version 2.1.281 on, a `claude --bg` launch that cannot ask a person stops in a folder its account does
+not trust. A `claude -p` launch goes on there. Between the pick and the launch, run this command in
+the folder the session starts in, with the `label` of the answer. It copies the trust that the person
+gave the folder on another of their accounts. It takes no path, and the rule is the same inside a
+Claude Code chat shell and outside one. For a launch with `claude --add-dir <folder>`, run it in each
+added folder too: from 2.1.326 on, `claude --bg` refuses an added folder that the account does not
+trust.
+
+The exit code is the answer:
+
+- **Exit 0:** the account trusts the folder. Launch.
+- **Exit 1:** the command found no trust for the folder on the account, or could not check it.
+  Standard error says why in one line. What you do depends on the session:
+  - **Interactive session:** launch it anyway. Claude Code asks the person when it needs to.
+  - **Session that a program starts with `claude --input-format stream-json`:** it asks nothing.
+    Claude Code ignores the project's `permissions.allow` rules there, but the project's hooks,
+    `env` values, key helper and MCP servers still run (seen with 2.1.354). Claude Code's own editor
+    extension asks before it starts a chat. So launch it anyway when your program has asked the
+    person, and otherwise only after an exit 0.
+  - **`claude --bg` with Claude Code 2.1.281 or later:** launch it anyway. Claude Code checks trust
+    itself: it asks for it first, or ends with `Workspace not trusted` where nobody can answer. Try
+    another account only when it ends that way or refuses an added folder.
+  - **`claude --bg` with an older version:** launch only after an exit 0. That version starts in a
+    folder that nobody trusted and runs the project's hooks.
+  - **`claude -p`:** try another account first, and launch only after an exit 0. It never asks and
+    never stops: Claude Code's page on permissions says that it ignores the project's
+    `permissions.allow` rules there, but that the project's hooks, `env` values and MCP servers still
+    run.
+
+To try another account, pick again with `--exclude <label>`, repeated for each refused label, and run
+the command for the new account too. When that pick exits 2, start nothing more and show the person
+the last line of `trust ensure`. With Claude Code older than 2.1.353, no account gets an exit 0, so try
+no other one for a launch that needs it: start nothing and show the line. For more sessions in the
+same folder, keep the refused labels: every pick reserves part of its account for
+`picker.leaseMinutes` (10 minutes by default), launched or not.
+
+When none of the accounts trusts the folder, the command records nothing. It copies only an answer
+that a person gave Claude Code: they run `agent-balancer run <label>` in this folder once, for any of
+their accounts, and accept Claude Code's question. After that the command copies the answer to each
+account you name, so drop the refused labels. It cannot stop another program that runs as the person
+from changing Claude Code's own list.
+
+The command ends by itself, usually in under 2 seconds and always within 28. To wait less, send it the
+terminate signal: it ends the program it started, then itself. Claude Code may be renewing the
+account's sign-in at that moment, and a renewal that is cut off can sign the account out, so wait
+when you can. Waiting is not always enough: 20 seconds after its start, the command itself ends a
+Claude Code that still runs, and a renewal on a slow connection can take longer. Two calls for the
+same account and folder run one after the other, so several launches at once are safe.
+
+A worktree counts through its main checkout. A trusted folder above does not count for the command,
+although Claude Code asks nothing in a plain folder below a trusted one, unless the project brings
+something that needs an answer for that very folder, such as allow rules. So exit 1 does not always
+mean that a session would ask. The command refuses the home folder, a folder above it, a repository
+that holds the home folder, a folder that no longer exists and `~/.agent-balancer` with everything in
+it. In the home folder, a folder above it and `~/.agent-balancer` it does so for every account, so try
+no other one there. Claude Code never saves trust for the home folder, so start background sessions
+from a project folder. Read the exit code, not the text of the line, but show the person each line.
+One can ask them to take trust back, and no later call repeats it.
+
+It works with Claude Code 2.1.353 and later 2.1 versions. With an older version it does nothing and
+says so. With a newer version it copies nothing and says so, but it still exits 0 when the account
+trusts the folder, so an update of Claude Code does not stop your launches there.
+
+To see whether a tool has the command, run the tool with `help trust` and look for a line that starts
+with `USAGE: agent-balancer trust`. A tool without it prints its main help there. The interface number
+does not tell, because the menu app does not use the command.
 
 ## Never
 
@@ -383,7 +485,14 @@ The tool checks only the `claude` it would start itself, the first of its fixed 
 
 List the sessions with the environment the recipe gave you and find the new one by its session
 id. A short worker may have finished before the check. If the session is missing, the launch did
-not land where the recipe pointed: stop launching onto that account and report it.
+not land where the recipe pointed: stop launching onto that account and report it. A `claude --bg`
+launch that ended for lack of trust is no such case: [Copy a folder's trust](#copy-a-folders-trust)
+says what to do.
+
+Unless `accounts[].sessionsShared` is false for the account, the list may also hold sessions of
+other accounts. That was not checked, so a session you find there does not show where the launch
+landed. For a background session, `agent-balancer status --json --cached` does: `inUse.sessions` of
+the account that runs its job names it by the first 8 characters of its id.
 
 ## Read state
 
@@ -459,8 +568,8 @@ keeps its name and meaning:
 | `accounts[].windows[].name` | string | The window's name as the reading stores it |
 | `accounts[].windows[].usedPercent` | number or null | Percent used, 0 to 100 with one decimal. The type allows null, so handle it; an account with no reading has an empty `windows` list. For the Fable window it is a share of the Fable cap, as `fable.usedPercent` is |
 | `accounts[].windows[].resetsAt` | string or null | ISO 8601 time the window resets, null when the reading holds none |
-| `accounts[].windows[].readAt` | string or null | ISO 8601 time that window's value was stored. The type allows null, so handle it. A reading's age is `generatedAt` minus `readAt` |
-| `accounts[].windows[].source` | string | `probe` or `estimate`, the source of the reading |
+| `accounts[].windows[].readAt` | string or null | ISO 8601 time a reading last showed that window's value, so a refresh that finds the same use in the same window moves it. The type allows null, so handle it. A reading's age is `generatedAt` minus `readAt` |
+| `accounts[].windows[].source` | string | `probe`, `app_server` or `usage_command`, the source of the reading |
 | `accounts[].signIn` | object or null | Null when no end is known for the account's sign-in and the sign-in is not rejected or signed out |
 | `accounts[].signIn.endsAt` | string or null | ISO 8601 time of the earliest end that Claude Code documents. Null only when `level` is `error` and no end is known |
 | `accounts[].signIn.latestEndsAt` | string or null | The later end, when Claude Code documents a range. Null when no range is documented, and always null when `endsAt` is null |
@@ -471,8 +580,10 @@ keeps its name and meaning:
 | `accounts[].fiveHourSuggestion` | object or null | Null unless the tool suggests that this account's plan has no 5-hour window |
 | `accounts[].fiveHourSuggestion.since` | string | ISO 8601 time of the first reading of the span |
 | `accounts[].fiveHourSuggestion.command` | string | The exact command to run |
+| `accounts[].sessionsShared` | boolean or null | True while a folder account shares its sessions, so they and the sessions of your login account, your token accounts and any other account that shares can message each other. False for any other folder account. Null for a login or token account, whose sessions are in the default folder, and when the tool cannot say: it refuses the account's folder while `links.json` lists a sessions link for it, or `links.json` lists none while the account's `sessions` is a link. Do not read null as not shared |
 | `settings` | object | The display settings |
 | `settings.showFable` | boolean | The `menu.showFable` setting, false by default |
+| `settings.limitedAtPercent` | number | The `picker.limitedAtPercent` setting, 95 by default. A usage bar turns critical at it or at 95, whichever is lower |
 
 The `windows` list holds every window the last probe stored: `five_hour`, `seven_day`, the Fable
 window and up to 14 others. The Fable window is listed only while a probe has read it; the estimate that stands in for it is
@@ -540,6 +651,12 @@ span under 7 days and the suggestion unset.
 `agent-balancer config set menu.showFable true` turns it on, and `false` is the default. It does not
 change the `fable` field.
 
+`settings.limitedAtPercent` is the `picker.limitedAtPercent` setting: an account whose weekly or
+5-hour use is at or above it counts as limited. The menu turns a usage bar critical at it or at 95,
+whichever is lower, and warning from 80 below that, so a setting of 80 or less leaves no warning
+band. The Fable bar keeps its own look. A status without the field, or with a value outside 1 to
+100, reads as 95.
+
 ## What changed
 
 ```
@@ -553,10 +670,19 @@ agent-balancer history --json [--label <label>] [--since <time>] [--limit <n>]
 seen, as a gap: read `status --json` once and carry on from the new `cursor`. A caller skips event
 types it does not know. An event can come more than once, with a new `seq` and the same `label`,
 `type`, `code`, `window`, `resetsAt` and `notBefore`: read each event as the state it reports for
-its label, never as a count, so a repeat changes nothing. After a failed save an event can also
-be missing, and a label's last event and `status --json` can disagree; either can be behind until
-the label's next event, and `pick` decides from live checks and, for a token account, from the
-probe rejection that `state/current.json` or `state/token-rejections.json` records. A rejection
+its label, never as a count, so a repeat changes nothing. A `recovered` is followed, in the same
+rebuild, by the `limited` or `limit_cleared` the error hid, so the label's last limit event says
+whether it is limited. It is the one case of two state events for one account in one rebuild. A
+limit that moves to another window or reset time, with or without an error between, writes no event
+and keeps its start time: `status --json` names the limit it has now. All this holds for Claude Code
+accounts. A Codex account gets a limit event only when an `agent-balancer run` of it ends, so its last
+one can be old: read `engines.codex.accounts[]` in `status --json` instead. A new email or a new token
+drops the old reading and writes no `limit_cleared`: read `status --json` after either. A limit that
+version 1.4.0 or earlier hid behind an error can end with `recovered` alone: after an upgrade, read
+`status --json` once the error is over. After a failed save an event can also be missing, and a
+label's last event and `status --json` can disagree; either can be behind until the label's next
+event, and `pick` decides from live checks and, for a token account, from the probe rejection that
+`state/current.json` or `state/token-rejections.json` records. A rejection
 that only the second holds, as after a `refresh` the menu ended, shows in `status --json` only
 after the account's next probe. A `~/.agent-balancer/state/token-rejections.json` that cannot be
 read keeps every token account out of `pick`, as `login rejected`, and of `run`; `status --json`
@@ -614,6 +740,8 @@ command's error message. The server never runs the recipe: apply it as "Apply th
 or start its `program` as "Pick across engines" says, and pick again for the next launch. A pick
 takes as long as the command, so give a tool call the same timeout of at least 90 seconds. Each
 server is a separate caller: the pick lock and the lease serialize its picks with every other pick.
+A running MCP server keeps the version it started with: after an upgrade, restart each chat or
+client that uses it.
 
 `agent-balancer mcp --print-config` prints the setup and writes nothing, so the tool never changes a
 vendor's config file. Run the first line in your own terminal, and add the block to Codex's config
@@ -653,21 +781,23 @@ as the commands write it: never a vendor home, a config file or another tool's s
 agent-balancer --version
 ```
 
-prints two lines: the release, such as `1.3.0`, then `interface 3`. The interface number names
+prints two lines: the release, such as `1.3.0`, then `interface 4`. The interface number names
 the commands, keys and options the tool answers. It rises when a release adds one that the menu
 app runs, and a later number keeps every call of an earlier one. A tool from before the number
 prints only the release and counts as interface 1. Interface 2 adds `signin-check`,
 `signin-noted` and `config set menu.showFable`. Interface 3 adds `pick --engine`, `pick --task`,
 `refresh --engine`, `config set task.<name>`, the `engines` and `tasks` keys of `status --json` and
-the `modelGroup` and `modelGroups` keys of its Antigravity rows. The release alone cannot tell them apart: 1.3.0
-rc1 and later builds of 1.3.0 all print `1.3.0`.
+the `modelGroup` and `modelGroups` keys of its Antigravity rows. Interface 4 adds
+`share-sessions` and the `sessionsShared` key of `status --json`. The release alone cannot tell them
+apart: 1.3.0 rc1 and later builds of 1.3.0 all print `1.3.0`.
 
 The menu app asks the tool it found at launch and before each command it runs. When the tool speaks
 an older interface than the app, the menu and the App Settings window show one notice, the same in
 both: "The command line tool is out of date. Update it to use every feature:", then
 `brew upgrade agent-balancer` with a Copy button, then both versions, such as "Tool 1.3.0 (interface
-1), app 1.3.0 (interface 3).". The app does not run the calls that need the newer interface: the
-Fable meter setting, the daily sign-in check and the record of a sign-in notice. Its other calls run
+1), app 1.3.0 (interface 4).". The app does not run the calls that need the newer interface: the
+Fable meter setting, the daily sign-in check, the record of a sign-in notice, and Share sessions and
+Stop sharing in Manage accounts. Its other calls run
 as before. A tool at the app's interface or a later one is never told to update.
 
 When a failed command answers with the tool's own usage text, a line that is its parser's
@@ -713,10 +843,71 @@ takes the terminal back first, then ends it as before. With input from a pipe or
 `agent-balancer`, so the shell does not get the terminal back until the program continues, for
 example after `kill -CONT` with its process id from another terminal, or ends.
 
+Before it starts Claude Code, `run` copies the folder's trust to the account, as `trust ensure` does
+(see [Copy a folder's trust](#copy-a-folders-trust)). No failure of the copy stops the start. When
+standard output is a terminal, `run` first prints at most one line, with what it copied or why it
+could not. Otherwise it adds nothing to the output of the session. When `run` refuses to start after
+the copy, its error ends with what the copy changed.
+
 Applying a link change (`link`, `link --repair`, `link --accept-source-change`, `unlink`) also needs a
 person at an interactive terminal who types the label (or `accept`) back. Input from a pipe is
 refused before the prompt and nothing changes; `link --dry-run` needs no interactive terminal, but
 it still refuses inside a chat shell.
+
+`share-sessions` is for a person too, in their own terminal or with Share sessions and Stop sharing
+in Manage accounts. A caller never runs it. It joins the chats of a Claude Code folder account to
+those of your login account, your token accounts and any other account that shares, so that they
+list and message each other, and it ends that:
+
+```
+agent-balancer share-sessions <label> on
+agent-balancer share-sessions <label> off
+```
+
+In a terminal, `on` first says what the person agrees to, here for an account labelled `lab`: "Any
+chat on lab, on your login account, on a token account and on any other account that shares can then
+send instructions to any of the others. This includes a chat that skips permission prompts." Then it
+asks for the label. Once sharing is on, it says this again, with "can now" in place of "can then".
+`off` asks nothing. While another account still shares, it adds: "Chats on your login account, your
+token accounts and any other account that shares still reach each other."
+
+Its exit codes:
+
+- **Exit 0:** sharing is on or off, as asked, whether or not it was before.
+- **Exit 1:** refused, or not finished. Standard error says why. Nothing was changed, unless the
+  text says what was.
+- **Exit 64:** a wrong argument, such as a setting that is neither `on` nor `off`.
+
+It refuses:
+
+- in a Claude Code chat shell, and when a program that it recognizes as Claude Code, Codex or
+  Antigravity started it, directly or through a program that still runs above it;
+- when it cannot see which programs started it;
+- without a terminal, unless the menu app started it;
+- for a label that is no Claude Code folder account;
+- while that account's folder is missing or the tool refuses it (the text names the fix);
+- for `on`, while the default folder has no `sessions` folder that it can share, or what is at the
+  account's `sessions` is neither a folder nor the tool's own link;
+- while a session runs on the account or may run on it, or a session record cannot be read;
+- while `links.json` cannot be read.
+
+The text names each session by its kind and the first 8 characters of its id. `off` also exits 1
+when the account's `sessions` is a link that `links.json` does not list, or one that took the place
+of the tool's: it names that link and leaves it, and the account shares until the person ends its
+chats and deletes the link.
+
+`unlink` and `remove` take the link of an account that shares out and put its own `sessions` folder
+back, so both refuse in the last two cases too. `uninstall` does the same and refuses while a
+session runs on such an account or may; a record that it cannot read does not stop it.
+
+A finished background session counts as running until its process ends, although the status no longer
+shows it. For `on`, every live session listed in the account's own `sessions` folder counts as
+running on the account.
+
+The look at the programs that started the command is advisory. It is a guard against a chat that
+acts in the ordinary way, not a security boundary. A program that runs as the user can detach from
+its chat and type the label in a terminal of its own, run under the app's name, click in the app by
+controlling the screen, or make the link with no command. A caller never does this for a user.
 
 `remove <label>` of the main account also needs a person at an interactive terminal: with
 standard input from a pipe it exits 1, changes nothing, and says to run

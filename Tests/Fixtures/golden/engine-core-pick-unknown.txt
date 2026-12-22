@@ -1,6 +1,6 @@
 chosen pool-a
 reason Soonest weekly reset: resets Tue 9:10 PM. Model unknown, so Fable room not checked.
-main true Resets Wed 9:10 PM.
+main false Model unknown, and Fable launches not allowed on the main account.
 pool-a true Resets Tue 9:10 PM.
 pool-b false Limited until Thu 9:10 PM.
 pool-c false Limited until Mon 11:40 PM.

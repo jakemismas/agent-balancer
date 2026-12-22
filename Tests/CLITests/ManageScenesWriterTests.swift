@@ -358,10 +358,15 @@ import Testing
 
     @Test func everyManageSceneRowIsOneTheStatusWriterCanProduce() throws {
         let documents = try Self.documents()
+        // A document kept anywhere else in the file would go unread.
+        let source = try String(
+            contentsOf: Support.root.appendingPathComponent(Self.source), encoding: .utf8)
+        #expect(source.components(separatedBy: #""schemaVersion""#).count - 1 == documents.count)
         #expect(
             documents.map(\.name)
                 == [
-                    "tokenAccounts", "folderAccounts", "addedFolder", "statesJson", "emailNoteJson",
+                    "tokenAccounts", "folderAccounts", "addedFolder", "sharingFolder", "statesJson",
+                    "emailNoteJson",
                 ])
         var rows = 0
         for (name, text) in documents {
@@ -371,7 +376,7 @@ import Testing
                 rows += snapshot.accounts.count
             }
         }
-        #expect(rows == 19)
+        #expect(rows == 20)
     }
 
     /// One edit of a scene document that leaves a row the writer can never write.

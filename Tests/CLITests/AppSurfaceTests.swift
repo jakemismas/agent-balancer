@@ -340,7 +340,7 @@ import Testing
     @Test func everySheetKeepsCancelAndEscapeOffWhileACommandRuns() throws {
         let window = try Self.source("Manage/ManageWindow.swift")
         let sheets = window.components(separatedBy: ".sheet(").count - 1
-        #expect(sheets == 2)
+        #expect(sheets == 3)
         // One per sheet: Esc stays off while its command runs.
         #expect(
             window.components(separatedBy: ".interactiveDismissDisabled(model.busy)").count - 1

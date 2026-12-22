@@ -18,14 +18,7 @@ struct VerifyCommand: ParsableCommand {
     func run() throws {
         let context = try ToolContext.current()
         let config = try ConfigStore(context: context).loadRequired()
-        guard ConfigValidator.isValidLabel(label), let account = config.account(label),
-            account.kind == Kind.folder
-        else {
-            throw ToolError("No folder account is labelled '\(Display.safe(label, limit: 32))'.")
-        }
-        guard account.resolvedEngine == Engine.claude else {
-            throw ToolError(Shared.claudeFolderOnly(label))
-        }
+        let account = try Shared.claudeFolderAccount(label, in: config)
         let hooks = HookRecord(context: context)
         let state = hooks.currentState()
         let now = Date()
@@ -37,6 +30,7 @@ struct VerifyCommand: ParsableCommand {
         for failure in outcome.failures {
             print(Shared.line(Issue(failure.code, .error, failure.text)))
         }
+        if let line = Shared.sharingLine(context, label) { print(line) }
         if !noReading {
             let reading = try? ReadingStore(context: context).load(label: label)
             let limit = config.picker.maxReadingAgeMinutes

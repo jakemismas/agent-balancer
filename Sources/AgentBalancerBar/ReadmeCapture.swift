@@ -26,8 +26,7 @@
                 let mark = env["AB_CAPTURE_FIXTURE"],
                 mark.range(of: #"\A[A-Za-z0-9]{16,64}\z"#, options: .regularExpression) != nil,
                 realPath(home) == home,
-                let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir,
-                let user = realPath(String(cString: dir)),
+                let user = Env.userRecord().flatMap({ realPath($0.home) }),
                 home != user, !user.hasPrefix(home + "/"),
                 (home as NSString).deletingLastPathComponent.split(separator: "/").last
                     == "fixtures",

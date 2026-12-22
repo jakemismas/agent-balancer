@@ -43,6 +43,7 @@
         "marginPercent" : 5
       },
       "role" : "main",
+      "sessionsShared" : null,
       "signIn" : null,
       "state" : "ok",
       "stateSince" : "2026-11-09T21:10:00Z",
@@ -113,6 +114,7 @@
       "readingsAge" : 240,
       "reserve" : null,
       "role" : "pool",
+      "sessionsShared" : null,
       "signIn" : null,
       "state" : "error",
       "stateSince" : "2026-11-09T21:10:00Z",
@@ -184,6 +186,7 @@
       "readingsAge" : 240,
       "reserve" : null,
       "role" : "pool",
+      "sessionsShared" : null,
       "signIn" : null,
       "state" : "limited",
       "stateSince" : "2026-11-09T21:10:00Z",
@@ -255,6 +258,7 @@
       "readingsAge" : 240,
       "reserve" : null,
       "role" : "pool",
+      "sessionsShared" : null,
       "signIn" : null,
       "state" : "limited",
       "stateSince" : "2026-11-09T21:10:00Z",
@@ -317,6 +321,7 @@
       "readingsAge" : null,
       "reserve" : null,
       "role" : "pool",
+      "sessionsShared" : null,
       "signIn" : null,
       "state" : "ok",
       "stateSince" : null,
@@ -342,12 +347,13 @@
       "reason" : "Soonest weekly reset: resets Wed 9:10 PM."
     },
     "fable" : {
-      "label" : "main",
-      "reason" : "Soonest weekly reset: resets Wed 9:10 PM. Fable room guaranteed at 56% of cap."
+      "label" : null,
+      "reason" : "No account has room. main: Fable launches not allowed on the main account. pool-a: No token saved. Run `agent-balancer login pool-a` in Terminal. pool-b: Limited until Thu 9:10 PM. pool-c: Limited until Mon 11:40 PM. pool-d: no weekly reading"
     }
   },
   "schemaVersion" : 1,
   "settings" : {
+    "limitedAtPercent" : 95,
     "showFable" : false
   }
 }

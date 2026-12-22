@@ -141,6 +141,26 @@ enum ManageScenes {
             .sheetFrame())
     }
 
+    /// The folder account of the sessions sheet, as the writer writes its row, with no sessions.
+    static let sharingFolder = """
+        { "schemaVersion": 1, "generatedAt": "2026-11-09T21:11:00Z", "banner": null,
+          "accounts": [
+            { "label": "spare-a", "email": "spare-a@example.com", "role": "pool", "kind": "folder",
+              "fullLogin": true, "configDir": "~/.agent-balancer/accounts/spare-a/.claude",
+              "linked": true, "planTier": "max_20x", "signInCheck": "signed_in", "state": "ok",
+              "inUse": { "count": 0, "sessions": [] }, "weekly": null } ] }
+        """
+
+    @MainActor static func sharingSheet() -> AnyView {
+        AnyView(
+            SharingSheetContent(
+                sheet: ManageBuilder.sharingSheet(
+                    SharingDraft(label: "spare-a", on: true), accounts: snapshot(sharingFolder)),
+                canConfirm: true
+            )
+            .sheetFrame())
+    }
+
     /// Rows as the tool writes them under a hook change: a folder signed in to another account,
     /// one whose sign-in the check could not place, one signed in, an ended token account and
     /// the login account. The selected folder's last check found another account, which the
@@ -226,6 +246,7 @@ enum ManageScenes {
             ("manage-add-token", addSheet(folder: false)),
             ("manage-add-folder", addSheet(folder: true)),
             ("manage-remove", removeSheet()),
+            ("sessions", sharingSheet()),
             ("manage-states", statesWindow()),
             ("manage-email-note", window(folder: true, json: emailNoteJson)),
             ("settings", settings()),

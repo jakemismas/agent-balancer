@@ -82,7 +82,8 @@ import Testing
         // The shell that runs the fake adds these; they come from no caller.
         let shell: Set<String> = ["_", "SHLVL", "PWD", "OLDPWD", "__CF_USER_TEXT_ENCODING"]
         let unrelated: Set<String> = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY"]
-        #expect(received.subtracting(shell) == unrelated.union(["HOME", "PATH", "TERM", "EDITOR"]))
+        let own: Set<String> = ["HOME", "PATH", "USER", "LOGNAME", "TERM", "EDITOR"]
+        #expect(received.subtracting(shell) == unrelated.union(own))
         for name in Self.planted where !unrelated.contains(name) {
             #expect(!received.contains(name), "\(name)")
         }

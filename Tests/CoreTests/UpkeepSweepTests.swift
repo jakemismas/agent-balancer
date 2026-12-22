@@ -745,6 +745,9 @@ import Testing
         let writer = NoFollowWriter(root: t.context.dataRoot)
         try writer.prepare(folders: Layout.stateFolders)
         try writer.prepare(folders: Layout.backupsFolders)
+        // A folder no pass looks at, for the unit below.
+        let other = ["other"]
+        try writer.prepare(folders: other)
         let state = url(t, [], Layout.stateFolders[0])
         let backups = url(t, [], Layout.backupsFolders[0])
         // Six thousand names, about 170,000 characters in all.
@@ -757,12 +760,23 @@ import Testing
             try Data().write(to: state.appendingPathComponent(copy))
             try Data().write(
                 to: backups.appendingPathComponent("config-2026-11-13-\(index + 2).json"))
+            try Data().write(to: url(t, other, temporary))
         }
-        let started = Date()
+        // The unit, a hundred listings of a folder on this thread just before and after, scales
+        // the bound to the speed of the Mac. A pass takes under four units, and one that lists
+        // the folder again for each temporary file more than thirty.
+        func listings() -> Double {
+            MenuEnginesTests.threadSeconds {
+                for _ in 0..<100 { _ = try? writer.listNames(folders: other) }
+            }
+        }
+        let before = listings()
         // An hour on, every temporary file is stale.
-        Self.pass(t.context, at: Date().addingTimeInterval(3_600))
-        let took = Date().timeIntervalSince(started)
-        #expect(took < 20, "\(took) seconds")
+        let took = MenuEnginesTests.threadSeconds {
+            Self.pass(t.context, at: Date().addingTimeInterval(3_600))
+        }
+        let unit = max(before, listings())
+        #expect(took < min(10, 10 * unit), "\(took) s against \(unit) s for 100 listings")
         #expect(Self.temporaries(t.context, Layout.stateFolders).isEmpty)
         let copies = try writer.listNames(folders: Layout.stateFolders).filter(
             EventLog.isSetAsideName)

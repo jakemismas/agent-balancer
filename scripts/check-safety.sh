@@ -123,8 +123,11 @@ scan tokenstring 'CLAUDE_CODE_OAUTH_TOKEN|"tokens"|tokens/' 'Sources/Core/Tokens
 scan tokenstring '"launch"|launch/' 'Sources/Core/Launch/' $SCAN Tests
 # Only the named no-follow writer file may write or delete.
 WRITER='Sources/Core/Paths/NoFollowWriter\.swift:'
+# The writer's own extension that moves a full log to its older copy names one write call, on
+# this one line; any other write there, or this line anywhere else, still fails.
+LOG_MOVE='Sources/Core/Paths/LogRotation\.swift:[0-9]+:[[:space:]]*guard renameat\(dir, name, dir, copy\) == 0 else \{ return false \}[[:space:]]*$'
 scan delete 'removeItem|trashItem|unlinkat|\bunlink\(|\brmdir\(|remove\(atPath|replaceItem|(^|[^A-Za-z0-9_.])remove\(|removeObject|removePersistentDomain|removeObjectForKey|UserDefaults|NSUbiquitousKeyValueStore|CFPreferences|AppStorage|recycle\(' "$WRITER" $SCAN
-scan write 'write\(to|write\(contentsOf|\.write\(|\bfwrite\(|createFile|createDirectory|moveItem|copyItem|linkItem|createSymbolicLink|setAttributes|forWritingTo|forUpdating|\bfopen\(|\bcreat\(|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|\brename[a-z]*\(|\bsymlink[a-z]*\(|\blink[a-z]*\(|\bmkdir[a-z]*\(|\bmkstemp\(|\b[fl]?chmod(at)?\(|\b[fl]?chown(at)?\(|\bf?truncate\(|setxattr|removexattr|\bacl_(set|delete)[a-z_]*\(|\b(f?chmodx_np|mkdirx_np|mkfifox_np|f?setattrlist(at)?|openx_np|umaskx_np|[fl]?chflags(at)?)\(|OutputStream|atomically' "$WRITER|$STDIN_WRITE" $SCAN
+scan write 'write\(to|write\(contentsOf|\.write\(|\bfwrite\(|createFile|createDirectory|moveItem|copyItem|linkItem|createSymbolicLink|setAttributes|forWritingTo|forUpdating|\bfopen\(|\bcreat\(|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|\brename[a-z]*\(|\brename(at)?x_np\(|\bsymlink[a-z]*\(|\blink[a-z]*\(|\bmkdir[a-z]*\(|\bmkstemp\(|\b[fl]?chmod(at)?\(|\b[fl]?chown(at)?\(|\bf?truncate\(|setxattr|removexattr|\bacl_(set|delete)[a-z_]*\(|\b(f?chmodx_np|mkdirx_np|mkfifox_np|f?setattrlist(at)?|openx_np|umaskx_np|[fl]?chflags(at)?)\(|OutputStream|atomically' "$WRITER|$STDIN_WRITE|$LOG_MOVE" $SCAN
 # POSIX and stdio write primitives, bare write(fd, ...), copy/clone calls and timestamp changes.
 scan write '(^|[^A-Za-z0-9_.])write\(|\bp?writev?\(|\b(fputs|fputc|fputws|putc|putc_unlocked|fprintf|vfprintf|dprintf|vdprintf)\(|\b(f?copyfile|fcopyfile|clonefile(at)?|fclonefileat|copy_file_range|sendfile)\(|\bexchangedata\(|\b(utimes|futimes|lutimes|utime|utimensat|futimens)\(|\b(mknod(at)?|mkfifo(at)?|fsetxattr|fremovexattr)\(' "$WRITER|$STDIN_WRITE" $SCAN
 # Preference stores, descriptor re-opens and resource-value writes also write outside the no-follow writer.

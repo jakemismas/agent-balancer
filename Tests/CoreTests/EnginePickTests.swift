@@ -35,6 +35,23 @@ import Testing
         #expect(result.reason.contains("Chosen across engines: \(Self.beta)"))
     }
 
+    @Test func aPickOfOtherEnginesWhileThePickLockIsHeldGivesTheOneBusyText() throws {
+        var w = try two(tasks: ["t": [Self.alpha, Self.beta]])
+        try w.read("a1")
+        w.service.lockWaitSeconds = 0
+        let held = try #require(
+            try NoFollowWriter(root: w.context.dataRoot).acquireLock(
+                folders: Layout.locksFolders, name: Layout.pickLockName, wait: 0))
+        defer { held.release() }
+        do {
+            _ = try w.service.pick(PickRequest(task: "t"))
+            Issue.record("the pick decided while the lock was held")
+        } catch {
+            #expect(ToolError.text(of: error) == Messages.pickBusy)
+        }
+        #expect(w.leaseLabels().isEmpty && w.launchFileCount() == 0)
+    }
+
     @Test func thePersonsOrderBreaksATieToTheMinute() throws {
         for order in [[Self.alpha, Self.beta], [Self.beta, Self.alpha]] {
             let w = try two(tasks: ["t": order])
@@ -177,7 +194,7 @@ import Testing
             try w.read(label, source: ReadingSource.usageCommand)
         },
         Failure(name: "health unknown", reason: "sign-in not confirmed") { w, label in
-            try w.read(label, source: ReadingSource.estimate)
+            try w.read(label, source: ReadingSource.probe)
         },
         Failure(name: "ordinary usage not allowed", reason: "Limited until") { w, label in
             try w.read(label, allowed: false)

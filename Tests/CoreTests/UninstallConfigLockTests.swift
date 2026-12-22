@@ -10,9 +10,11 @@ extension UninstallTests {
         let (t, _) = try setUp()
         let config = t.context.dataRoot.appendingPathComponent(ConfigStore.fileName)
         let writer = NoFollowWriter(root: t.context.dataRoot)
+        // A child another test is starting can hold the lock setUp let go for a moment.
         let held = try #require(
             try writer.acquireLock(
-                folders: Layout.locksFolders, name: Layout.pickLockName, wait: 1))
+                folders: Layout.locksFolders, name: Layout.pickLockName,
+                wait: TokenAccounts.lockWaitSeconds))
         let context = t.context
         let finished = DispatchSemaphore(value: 0)
         let outcome = Box<Uninstall.Result>()
@@ -30,5 +32,24 @@ extension UninstallTests {
         let done = try #require(outcome.value)
         #expect(done.tokenFiles == 1)
         #expect(!exists(config))
+    }
+
+    /// The run waits its 30 seconds for the lock, then refuses with the one busy text of every
+    /// command that takes it, and removes nothing.
+    @Test func uninstallWhileThePickLockStaysHeldGivesTheOneBusyText() throws {
+        let (t, launch) = try setUp()
+        let config = t.context.dataRoot.appendingPathComponent(ConfigStore.fileName)
+        let held = try #require(
+            try NoFollowWriter(root: t.context.dataRoot).acquireLock(
+                folders: Layout.locksFolders, name: Layout.pickLockName, wait: 1))
+        defer { held.release() }
+        do {
+            _ = try Uninstall.run(context: t.context, leaseMinutes: 30, snapshot: .empty)
+            Issue.record("uninstall ran while the lock was held")
+        } catch {
+            #expect(ToolError.text(of: error) == Messages.pickBusy)
+        }
+        let token = try tokenFile(t)
+        #expect(exists(config) && exists(launch) && exists(token))
     }
 }

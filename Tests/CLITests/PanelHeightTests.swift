@@ -210,14 +210,16 @@ import Testing
         #expect(checked == 84)
     }
 
+    /// A row with no five-hour reading keeps that line for its words, so only the Fable meter
+    /// adds one.
     @Test func eachMeterAddsTheSameHeightToEveryRow() {
         for count in [1, 5, 12] {
             let one = Self.contentHeight(Self.menu(count: count, meters: 1))
             let two = Self.contentHeight(Self.menu(count: count, meters: 2))
             let three = Self.contentHeight(Self.menu(count: count, meters: 3))
-            let step = (two - one) / CGFloat(count)
+            #expect(abs(two - one) <= CGFloat(count) * 4, "\(count) accounts: \(one) and \(two)")
+            let step = (three - two) / CGFloat(count)
             #expect(step >= 14 && step <= 24, "\(count) accounts: step \(step)")
-            #expect(abs((three - two) - (two - one)) <= CGFloat(count) * 6, "\(count) accounts")
         }
     }
 

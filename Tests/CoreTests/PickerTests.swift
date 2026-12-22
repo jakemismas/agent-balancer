@@ -498,6 +498,64 @@ import Testing
         )
     }
 
+    /// With no `fable` key the main account takes no Fable launch and no model the tool cannot
+    /// place, and is judged for another model; a pool account with no key is judged; `true` lets
+    /// the main account in.
+    @Test func aMainAccountWithNoFableKeyTakesNoFableLaunch() {
+        let inputs = [
+            PickInput(account: main(), reading: reading(week: 10, resetDays: 2)),
+            PickInput(account: pool("b"), reading: reading(week: 10, resetDays: 4)),
+        ]
+        let fable = decide(inputs, model: PickModel.parse("claude-fable-5"))
+        #expect(fable.chosen == 1)
+        #expect(reason(fable, "main") == "Fable launches not allowed on the main account.")
+        #expect(fable.candidates[1].eligible)
+        let unknown = decide(inputs, model: PickModel.parse(nil))
+        #expect(unknown.chosen == 1)
+        #expect(
+            reason(unknown, "main")
+                == "Model unknown, and Fable launches not allowed on the main account.")
+        #expect(unknown.candidates[1].eligible)
+        let opus = decide(inputs, model: PickModel.parse("opus"))
+        #expect(opus.chosen == 0)
+        let allowed = [
+            PickInput(account: main().withFable(true), reading: inputs[0].reading), inputs[1],
+        ]
+        #expect(decide(allowed, model: .fable).chosen == 0)
+        #expect(decide(allowed, model: .unknown).chosen == 0)
+    }
+
+    /// Each role, key and model: a model placed as not Fable never reads the key, and an absent
+    /// key is off on the main account and on on a pool account.
+    @Test func theFableKeyAndItsDefaultForEachRoleAndModel() {
+        for role in Role.all {
+            for key in [nil, true, false] as [Bool?] {
+                var account = Account(label: "a", kind: Kind.login, role: role)
+                account.fable = key.map { AccountFable(allowLaunches: $0) }
+                let allowed = key ?? (role == Role.pool)
+                #expect(
+                    account.fableLaunchesAllowed == allowed, "\(role) \(String(describing: key))")
+                let place = role == Role.main ? "the main account" : "this account"
+                let models: [(PickModel, String?)] = [
+                    (.fable, "Fable launches not allowed on \(place)."),
+                    (.unknown, "Model unknown, and Fable launches not allowed on \(place)."),
+                    (.other, nil),
+                ]
+                for (model, refusal) in models {
+                    let d = decide(
+                        [PickInput(account: account, reading: reading(week: 10))], model: model)
+                    let name = "\(role) \(String(describing: key)) \(model)"
+                    if let refusal, !allowed {
+                        #expect(d.chosen == nil, "\(name)")
+                        #expect(reason(d, "a") == refusal, "\(name)")
+                    } else {
+                        #expect(d.chosen == 0, "\(name)")
+                    }
+                }
+            }
+        }
+    }
+
     @Test func theUnknownModelNoteComesBeforeTheFiveHourSentence() {
         let d = decide(
             [PickInput(account: pool("a"), reading: reading(week: 10, five: nil))], model: .unknown)

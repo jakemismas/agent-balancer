@@ -38,6 +38,7 @@
       "readingsAge" : 240,
       "reserve" : null,
       "role" : "pool",
+      "sessionsShared" : null,
       "signIn" : {
         "command" : "claude auth login",
         "endsAt" : "2026-11-12T21:10:00Z",
@@ -92,6 +93,7 @@
   },
   "schemaVersion" : 1,
   "settings" : {
+    "limitedAtPercent" : 95,
     "showFable" : false
   }
 }

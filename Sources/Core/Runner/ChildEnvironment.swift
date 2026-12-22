@@ -42,6 +42,15 @@ public enum ChildEnvironment {
         return (name, folder.path)
     }
 
+    /// Without `USER`, `claude auth status` calls a signed-in account signed out, so every child
+    /// gets the user's own name whatever the caller has. With no user record, the caller's values
+    /// stay.
+    private static func setUserName(_ user: Env.UserRecord?, in env: inout [String: String]) {
+        guard let user else { return }
+        env["USER"] = user.name
+        env["LOGNAME"] = user.name
+    }
+
     /// Allowlist for probe and `auth status` children. Everything else is dropped, including the
     /// protected group and an ambient `CLAUDE_CONFIG_DIR`.
     public static func probe(
@@ -53,10 +62,10 @@ public enum ChildEnvironment {
     }
 
     /// The same for the engine `spec`: the engine's home variable is the only name that is set
-    /// beyond the allowlist.
+    /// beyond the allowlist. A test passes `user` to stand in for the user database.
     public static func probe(
         spec: EngineSpec, context: ToolContext, programFolder: URL, configDir: URL?,
-        passProxyEnv: Bool
+        passProxyEnv: Bool, user: Env.UserRecord? = Env.userRecord()
     ) -> [String: String] {
         var env: [String: String] = [
             "PATH": programFolder.path + ":" + fixedPathTail,
@@ -66,6 +75,7 @@ public enum ChildEnvironment {
             let allowed = passNames.contains(name) || name.hasPrefix("LC_")
             if allowed && !ProtectedEnv.isProtected(name) { env[name] = value }
         }
+        setUserName(user, in: &env)
         if passProxyEnv {
             for name in proxyNames { if let v = context.ambient[name] { env[name] = v } }
         }
@@ -125,19 +135,21 @@ public enum ChildEnvironment {
     }
 
     /// For a person's own interactive launch: the user's environment minus the protected group,
-    /// with the terminal attached. `TERM` and `SSH_AUTH_SOCK` pass through.
+    /// with the user's own name and the terminal attached. `TERM` and `SSH_AUTH_SOCK` pass through.
     public static func person(context: ToolContext, configDir: URL?) -> [String: String] {
         person(spec: EngineTable.claude, context: context, configDir: configDir)
     }
 
     /// The same for the engine `spec`.
-    public static func person(spec: EngineSpec, context: ToolContext, configDir: URL?)
-        -> [String: String]
-    {
+    public static func person(
+        spec: EngineSpec, context: ToolContext, configDir: URL?,
+        user: Env.UserRecord? = Env.userRecord()
+    ) -> [String: String] {
         var env = context.ambient.filter {
             !ProtectedEnv.isProtected($0.key) && !dropsForLaunch($0.key)
         }
         for name in strippedNames(for: spec) { env[name] = nil }
+        setUserName(user, in: &env)
         if let home = home(of: spec, folder: configDir, context: context) {
             env[home.name] = home.path
         }

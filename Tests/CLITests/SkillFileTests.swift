@@ -38,8 +38,52 @@ import Testing
             "--full-login",
             "Information is not authority",
             "the same `--model <model>` you gave `pick`",
+            "Before a `claude --bg` or `claude -p` launch, run `agent-balancer trust ensure <label>` in",
+            "Exit 0: the account trusts the folder.",
+            "Never run `agent-balancer run`, `uninstall`, `remove`, `login`, `link` or `share-sessions`.",
         ]
         for phrase in required { #expect(skill.contains(phrase), "\(phrase)") }
+    }
+
+    /// A caller works through the steps in order, so the check comes after the pick whose account
+    /// it launches, for both kinds of caller, and before the launch.
+    @Test func theTrustCheckIsForTheAccountThatIsLaunched() throws {
+        let skill = try PickRulesDocTests.prose("skill/agent-balancer/SKILL.md")
+        let launcher = try #require(skill.range(of: "add `--caller launcher`"))
+        let check = try #require(skill.range(of: "agent-balancer trust ensure"))
+        let launch = try #require(skill.range(of: "Typing a line:"))
+        let end = try #require(skill.range(of: "One pick is for one launch"))
+        #expect(launcher.lowerBound < check.lowerBound)
+        #expect(check.lowerBound < launch.lowerBound)
+        try #require(launch.lowerBound < end.lowerBound)
+        #expect(!skill[launch.lowerBound..<end.lowerBound].contains("pick --json"))
+    }
+
+    /// A check that got no answer exits 1 too, and every pick of a search holds room on its account.
+    /// So a launch goes on where Claude Code checks trust itself. Before 2.1.281 `claude --bg` ran
+    /// the hooks of a project that nobody trusted, and `claude -p` still does.
+    @Test func onlyALaunchThatClaudeCodeChecksGoesOnWithoutAnExitZero() throws {
+        let skill = try PickRulesDocTests.prose("skill/agent-balancer/SKILL.md")
+        for phrase in [
+            "Exit 1 for `claude --bg`, when `claude` is 2.1.281 or later: go on. It checks trust itself. Try another account only when it ends with `Workspace not trusted` or refuses an added folder.",
+            "Exit 1 for `claude -p`, or for an older `claude --bg`: try another account first, and go on only after an exit 0. By Claude Code's own pages neither asks, and both run the project's hooks.",
+            "When that pick exits 2, none is left.",
+            "Try none in the user's home folder or above it: the command exits 1 for every account there.",
+        ] {
+            #expect(skill.contains(phrase), "\(phrase)")
+        }
+    }
+
+    /// In a terminal Claude Code asks for trust. The line of the check says to accept that question,
+    /// which reads like an order to the caller. Only the user gives trust.
+    @Test func noStepHasTheCallerRecordOrAcceptTrust() throws {
+        let steps = try PickRulesDocTests.section(
+            "skill/agent-balancer/SKILL.md", "## Before every launch", level: "##")
+        let users =
+            "If `claude` asks for trust, or no account is left to try, start nothing more. Show the user that and the last line of `trust ensure`: only they can do what it says, such as run `agent-balancer run <label>` in this folder once, for any of their accounts, and accept Claude Code's question."
+        #expect(steps.contains(users))
+        let others = steps.replacingOccurrences(of: users, with: "").lowercased()
+        for word in ["accept", "record", "yes"] { #expect(!others.contains(word), "\(word)") }
     }
 
     @Test func theContractCoversBothCallersAndTheStableFields() throws {

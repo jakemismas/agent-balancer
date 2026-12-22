@@ -81,6 +81,12 @@ trap 'rm -rf "$STAGE"' EXIT
 swift build -c release --product agent-balancer
 CLI_BIN="$(swift build -c release --product agent-balancer --show-bin-path)/agent-balancer"
 [ -x "$CLI_BIN" ] || die "no built binary at $CLI_BIN"
+# Only a debug build may hold what tests use to stand in for a person or for time. The strings go
+# into a file first, so a failed read stops the run.
+strings -a "$CLI_BIN" > "$STAGE/cli-strings.txt"
+if grep -E 'swiftpm-testing-helper|AGENT_BALANCER_TEST_' "$STAGE/cli-strings.txt" > /dev/null; then
+  die "the tool holds test code of a debug build"
+fi
 
 scripts/build-app.sh
 APP="build/AgentBalancerBar.app"

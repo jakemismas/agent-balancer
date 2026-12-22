@@ -131,8 +131,9 @@ public enum Recipe {
     }
 
     /// The names a launcher removes, less any name the recipe's `env` sets: the fixed list, then
-    /// every other protected name the environment of the pick holds. An MCP pick runs in the
-    /// server's environment, not the launcher's, so no name of the fixed list depends on it.
+    /// every other protected name the environment of the pick holds but the file checkpoint
+    /// switch. An MCP pick runs in the server's environment, not the launcher's, so no name of the
+    /// fixed list depends on it.
     static func unsetNames(
         env: [String: String], ambient: [String: String] = [:],
         stripAll: Bool = ChildEnvironment.stripsEveryListedName
@@ -140,7 +141,7 @@ public enum Recipe {
         var names = fixedNames(stripAll: stripAll)
         for name in ambient.keys.sorted()
         where (ProtectedEnv.isProtected(name) || ChildEnvironment.dropsForLaunch(name))
-            && !names.contains(name)
+            && name != ProtectedEnv.checkpointVariable && !names.contains(name)
             && name.range(of: #"\A[A-Za-z_][A-Za-z0-9_]*\z"#, options: .regularExpression) != nil
         {
             names.append(name)

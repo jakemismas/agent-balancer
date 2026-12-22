@@ -255,6 +255,134 @@ import Testing
         withExtendedLifetime(t) {}
     }
 
+    // MARK: The editor's file checkpoint switch
+
+    static let checkpointName = "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"
+
+    /// Names of the same family, two of them one step away from the kept one.
+    static let droppedCodeNames = [
+        "CLAUDE_CODE_ANY_OTHER", "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTIN",
+        "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING_DIR", "CLAUDE_CODE_ENABLE_SDK_FILE_OTHER",
+        "CLAUDE_CODE_ENTRYPOINT",
+    ]
+
+    /// The editor turns file checkpoints on with this one name, so a launcher's child keeps it
+    /// for an account of any kind, and every other name of the family still goes.
+    @Test(arguments: [Kind.login, Kind.token, Kind.folder])
+    func aLauncherPickKeepsTheCheckpointSwitchAndDropsEveryOtherCodeName(kind: String) throws {
+        var ambient = [Self.checkpointName: "true"]
+        for name in Self.droppedCodeNames + ["CLAUDE_CODE_SESSION_ACCESS_TOKEN"] {
+            ambient[name] = "x"
+        }
+        let home: TestHome
+        let result: PickResult
+        if kind == Kind.folder {
+            let folders = FolderAccountsTests()
+            let (t, context) = try folders.setUp(ambient: ambient)
+            _ = try folders.link(context)
+            home = t
+            result = try folders.pick(context, PickRequest(caller: .launcher))
+        } else {
+            let (t, service) = try setUp(
+                [kind == Kind.token ? token("pool-a") : login()], ambient: ambient)
+            if kind == Kind.token {
+                _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+            }
+            home = t
+            result = try service.pick(PickRequest(caller: .launcher))
+        }
+        defer { withExtendedLifetime(home) {} }
+        #expect(result.label != nil)
+        let env = try #require(result.env)
+        #expect((env[ProtectedEnv.configDirVariable] != nil) == (kind == Kind.folder))
+        #expect(env[Self.checkpointName] == nil)
+        // The fixed list comes first, then the held names it does not hold, in name order.
+        let unset = try #require(result.unsetEnv)
+        #expect(!unset.contains(Self.checkpointName))
+        #expect(
+            unset == Recipe.unsetNames.filter { env[$0] == nil } + Self.droppedCodeNames.sorted(),
+            "\(unset)")
+    }
+
+    /// The fixed list never held the switch, so keeping it takes no name off that list, with
+    /// either position of the table's switch and whatever value the environment gives it.
+    @Test func theCheckpointSwitchChangesNoFixedList() {
+        #expect(
+            Recipe.unsetNames == ProtectedEnv.baselineUnset + ["CODEX_HOME"]
+                + ChildEnvironmentTests.namedClaudeNames)
+        for stripAll in [false, true] {
+            let fixed = Recipe.unsetNames(env: [:], stripAll: stripAll)
+            #expect(!fixed.contains(Self.checkpointName))
+            for value in ["true", "0", ""] {
+                let held = Recipe.unsetNames(
+                    env: [:], ambient: [Self.checkpointName: value], stripAll: stripAll)
+                #expect(held == fixed, "\(value)")
+            }
+        }
+    }
+
+    /// Only a launcher's child keeps the switch: a session `run` starts, a sign-in and a probe
+    /// lose it with the rest of the family.
+    @Test func runTheSignInsAndTheProbesStillDropTheCheckpointSwitch() throws {
+        let t = try TestHome()
+        try t.installFake()
+        var ambient = ["HOME": t.home.path, "PATH": "/usr/bin:/bin", "USER": "me", "TERM": "xterm"]
+        for name in Self.droppedCodeNames + [Self.checkpointName] { ambient[name] = "true" }
+        let context = t.context(ambient: ambient)
+        let runner = ClaudeRunner(context: context)
+        let folder = t.home.appendingPathComponent("acct/.claude")
+        let children: [(String, () throws -> Void)] = [
+            ("run", { _ = try runner.launchAttached(arguments: ["--version"]) }),
+            (
+                "folder sign-in",
+                {
+                    _ = try runner.launchAttached(
+                        arguments: EngineTable.ClaudeCommands.authLogin, configDir: folder)
+                }
+            ),
+            (
+                "token sign-in",
+                { _ = try runner.runSetupToken(timeout: 60, rawOutput: { _ in }) }
+            ),
+            ("probe", { _ = try runner.run(arguments: ["--version"]) }),
+            (
+                "probe with proxies",
+                { _ = try runner.run(arguments: ["--version"], passProxyEnv: true) }
+            ),
+        ]
+        for (child, start) in children {
+            try t.fake("env-names.txt", "")
+            try start()
+            let seen = t.fakeLines("env-names.txt")
+            #expect(seen.contains("USER"), "\(child)")
+            #expect(!seen.contains { $0.hasPrefix(ProtectedEnv.codePrefix) }, "\(child): \(seen)")
+        }
+        for spec in EngineTable.specs {
+            let person = ChildEnvironment.person(spec: spec, context: context, configDir: nil)
+            let probe = ChildEnvironment.probe(
+                spec: spec, context: context, programFolder: folder, configDir: nil,
+                passProxyEnv: true)
+            #expect(person[Self.checkpointName] == nil && person["USER"] != nil, "\(spec.engine)")
+            #expect(probe[Self.checkpointName] == nil && probe["USER"] != nil, "\(spec.engine)")
+        }
+    }
+
+    /// A caller's settings and the launch file's list of names still refuse the switch, and it
+    /// stays out of every list that lets a name of the family pass.
+    @Test func noSettingsOrLaunchFileMayCarryTheCheckpointSwitch() throws {
+        let name = Self.checkpointName
+        let refusal = CallerSettingsTests().refusal("{\"env\":{\"\(name)\":\"true\"}}")
+        #expect(refusal?.contains("'\(name)' is never allowed") == true)
+        var config = Config(accounts: [login()])
+        config.launch.envNames = [name]
+        #expect(
+            ConfigTests().message(config)
+                == "launch.envNames holds a name that is never allowed.")
+        #expect(ProtectedEnv.isProtected(name))
+        #expect(!ProtectedEnv.hooksStayOnNames.contains(name))
+        #expect(!ChildEnvironment.launchPassCodeNames.contains(name))
+    }
+
     /// The rows of the environment case table (docs/ARCHITECTURE.md section 4A.3).
     static let keyRows: [[String: String]] = [
         [ProtectedEnv.tokenVariable: "x"], ["ANTHROPIC_API_KEY": "x"],
@@ -688,6 +816,168 @@ import Testing
         #expect(launchFiles(t).count == 2)
     }
 
+    /// Pool accounts `labels`, each with a token file and a fresh reading at 86 percent of its
+    /// week, which one open lease takes past the least room. The earlier label resets sooner.
+    func nearTheirLimit(_ labels: [String]) throws -> (TestHome, PickService) {
+        let (t, service) = try setUp(labels.map(token))
+        for (index, label) in labels.enumerated() {
+            _ = try t.makeTokenFile(label: label, secret: Canaries.oauth())
+            try store(t, label, week: 86, resetDays: Double(index + 1))
+        }
+        return (t, service)
+    }
+
+    /// A fresh probe reading for `label`, so a pick judges it and probes nothing.
+    func store(
+        _ t: TestHome, _ label: String, week: Double, resetDays: Double = 1, five: Double = 10
+    ) throws {
+        let now = Date()
+        try ReadingStore(context: t.context).save(
+            Reading(
+                readAt: now,
+                windows: [
+                    WindowName.fiveHour: WindowReading(
+                        usedPercent: five, resetsAt: now.addingTimeInterval(3_600), readAt: now),
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: week, resetsAt: now.addingTimeInterval(resetDays * 86_400),
+                        readAt: now),
+                ]), label: label)
+    }
+
+    static let fourPercentLeft = "Only 4.0% of the week is left, and 5% is needed."
+
+    @Test func fourLauncherPicksInARowGetTheOneAccountTheirExclusionsLeave() throws {
+        let (t, service) = try nearTheirLimit(["pool-a", "pool-b", "pool-c"])
+        let alone = PickRequest(caller: .launcher, exclude: ["pool-a", "pool-c"])
+        for turn in 1...4 {
+            let result = try service.pick(alone)
+            #expect(result.label == "pool-b", "pick \(turn): \(result.reason)")
+            #expect(result.args?.count == 2, "pick \(turn)")
+        }
+        // Each pick still holds its lease and its launch file.
+        #expect(try openLeases(t).map(\.label) == Array(repeating: "pool-b", count: 4))
+        #expect(launchFiles(t).count == 4)
+        var dry = alone
+        dry.dryRun = true
+        #expect(try service.pick(dry).label == "pool-b")
+        // A typed pick with the same exclusions counts them.
+        let typed = try service.pick(PickRequest(exclude: alone.exclude))
+        #expect(typed.label == nil)
+        #expect(
+            typed.candidates.first { $0.label == "pool-b" }?.reason
+                == "Only 0.0% of the week is left, and 5% is needed.")
+    }
+
+    @Test func aMainAccountLeftAloneIsNotRefusedByItsLeasesEither() throws {
+        let (t, service) = try setUp([login(role: Role.main), token("pool-a")])
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        // 84 percent sits under the standard line, 90 less a margin of 5, until one lease counts.
+        try store(t, "main", week: 84)
+        let alone = PickRequest(model: "sonnet", caller: .launcher, exclude: ["pool-a"])
+        for turn in 1...4 {
+            #expect(try service.pick(alone).label == "main", "pick \(turn)")
+        }
+        #expect(try openLeases(t).count == 4)
+    }
+
+    @Test func aLauncherWithTwoAccountsLeftCountsOpenLeasesAndSpreads() throws {
+        let (t, service) = try nearTheirLimit(["pool-a", "pool-b", "pool-c"])
+        // The lease of a pick that had one account left counts here too.
+        let alone = PickRequest(caller: .launcher, exclude: ["pool-b", "pool-c"])
+        #expect(try service.pick(alone).label == "pool-a")
+        let two = PickRequest(caller: .launcher, exclude: ["pool-c"])
+        #expect(try service.pick(two).label == "pool-b")
+        let none = try service.pick(two)
+        #expect(none.label == nil)
+        #expect(
+            none.candidates.filter { $0.label != "pool-c" }.map(\.reason)
+                == [Self.fourPercentLeft, Self.fourPercentLeft])
+        // With nothing excluded the leases count as well.
+        #expect(try service.pick(PickRequest(caller: .launcher)).label == "pool-c")
+        #expect(try service.pick(PickRequest(caller: .launcher)).label == nil)
+        #expect(try openLeases(t).map(\.label) == ["pool-a", "pool-b", "pool-c"])
+    }
+
+    /// Exclusions left nothing out here, so ten workers started in a row still stop at the limit.
+    @Test(arguments: [[], ["pool-z"]])
+    func aLauncherWhoseExclusionsLeaveNothingOutCountsTheLeasesOfItsOnlyAccount(
+        exclude: [String]
+    ) throws {
+        let (t, service) = try nearTheirLimit(["pool-a"])
+        let request = PickRequest(caller: .launcher, exclude: exclude)
+        #expect(try service.pick(request).label == "pool-a")
+        let second = try service.pick(request)
+        #expect(second.label == nil)
+        #expect(second.candidates.map(\.reason) == [Self.fourPercentLeft])
+        #expect(try openLeases(t).count == 1)
+    }
+
+    @Test func theOneAccountLeftIsStillJudgedByItsOwnLimits() throws {
+        let rows: [(role: String, week: Double, five: Double, reason: String)] = [
+            (Role.pool, 91, 10, Self.fourPercentLeft),
+            (Role.pool, 96, 10, "Limited until "),
+            (Role.pool, 20, 96, "Limited until "),
+            (Role.main, 86, 10, "Weekly use 86.0% is above the reserve line of 90.0%"),
+            (Role.main, 20, 91, "5-hour use 91.0% leaves no room for a run."),
+        ]
+        for row in rows {
+            let (t, service) = try setUp([login(role: row.role), token("pool-a")])
+            _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+            try store(t, "main", week: row.week, five: row.five)
+            let result = try service.pick(
+                PickRequest(model: "sonnet", caller: .launcher, exclude: ["pool-a"]))
+            #expect(result.label == nil, "\(row)")
+            let reason = result.candidates.first { $0.label == "main" }?.reason ?? ""
+            #expect(reason.hasPrefix(row.reason), "\(row): \(reason)")
+            withExtendedLifetime(t) {}
+        }
+    }
+
+    /// The accounts of every engine a task lists are the ones left, so another engine's account
+    /// keeps the leases counting until it is excluded too.
+    @Test func aTaskPickCountsTheAccountsOfEveryEngineItLists() throws {
+        let w = try taskWorld()
+        try w.read("main", source: ReadingSource.probe, weekly: 86)
+        try w.read("a1", weekly: 96)
+        try w.read("a2", weekly: 96)
+        let two = PickRequest(caller: .launcher, exclude: ["a2"], task: "review")
+        #expect(try w.service.pick(two).label == "main")
+        let refused = try w.service.pick(two)
+        #expect(refused.label == nil)
+        #expect(
+            refused.candidates.first { $0.label == "main" }?.reason == Self.fourPercentLeft)
+        let alone = PickRequest(caller: .launcher, exclude: ["a1", "a2"], task: "review")
+        for turn in 1...2 {
+            #expect(try w.service.pick(alone).label == "main", "pick \(turn)")
+        }
+    }
+
+    @Test func aTaskPickDoesNotCountTheLeasesOfTheOneAccountLeftOfAnotherEngine() throws {
+        let w = try taskWorld()
+        try w.read("main", source: ReadingSource.probe, weekly: 96)
+        try w.read("a1", weekly: 86)
+        try w.read("a2", weekly: 96)
+        let alone = PickRequest(caller: .launcher, exclude: ["main", "a2"], task: "review")
+        for turn in 1...4 {
+            let result = try w.service.pick(alone)
+            #expect(result.label == "a1", "pick \(turn): \(result.reason)")
+        }
+        #expect(w.leaseLabels() == Array(repeating: "a1", count: 4))
+        // With main left too, they count.
+        let two = PickRequest(caller: .launcher, exclude: ["a2"], task: "review")
+        #expect(try w.service.pick(two).label == nil)
+        // A pick that judges no account of `claude` counts them whatever it leaves out.
+        let engine = PickRequest(caller: .launcher, exclude: ["a2"], engine: "fakea")
+        #expect(try w.service.pick(engine).label == nil)
+    }
+
+    /// A task that lists `claude` and another engine, with one account and two.
+    func taskWorld() throws -> EngineWorld {
+        try EngineWorld(
+            accounts: [login()] + ["a1", "a2"].map { EngineWorld.account($0, engine: "fakea") },
+            engines: [FakeEngine("fakea")], tasks: ["review": ["claude", "fakea"]], claude: true)
+    }
+
     @Test func aDryRunWritesNoLeaseAndNoLaunchFile() throws {
         let (t, service) = try setUp([login()])
         let result = try service.pick(PickRequest(dryRun: true))
@@ -755,9 +1045,29 @@ import Testing
             _ = try quick.pick(PickRequest())
             Issue.record("expected pick busy")
         } catch let e as ToolError {
-            #expect(e.message == "pick busy")
+            #expect(e.message == Messages.pickBusy)
         }
         #expect(launchFiles(t).isEmpty)
+        let state = t.context.dataRoot.appendingPathComponent("state")
+        for name in ["leases.json", "picks.log"] {
+            #expect(
+                !FileManager.default.fileExists(atPath: state.appendingPathComponent(name).path))
+        }
+    }
+
+    /// The MCP pick tool waits the pick's own 30 seconds, then answers with the one busy text as
+    /// an error, and writes nothing.
+    @Test func theMCPPickToolAnswersAHeldPickLockWithTheOneBusyText() throws {
+        let (t, _) = try setUp([login()])
+        let held = try #require(
+            try NoFollowWriter(root: t.context.dataRoot).acquireLock(
+                folders: Layout.locksFolders, name: Layout.pickLockName, wait: 1))
+        defer { held.release() }
+        let outcome = MCPTools(context: t.context).call(.pick, arguments: [:])
+        #expect(outcome == .answer(text: Messages.pickBusy, isError: true))
+        #expect(launchFiles(t).isEmpty)
+        let leases = t.context.dataRoot.appendingPathComponent("state/leases.json")
+        #expect(!FileManager.default.fileExists(atPath: leases.path))
     }
 
     @Test func aLeaseDatedInTheFutureIsDropped() throws {
@@ -945,6 +1255,72 @@ import Testing
         #expect(stored?.sevenDay?.usedPercent == 95)
         #expect(stored?.sevenDay?.resetsAt == minute(seconds + 3 * 86_400))
         #expect(launchFiles(t).isEmpty)
+    }
+
+    /// A probe reply that gives each window its use, from 0 to 1, and its reset time.
+    func reply(_ windows: [String: (use: Double, resets: Date)]) -> String {
+        let entries = windows.map { name, window in
+            "\"\(name)\":{\"utilization\":\(window.use),"
+                + "\"resetsAt\":\(Int(window.resets.timeIntervalSince1970))}"
+        }
+        return "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"unifiedWindows\":{"
+            + entries.joined(separator: ",") + "}}}\n"
+    }
+
+    /// The service puts the use of a full window back before its reset time, and the replies keep
+    /// that time or name a new one.
+    @Test(arguments: [WindowName.sevenDay, WindowName.fiveHour], [false, true])
+    func aFullAccountThatResetEarlyIsPickedOnlyAtTheSecondLowReply(
+        full: String, newReset: Bool
+    ) throws {
+        var (t, service) = try setUp([login()])
+        let start = Date()
+        let clock = ClockBox(start)
+        service.clock = { clock.now }
+        /// A time to the minute, after `part` of the window's length.
+        func resets(_ name: String, after part: Double) -> Date {
+            let at = start.timeIntervalSince1970 + WindowName.length(of: name) * part
+            return Date(timeIntervalSince1970: (at / 60).rounded() * 60)
+        }
+        let old = start.addingTimeInterval(-1_200)
+        var stored = Reading(readAt: old)
+        var low: [String: (use: Double, resets: Date)] = [:]
+        for name in WindowName.picker {
+            stored.windows[name] = WindowReading(
+                usedPercent: name == full ? 96 : 20, resetsAt: resets(name, after: 0.5),
+                readAt: old)
+            low[name] =
+                name == full
+                ? (0.01, resets(name, after: newReset ? 0.9 : 0.5))
+                : (0.2, resets(name, after: 0.5))
+        }
+        let store = ReadingStore(context: t.context)
+        try store.save(stored, label: "main")
+        try StatusBuilder.rebuild(context: t.context)
+        func limitEvents() throws -> [String] {
+            try EventLog(context: t.context).answer(EventsQuery()).events.map(\.type)
+                .filter { [EventType.limited, EventType.limitCleared].contains($0) }
+        }
+        #expect(try limitEvents() == [EventType.limited])
+        let before = try store.load(label: "main")?.windows[full]
+
+        try t.fake("probe.jsonl", reply(low))
+        let first = try service.pick(PickRequest())
+        #expect(first.label == nil)
+        #expect(first.candidates.first?.reason.hasPrefix("Limited until") == true)
+        let held = try store.load(label: "main")?.windows[full]
+        #expect(held?.usedPercent == 96 && held?.resetsAt == before?.resetsAt)
+        #expect(held?.readAt == before?.readAt)
+        #expect(try limitEvents() == [EventType.limited])
+
+        // The next pick finds that reading too old and probes again.
+        clock.advance(1_200)
+        let second = try service.pick(PickRequest())
+        #expect(second.label == "main", "\(second.reason)")
+        let taken = try store.load(label: "main")?.windows[full]
+        #expect(taken?.usedPercent == 1 && taken?.resetsAt == low[full]?.resets)
+        #expect(try service.pick(PickRequest()).label == "main")
+        #expect(try limitEvents() == [EventType.limited, EventType.limitCleared])
     }
 
     @Test func anAccountWhoseProbeNeverBeganAtTheDeadlineKeepsItsStatus() throws {
@@ -1162,6 +1538,65 @@ import Testing
         try store.save(stored, label: "pool-a")
         _ = try service.pick(PickRequest(model: "fable"))
         #expect(t.fakeLines("models.log").filter { $0 == "fable" }.count == 2)
+    }
+
+    /// The pick that takes the new week counts no Fable use of the old one, though that reading is
+    /// an hour old and not a day. A Fable pick reads the Fable window again, and has the room the
+    /// new week guarantees when that probe fails. A pick for another model leaves it unread.
+    @Test(arguments: [("fable", true), ("fable", false), ("opus", true)], [false, true])
+    func aPickAfterAnEarlyResetCountsNoFableUseOfTheOldWeek(
+        pick: (model: String, answers: Bool), newReset: Bool
+    ) throws {
+        var (t, service) = try setUp([login()]) { $0.fable.probe = true }
+        let clock = ClockBox()
+        service.clock = { clock.now }
+        /// A time to the minute, `seconds` after the start.
+        func resets(after seconds: TimeInterval) -> Date {
+            let at = clock.now.timeIntervalSince1970 + seconds
+            return Date(timeIntervalSince1970: (at / 60).rounded() * 60)
+        }
+        let old = clock.now.addingTimeInterval(-3_600)
+        let (week, five) = (resets(after: 400_000), resets(after: 10_000))
+        try ReadingStore(context: t.context).save(
+            Reading(
+                readAt: old,
+                windows: [
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: 96, resetsAt: week, readAt: old),
+                    WindowName.fiveHour: WindowReading(
+                        usedPercent: 10, resetsAt: five, readAt: old),
+                ],
+                fable: FableReading(
+                    source: ReadingSource.probe, usedPercent: 100, resetsAt: week, readAt: old,
+                    weeklyUsedPercentAtRead: 3), fableProbedAt: old), label: "main")
+        let new = newReset ? resets(after: 600_000) : week
+        var low: [String: (use: Double, resets: Date)] = [
+            WindowName.sevenDay: (0.01, new), WindowName.fiveHour: (0.1, five),
+        ]
+        try t.fake("probe.jsonl", reply(low))
+        low[WindowName.fable] = (0.02, new)
+        try t.fake("probe-fable.jsonl", pick.answers ? reply(low) : "not json\n")
+        func fableProbes() -> Int { t.fakeLines("models.log").filter { $0 == "fable" }.count }
+
+        #expect(try service.pick(PickRequest(model: "opus")).label == nil)
+        #expect(fableProbes() == 0)
+        clock.advance(1_200)
+        let second = try service.pick(PickRequest(model: pick.model))
+        #expect(second.label == "main", "\(second.reason)")
+        #expect(fableProbes() == (pick.model == "fable" ? 1 : 0))
+        let row = try #require(try StatusBuilder.rebuild(context: t.context)?.accounts.first)
+        #expect(!row.warnings.contains { $0.code == StateCode.fableLimited.rawValue })
+        if pick.model == "fable" && pick.answers {
+            #expect(second.reason.contains("Fable at least 98% of cap left."), "\(second.reason)")
+            #expect(row.fable.usedPercent == 2 && row.fable.resetsAt == new)
+        } else {
+            #expect(row.fable.usedPercent == nil && row.fable.resetsAt == nil)
+            #expect(row.fable.guaranteedLeftPercentOfCap == 98)
+        }
+        if !pick.answers {
+            #expect(
+                second.reason.contains("Fable room guaranteed at 98% of cap."), "\(second.reason)")
+        }
     }
 
     @Test func aFableReadingFromTheLastDayGetsNoProbeAndAnOlderOneGetsOne() throws {

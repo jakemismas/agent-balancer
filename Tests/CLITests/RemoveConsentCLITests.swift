@@ -20,27 +20,41 @@ private func dataFiles(_ cli: CLIHome) -> [String: Data] {
     return out
 }
 
-/// Runs a competing command on its own thread, as the race tests do.
-private func onOwnThread(_ body: @escaping @Sendable () -> Void) {
-    let thread = Thread(block: body)
-    thread.stackSize = 1 << 20
-    thread.start()
-}
-
-private final class Outcome: @unchecked Sendable {
+/// A `remove` run on a thread of its own, so the test can act while the command waits on the pick
+/// lock. A test ends it before it cleans up, so no command outlives a test whose wait ran out.
+private final class WaitingRemove: @unchecked Sendable {
+    private let child: TestChild
     private let lock = NSLock()
+    private let done = DispatchSemaphore(value: 0)
     private var stored: Support.Output?
     private var finished = false
-    let done = DispatchSemaphore(value: 0)
+    private var stopping = false
 
-    func set(_ value: Support.Output?) {
-        lock.lock()
-        stored = value
-        finished = true
-        lock.unlock()
-        done.signal()
+    init(_ cli: CLIHome, _ label: String = "lab") throws {
+        child = try TestChild(
+            cli.exe, ["remove", label], env: ["HOME": cli.home.path, "PATH": "/usr/bin:/bin"],
+            input: .bytes(Data()))
+        let thread = Thread { [self] in
+            child.pump(until: .now.advanced(by: .seconds(TestChild.deadline))) { isStopping }
+            var out: Support.Output?
+            if isStopping { child.stop() } else { out = try? child.finish() }
+            lock.lock()
+            stored = out
+            finished = true
+            lock.unlock()
+            done.signal()
+        }
+        thread.stackSize = 1 << 20
+        thread.start()
     }
 
+    private var isStopping: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopping
+    }
+
+    /// What the command printed, or nil while it runs and when it did not end by itself.
     var value: Support.Output? {
         lock.lock()
         defer { lock.unlock() }
@@ -52,6 +66,22 @@ private final class Outcome: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return finished
+    }
+
+    /// The command's output once it has ended, or nil when it still runs after a minute.
+    func wait() -> Support.Output? {
+        guard done.wait(timeout: .now() + 60) == .success else { return nil }
+        done.signal()
+        return value
+    }
+
+    /// Ends the command when it still runs, and returns once it is gone.
+    func end() {
+        lock.lock()
+        stopping = true
+        lock.unlock()
+        done.wait()
+        done.signal()
     }
 }
 
@@ -75,7 +105,7 @@ private func pickLockChanged(_ cli: CLIHome) -> timespec? {
 /// test holds, which it does once it has read the account: its open of the lock changes the
 /// lock's change time from `since`. Returns the new time, or nil when the two minutes pass or the
 /// command ends first.
-private func cameToPickLock(_ cli: CLIHome, since: timespec, _ outcome: Outcome) -> timespec? {
+private func cameToPickLock(_ cli: CLIHome, since: timespec, _ remove: WaitingRemove) -> timespec? {
     let end = Date().addingTimeInterval(120)
     while true {
         if let now = pickLockChanged(cli),
@@ -83,18 +113,18 @@ private func cameToPickLock(_ cli: CLIHome, since: timespec, _ outcome: Outcome)
         {
             return now
         }
-        if outcome.hasEnded || Date() >= end { return nil }
+        if remove.hasEnded || Date() >= end { return nil }
         usleep(20_000)
     }
 }
 
 /// What a failed wait for `remove` to come to the pick lock says.
-private func noArrival(_ outcome: Outcome) -> String {
+private func noArrival(_ remove: WaitingRemove) -> String {
     let state =
-        !outcome.hasEnded
+        !remove.hasEnded
         ? "it still ran after two minutes"
-        : outcome.value.map { "it ended with exit \($0.status): \(shown($0.stderr))" }
-            ?? "it did not start"
+        : remove.value.map { "it ended with exit \($0.status): \(shown($0.stderr))" }
+            ?? "it did not end by itself"
     return "The wait for remove to read the account and wait on the pick lock failed: \(state)."
 }
 
@@ -162,11 +192,15 @@ extension TokenAccountsCLITests {
         #expect(try cli.run(["config", "set-main", "lab"]).status == 0)
         let lock = try holdPickLock(cli)
         defer { lock.release() }
-        let started = Date()
+        let taken = try #require(pickLockChanged(cli))
         let out = try cli.run(["remove", "lab"])
         #expect(out.status == 1)
         #expect(shown(out.stderr).contains(Messages.removeMainNeedsTerminal("lab")))
-        #expect(Date().timeIntervalSince(started) < 20)
+        // A remove that came to wait on the lock would have changed this time.
+        let after = try #require(pickLockChanged(cli))
+        #expect(
+            after.tv_sec == taken.tv_sec && after.tv_nsec == taken.tv_nsec,
+            "remove came to the held pick lock before it refused")
     }
 
     @Test func aRoleChangeSavedWhileRemoveWaitsForTheLockIsSeenAndNothingIsDeleted() throws {
@@ -178,10 +212,10 @@ extension TokenAccountsCLITests {
         let lock = try holdPickLock(cli)
         defer { lock.release() }
         let taken = try #require(pickLockChanged(cli))
-        let outcome = Outcome()
-        onOwnThread { outcome.set(try? cli.run(["remove", "lab"])) }
+        let remove = try WaitingRemove(cli)
+        defer { remove.end() }
         // The remove passes its first check, a pool account then, and waits for the lock.
-        _ = try #require(cameToPickLock(cli, since: taken, outcome), "\(noArrival(outcome))")
+        _ = try #require(cameToPickLock(cli, since: taken, remove), "\(noArrival(remove))")
         // What `config set-main lab` saves, under the same lock.
         let store = ConfigStore(context: context)
         var config = try store.loadRequired()
@@ -190,12 +224,35 @@ extension TokenAccountsCLITests {
         config.accounts[index].reserve = .standard
         try store.save(config, backup: true)
         lock.release()
-        #expect(outcome.done.wait(timeout: .now() + 60) == .success)
-        let out = try #require(outcome.value)
+        let out = try #require(remove.wait())
         #expect(out.status == 1)
         #expect(shown(out.stderr).contains(Messages.removeMainNeedsTerminal("lab")))
         #expect(try labels(cli).contains("lab"))
         #expect(FileManager.default.fileExists(atPath: token.path))
+    }
+
+    /// The label is in no other command line, so the search finds this test's command alone.
+    @Test func aRemoveStillWaitingWhenItsTestEndsIsEndedAndNoneIsLeft() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let label = "lab-" + UUID().uuidString.prefix(8).lowercased()
+        try addLab(cli, label)
+        let lock = try holdPickLock(cli)
+        defer { lock.release() }
+        let taken = try #require(pickLockChanged(cli))
+        let remove = try WaitingRemove(cli, label)
+        defer { remove.end() }
+        _ = try #require(cameToPickLock(cli, since: taken, remove), "\(noArrival(remove))")
+        func running() throws -> Bool {
+            let pgrep = URL(fileURLWithPath: "/usr/bin/pgrep")
+            let found = try Support.run(pgrep, ["-f", "remove \(label)$"], env: [:])
+            return found.status == 0
+        }
+        #expect(try running())
+        remove.end()
+        #expect(try !running())
+        #expect(remove.value == nil)
+        #expect(try labels(cli).contains(label))
     }
 
     @Test func aPoolAccountIsRemovedWithNoTerminalAsBefore() throws {
@@ -253,19 +310,18 @@ extension TokenAccountsCLITests {
         let lock = try holdPickLock(cli)
         defer { lock.release() }
         let taken = try #require(pickLockChanged(cli))
-        let first = Outcome()
-        let second = Outcome()
         // Both read `lab` and wait for the lock; the second starts once the first waits there.
-        onOwnThread { first.set(try? cli.run(["remove", "lab"])) }
+        let first = try WaitingRemove(cli)
+        defer { first.end() }
         let firstCame = try #require(
             cameToPickLock(cli, since: taken, first), "\(noArrival(first))")
-        onOwnThread { second.set(try? cli.run(["remove", "lab"])) }
+        let second = try WaitingRemove(cli)
+        defer { second.end() }
         _ = try #require(cameToPickLock(cli, since: firstCame, second), "\(noArrival(second))")
         // One removes it while the other still waits.
         lock.release()
-        for outcome in [first, second] {
-            #expect(outcome.done.wait(timeout: .now() + 60) == .success)
-            let out = try #require(outcome.value)
+        for remove in [first, second] {
+            let out = try #require(remove.wait())
             #expect(out.status == 0, "\(shown(out.stderr))")
             #expect(shown(out.stdout).contains("Removed 'lab'."))
         }
@@ -283,10 +339,10 @@ extension TokenAccountsCLITests {
         let lock = try holdPickLock(cli)
         defer { lock.release() }
         let taken = try #require(pickLockChanged(cli))
-        let outcome = Outcome()
-        onOwnThread { outcome.set(try? cli.run(["remove", "lab"])) }
+        let remove = try WaitingRemove(cli)
+        defer { remove.end() }
         // The remove reads `lab` and waits for the lock.
-        _ = try #require(cameToPickLock(cli, since: taken, outcome), "\(noArrival(outcome))")
+        _ = try #require(cameToPickLock(cli, since: taken, remove), "\(noArrival(remove))")
         // Meanwhile `lab` was removed and added again: another account under the same label.
         var config = try store.loadRequired()
         let index = try #require(config.accounts.firstIndex { $0.label == "lab" })
@@ -297,8 +353,7 @@ extension TokenAccountsCLITests {
         let launchFiles = launchFileCount(cli)
         #expect(launchFiles > 0)
         lock.release()
-        #expect(outcome.done.wait(timeout: .now() + 60) == .success)
-        let out = try #require(outcome.value)
+        let out = try #require(remove.wait())
         #expect(out.status == 1)
         #expect(shown(out.stderr).contains("changed while remove waited, so nothing was changed"))
         #expect(dataFiles(cli) == before)

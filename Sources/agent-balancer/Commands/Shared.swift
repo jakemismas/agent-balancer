@@ -27,9 +27,64 @@ enum Shared {
         "'\(Display.safe(label, limit: 32))' is a Codex account. This command is for a Claude Code folder account only."
     }
 
+    /// The Claude Code folder account a command was given, or its refusal.
+    static func claudeFolderAccount(_ label: String, in config: Config) throws -> Account {
+        guard ConfigValidator.isValidLabel(label), let account = config.account(label),
+            account.kind == Kind.folder
+        else { throw ToolError(Messages.noFolderAccount(label)) }
+        guard account.resolvedEngine == Engine.claude else {
+            throw ToolError(claudeFolderOnly(label))
+        }
+        return account
+    }
+
+    /// What `verify` and `doctor` say about an account's shared sessions, or nil when it shares
+    /// none.
+    static func sharingLine(_ context: ToolContext, _ label: String) -> String? {
+        if let warning = Verifier.sessionsWarning(context: context, label: label) {
+            return line(warning)
+        }
+        return SessionsLink(context: context).isShared(label)
+            ? "sessions: shared with the default folder" : nil
+    }
+
+    /// What a command that ended an account's sharing adds: whose chats still reach each other,
+    /// while another account shares, and the folders still set aside in the account's folder.
+    static func sharingEndedLines(_ context: ToolContext, _ label: String) -> [String] {
+        let link = SessionsLink(context: context)
+        let kept = (try? link.foldersSetAside(label)).flatMap(Messages.sessionsFoldersKept)
+        return [link.anotherShares(than: label) ? Messages.sharingStays : nil, kept].compactMap {
+            $0
+        }
+    }
+
     /// Consent commands refuse in a chat shell. The message never suggests unsetting a variable.
     static func requireOwnTerminal(_ context: ToolContext) throws {
         if context.inChatShell { throw ToolError(Messages.chatShellRefusal) }
+    }
+
+    /// Who asked for a change that `requirePerson` let through.
+    enum Asker {
+        /// The menu bar app, which showed its own confirmation.
+        case app
+        /// Someone at a terminal, who is still to be asked.
+        case terminal
+    }
+
+    /// For a change that widens what chats can reach. It refuses a chat it can recognize, by the
+    /// variable or by the programs that started the tool, and then any caller that is neither the
+    /// menu bar app nor at a terminal. It is advisory against code that runs as the user
+    /// (docs/ARCHITECTURE.md section 5.1).
+    static func requirePerson(_ context: ToolContext) throws -> Asker {
+        try requireOwnTerminal(context)
+        switch ConsentCaller.look() {
+        case .chat: throw ToolError(Messages.startedByChat)
+        case .unknown: throw ToolError(Messages.callerUnknown)
+        case .menuApp: return .app
+        case .other:
+            try ConsentTerminal.require(message: Messages.needsPersonOrApp)
+            return .terminal
+        }
     }
 
     /// Applying a change needs a person at a terminal to type the answer back.
@@ -39,10 +94,13 @@ enum Shared {
         try ConsentTerminal.require(isTerminal: isTerminal)
     }
 
+    /// Where the text of an account's error or warning is cut. It holds paths and labels only, so
+    /// the longest folder text, at a 32-character label, prints whole.
+    static let issueLimit = 1200
+
     static func line(_ issue: Issue) -> String {
         let tag = issue.severity == .error ? "Error" : "Warning"
-        // Paths and labels only, so the longest folder text, at a 32-character label, prints whole.
-        return "\(tag) \(issue.code.rawValue): \(Display.safe(issue.text, limit: 1200))"
+        return "\(tag) \(issue.code.rawValue): \(Display.safe(issue.text, limit: issueLimit))"
     }
 
     /// Prompts on the terminal and returns the typed line, or nil at end of input.

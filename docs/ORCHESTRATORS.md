@@ -13,8 +13,8 @@ shows the whole path with copyable examples.
 - A person sets up the accounts once, in their own terminal: `agent-balancer init`,
   `agent-balancer add`, `agent-balancer login` and, for a folder account, `agent-balancer link`.
   See the [guide](GUIDE.md#first-five-minutes).
-- Your program never runs `run`, `uninstall`, `remove`, `login` or `link`. They are for a person,
-  and inside a Claude Code chat shell they refuse.
+- Your program never runs `run`, `uninstall`, `remove`, `login`, `link` or `share-sessions`. They
+  are for a person, and inside a Claude Code chat shell they refuse.
 
 ## Start to finish
 
@@ -50,6 +50,7 @@ contract's meaning:
 | `accounts[].signIn.level` | string | `ok`, `notice`, `warning` or `error` |
 | `accounts[].signIn.command` | string or null | The command to run, set whenever `level` is not `ok` |
 | `settings.showFable` | boolean | The `menu.showFable` setting, false by default |
+| `settings.limitedAtPercent` | number | The `picker.limitedAtPercent` setting, 95 by default. A usage bar turns critical at it or at 95, whichever is lower |
 
 Do not decide a launch from this read: only `pick` applies the checks that gate one.
 
@@ -60,10 +61,11 @@ agent-balancer pick --json --caller launcher --model opus
 ```
 
 Give the command a timeout of at least 90 seconds. Read the exit code before anything else: 0 is a
-recipe (none with `--dry-run`, so launch nothing then), 2 means nothing fits and you do not launch, and 1 is an error with no pick. The tables
-below, [Read the exit code](#read-the-exit-code) and [Read the answer](#read-the-answer), have the
-detail. At exit 0 and 2 the answer is JSON on standard output. An orchestrator relies on these
-fields:
+recipe (none with `--dry-run`, so launch nothing then), 2 means nothing fits and you do not launch, and 1 is an error with no pick. Pick
+again after an exit 1 only when standard error starts with `Error: pick busy:`, by the rule in
+[Read the exit code](#read-the-exit-code). The tables there and in
+[Read the answer](#read-the-answer) have the detail. At exit 0 and 2 the answer is JSON on
+standard output. An orchestrator relies on these fields:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -78,7 +80,11 @@ fields:
 A program starts `claude` itself with the recipe: its own environment, minus every name in
 `unsetEnv` and each name of the protected families it holds (see
 [Launch Claude Code](#launch-claude-code)), plus every entry of `env`, and `args` after its own
-flags, as an argument array. Use the same `--model` for `claude` as for `pick`.
+flags, as an argument array. Use the same `--model` for `claude` as for `pick`. When your environment
+has no `USER`, set it to your user name: without it, Claude Code calls a signed-in account signed out.
+
+Before you start a worker with `claude --bg` or `claude -p`, see that its account trusts the folder:
+[A worker in a folder its account does not trust](#a-worker-in-a-folder-its-account-does-not-trust).
 
 `agent-balancer run <label>` is the other way to start Claude Code, and it is for a person in their
 own terminal. It takes the label you give it and does not pick, so it never decides which account
@@ -88,13 +94,18 @@ nothing.
 
 ### The whole path in Python
 
-Copy this and change the model and the prompt. It reads state, picks, and launches only when the
-pick exits 0.
+Copy this and change the model and the prompt. It reads state, picks, picks again for up to 5
+minutes while the pick is busy, and launches only when a pick exits 0. It does not check trust: before
+its `claude -p` starts in a project folder, add the step that
+[A worker in a folder its account does not trust](#a-worker-in-a-folder-its-account-does-not-trust)
+shows.
 
 ```python
 import json
 import os
+import pwd
 import subprocess
+import time
 
 MODEL = "opus"
 
@@ -114,13 +125,22 @@ if read is not None:
             for window in account["windows"]:
                 print(account["label"], window["name"], window["usedPercent"], window["resetsAt"])
 
-# Step 2: pick, and read the exit code first.
-try:
-    done = subprocess.run(
-        ["agent-balancer", "pick", "--json", "--caller", "launcher", "--model", MODEL],
-        capture_output=True, text=True, timeout=120)
-except subprocess.TimeoutExpired:
-    raise SystemExit("The pick timed out. Nothing was launched.")
+# Step 2: pick, and read the exit code first. A busy pick is tried again for 5 minutes.
+stop_at = None
+while True:
+    try:
+        done = subprocess.run(
+            ["agent-balancer", "pick", "--json", "--caller", "launcher", "--model", MODEL],
+            capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise SystemExit("The pick timed out. Nothing was launched.")
+    if done.returncode != 1 or not done.stderr.startswith("Error: pick busy:"):
+        break
+    if stop_at is None:
+        stop_at = time.monotonic() + 300
+    if time.monotonic() >= stop_at:
+        break
+    time.sleep(10)
 if done.returncode not in (0, 2):
     raise SystemExit(done.stderr.strip())
 answer = json.loads(done.stdout)
@@ -130,11 +150,13 @@ if done.returncode == 2:
 # Step 3: launch with the recipe in the answer, without the protected families either.
 FAMILIES = ("ANTHROPIC_", "CLAUDE_CODE_", "CLAUDE_BG_", "CLAUDE_BRIDGE_", "CLAUDE_RUNNER_", "CCR_",
             "CLAUDE_LOCAL_OAUTH_")
+KEEP = ("CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING")
 def kept(name):
-    family = name.startswith(FAMILIES) and name != "CLAUDE_CODE_CHILD_SESSION"
+    family = name.startswith(FAMILIES) and name not in KEEP
     return name not in answer["unsetEnv"] and not family
 env = {name: value for name, value in os.environ.items() if kept(name)}
 env.update(answer["env"])
+env.setdefault("USER", pwd.getpwuid(os.getuid()).pw_name)
 subprocess.run(["claude", "-p", "--model", MODEL, *answer["args"], "Summarize the open issues"], env=env)
 ```
 
@@ -152,9 +174,9 @@ seconds and wait up to 30 seconds for the pick lock.
 | Flag | Use it to |
 |---|---|
 | `--caller launcher` | Say that your program starts `claude` itself, so the answer carries `unsetEnv`. The default, `typed`, is for a caller that types a command line. |
-| `--model <model>` | Name the model the launch is for, and start `claude` with the same model. A name with `fable` in it also needs room in the Fable allowance. Without it, or with a name the tool cannot place, such as default or best, the pick leaves out every account set to refuse Fable launches. |
+| `--model <model>` | Name the model the launch is for, and start `claude` with the same model. A name with `fable` in it also needs room in the Fable allowance. Without it, or with a name the tool cannot place, such as default or best, the pick leaves out every account set to refuse Fable launches. The main account refuses them unless `agent-balancer config set <label> fable-launches true` allows them. |
 | `--full-login` | Get only accounts with a full login, for a session that needs claude.ai connectors, Remote Control or claude.ai skills. |
-| `--exclude <label>` | Leave out an account your own check refused, or one whose worker just hit a limit. Repeat it for more labels. |
+| `--exclude <label>` | Leave out an account your own check refused, or one whose worker just hit a limit. Repeat it for more labels. When your labels leave one account, your earlier picks no longer count against it, so start only as many workers as it can hold. |
 | `--settings '<json>'` | Pass your own settings for the session, as one JSON object. Never pass `--settings` to `claude` yourself. |
 | `--dry-run` | Decide only. It writes no lease and no launch file and returns no recipe. It still refuses a `claude` the tool refuses, as a pick does, and exits 1. |
 
@@ -164,10 +186,17 @@ seconds and wait up to 30 seconds for the pick lock.
 |---|---|---|
 | 0 | A recipe, or none with `--dry-run` | Launch with the recipe. With `--dry-run` there is none, so launch nothing |
 | 2 | Nothing fits | Do not launch. Leave the work waiting, show `reason` and pick again later |
-| 1 | No pick: a refused flag, refused settings, a busy lock or another error | Report the error text. No lease was written, and a launch file stays only when the error names it: never use that file; the commands the error names are for a person in their own terminal |
+| 1 | No pick: a refused flag, refused settings, a busy lock or another error | Retry a `pick busy:` error as the rule below says; report any other error text. No lease was written, and a launch file stays only when the error names it: never use that file; the commands the error names are for a person in their own terminal |
 
 Treat any other exit code as a failed call, like exit 1. At exit 0 and 2 the answer is JSON on
 standard output; at exit 1 the error text is on standard error.
+
+Exit 1 with standard error starting `Error: pick busy:`, or an MCP error text starting
+`pick busy:`, means another agent-balancer command held the pick lock past the 30-second wait,
+and no lease or launch file was written; the status records what its probes found. Wait 10 seconds
+and pick again with the same arguments. A command that changes an account can hold the lock while
+that account's check finishes, up to about 5 minutes with the default timeouts, so stop and report
+the text 5 minutes after the first busy answer. Report any other exit 1 text and do not retry it.
 
 ## Read the answer
 
@@ -271,7 +300,7 @@ The fields a launcher relies on, stable in schema version 1:
 | `reason` | Why, in every answer. Show it; do not parse it |
 | `env` | Names and values to add to the environment of `claude`. Null at exit 2 and with `--dry-run` |
 | `args` | Arguments to put after your own flags: always `--settings` and a path. Null at exit 2 and with `--dry-run` |
-| `unsetEnv` | Names to remove from the environment of `claude`: a fixed list that never depends on an environment and names every account home variable, such as `CODEX_HOME`, and every credential and sign-in name the tool lists by name, plus each other protected name the environment `pick` runs in holds, less any name `env` sets. Remove the protected families your own environment holds as well (see Launch Claude Code). A list under `--caller launcher`; null at exit 2 and with `--dry-run` |
+| `unsetEnv` | Names to remove from the environment of `claude`: a fixed list that never depends on an environment and names every account home variable, such as `CODEX_HOME`, and every credential and sign-in name the tool lists by name, plus each other protected name but `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING` that the environment `pick` runs in holds, less any name `env` sets. Remove the protected families your own environment holds as well (see Launch Claude Code). A list under `--caller launcher`; null at exit 2 and with `--dry-run` |
 | `candidates` | One entry per account, with `label` and `eligible`, and a `reason` to show |
 
 `launchPrefix`, `launchArgs` and `backgroundOnly` belong to the typed form below. Ignore fields you
@@ -282,12 +311,16 @@ do not know: new ones may appear within schema version 1.
 Start `claude` with your own environment, minus every name in `unsetEnv` and each name of the
 protected families your environment holds, plus every entry of `env`, and with `args` after your
 own flags, as an argument array. The protected families are every `ANTHROPIC_*` name, every
-`CLAUDE_CODE_*` name but `CLAUDE_CODE_CHILD_SESSION`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`,
-`CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name. `unsetEnv` names a family name that the
-tool does not list by name only when the environment `pick` runs in holds it, and the MCP server's
-`pick` runs in the server's environment, not yours. Never paste any of it into a
-shell string, and never branch on the account kind: the recipe is the same for every account. Your
-own flags carry the same `--model` you gave `pick`.
+`CLAUDE_CODE_*` name but `CLAUDE_CODE_CHILD_SESSION` and
+`CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`,
+`CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name. Keep the second of those two, which
+`unsetEnv` never names: an editor sets it to turn file checkpoints on, and without it "Rewind code"
+fails in the chat you start. `unsetEnv` names a family name that the tool does not list by name only
+when the environment `pick` runs in holds it, and the MCP server's `pick` runs in the server's
+environment, not yours. Never paste any of it into a shell string, and never branch on the account
+kind: the recipe is the same for every account. Your own flags carry the same `--model` you gave
+`pick`. When your environment has no `USER`, set it to your user name: without it, Claude Code
+calls a signed-in account signed out.
 
 The sketch in [Start to finish](#start-to-finish) launches this way.
 
@@ -296,7 +329,78 @@ launch needs nothing: its lease lapses by itself. Never reuse a recipe; pick aga
 launch.
 
 After each launch, check that it landed, as [CONTRACT.md](CONTRACT.md#check-the-launch) says: if
-its session is missing, stop launching onto that account and report it.
+its session is missing, stop launching onto that account and report it. A worker that ended for lack
+of trust is no such case: the next section says what to do.
+
+## A worker in a folder its account does not trust
+
+Claude Code keeps one list of trusted folders for the login account and the token accounts, and one
+for each folder account. `pick` does not look at them, so the
+account it returns can lack the trust for your worker's folder. From version 2.1.281 on, `claude --bg`
+then ends with an error where nobody can answer. `claude -p` starts all the same and never asks.
+
+Between the pick and the launch, run this in the worker's folder, with the `label` of the answer. For a
+launch with `claude --add-dir <folder>`, run it in each added folder too: from 2.1.326 on,
+`claude --bg` refuses an added folder that the account does not trust.
+
+```
+agent-balancer trust ensure lab
+```
+
+It copies the trust you gave the folder on another of your accounts. Exit 0 means that the account
+trusts the folder, so launch. Exit 1 means that the command found no trust there or could not check
+it, and standard error says why in one line. What your program does then depends on the worker:
+
+| Worker | What your program does at exit 1 |
+|---|---|
+| `claude --bg`, Claude Code 2.1.281 or later | Launch it anyway. Claude Code checks trust itself: it asks for it first, or ends with `Workspace not trusted` where nobody can answer. Try another account only when it ends that way or refuses an added folder |
+| `claude --bg`, an older version | Launch only after an exit 0. That version starts the worker in a folder that nobody trusted and runs the project's hooks |
+| `claude -p` | Try another account first, and launch only after an exit 0. Claude Code's page on permissions says that the project's hooks, `env` values and MCP servers still run there, without its allow rules |
+| `claude --input-format stream-json` | As for `claude -p`, unless your program asked the person first. It asks nothing itself, and the project's hooks, `env` values and MCP servers still run there |
+
+To try another account, pick again with `--exclude <label>`, repeated for each refused label, and run
+the command for the new account too. When that pick exits 2, start nothing more and show the last line
+of `trust ensure`. With Claude Code older than 2.1.353, no account gets an exit 0, so try no other one
+for a worker that needs it: start nothing and show the line. For more workers in the same folder, keep
+the refused labels: every pick reserves part of its account for `picker.leaseMinutes`, launched or not.
+
+When Claude Code is newer than the versions the tool was tested with, the command copies nothing, but
+it still exits 0 when the account trusts the folder. In your home folder, a folder above it and
+`~/.agent-balancer`, it exits 1 for every account, so try no other one there. Start workers from a
+project folder.
+
+When none of your accounts trusts the folder, the command records nothing, because it copies only an
+answer that you gave Claude Code. Run `agent-balancer run <label>` in this folder once, for any of
+your accounts, and accept Claude Code's question. After that the command copies your answer to each
+account that needs it, so drop the refused labels. If Claude Code asks nothing there, a folder above
+it is already trusted; then start the worker with `claude --bg` when Claude Code is 2.1.281 or later:
+it checks trust itself. The command cannot stop another program that runs as you from changing Claude
+Code's own list.
+
+The command works inside a Claude Code chat shell too, and several workers can run it at once.
+[CONTRACT.md](CONTRACT.md#copy-a-folders-trust) has the full form.
+
+## A worker that reports to a chat on another account
+
+Claude Code sessions on one Mac can send each other messages, but a session finds only those of its
+own configuration folder. Workers on your login account and on token accounts use one folder, so
+they reach each other and an orchestrator that runs there. A worker on a folder account can do so
+only while that account shares its sessions, which a person turns on, as the
+[guide](GUIDE.md#share-sessions-between-accounts) shows. Your program never turns it on: the command
+is for a person. The tool refuses a chat that it can recognize, and the [limits](GUIDE.md#limits)
+say what it cannot stop. `accounts[].sessionsShared` in `agent-balancer status --json --cached` says
+whether it is on (null when the tool cannot say).
+
+Let each worker write its result to a file too, because Claude Code does not deliver every message:
+
+- It holds a message from a session that skips permission prompts to one that asks until a person
+  approves it. The message expires when nobody does. Its documentation says that a background session
+  keeps the message until a person attaches a terminal, and that it also holds one from a session
+  that asks to one that skips. In checks with Claude Code 2.1.353 and 2.1.354 it held only the first
+  kind. So start both in the same permission mode.
+- By its documentation, an app built on the Agent SDK that sets its own configuration folder and
+  leaves out the user settings can refuse messages from another folder, unless its settings hold
+  crossSessionInbound with accept.
 
 ## When no account is free
 
@@ -403,7 +507,7 @@ call. A made-up row for a login account, cut to the fields below:
       ]
     }
   ],
-  "settings" : { "showFable" : false }
+  "settings" : { "limitedAtPercent" : 95, "showFable" : false }
 }
 ```
 
@@ -420,6 +524,9 @@ call. A made-up row for a login account, cut to the fields below:
 - `fiveHourSuggestion` is null, or advice that an account whose readings never carried a 5-hour
   window may have none. A person decides: its `command` is theirs to run.
 - `settings` holds the display settings. `showFable` is the `menu.showFable` setting.
+  `limitedAtPercent` is the `picker.limitedAtPercent` setting: an account whose weekly or 5-hour
+  use is at or above it counts as limited, and the menu turns a usage bar critical at it or at
+  95, whichever is lower.
 
 A sketch in Python that lists the accounts needing a sign-in and the windows above 80 percent:
 
@@ -485,7 +592,15 @@ null `label` is the command's exit 2: nothing fits, so do not launch. A refusal,
 exit 1, comes back with `isError` true and the command's error text. The server hands the recipe
 back and never starts it: launch as [Launch Claude Code](#launch-claude-code) says, or start its
 `program` as [Pick across engines](#pick-across-engines) says, and pick again for the next launch.
-[CONTRACT.md](CONTRACT.md#serve-status-and-pick-over-mcp) has the protocol.
+A running MCP server keeps the version it started with: after an upgrade, restart each chat or
+client that uses it. [CONTRACT.md](CONTRACT.md#serve-status-and-pick-over-mcp) has the protocol.
+
+Exit 1 with standard error starting `Error: pick busy:`, or an MCP error text starting
+`pick busy:`, means another agent-balancer command held the pick lock past the 30-second wait,
+and no lease or launch file was written; the status records what its probes found. Wait 10 seconds
+and pick again with the same arguments. A command that changes an account can hold the lock while
+that account's check finishes, up to about 5 minutes with the default timeouts, so stop and report
+the text 5 minutes after the first busy answer. Report any other exit 1 text and do not retry it.
 
 ## A typed launch
 

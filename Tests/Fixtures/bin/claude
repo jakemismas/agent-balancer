@@ -1,6 +1,16 @@
 #!/bin/sh
 # Fake claude for tests. Its behavior comes from files under $HOME/.ab-fake, written by the test.
 dir="$HOME/.ab-fake"
+# Which of the two folder trust calls this is, if any. An exchange notes its pid before it starts
+# anything, so a slow machine cannot end it unseen.
+trust=""
+case " $* " in
+  *" workspace-trust "*) trust="report" ;;
+  *" --input-format "*)
+    trust="exchange"
+    if [ -d "$dir" ]; then printf '%s\n' "$$" >> "$dir/control-pids.log"; fi
+    ;;
+esac
 mkdir -p "$dir"
 printf '%s\n' "$*" >> "$dir/args.log"
 printf '%s\n' "$0" >> "$dir/claude-identity.log"
@@ -19,7 +29,7 @@ sign_in() {
 
 # A probe's start and end, appended in the order they happen, so a test can tell which probes
 # ran at the same time. A token account probe is named by its token file, any other by its pid.
-if [ "$1" = "-p" ]; then
+if [ "$1" = "-p" ] && [ -z "$trust" ]; then
   span="$$"
   prev=""
   for a in "$@"; do
@@ -35,6 +45,93 @@ if [ -f "$dir/stderr.txt" ]; then cat "$dir/stderr.txt" >&2; fi
 # Noise a test staged for every call but a probe, printed after the call's own answer.
 if [ "$1" != "-p" ] && [ -f "$dir/noise.out" ]; then
   trap 'cat "$dir/noise.out"' EXIT
+fi
+
+# Folder trust, in the shapes Claude Code answers. Each account has its own list of trusted folders,
+# `trusted-<account>.txt` with one per line: `default`, or the label of the account's folder. A
+# folder counts by its own line alone, and `trust-root.txt` names the main checkout that stands for
+# every folder, as inside a repository.
+if [ -n "$trust" ]; then
+  account="default"
+  if [ -n "${CLAUDE_CONFIG_DIR+set}" ]; then
+    account="$(basename "$(dirname "$CLAUDE_CONFIG_DIR")")"
+  fi
+  here="$(pwd -P)"
+  printf '%s\n' "$here" >> "$dir/trust-cwd.log"
+  root="$here"
+  if [ -f "$dir/trust-root.txt" ]; then root="$(cat "$dir/trust-root.txt")"; fi
+fi
+if [ "$trust" = "report" ]; then
+  # A report the test made hang becomes a sleep of the staged length, as a sign-in check does.
+  if [ -f "$dir/hang-trust" ]; then
+    printf '%s\n' "$$" >> "$dir/hang-trust.pids"
+    exec sleep "$(cat "$dir/hang-trust")"
+  fi
+  # A change the test staged to happen while the program looks at the folder.
+  if [ -f "$dir/during-trust-report.sh" ]; then sh "$dir/during-trust-report.sh"; fi
+  # A test can stage a whole report, for one account or for all.
+  if [ -f "$dir/trust-report-$account.txt" ]; then
+    cat "$dir/trust-report-$account.txt"
+  elif [ -f "$dir/trust-report.txt" ]; then
+    cat "$dir/trust-report.txt"
+  else
+    trusted="false"
+    if grep -qxF -- "$root" "$dir/trusted-$account.txt" 2>/dev/null; then trusted="true"; fi
+    more=""
+    if [ -f "$dir/trust-root.txt" ]; then more=",\"root\":\"$root\""; fi
+    if [ -f "$dir/trust-extra.txt" ]; then more="$more,$(cat "$dir/trust-extra.txt")"; fi
+    printf '{"trusted":%s,"directory":"%s"%s}\n' "$trusted" "$here" "$more"
+    # Noted once it is answered, so a test can wait until a call has read the list.
+    printf '%s %s\n' "$account" "$trusted" >> "$dir/trust-answers.log"
+  fi
+  if [ -f "$dir/trust-report-stderr.txt" ]; then cat "$dir/trust-report-stderr.txt" >&2; fi
+  if [ -f "$dir/trust-report.exit" ]; then exit "$(cat "$dir/trust-report.exit")"; fi
+  exit 0
+fi
+if [ "$trust" = "exchange" ]; then
+  if [ -f "$dir/control-stderr.txt" ]; then cat "$dir/control-stderr.txt" >&2; fi
+  # Each control request is answered on one line that repeats its `request_id` inside `response`.
+  while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$dir/control-requests.log"
+    id="$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')"
+    if [ -f "$dir/control-noise.txt" ]; then cat "$dir/control-noise.txt"; fi
+    # The first exchange after the test staged a hold takes it, says so and waits until the test
+    # lets it go, at most five minutes.
+    if [ -f "$dir/hold-exchange" ] && mv "$dir/hold-exchange" "$dir/held-exchange" 2>/dev/null; then
+      n=0
+      while [ ! -f "$dir/go-exchange" ] && [ "$n" -lt 3000 ]; do sleep 0.1; n=$((n + 1)); done
+    fi
+    if [ -f "$dir/control-hang" ]; then exec sleep "$(cat "$dir/control-hang")"; fi
+    if [ -f "$dir/control-delay" ]; then sleep "$(cat "$dir/control-delay")"; fi
+    if [ -f "$dir/control-raw.txt" ]; then cat "$dir/control-raw.txt"; continue; fi
+    # Only a request that names the folder the program runs in records its trust. With
+    # `trust-not-saved` the answer says so and nothing is saved.
+    recorded="false"
+    case "$line" in
+      *"\"workspaceTrust\":{\"accepted\":true,\"directory\":\"$here\"}"*)
+        recorded="true"
+        if [ ! -f "$dir/trust-not-saved" ]; then
+          printf '%s\n' "$root" >> "$dir/trusted-$account.txt"
+        fi
+        ;;
+    esac
+    # A change the test staged to happen once the trust is saved.
+    if [ -f "$dir/during-exchange.sh" ]; then sh "$dir/during-exchange.sh"; fi
+    reply="{\"account\":{\"email\":\"someone@example.com\"},\"workspace_trust_recorded\":$recorded}"
+    if [ -f "$dir/control-reply.json" ]; then reply="$(cat "$dir/control-reply.json")"; fi
+    printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$id" "$reply"
+  done
+  printf 'eof\n' >> "$dir/control-life.log"
+  if [ -f "$dir/control-ignore-eof" ]; then exec sleep 60; fi
+  # Stays the staged seconds after its input closed, as Claude Code does while it saves a renewed
+  # sign-in, and notes a terminate signal that comes before it is done.
+  if [ -f "$dir/control-linger" ]; then
+    trap 'printf "terminated\n" >> "$dir/control-life.log"; kill $! 2>/dev/null; exit 143' TERM
+    sleep "$(cat "$dir/control-linger")" &
+    wait $!
+    printf 'saved\n' >> "$dir/control-life.log"
+  fi
+  exit 0
 fi
 
 case "$1" in
@@ -87,10 +184,23 @@ case "$1" in
       if [ -f "$dir/auth-text.txt" ]; then cat "$dir/auth-text.txt"; fi
       exit 0
     fi
+    # `needs-user` holds the user's name: a check whose USER is missing or another name answers
+    # signed out, as the real program does without USER, whatever answer the test staged.
+    if [ -f "$dir/needs-user" ] && [ "${USER-}" != "$(cat "$dir/needs-user")" ]; then
+      echo '{"loggedIn":false,"authMethod":"none"}'
+      exit 1
+    fi
     # A check of the default folder reads its own answer when a test staged one, so a login
-    # account and a folder account can each be signed in at once.
+    # account and a folder account can each be signed in at once; a check of a folder account's
+    # own folder reads `auth-folder-<label>.json` the same way, so two folder accounts can be.
+    folder_answer=""
+    if [ -n "${CLAUDE_CONFIG_DIR+set}" ]; then
+      folder_answer="$dir/auth-folder-$(basename "$(dirname "$CLAUDE_CONFIG_DIR")").json"
+    fi
     if [ -z "${CLAUDE_CONFIG_DIR+set}" ] && [ -f "$dir/auth-default.json" ]; then
       cat "$dir/auth-default.json"
+    elif [ -n "$folder_answer" ] && [ -f "$folder_answer" ]; then
+      cat "$folder_answer"
     elif [ -f "$dir/auth.json" ]; then
       cat "$dir/auth.json"
     else

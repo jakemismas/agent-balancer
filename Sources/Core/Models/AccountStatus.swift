@@ -70,8 +70,13 @@ extension FiveHourSuggestion: Encodable {
 /// The display settings `status --json` reports.
 public struct StatusSettings: Encodable, Equatable, Sendable {
     public var showFable: Bool
+    /// The `picker.limitedAtPercent` setting: a usage bar turns critical at it when it is below 95.
+    public var limitedAtPercent: Int
 
-    public init(showFable: Bool) { self.showFable = showFable }
+    public init(showFable: Bool, limitedAtPercent: Int = PickerSettings().limitedAtPercent) {
+        self.showFable = showFable
+        self.limitedAtPercent = limitedAtPercent
+    }
 }
 
 /// The Fable meter of a status row. With `source` `probe` only `usedPercent` and `resetsAt` are
@@ -182,6 +187,9 @@ public struct AccountStatus: Encodable, Equatable, Sendable {
     public var accountKey: String
     public var endingSoon: Bool
     public var linked: Bool?
+    /// Whether a folder account shares the default folder's sessions (`SessionsLink`); null for
+    /// other kinds, and when the tool cannot say.
+    public var sessionsShared: Bool? = nil
     public var state: String
     public var stateSince: Date?
     public var limited: LimitedStatus?
@@ -212,10 +220,10 @@ public struct AccountStatus: Encodable, Equatable, Sendable {
     public var noLimit: [String]? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case label, email, role, kind, fullLogin, configDir, accountKey, endingSoon, linked, state,
-            stateSince, limited, error, warnings, planTier, weekly, fable, fiveHour, readingsAge,
-            inUse, endsAt, loginExpiresAt, loginExpiresSource, signIn, windows, fiveHourSuggestion,
-            reserve, signInCheck, noLimit
+        case label, email, role, kind, fullLogin, configDir, accountKey, endingSoon, linked,
+            sessionsShared, state, stateSince, limited, error, warnings, planTier, weekly, fable,
+            fiveHour, readingsAge, inUse, endsAt, loginExpiresAt, loginExpiresSource, signIn,
+            windows, fiveHourSuggestion, reserve, signInCheck, noLimit
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -229,6 +237,7 @@ public struct AccountStatus: Encodable, Equatable, Sendable {
         try c.encode(accountKey, forKey: .accountKey)
         try c.encode(endingSoon, forKey: .endingSoon)
         try c.encodeNullable(linked, forKey: .linked)
+        try c.encodeNullable(sessionsShared, forKey: .sessionsShared)
         try c.encode(state, forKey: .state)
         try c.encodeNullable(stateSince, forKey: .stateSince)
         try c.encodeNullable(limited, forKey: .limited)

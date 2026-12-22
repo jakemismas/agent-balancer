@@ -27,12 +27,16 @@ public enum EndChoice: Equatable, Sendable {
     case on(String)
 }
 
-/// The eight command shapes the window runs, and no others. `arguments` is nil when an input
+/// The ten command shapes the window runs, and no others. `arguments` is nil when an input
 /// fails the same rules the tool applies, so nothing odd reaches the tool as an argument. No case
 /// holds a token, and none can build `link`, `unlink`, `config clear-main`, a change of email or
-/// label, or `--paste`. `config set-main` is here because it only gives an account the main role
-/// and its reserve and takes protection from no account; whatever shares hooks or moves
-/// protection keeps its typed consent in a terminal.
+/// label, or `--paste`. `config set-main` is here because it gives an account the main role with
+/// its reserve and Fable default, and takes protection from no account; whatever shares hooks or
+/// moves protection keeps its typed consent in a terminal. `no-limit` is here with its one value
+/// because the window offers it for pool accounts only, where no 5-hour guard is lifted.
+/// `share-sessions` is the one command here that makes a link, and `remove` takes that link out
+/// with the account. It shares no hooks, and the window runs `share-sessions` only for a yes to a
+/// sheet that says what sharing lets chats do.
 public enum ManageCommand: Equatable, Sendable {
     case add(label: String, email: String?, kind: String, end: EndChoice)
     case removeAccount(label: String)
@@ -42,6 +46,10 @@ public enum ManageCommand: Equatable, Sendable {
     case loginBrowser(label: String)
     case setShowFable(Bool)
     case setMain(label: String)
+    /// Says the account's plan has no 5-hour limit, as the status advises.
+    case setNoFiveHourLimit(label: String)
+    /// Starts or stops sharing a folder account's sessions.
+    case shareSessions(label: String, on: Bool)
 
     public static let toolName = "agent-balancer"
 
@@ -83,6 +91,12 @@ public enum ManageCommand: Equatable, Sendable {
             return ["config", "set", MenuSettings.showFableKey, on ? "true" : "false"]
         case .setMain(let label):
             return ConfigValidator.isValidLabel(label) ? ["config", "set-main", label] : nil
+        case .setNoFiveHourLimit(let label):
+            guard ConfigValidator.isValidLabel(label) else { return nil }
+            return ["config", "set", label, "no-limit", WindowName.fiveHour]
+        case .shareSessions(let label, let on):
+            guard ConfigValidator.isValidLabel(label) else { return nil }
+            return ["share-sessions", label, on ? "on" : "off"]
         }
     }
 

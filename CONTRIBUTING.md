@@ -22,9 +22,10 @@ scripts/check.sh
 
 `scripts/check.sh` runs the typecheck, the format lint, the tests, the safety scan, the README
 check, the release check and the secret scan, and fails on any step. It needs gitleaks on your
-`PATH` and fails without it. CI runs the same script on every pull request. The tests step prints
-the number of skipped tests. A `claude` in `/opt/homebrew/bin` or `/usr/local/bin` on your Mac
-skips four of them, which run in CI.
+`PATH` and fails without it. CI runs the same script. CI runs on every pull request and by hand
+(Run workflow); a push to `main` starts no run, and the release run repeats the full check before
+it packages anything. The tests step prints the number of skipped tests. A `claude` in
+`/opt/homebrew/bin` or `/usr/local/bin` on your Mac skips four of them, which run in CI.
 
 `scripts/build-app.sh` builds the menu bar app into `build/`. `scripts/render-views.sh` builds the
 app and the command line tool, draws the app's views into `build/renders/` and runs the README

@@ -276,7 +276,8 @@ extension UninstallTests {
         #expect(waited == Uninstall.Swept(files: 0, left: 1))
         #expect(exists(temporary))
         held.release()
-        let freed = Uninstall.removeDataFolderTemporaries(writer, lockWait: 0.2)
+        // A child another test is starting can hold the lock let go here for a moment.
+        let freed = Uninstall.removeDataFolderTemporaries(writer)
         #expect(freed == Uninstall.Swept(files: 1, left: 0))
         #expect(!exists(temporary))
     }
@@ -306,9 +307,11 @@ extension UninstallTests {
     @Test func aLeaseWindowSavedWhileUninstallWaitsForTheLockIsTheOneItUses() throws {
         let (t, launch) = try setUp()
         let writer = NoFollowWriter(root: t.context.dataRoot)
+        // A child another test is starting can hold the lock setUp let go for a moment.
         let held = try #require(
             try writer.acquireLock(
-                folders: Layout.locksFolders, name: Layout.pickLockName, wait: 1))
+                folders: Layout.locksFolders, name: Layout.pickLockName,
+                wait: TokenAccounts.lockWaitSeconds))
         let context = t.context
         let finished = DispatchSemaphore(value: 0)
         let outcome = Box<Uninstall.Result>()

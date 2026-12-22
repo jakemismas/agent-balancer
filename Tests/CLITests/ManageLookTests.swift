@@ -177,6 +177,63 @@ import Testing
         }
     }
 
+    /// At the window's smallest width, with the longest label, a folder account's Shared sessions
+    /// row is one line high with either button and with both, and with both it ends before the
+    /// panel's right margin.
+    @Test(arguments: ["light", "dark"])
+    func theSharedSessionsRowFitsTheSmallestWidth(mode: String) throws {
+        let label = String(repeating: "m", count: 32)
+        let status = try #require(
+            ManageScenes.document(
+                #"{ "schemaVersion": 1, "accounts": [ { "label": "\#(label)", "role": "pool", "kind": "folder", "linked": true, "state": "ok" } ] }"#
+            ))
+        let account = try #require(status.accounts.first)
+        func panel(_ value: String?, share: Bool, stop: Bool) -> ManagePanel {
+            var panel = ManageBuilder.panel(
+                account, settings: ManageSettings(), now: ManageScenes.now, checked: nil)
+            panel.sharedSessions = value.map {
+                SharedSessionsControl(
+                    row: DetailRow(name: "Shared sessions", value: $0), offersShare: share,
+                    offersStop: stop, enabled: true)
+            }
+            return panel
+        }
+        let width = ManageWindowView.minimumSize.width
+        func height(_ panel: ManagePanel) -> CGFloat {
+            // The panel's whole column, beside the 196-point list and its separator.
+            let view = ManagePanelView(
+                panel: panel, endsDate: .constant("2026-11-16"), actions: ManageActions(),
+                removeEnabled: true
+            )
+            .environment(\.flatMaterials, true)
+            .environment(\.colorScheme, mode == "dark" ? .dark : .light)
+            .frame(width: width - 197)
+            return NSHostingView(rootView: view).fittingSize.height
+        }
+        let words = height(panel("On", share: false, stop: false))
+        let line = words - height(panel(nil, share: false, stop: false))
+        #expect(line >= 20 && line <= 25, "\(mode) \(line)")
+        for (value, share, stop) in [
+            ("Off", true, false), ("On", false, true), ("Not known", true, false),
+            ("Broken", true, true),
+        ] {
+            let row = height(panel(value, share: share, stop: stop))
+            #expect(abs(row - words) <= 1, "\(mode) \(value): \(row) \(words)")
+        }
+        let content = ManageContent(
+            rows: [ManageBuilder.listRow(account, now: ManageScenes.now)], selection: label,
+            panel: panel("Broken", share: true, stop: true), notice: nil, bar: nil, offReason: nil,
+            canAdd: true, removeEnabled: true, endsDate: .constant("2026-11-16"),
+            actions: ManageActions())
+        let (picture, s, background) = try Self.drawn(
+            content, size: CGSize(width: width, height: 1000), mode)
+        let margin = (picture.width - 14 * s)..<(picture.width - 2 * s)
+        let drawn = (0..<(picture.height - 40 * s)).filter { y in
+            margin.contains { !picture.color($0, y).isNear(background) }
+        }
+        #expect(drawn.isEmpty, "\(mode): the margin is drawn at \(drawn.prefix(3))")
+    }
+
     /// The copper highlight stays on the selected account, the one fill the window keeps.
     @Test(arguments: ["light", "dark"])
     func theSelectedAccountKeepsItsCopperHighlight(mode: String) throws {
@@ -428,8 +485,8 @@ extension ManageLookTests {
 
         deinit { try? FileManager.default.removeItem(at: root) }
 
-        /// Puts config.json in place or not, registering the signed-in account unless
-        /// `registered` is false, and this status file or none.
+        /// Puts config.json in place or not, registering the signed-in account and a pool one
+        /// unless `registered` is false, and this status file or none.
         func files(config: Bool, registered: Bool = true, status: String?) throws {
             let data = context.dataRoot
             for name in [ConfigStore.fileName, "state/status.json"] {
@@ -445,7 +502,9 @@ extension ManageLookTests {
             if config {
                 let me = Account(
                     label: "me", kind: Kind.login, role: Role.pool, email: "me@example.com")
-                try ConfigStore(context: context).save(Config(accounts: registered ? [me] : []))
+                let lab = Account(label: "lab", kind: Kind.token, role: Role.pool)
+                try ConfigStore(context: context).save(
+                    Config(accounts: registered ? [me, lab] : []))
             }
         }
     }
@@ -653,6 +712,45 @@ extension ManageLookTests {
             let view = try #require(ViewTree.all(SetupChecklistView.self, in: section.body).first)
             #expect(view.model == shown)
             #expect(view.model.command.copied == shown.command.copied)
+        }
+    }
+
+    /// The Add sheet, drawn with no window, puts a green check mark on each step of a folder
+    /// account that is done, and on every step once the folder is linked and signed in, so the
+    /// setup shows as complete. The accounts are rows the tool writes.
+    @Test(arguments: ["light", "dark"])
+    func theAddSheetChecksEveryStepOfALinkedAndSignedInFolder(mode: String) throws {
+        let good = try ColorSchemeTests.token(try ColorSchemeTests.palette(mode), "good", mode)
+        let cases: [(name: String, document: String, label: String, done: Int)] = [
+            ("just added", ManageScenes.addedFolder, "spare-b", 1),
+            ("linked and signed out", ManageScenes.folderAccounts, "spare-b", 2),
+            ("linked and signed in", ManageScenes.folderAccounts, "lab", 3),
+        ]
+        for (name, document, label, done) in cases {
+            let account = try #require(
+                ManageScenes.snapshot(document).first { $0.label == label }, "\(name)")
+            var draft = AddDraft()
+            draft.label = label
+            draft.kind = Kind.folder
+            draft.stage = .added
+            let steps = ManageBuilder.addSteps(
+                draft, account: account, settings: ManageSettings(), canAct: true,
+                now: ManageScenes.now)
+            let sheet = AddSheetContent(
+                draft: .constant(draft), problem: nil, steps: steps, busy: false,
+                tokenMode: .run, actions: AddSheetActions()
+            )
+            .environment(\.flatMaterials, true)
+            .environment(\.colorScheme, mode == "dark" ? .dark : .light)
+            let renderer = ImageRenderer(content: sheet)
+            renderer.scale = 2
+            let picture = try PNGPixels(try #require(renderer.cgImage))
+            // The marks stand at the sheet's 16-point margin. This column crosses each one beside
+            // its tick, so a filled mark is one run of the done color.
+            let column = (0..<picture.height).map { picture.color(36, $0).isNear(good) }
+            let checked = zip([false] + column, column).filter { !$0 && $1 }.count
+            #expect(checked == done, "\(mode) \(name)")
+            #expect(steps.count == 3, "\(mode) \(name)")
         }
     }
 

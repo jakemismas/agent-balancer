@@ -52,6 +52,7 @@ struct RemoveCommand: ParsableCommand {
             }
         }
         var forgot = false
+        var sharing = SessionsLink.Change.unchanged
         let removed: TokenAccounts.Removed
         do {
             removed = try TokenAccounts.removeAccount(
@@ -76,6 +77,10 @@ struct RemoveCommand: ParsableCommand {
                         removal = CodexFolder.removeOwnFiles(context: context, label: label)
                     }
                 } else if kind == Kind.folder {
+                    // Before anything else goes, since a live session stops it. A folder left
+                    // behind must not lead into the default folder's sessions.
+                    sharing = try SessionsLink(context: context).turnOff(
+                        label, leavingRefused: true)
                     // Forgotten first: a stop part way leaves a folder that counts as not linked,
                     // which fails closed, never one that looks linked after it is added again.
                     let had = try HookRecord(context: context).saveLinks(
@@ -95,12 +100,22 @@ struct RemoveCommand: ParsableCommand {
             throw ToolError.adding(Self.signedOutBeforeStopText(readingLeft), to: error)
         } catch let error as TokenAccounts.LeasesKept where kind == Kind.folder {
             // The registry no longer holds the account, so its links cannot be recorded again.
-            guard let stays = try? Self.folderStaysText(context, label) else { throw error }
-            throw ToolError.adding(stays, to: error)
-        } catch let error where forgot {
+            let said = [
+                try? Self.folderStaysText(context, label),
+                Messages.sessionsLinkLeft(label, sharing),
+            ].compactMap { $0 }
+            guard !said.isEmpty else { throw error }
+            throw ToolError.adding(said.joined(separator: " "), to: error)
+        } catch let error where forgot || sharing != .unchanged {
             // A stop before the registry save keeps the account, so it says how to record those
             // links again.
-            throw ToolError.adding(Self.linksForgottenText(label), to: error)
+            let said = [
+                forgot ? Self.linksForgottenText(label) : nil,
+                sharing == .off ? Messages.sharingOffBeforeStop(label) : nil,
+                Messages.sessionsLinkLeft(label, sharing),
+            ].compactMap { $0 }
+            guard !said.isEmpty else { throw error }
+            throw ToolError.adding(said.joined(separator: " "), to: error)
         }
         if index != nil {
             print("Removed '\(Display.safe(label))'.")
@@ -140,10 +155,12 @@ struct RemoveCommand: ParsableCommand {
                 print(line)
             }
         } else if kind == Kind.folder {
-            print(
-                try Self.folderStaysText(context, label)
-                    + " To take the links out first, run `agent-balancer unlink \(label)` before you remove the account."
-            )
+            if sharing == .off { print(Messages.sharingOff(label)) }
+            if sharing != .unchanged, sharing != .forgotten {
+                for line in Shared.sharingEndedLines(context, label) { print(line) }
+            }
+            print(try Self.folderStaysText(context, label))
+            if let left = Messages.sessionsLinkLeft(label, sharing) { print(left) }
         }
         if kind == Kind.token || removed.tokenFile {
             print(
@@ -153,12 +170,13 @@ struct RemoveCommand: ParsableCommand {
         Shared.rebuildStatus(context)
     }
 
-    /// What stays of a folder account once its registry entry is gone: the folder, with its login
-    /// and links, which the tool never deletes.
+    /// What stays of a folder account once its registry entry is gone: the folder, with the
+    /// account's chats and links and its login, which the tool never deletes. Deleting it by hand
+    /// deletes the chats.
     static func folderStaysText(_ context: ToolContext, _ label: String) throws -> String {
         let folder = try FolderPaths.configDir(context: context, label: label)
         return
-            "The folder \(context.display(folder)) stays, with its login and the links in it. To delete it, delete that folder yourself."
+            "The folder \(context.display(folder)) stays, with the account's chats and the links in it, and so does its login. Deleting that folder deletes those chats for good. What the links lead to stays."
     }
 
     /// What `remove` says of a Codex folder account's folder once the account is gone: what

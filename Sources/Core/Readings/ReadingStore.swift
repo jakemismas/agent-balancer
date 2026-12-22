@@ -17,15 +17,22 @@ public struct ReadingStore: Sendable {
         self.writer = NoFollowWriter(root: context.dataRoot)
     }
 
-    /// The saved reading, or nil when there is none or the file does not decode. Nil is the
-    /// fail-safe: the account then shows no reading and the next good probe writes a new file. A
-    /// reset time that does not decode reads as unknown, and a window with a use outside 0 to 100
-    /// is dropped, so one bad value never erases the rest.
+    /// The saved reading, or nil when there is none, the file does not decode, or it names a
+    /// source no reader writes (`ReadingSource.known`). Nil is the fail-safe: the account then
+    /// shows no reading and the next good reading replaces the file. A reset time that does not
+    /// decode reads as unknown, and a window with a use outside 0 to 100 is dropped, so one bad
+    /// value never erases the rest.
     public func load(label: String) throws -> Reading? {
         guard
             let data = try reader.read(
                 folders: Layout.readingsFolders, name: Layout.readingName(label))
         else { return nil }
+        return Self.reading(in: data)
+    }
+
+    /// The reading `data` holds, or nil when it does not decode or names a source no reader
+    /// writes.
+    static func reading(in data: Data) -> Reading? {
         guard
             let reading = try? BoundedJSON.decode(
                 Reading.self, from: data, using: Reading.decoder()),
@@ -34,9 +41,34 @@ public struct ReadingStore: Sendable {
         return reading.sanitized()
     }
 
+    /// Writes `reading` over the stored file and logs nothing, for a step that only moves or
+    /// updates a reading, such as a rename. A reader saves what it read with `saveFromReader`.
     public func save(_ reading: Reading, label: String) throws {
         let data = try Reading.encoder().encode(reading) + Data([0x0A])
         try writer.put(data, folders: Layout.readingsFolders, name: Layout.readingName(label))
+    }
+
+    /// A reader's `save` of what it read: when the file it replaces was there and `load` does not
+    /// read it as a reading, the tool log gets one line. `load` and `save` log nothing, so neither
+    /// a status poll nor a rename adds that line.
+    func saveFromReader(_ reading: Reading, label: String) throws {
+        let name = Layout.readingName(label)
+        let replacesOther: Bool
+        do {
+            replacesOther =
+                try reader.read(folders: Layout.readingsFolders, name: name).map {
+                    Self.reading(in: $0) == nil
+                } ?? false
+        } catch {
+            replacesOther = true
+        }
+        try save(reading, label: label)
+        if replacesOther { StatusBuilder.log(context, Self.replacedText(label)) }
+    }
+
+    /// The tool log's line for a reader's save that replaced a stored file that was not a reading.
+    static func replacedText(_ label: String) -> String {
+        "replaced the stored reading of \(label), which was not a reading this tool writes"
     }
 
     /// Deletes the stored reading of `label`. A missing file counts as deleted, and so does an
@@ -118,7 +150,7 @@ public struct ReadingStore: Sendable {
         }
         let merged = ReadingMerge.merge(
             stored: stored, incoming: incoming, fableSettings: fable, now: now)
-        try save(merged, label: label)
+        try saveFromReader(merged, label: label)
         if callsHook { afterProbe(label, merged) }
         return merged
     }

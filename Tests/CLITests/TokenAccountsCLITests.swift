@@ -155,10 +155,18 @@ private final class Started: @unchecked Sendable {
         #expect(cli.read("config.json") == before)
         let bogus = try cli.run(["add", "lab", "--kind", "bogus"])
         #expect(text(bogus.stderr).contains("The kind must be token or folder."))
-        let today = Self.localDay(Date())
-        #expect(try cli.run(["add", "lab", "--ends", today]).status == 0)
-        let entry = try #require(try config(cli).first { $0["label"] as? String == "lab" })
-        #expect(entry["endsAt"] as? String == today)
+        // Each try adds a label of its own, since the one before it may be added already.
+        var tries = 0
+        let added = try #require(
+            try Self.onOneLocalDay("add --ends today") { today in
+                tries += 1
+                let label = "lab-\(tries)"
+                let status = try cli.run(["add", label, "--ends", today]).status
+                let entry = try config(cli).first { $0["label"] as? String == label }
+                return (today: today, status: status, endsAt: entry?["endsAt"] as? String)
+            })
+        #expect(added.status == 0)
+        #expect(added.endsAt == added.today)
     }
 
     static func localDay(_ date: Date) -> String {
@@ -166,6 +174,34 @@ private final class Started: @unchecked Sendable {
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
         return f.string(from: date)
+    }
+
+    /// What `body` returns for today's date. A date taken before midnight is past after it, so a
+    /// `body` whose local day changed while it ran is run again with the new day, and only the
+    /// answer of a whole day is returned. Nil, with an issue, when the day changed on every try.
+    static func onOneLocalDay<Answer>(
+        _ note: String, day: () -> String = { TokenAccountsCLITests.localDay(Date()) },
+        _ body: (String) throws -> Answer
+    ) throws -> Answer? {
+        for _ in 0..<3 {
+            let today = day()
+            let answer = try body(today)
+            if day() == today { return answer }
+        }
+        Issue.record("\(note): the local day changed on every try")
+        return nil
+    }
+
+    @Test func aCheckThatMidnightCrossesRunsAgainWithTheNewDay() throws {
+        var clock = ["2040-06-15", "2040-06-16", "2040-06-16", "2040-06-16"]
+        func day() -> String { clock.removeFirst() }
+        var tried: [String] = []
+        let answer = try Self.onOneLocalDay("midnight", day: day) { today in
+            tried.append(today)
+            return today
+        }
+        #expect(answer == "2040-06-16")
+        #expect(tried == ["2040-06-15", "2040-06-16"])
     }
 
     // MARK: login
@@ -1572,6 +1608,55 @@ private final class Started: @unchecked Sendable {
         try expectLabRejectionStands(cli)
     }
 
+    /// `config set` renaming `main` holds the pick lock while it waits for `main`'s probe lock,
+    /// which the test holds: a pick then gives the one busy text and writes nothing, and the same
+    /// pick run again once the rename is done works.
+    @Test func aPickWhileConfigSetWaitsOnAProbeLockIsBusyAndItsRetryWorks() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        // A fresh reading, so the pick takes no probe lock of its own.
+        #expect(try cli.run(["refresh", "--label", "main"]).status == 0)
+        let writer = NoFollowWriter(root: ToolContext(home: cli.home, ambient: [:]).dataRoot)
+        var probe = try writer.acquireLock(
+            folders: Layout.locksFolders, name: Layout.lockName("main"), wait: 0)
+        try #require(probe != nil)
+        defer { probe?.release() }
+        let change = Started(cli, ["config", "set", "main", "label", "primary"])
+        // The change has taken the pick lock and waits for the probe lock.
+        func pickLockHeld() throws -> Bool {
+            guard
+                let free = try writer.acquireLock(
+                    folders: Layout.locksFolders, name: Layout.pickLockName, wait: 0)
+            else { return true }
+            free.release()
+            return false
+        }
+        var held = false
+        var tries = 0
+        while !held, !change.hasEnded, tries < 1200 {
+            held = try pickLockHeld()
+            if !held { usleep(50_000) }
+            tries += 1
+        }
+        try #require(held)
+        let busy = try cli.run(["pick", "--json", "--caller", "launcher"])
+        #expect(busy.status == 1)
+        #expect(text(busy.stderr) == "Error: \(Messages.pickBusy)\n")
+        #expect(busy.stdout.isEmpty)
+        let state = cli.dataRoot.appendingPathComponent("state")
+        for name in ["leases.json", "picks.log"] {
+            #expect(
+                !FileManager.default.fileExists(atPath: state.appendingPathComponent(name).path))
+        }
+        #expect(!change.hasEnded)
+        probe?.release()
+        probe = nil
+        #expect(try #require(change.wait()).status == 0)
+        let retry = try cli.run(["pick", "--json", "--caller", "launcher"])
+        #expect(retry.status == 0)
+        #expect(try object(retry)["label"] as? String == "primary")
+    }
+
     @Test func aPicksWorkingProbeNewerThanARejectionEndsItAfterWaitingForTheLock() throws {
         let cli = try setUp()
         defer { cli.cleanup() }
@@ -2155,11 +2240,15 @@ private final class Started: @unchecked Sendable {
         #expect(show.contains("  ending-soon: true"))
         #expect(!show.contains("  ends: "))
 
-        let today = Self.localDay(Date())
-        #expect(try cli.run(["config", "set", "lab", "ends", today]).status == 0)
-        #expect(try lab()["endsAt"] as? String == today)
+        let ended = try #require(
+            try Self.onOneLocalDay("config set ends today") { today in
+                let status = try cli.run(["config", "set", "lab", "ends", today]).status
+                return (today: today, status: status, endsAt: try lab()["endsAt"] as? String)
+            })
+        #expect(ended.status == 0)
+        #expect(ended.endsAt == ended.today)
         #expect(try cli.run(["config", "set", "lab", "ends", "2020-01-01"]).status == 1)
-        #expect(try lab()["endsAt"] as? String == today)
+        #expect(try lab()["endsAt"] as? String == ended.today)
         #expect(try cli.run(["config", "set", "lab", "ends", "none"]).status == 0)
         #expect(try cli.run(["config", "set", "lab", "ending-soon", "false"]).status == 0)
         #expect(try lab()["endsAt"] == nil && lab()["endingSoon"] == nil)
@@ -2220,23 +2309,20 @@ private final class Started: @unchecked Sendable {
         return (doc["label"] as? String, doc["reason"] as? String ?? "")
     }
 
-    /// The dry-run pick with `first` set on `order[0]` and `second` on `order[1]`. An end today
-    /// set before midnight has ended after it, so a pair whose local day changed while it ran is
-    /// run again with the new day.
+    /// The dry-run pick with `first` set on `order[0]` and `second` on `order[1]`, all on one
+    /// local day.
     func pickForRules(_ cli: CLIHome, _ order: [String], _ first: EndRule, _ second: EndRule)
         throws -> (label: String?, reason: String)
     {
-        for _ in 0..<3 {
-            let today = Self.localDay(Date())
+        let rules = "\(order) \(first) \(second)"
+        let answer = try Self.onOneLocalDay(rules) { today in
             let firstSaved = try setEndRule(cli, order[0], first, today: today)
             let secondSaved = try setEndRule(cli, order[1], second, today: today)
-            let picked = try dryPick(cli)
-            guard Self.localDay(Date()) == today else { continue }
-            #expect(firstSaved && secondSaved, "\(order) \(first) \(second): a rule was not saved")
-            return picked
+            return (saved: firstSaved && secondSaved, picked: try dryPick(cli))
         }
-        Issue.record("\(order) \(first) \(second): the local day changed on every try")
-        return (nil, "")
+        guard let answer else { return (nil, "") }
+        #expect(answer.saved, "\(rules): a rule was not saved")
+        return answer.picked
     }
 
     @Test func pickRanksATokenAccountByTheSameEndRulesAsALoginAccount() throws {

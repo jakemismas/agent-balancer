@@ -48,9 +48,7 @@ extension PickService {
         let assignment = printOnly ? try EnginePick.homeAssignment(recipe: recipe, spec: spec) : ""
 
         let writer = NoFollowWriter(root: context.dataRoot)
-        let lock = try PickLock.take(
-            context: context, wait: lockWaitSeconds,
-            busy: "Another pick is running. Try again in a moment.")
+        let lock = try PickLock.take(context: context, wait: lockWaitSeconds)
         defer { lock.release() }
         let now = clock()
         guard Refresher.registryStillHolds(account, context: context) else {

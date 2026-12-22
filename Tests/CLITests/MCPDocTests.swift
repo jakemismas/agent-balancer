@@ -109,6 +109,21 @@ import Testing
         }
     }
 
+    /// A server that runs through an upgrade answers with the rules of its old version, so the
+    /// guide's upgrade paragraph and both sections say to restart what uses it.
+    @Test func thePagesSayToRestartWhatUsesTheServerAfterAnUpgrade() throws {
+        let restart =
+            "A running MCP server keeps the version it started with: after an upgrade, restart each chat or client that uses it."
+        let install = try Self.section(ReadmeTests.guide, "Install")
+        let paragraphs = install.components(separatedBy: "\n\n").map(ReadmeTests.flat)
+        let upgrade = try #require(
+            paragraphs.first { $0.contains("`brew upgrade agent-balancer`") })
+        #expect(upgrade.contains(restart), "\(ReadmeTests.guide)")
+        for (page, title) in Self.sections {
+            #expect(ReadmeTests.flat(try Self.section(page, title)).contains(restart), "\(page)")
+        }
+    }
+
     @Test func theContractNamesTheServersRevisionsCodesAndLimit() throws {
         let section = ReadmeTests.flat(try Self.section("docs/CONTRACT.md", Self.sections[0].1))
         let revisions = MCPServer.revisions

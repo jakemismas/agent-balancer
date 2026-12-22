@@ -24,7 +24,9 @@ when the tool links anything else.
    to `build/release/`, and checks them: the archive layout, the tool's version, the app's ad hoc
    signature and minimum system version, the formula's syntax and that it has no build step.
 2. CI runs the same step in its `install` job, then installs the formula from a local tap on a
-   clean runner, runs `brew test` and removes it.
+   clean runner, runs `brew test` and removes it. CI runs on every pull request and by hand (Run
+   workflow); a push to `main` starts no run, and the release run repeats the full check before
+   it packages anything.
 
 ## Cut a release
 
@@ -32,10 +34,13 @@ when the tool links anything else.
    to the new version, and set `previous` there to the version before it. In `CHANGELOG.md`, add
    a `## <version>` heading above the shipped entry, and move every line added since the last
    release under the new heading, unchanged and in order: between releases each change adds its
-   line at the end of the newest entry, so those lines end the shipped entry. Leave the shipped
-   entry as it was at its release. Then land the change. The tests check the tool's version, the
-   version rule and the newest `CHANGELOG.md` entry against `release` and `previous`, and each
-   shipped entry against its pin (see step 3), so a line left in a shipped entry fails them. The
+   line at the end of the newest entry, so those lines end the shipped entry. Change a moved line
+   only when it is wrong under the new heading: put the new version where the line names the shipped
+   release as the current one, and correct a line that a later change made false. Leave the shipped
+   entry as it was at its release. Add the shipped entry's pin as step 3 says. Then land all of it
+   as one change. The tests check the tool's version, the version rule and the newest
+   `CHANGELOG.md` entry against `release` and `previous`, and each shipped entry against its pin,
+   so a line left in a shipped entry fails them, and so does a shipped entry with no pin. The
    release notes are the `CHANGELOG.md` entry under `## <version>`, so the entry must exist and
    hold text. `scripts/release-notes.sh <version>` prints it.
 2. Start the `release` workflow by hand. Its version input must equal the `Version.swift` value,
@@ -44,27 +49,40 @@ when the tool links anything else.
    call it. A prerelease of `1.0.0` is `1.0.0-rc1`, `1.0.0-rc2` and so on; `1.0.0-rc` and
    `1.0.0-rc1abc` fail, and so does a plain version with the switch on.
 3. The run checks the tree, packages the files, attests the archive and the zip, and creates the
-   GitHub release and its tag `v<version>` with the notes. `gh release create` keeps a tag that
-   already exists, whatever commit it names, so the run stops before it packages anything, and
-   again just before it publishes, when `v<version>` already exists on origin at another commit;
-   its error names the tag. Then pin the entry it released: add its version to
-   `shippedNotes` in `Tests/CLITests/ReleaseScriptTests.swift` with the byte count and the SHA-256
-   of its notes at the run's tag, as `"<version>": Pin(bytes: <count>, sha256: "<SHA-256>")`, and
-   land the change. After `git fetch --tags`, these commands print the count, then the SHA-256
-   and a dash, where `<tag>` is the run's tag and `<version>` the entry's version (for
-   `v1.0.0-rc1`, the entry is `1.0.0`). When the tag or the entry is missing, they stop with an
-   error and print neither:
+   GitHub release and its tag `v<version>` with the notes. Before it attests anything, the run
+   installs the formula it built from a local tap, pointed at the archive it will publish, runs
+   `brew test` and removes it. When that fails, the run stops and no release or tag is made.
+   `gh release create` keeps a tag that already exists, whatever commit it names, so the run
+   stops before it packages anything, and again just before it publishes, when `v<version>`
+   already exists on origin at another commit; its error names the tag.
+
+   Pin the entry it released in the change that starts the next release (step 1), not in a change
+   of its own. Until then no test holds the entry's text, so leave the text alone and add new
+   lines only at its end. In `Tests/CLITests/ReleaseScriptTests.swift`, add the pin at the end of
+   `shippedNotes`, on three lines, because the format lint refuses it on one:
+
+   ```
+   "<version>": Pin(
+       bytes: <count>,
+       sha256: "<SHA-256>"),
+   ```
+
+   The count and the SHA-256 are those of the entry's notes at the version's last tag: the
+   release, or its last prerelease when no release followed. For the tag `v1.0.0-rc1`, the version
+   is `1.0.0`. Run `git fetch --tags`, then these commands. They print the count, then the
+   SHA-256 followed by a dash. When the tag or the entry is missing, they stop with an error and
+   print neither:
 
    ```
    notes="$(git show <tag>:CHANGELOG.md | scripts/release-notes.sh <version> /dev/stdin)" &&
      printf '%s\n' "$notes" | wc -c && printf '%s\n' "$notes" | shasum -a 256
    ```
 
-   While `Version.swift` holds the entry's version, the tests check that the entry still starts
-   with its pinned text, so new lines can go at its end until the next version change moves
-   them; once the version is past it, the entry must equal its pin. After a later run of the
-   same version, such as the release after its prerelease, replace the pin the same way.
-4. Update the tap by hand (see Update the tap below).
+   Once `Version.swift` is past the entry's version, the entry must equal its pin.
+4. Update the tap by hand (see Update the tap below). After a prerelease, check the install, then
+   run the workflow again from the same commit, with the plain version and the switch off, and
+   update the tap again. A run builds the commit that `main` is at, so land nothing on `main`
+   between the two runs.
 
 ## Update the tap
 
@@ -88,11 +106,18 @@ when the tool links anything else.
 3. Check that the `sha256` line in `agent-balancer.rb` equals the line for the
    `agent-balancer-<version>-arm64.tar.gz` file in `SHA256SUMS`, and that `url` names the
    release's tag.
-4. Copy `agent-balancer.rb` into the `Formula` folder of the tap repository, commit it and push.
-   Do not run `brew bump-formula-pr`: it computes its own checksum from the URL.
+4. Copy `agent-balancer.rb` into the `Formula` folder of the tap repository,
+   `<owner>/homebrew-tap`, commit it and push. Do not run `brew bump-formula-pr`: it computes its
+   own checksum from the URL.
 5. Run `brew update` and `brew info <owner>/tap/agent-balancer`. It shows the new version. On a
    Mac where Homebrew 7 has not trusted the formula, `brew info` refuses it until you run
    `brew trust --formula <owner>/tap/agent-balancer`.
+6. Run `brew upgrade agent-balancer`, then check the install. `brew list --versions agent-balancer`
+   prints the release's version, with the `-rcN` of a prerelease. `agent-balancer --version` prints
+   `<version>` without the `-rcN`, then `interface` and its number on a second line, and
+   `brew test <owner>/tap/agent-balancer` accepts that for both. Download `AgentBalancerBar.zip`
+   from the release and run
+   `gh attestation verify AgentBalancerBar.zip --repo <owner>/agent-balancer`.
 
 ## Make the repository public
 
@@ -167,34 +192,6 @@ Topics: `claude-code`, `claude`, `usage-limits`, `rate-limits`, `multiple-accoun
 Also add these two, so a search for an agent tool that picks an account finds it: `ai-agents` and
 `agent-orchestration`. A topic that names Anthropic is left out, since the README says there is
 no affiliation.
-
-## After the flip
-
-1. Publish the tap repository (`<owner>/homebrew-tap`) with a first formula, or leave the
-   `Formula` folder empty until step 4.
-2. Start the `release` workflow with version `1.4.0-rc1` and the prerelease switch on. It creates
-   the `v1.4.0-rc1` prerelease with the files and the notes. Then pin the `1.4.0` entry as step 3
-   of Cut a release says.
-3. Update the tap from that run's printed checksums (see Update the tap above). In the virtual
-   machine, run the real install:
-
-   ```
-   brew install <owner>/tap/agent-balancer
-   agent-balancer --version
-   brew test <owner>/tap/agent-balancer
-   ```
-
-   The tool prints `1.4.0`, then `interface 3` on a second line, and the formula's test, which
-   looks for `1.4.0`, accepts that for the `1.4.0-rc1` formula.
-   Download `AgentBalancerBar.zip` from the prerelease, run
-   `gh attestation verify AgentBalancerBar.zip --repo <owner>/agent-balancer`, and open the app
-   the way the install section of `docs/GUIDE.md` says.
-4. Only then start the `release` workflow with version `1.4.0` and the prerelease switch off. It
-   creates the `v1.4.0` tag and the release, with the `1.4.0` entry of `CHANGELOG.md` as notes,
-   the checksums and the attestations. Then replace the `1.4.0` pin as step 3 of Cut a release
-   says.
-5. Update the tap by hand from the printed checksums, then run `brew update && brew upgrade
-   agent-balancer` and check `agent-balancer --version`.
 
 ## Install smoke
 

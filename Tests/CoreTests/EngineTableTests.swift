@@ -24,6 +24,14 @@ import Testing
                 "authStatusText": ["auth", "status", "--text"],
                 "authLogin": ["auth", "login"],
                 "setupToken": ["setup-token"],
+                "trustReport": [
+                    "--setting-sources", "user", "workspace-trust", "--json", "--trust-only",
+                ],
+                "trustExchange": [
+                    "-p", "--output-format", "stream-json", "--input-format", "stream-json",
+                    "--verbose", "--setting-sources", "user", "--strict-mcp-config",
+                    "--no-session-persistence", "--safe-mode",
+                ],
             ])
         #expect(
             EngineTable.commands(of: .codex) == [
@@ -104,5 +112,16 @@ import Testing
         #expect(window.contains(try #require(VendorVersion("2.1.341"))))
         #expect(!window.contains(try #require(VendorVersion("2.0.99"))))
         #expect(!window.contains(try #require(VendorVersion("2.2.0"))))
+    }
+
+    /// Both trust calls are undocumented, so their window opens at the version they were seen in.
+    @Test func theTrustCallsHaveANarrowerWindowThanClaude() throws {
+        let window = try #require(EngineTable.claudeTrustTested)
+        for (version, inside) in [
+            ("2.1.352", false), ("2.1.353", true), ("2.1.354", true), ("2.1.999", true),
+            ("2.0.999", false), ("2.2.0", false), ("3.0.0", false),
+        ] {
+            #expect(window.contains(try #require(VendorVersion(version))) == inside, "\(version)")
+        }
     }
 }

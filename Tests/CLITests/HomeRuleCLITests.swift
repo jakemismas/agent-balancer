@@ -14,6 +14,7 @@ import Testing
         ["unlink", "pool-a"], ["verify", "pool-a"], ["refresh"], ["pick", "--json"],
         ["status", "--cached"], ["events"], ["history"], ["add", "pool-b"], ["login", "pool-a"],
         ["remove", "pool-a"], ["run", "--print-command", "pool-a"], ["uninstall"],
+        ["share-sessions", "pool-a", "on"],
     ]
 
     /// A root by its real path. `work`, the current folder of each run, holds `x`, the folder

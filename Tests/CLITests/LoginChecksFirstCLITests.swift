@@ -1210,3 +1210,53 @@ extension FolderAccountsCLITests {
             "\(text(doctor.stdout))")
     }
 }
+
+/// A child reads its sign-in under the user's name, which the tool takes from the user record: a
+/// caller with only `HOME` and `PATH`, or with another user's name, gets the same answers.
+extension FolderAccountsCLITests {
+    @Test(
+        arguments: [[:], ["USER": "someone-else", "LOGNAME": "someone-else"]] as [[String: String]])
+    func aSignedInAccountIsNotCalledSignedOutForTheCallersUserName(names: [String: String]) throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        try cli.fake("needs-user", NSUserName())
+        func main(loggedIn: Bool) throws {
+            try cli.fake(
+                "auth-default.json",
+                #"{"loggedIn":\#(loggedIn),"email":"main@example.com","planTier":"max_20x"}"#)
+        }
+        try main(loggedIn: true)
+        let refresh = try cli.run(["refresh", "--force"], env: names)
+        #expect(refresh.status == 0, "\(text(refresh.stdout))")
+        let pick = try cli.run(["pick", "--json"], env: names)
+        #expect(pick.status == 0, "\(text(pick.stderr))")
+        let good = try cli.run(["doctor"], env: names)
+        #expect(good.status == 0, "\(text(good.stdout))")
+        #expect(!text(good.stdout).contains("login_rejected"), "\(text(good.stdout))")
+        for label in ["main", "spare"] {
+            #expect(try row(cli, label)["error"] is NSNull, "\(label)")
+        }
+        // Each account signed out for real, one at a time: only its own line says so.
+        for label in ["main", "spare"] {
+            try main(loggedIn: label != "main")
+            try signedIn(cli, loggedIn: label != "spare")
+            let out = try cli.run(["doctor"], env: names)
+            #expect(out.status == 1, "\(label)")
+            let rejected = text(out.stdout).components(separatedBy: "\naccount ").filter {
+                $0.contains("Error login_rejected:")
+            }
+            #expect(rejected.count == 1, "\(label): \(text(out.stdout))")
+            #expect(rejected.first?.hasPrefix(label + " (") == true, "\(label)")
+            #expect(try cli.run(["refresh", "--force"], env: names).status == 1, "\(label)")
+            for other in ["main", "spare"] {
+                let error = try row(cli, other)["error"] as? [String: Any]
+                #expect(
+                    error?["code"] as? String == (other == label ? "login_rejected" : nil),
+                    "\(label) signed out, \(other)")
+            }
+            // A rejection ends only with a reading of a later whole second.
+            Thread.sleep(forTimeInterval: 1.1)
+        }
+    }
+}

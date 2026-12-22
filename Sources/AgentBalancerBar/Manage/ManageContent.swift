@@ -243,7 +243,7 @@ struct ManageContent: View {
                     }
                 }
                 // Wrapped whole, so a stop text keeps every command it names.
-                if let bar, !bar.ok, bar.rejection == nil, !bar.text.isEmpty {
+                if let bar, !bar.ok || bar.showsAnswer, bar.rejection == nil, !bar.text.isEmpty {
                     Text(bar.text).font(.ui(11)).foregroundStyle(palette.text1)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
@@ -424,7 +424,8 @@ struct ManagePanelView: View {
                     .padding(.vertical, -2)
                 }
             }
-            if let command = panel.clearMainCommand { clearMain(command) }
+            if let command = panel.clearMainCommand { inTerminal(Self.clearMainLine, command) }
+            if let command = panel.noGuardCommand { inTerminal(Self.noGuardLine, command) }
             if let reserve = panel.reserve { detailRow(reserve) }
             detailRow(panel.account.email) {
                 if let tip = panel.emailTip { TipMark(text: tip, palette: palette) }
@@ -436,10 +437,15 @@ struct ManagePanelView: View {
     /// The line over the Terminal command that takes a main account's role off.
     static let clearMainLine = "To remove the main role, run this in Terminal."
 
-    /// How a main account's role comes off: in Terminal only, by the command shown with Copy.
-    private func clearMain(_ command: String) -> some View {
+    /// The line under Add main role while the account is set as having no five-hour limit, since
+    /// that setting takes a main account's guard off.
+    static let noGuardLine =
+        "While No 5-hour limit is on, the main role has no guard for 5-hour use the tool cannot read. To put the guard back, run this in Terminal."
+
+    /// What only Terminal does to the Role row: a line under it and the command with Copy.
+    private func inTerminal(_ line: String, _ command: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(Self.clearMainLine).font(.ui(11)).foregroundStyle(palette.text2)
+            Text(line).font(.ui(11)).foregroundStyle(palette.text2)
                 .fixedSize(horizontal: false, vertical: true)
             CommandField(command: command, fill: true, copy: actions.copy)
         }
@@ -480,14 +486,25 @@ struct ManagePanelView: View {
         }
     }
 
-    /// The advice to set no-limit for five hours: the sentence the CLI prints, and the command,
-    /// under the setting's value.
+    /// The advice to set no-limit for five hours, under the setting's value: a pool account gets
+    /// the button that sets it, any other the sentence the CLI prints and the command to copy.
     @ViewBuilder private var fiveHourBox: some View {
         if let hint = panel.fiveHour {
             VStack(alignment: .leading, spacing: 4) {
-                Text(hint.text).font(.ui(11.5)).foregroundStyle(palette.text1)
+                Text(panel.setNoFiveHourLimit == nil ? hint.text : hint.buttonText)
+                    .font(.ui(11.5)).foregroundStyle(palette.text1)
                     .fixedSize(horizontal: false, vertical: true)
-                CommandField(command: hint.command, fill: true, copy: actions.copy)
+                if let enabled = panel.setNoFiveHourLimit {
+                    let tip = ManageTips.noFiveHourLimit(label: panel.label)
+                    ChromeButton(
+                        title: "Set no 5-hour limit", small: true, enabled: enabled,
+                        accessibility: "Set no 5-hour limit for \(panel.label)", outlined: true,
+                        action: actions.setNoFiveHourLimit
+                    )
+                    .help(tip).accessibilityHint(tip)
+                } else {
+                    CommandField(command: hint.command, fill: true, copy: actions.copy)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, valueInset)
@@ -521,7 +538,7 @@ struct ManagePanelView: View {
 
     /// The state, its ? and the button, then the command to run in Terminal on its own line so
     /// it is never cut short; when the sign-in ends and how near that is; the command that signs
-    /// in again; a folder's shared settings; and the problem the status names.
+    /// in again; a folder's shared settings and sessions; and the problem the status names.
     private var signIn: some View {
         VStack(alignment: .leading, spacing: ManageMetrics.rowGap) {
             HStack(spacing: 8) {
@@ -578,6 +595,7 @@ struct ManagePanelView: View {
                 .accessibilityLabel("Fix")
             }
             if panel.kind == .folder { shared }
+            if let sharing = panel.sharedSessions { sharedSessions(sharing) }
             problemBox
         }
     }
@@ -622,6 +640,28 @@ struct ManagePanelView: View {
                 CommandField(command: command, copy: actions.copy).padding(.leading, valueInset)
             }
         }
+    }
+
+    /// Whether the folder shares its sessions, and the button that opens the sheet about it.
+    private func sharedSessions(_ control: SharedSessionsControl) -> some View {
+        detailRow(control.row) {
+            if control.offersShare { sharingButton(on: true, enabled: control.enabled) }
+            if control.offersStop { sharingButton(on: false, enabled: control.enabled) }
+        }
+    }
+
+    private func sharingButton(on: Bool, enabled: Bool) -> some View {
+        let title = SharingSheet.button(on: on)
+        let tip = on ? ManageTips.shareSessions : ManageTips.stopSharing
+        return ChromeButton(
+            title: title, small: true, enabled: enabled,
+            accessibility: "\(title) for \(panel.label)", outlined: true,
+            action: { actions.openSharing(on) }
+        )
+        .fixedSize()
+        .help(tip).accessibilityHint(tip)
+        // The row keeps the height of a text row, so the group's rhythm holds.
+        .padding(.vertical, -2)
     }
 
     // MARK: Details

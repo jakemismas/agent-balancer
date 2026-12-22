@@ -490,7 +490,7 @@ import Testing
         // The Fable setting needs interface 2; the notice shows for any tool below the app's.
         let cases: [(String, Bool, Bool)] = [
             ("1.3.0", true, true), ("1.3.0\ninterface 1", true, true),
-            ("1.3.0\ninterface 2", false, true), ("1.4.0\ninterface 3", false, false),
+            ("1.3.0\ninterface 2", false, true), ("1.4.0\ninterface 4", false, false),
         ]
         for (version, outOfDate, noticed) in cases {
             let home = try Support.makeTempDir()
@@ -691,7 +691,7 @@ import Testing
         chip.copy(chip.text)
         #expect(copied == ["brew upgrade agent-balancer"])
         // Now current, and the setting refused.
-        try tool.install(version: "1.4.0\ninterface 3", body: ToolInterfaceCLITests.usageBody)
+        try tool.install(version: "1.4.0\ninterface 4", body: ToolInterfaceCLITests.usageBody)
         _ = await Task.detached { runner.checkTool() }.value
         model.reload()
         await model.setShowFable(true)

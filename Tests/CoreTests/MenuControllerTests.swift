@@ -27,8 +27,8 @@ import Testing
         static let holdSteps = Int(MainActorWait.ceiling / 0.05)
 
         init(
-            refreshExit: Int = 0, refreshError: String? = nil, mode: Int = 0o755,
-            first step: Step = .none
+            refreshExit: Int = 0, refreshOutput: String? = nil, refreshError: String? = nil,
+            mode: Int = 0o755, first step: Step = .none
         ) throws {
             home = FileManager.default.temporaryDirectory
                 .appendingPathComponent("ab-menu-\(UUID().uuidString)")
@@ -56,6 +56,7 @@ import Testing
                     fi
                     """
             }
+            let out = refreshOutput.map { "echo '\($0)'" } ?? ""
             let err = refreshError.map { "echo '\($0)' >&2" } ?? ""
             let script = """
                 #!/bin/sh
@@ -85,7 +86,14 @@ import Testing
                   fi
                 fi
                 if [ "$1" = "refresh" ]; then
+                  n=0
+                  while [ -f '\(home.path)/refreshhold' ] && [ ! -f '\(home.path)/refreshgo' ] && [ $n -lt \(Self.holdSteps) ]; do
+                    sleep 0.05
+                    n=$((n + 1))
+                  done
+                  if [ -f '\(home.path)/refreshok' ]; then exit 0; fi
                   \(first)
+                  \(out)
                   \(err)
                   exit \(refreshExit)
                 fi
@@ -150,6 +158,23 @@ import Testing
         }
 
         func releaseNoted() throws { try flag("notedgo", true) }
+
+        /// Makes every later `refresh` exit 0, after a wait (bounded) until `releaseRefresh()`
+        /// when `held`.
+        func refreshSucceeds(held: Bool = false) throws {
+            try flag("refreshok", true)
+            try flag("refreshhold", held)
+            try flag("refreshgo", false)
+        }
+
+        /// Makes every later `refresh` wait (bounded) until `releaseRefresh()`, then end as it
+        /// otherwise would.
+        func holdRefresh() throws {
+            try flag("refreshhold", true)
+            try flag("refreshgo", false)
+        }
+
+        func releaseRefresh() throws { try flag("refreshgo", true) }
 
         func releaseCheck() throws { try flag("checkgo", true) }
 
@@ -268,6 +293,51 @@ import Testing
         let controller = MenuController(context: fake.context, runner: fake.runner)
         await controller.refreshNow()
         #expect(controller.refreshState == .failed("refresh failed: probe timed out"))
+    }
+
+    /// The lines `refresh` prints for accounts it read. A vendor names its own groups, so a line
+    /// of that kind can hold the error word too.
+    static let readLines = """
+        main: read (5 hour 12.0%, week 40.0%)
+        ag: read (Group: Error one: week 1.0%, 5 hour 2.0%)
+        """
+
+    /// `refresh` prints one line for each account on standard output, in config order, and nothing
+    /// on standard error when an account failed. The line shown is the one that says what failed.
+    @Test(arguments: [
+        "lab: Error check_failed: The probe timed out.",
+        "lab: fable Error login_rejected: Sign in again.",
+        "cx: " + CodexRefresh(label: "cx", status: .unavailable(.timeout, note: nil)).line,
+        "ag: " + AntigravityRefresh(label: "ag", status: .unavailable(.timeout, note: nil)).line,
+    ])
+    @MainActor func aFailedAccountShowsItsLineNotThatOfAnAccountThatWasRead(
+        failed: String
+    ) async throws {
+        let later = "pool: Error check_failed: A later one."
+        let fake = try Fake(
+            refreshExit: 1,
+            refreshOutput: "\(Self.readLines)\n\(failed)\n\(later)\nWarning: The status waits.")
+        try fake.writeConfig()
+        let controller = MenuController(context: fake.context, runner: fake.runner)
+        await controller.refreshNow()
+        #expect(controller.refreshState == .failed(failed))
+    }
+
+    /// Error text wins over an account's line, and output that names no failure gives its first
+    /// line.
+    @Test @MainActor func aFailedRefreshShowsItsErrorTextElseTheFirstLineItPrinted() async throws {
+        let failed = "lab: Error check_failed: The probe timed out."
+        let runs: [(error: String?, output: String, shown: String)] = [
+            (Self.probeError, "\(Self.readLines)\n\(failed)", Self.probeError),
+            (nil, Self.readLines, "main: read (5 hour 12.0%, week 40.0%)"),
+        ]
+        for (error, output, shown) in runs {
+            let fake = try Fake(refreshExit: 1, refreshOutput: output, refreshError: error)
+            try fake.writeConfig()
+            let controller = MenuController(context: fake.context, runner: fake.runner)
+            await controller.refreshNow()
+            #expect(controller.refreshState == .failed(shown))
+        }
     }
 
     /// The first error line of the real tool's `refresh` before `init`.
@@ -582,5 +652,255 @@ import Testing
                 #expect(!text.contains(banned), "\(name) mentions \(banned)")
             }
         }
+    }
+
+    // MARK: The title after a failed refresh
+
+    static let failedStart = ISO8601DateFormatter().date(from: "2026-11-09T21:13:00Z")!
+
+    /// A status with one Claude account, written at `generatedAt`, as `Fake.writeStatus` writes.
+    static func statusText(generatedAt: Date) -> String {
+        let stamp = ISO8601DateFormatter().string(from: generatedAt)
+        return """
+            { "schemaVersion": 1, "generatedAt": "\(stamp)", "banner": null,
+              "next": { "all": { "label": null, "reason": "r" }, "fable": { "label": null, "reason": "r" } },
+              "accounts": [ { "label": "main", "role": "main", "state": "ok",
+                "weekly": { "usedPercent": 10, "resetsAt": "2030-01-01T00:00:00Z", "source": "probe" } } ] }
+            """
+    }
+
+    /// The panel's title: the accounts screen's `updatedText`, nil on any other screen.
+    @MainActor static func title(_ controller: MenuController) -> String? {
+        guard case .accounts(let a) = controller.screen else { return nil }
+        return a.updatedText
+    }
+
+    @MainActor static func controller(
+        _ fake: Fake, _ clock: StepClock, timing: MenuTiming = MenuTiming()
+    ) -> MenuController {
+        MenuController(
+            context: fake.context, runner: fake.runner, timing: timing, clock: { clock.now })
+    }
+
+    /// While the failed line shows, the title says when the refresh failed, even after the
+    /// status poll rebuilds the file with a new time.
+    @Test @MainActor func aFailedRefreshTitlesTheMenuWithWhenItFailed() async throws {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.probeError)
+        try fake.writeConfig()
+        let clock = StepClock(Self.failedStart)
+        try fake.writeStatus(generatedAt: clock.now)
+        let controller = Self.controller(fake, clock)
+        #expect(Self.title(controller) == "Updated just now")
+        await controller.refreshNow()
+        #expect(controller.refreshState == .failed(Self.probeError))
+        try fake.writeStatus(generatedAt: clock.now)
+        controller.reload()
+        #expect(Self.title(controller) == "Refresh failed just now")
+        #expect(controller.refreshState == .failed(Self.probeError))
+        clock.now += 12 * 60
+        try fake.writeStatus(generatedAt: clock.now)
+        controller.reload()
+        #expect(Self.title(controller) == "Refresh failed 12 min ago")
+        #expect(controller.refreshState == .failed(Self.probeError))
+    }
+
+    @Test @MainActor func aLaterRefreshThatExitsZeroTitlesUpdatedJustNowAndClearsTheLine()
+        async throws
+    {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.probeError)
+        try fake.writeConfig()
+        let clock = StepClock(Self.failedStart)
+        try fake.writeStatus(generatedAt: clock.now)
+        let controller = Self.controller(fake, clock)
+        await controller.refreshNow()
+        clock.now += 12 * 60
+        controller.reload()
+        #expect(Self.title(controller) == "Refresh failed 12 min ago")
+        try fake.refreshSucceeds()
+        // The status the tool's refresh writes as it ends.
+        try fake.writeStatus(generatedAt: clock.now)
+        await controller.refreshNow()
+        #expect(controller.refreshState == .idle)
+        #expect(Self.title(controller) == "Updated just now")
+        clock.now += 12 * 60
+        controller.reload()
+        #expect(Self.title(controller) == "Updated 12 min ago")
+    }
+
+    /// A refresh that starts after a failure clears its time with its line, so a read while it
+    /// runs titles the menu with the status's own time.
+    @Test @MainActor func aRefreshThatStartsAfterAFailureTitlesWithTheStatusTime() async throws {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.probeError)
+        try fake.writeConfig()
+        let clock = StepClock(Self.failedStart)
+        try fake.writeStatus(generatedAt: clock.now)
+        var timing = MenuTiming()
+        // As long as the fake holds it, so a busy main actor cannot time the held refresh out.
+        timing.refreshTimeoutSeconds = MainActorWait.ceiling
+        let controller = Self.controller(fake, clock, timing: timing)
+        await controller.refreshNow()
+        clock.now += 12 * 60
+        controller.reload()
+        #expect(Self.title(controller) == "Refresh failed 12 min ago")
+        try fake.refreshSucceeds(held: true)
+        let task = Task { await controller.refreshNow() }
+        let running = await Self.waitFor(MainActorWait.ceiling) {
+            controller.refreshState == .running
+        }
+        controller.reload()
+        #expect(running)
+        #expect(Self.title(controller) == "Updated 12 min ago")
+        try fake.releaseRefresh()
+        await task.value
+        #expect(controller.refreshState == .idle)
+        #expect(Self.title(controller) == "Updated 12 min ago")
+    }
+
+    /// A refresh asked while a sign-in check runs waits with the failed line still shown, so the
+    /// title keeps the failure until the check ends, even after the status is rebuilt.
+    @Test @MainActor func aRefreshWaitingForACheckKeepsTheFailedTitle() async throws {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.probeError)
+        try fake.writeConfig()
+        let clock = StepClock(Self.failedStart)
+        try fake.writeStatus(generatedAt: clock.now)
+        let controller = Self.controller(fake, clock: clock, checkTimeout: MainActorWait.ceiling)
+        await controller.refreshNow()
+        #expect(Self.title(controller) == "Refresh failed just now")
+        try fake.holdCheck(true)
+        let check = Task { await controller.checkSignInsIfDue() }
+        #expect(
+            await Self.waitFor(MainActorWait.ceiling) {
+                fake.calls() == ["refresh", "signin-check"]
+            })
+        let refresh = Task { await controller.refreshNow() }
+        // The main actor runs jobs in the order they were queued, so the refresh waits by now.
+        let waiting = await Task { controller.refreshState != .running }.value
+        #expect(waiting)
+        controller.reload()
+        #expect(controller.refreshState == .failed(Self.probeError))
+        #expect(Self.title(controller) == "Refresh failed just now")
+        clock.now += 2 * 60
+        try fake.writeStatus(generatedAt: clock.now)
+        controller.reload()
+        #expect(Self.title(controller) == "Refresh failed 2 min ago")
+        try fake.releaseCheck()
+        await check.value
+        await refresh.value
+        #expect(fake.calls() == ["refresh", "signin-check", "signin-check-done", "refresh"])
+        #expect(controller.refreshState == .failed(Self.probeError))
+        #expect(Self.title(controller) == "Refresh failed just now")
+    }
+
+    /// The failure time is when the refresh ended, so a refresh that runs for minutes before it
+    /// fails titles the menu `just now`, not with the minutes it ran.
+    @Test @MainActor func aSlowFailedRefreshTakesItsTimeFromItsEnd() async throws {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.probeError)
+        try fake.writeConfig()
+        let clock = StepClock(Self.failedStart)
+        try fake.writeStatus(generatedAt: clock.now)
+        var timing = MenuTiming()
+        // As long as the fake holds it, so a busy main actor cannot time the held refresh out.
+        timing.refreshTimeoutSeconds = MainActorWait.ceiling
+        let controller = Self.controller(fake, clock, timing: timing)
+        try fake.holdRefresh()
+        let task = Task { await controller.refreshNow() }
+        #expect(await Self.waitFor(MainActorWait.ceiling) { fake.calls() == ["refresh"] })
+        #expect(controller.refreshState == .running)
+        clock.now += 5 * 60
+        try fake.releaseRefresh()
+        await task.value
+        #expect(controller.refreshState == .failed(Self.probeError))
+        #expect(Self.title(controller) == "Refresh failed just now")
+        clock.now += 12 * 60
+        controller.reload()
+        #expect(Self.title(controller) == "Refresh failed 12 min ago")
+    }
+
+    /// A refresh a current tool did not accept titles the menu as a failed one does.
+    @Test @MainActor func aRejectedRefreshGivesTheSameTitle() async throws {
+        typealias Tool = ToolInterfaceTests.FakeTool
+        let tool = try Tool(version: Tool.later, body: "echo '\(Tool.rc1Usage)' >&2\nexit 1")
+        let clock = StepClock(Self.failedStart)
+        try tool.status(Self.statusText(generatedAt: clock.now))
+        let controller = MenuController(
+            context: tool.context, runner: tool.runner, clock: { clock.now })
+        await controller.refreshNow()
+        guard case .rejected = controller.refreshState else {
+            Issue.record("expected a rejection")
+            return
+        }
+        #expect(Self.title(controller) == "Refresh failed just now")
+        clock.now += 12 * 60
+        try tool.status(Self.statusText(generatedAt: clock.now))
+        controller.reload()
+        #expect(Self.title(controller) == "Refresh failed 12 min ago")
+        try tool.install(version: Tool.later, body: Tool.fine)
+        await controller.refreshNow()
+        #expect(controller.refreshState == .idle)
+        #expect(Self.title(controller) == "Updated just now")
+    }
+
+    /// The not-set-up failure still shows only the setup, and the first read that finds the
+    /// config clears it with its time, so the title is the status's own.
+    @Test @MainActor func theNotSetUpFailureClearsWithItsTime() async throws {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.setupError)
+        let clock = StepClock(Self.failedStart)
+        let controller = Self.controller(fake, clock)
+        await controller.refreshNow()
+        #expect(controller.refreshState == .failed(Self.setupError))
+        let checklist = try #require(controller.screen.checklist)
+        #expect(SetupChecklist.shownRefresh(controller.refreshState, checklist: checklist) == .idle)
+        #expect(Self.title(controller) == nil)
+        try fake.writeConfig()
+        try fake.writeStatus(generatedAt: clock.now)
+        clock.now += 12 * 60
+        controller.reload()
+        #expect(controller.refreshState == .idle)
+        #expect(Self.title(controller) == "Updated 12 min ago")
+    }
+
+    /// The title from the inputs alone, for a status written at `written`.
+    static func title(now: Date, failedAt: Date?, written: Date) -> String? {
+        let status = StatusSnapshot.parse(Data(statusText(generatedAt: written).utf8))
+        let screen = MenuBuilder.screen(
+            MenuInputs(
+                configExists: true, cliFound: true, cliTried: [], status: status, now: now,
+                backgroundMinutes: 60, refreshFailedAt: failedAt))
+        guard case .accounts(let a) = screen else { return nil }
+        return a.updatedText
+    }
+
+    /// The time counts seconds: across midnight, both daylight saving changes, a zone change and
+    /// a clock set back, the title says what the elapsed time says, read again at each step.
+    @Test func theFailedTitleCountsElapsedSecondsAcrossClockSteps() throws {
+        let iso = ISO8601DateFormatter()
+        let steps: [(failed: String, now: String, title: String)] = [
+            // 23:55 to 00:07 in Los Angeles.
+            ("2026-11-09T07:55:00Z", "2026-11-09T08:07:00Z", "Refresh failed 12 min ago"),
+            // 01:55 daylight time to 01:07 standard time, in the hour that repeats.
+            ("2026-11-01T08:55:00Z", "2026-11-01T09:07:00Z", "Refresh failed 12 min ago"),
+            // 01:55 standard time to 03:07 daylight time, across the hour that is skipped.
+            ("2027-03-14T09:55:00Z", "2027-03-14T10:07:00Z", "Refresh failed 12 min ago"),
+            ("2026-11-09T21:13:00Z", "2026-11-09T21:14:29Z", "Refresh failed just now"),
+            ("2026-11-09T21:13:00Z", "2026-11-09T21:14:30Z", "Refresh failed 2 min ago"),
+            ("2026-11-09T21:13:00Z", "2026-11-09T23:13:00Z", "Refresh failed 2 h ago"),
+            // A clock set back an hour reads as just now, never as a time to come.
+            ("2026-11-09T21:13:00Z", "2026-11-09T20:13:00Z", "Refresh failed just now"),
+        ]
+        for zone in ["America/Los_Angeles", "Asia/Kolkata", "Pacific/Chatham"] {
+            try LocalTime.$taskZone.withValue(TimeZone(identifier: zone)) {
+                for step in steps {
+                    let failed = try #require(iso.date(from: step.failed))
+                    let now = try #require(iso.date(from: step.now))
+                    #expect(
+                        Self.title(now: now, failedAt: failed, written: now) == step.title,
+                        "\(zone) \(step.failed) \(step.now)")
+                }
+            }
+        }
+        let written = try #require(iso.date(from: "2026-11-09T21:13:00Z"))
+        #expect(
+            Self.title(now: written.addingTimeInterval(720), failedAt: nil, written: written)
+                == "Updated 12 min ago")
     }
 }

@@ -1,8 +1,9 @@
 import Foundation
 import Observation
 
-/// The state behind the Manage accounts window. It reads `status.json` and whether `config.json`
-/// is there, runs one agent-balancer command per change, and writes no file itself. It is off,
+/// The state behind the Manage accounts window. It reads `status.json`, and of `config.json`
+/// whether it is there, its number of accounts and the role of an account it sets no 5-hour limit
+/// on. It runs one agent-balancer command per change, and writes no file itself. It is off,
 /// with a one-line reason, when the app's own environment carries the chat-shell variable.
 @MainActor @Observable
 public final class ManageViewModel {
@@ -13,6 +14,8 @@ public final class ManageViewModel {
     public private(set) var bar: ManageBar?
     /// The "Show Fable meter" setting as the status file holds it.
     public private(set) var showFable = false
+    /// The status file's `limitedAtPercent`, from which the panel's bars turn critical.
+    public private(set) var limitedAt = SnapshotSettings.defaultLimitedAtPercent
     /// The first line of the error of the last attempt to change that setting, if it failed.
     public private(set) var fableError: String?
     /// Set when that attempt failed because a current tool did not accept it: the window shows
@@ -38,6 +41,10 @@ public final class ManageViewModel {
     public var selection: String?
     public var add: AddDraft?
     public var removeSheet: RemoveDraft?
+    /// The open question whether a folder account starts or stops sharing its sessions, if any.
+    public private(set) var sharing: SharingDraft?
+    /// The last such question, so a sheet that is closing keeps its own words.
+    @ObservationIgnored private var askedSharing = SharingDraft(label: "", on: false)
     /// The date the "On" end choice holds before the person picks one.
     public var endsDate: String
     /// The end date the panel's picker is part way through editing, if any.
@@ -51,6 +58,9 @@ public final class ManageViewModel {
     @ObservationIgnored private let context: ToolContext
     @ObservationIgnored private let clock: @Sendable () -> Date
     @ObservationIgnored let timeoutSeconds: Double
+    /// A change of sharing or a remove can wait 30 seconds for each of three locks, the last one
+    /// after the change is made.
+    @ObservationIgnored let waitingTimeoutSeconds: Double
     /// A sign-in waits on the person in the browser, so it gets far longer than a change.
     @ObservationIgnored let loginTimeoutSeconds: Double
     /// Counts the Add sheets opened, so a command that finishes after its sheet closed knows it.
@@ -62,7 +72,8 @@ public final class ManageViewModel {
     public init(
         context: ToolContext, runner: CLIRunner? = nil, settings: ManageSettings = ManageSettings(),
         clock: @escaping @Sendable () -> Date = { Date() }, timeoutSeconds: Double = 60,
-        loginTimeoutSeconds: Double = 600, dock: @escaping @MainActor (Bool) -> Void = { _ in }
+        waitingTimeoutSeconds: Double = 120, loginTimeoutSeconds: Double = 600,
+        dock: @escaping @MainActor (Bool) -> Void = { _ in }
     ) {
         self.context = context
         self.reader = StatusReader(context: context)
@@ -70,6 +81,7 @@ public final class ManageViewModel {
         self.settings = settings
         self.clock = clock
         self.timeoutSeconds = timeoutSeconds
+        self.waitingTimeoutSeconds = waitingTimeoutSeconds
         self.loginTimeoutSeconds = loginTimeoutSeconds
         self.dock = dock
         self.endsDate = ManageFormat.isoDay(clock())
@@ -127,6 +139,7 @@ public final class ManageViewModel {
             accounts = snapshot.accounts.filter { ConfigValidator.isValidLabel($0.label) }
             generatedAt = snapshot.generatedAt
             showFable = snapshot.showFable
+            limitedAt = snapshot.limitedAtPercent
             if fableError != nil, fableFailedTarget == showFable { clearFableError() }
             notice = accounts.isEmpty ? Self.noAccounts : nil
         case .missing:
@@ -213,7 +226,8 @@ public final class ManageViewModel {
         guard let account = selected else { return nil }
         var panel = ManageBuilder.panel(
             account, settings: settings, now: clock(), checked: generatedAt, canAct: canAct,
-            folderPath: ManageBuilder.folderPath(account.label, context: context))
+            folderPath: ManageBuilder.folderPath(account.label, context: context),
+            limitedAt: limitedAt)
         // While its date is edited, the panel shows the date the edit would save.
         if let edit = endDateEdit, edit.label == account.label, panel.canChangeEnds {
             panel.ends = .on(Display.safe(edit.date, limit: 32))
@@ -246,10 +260,14 @@ public final class ManageViewModel {
         }
         busy = true
         let runner = self.runner
+        // A remove stop names each command its rerun needs, and a refusal to change sharing each
+        // session to end. An answer of either says in its later lines what stays.
+        let whole: Bool
         let timeout: Double
         switch command {
-        case .login, .loginBrowser: timeout = loginTimeoutSeconds
-        default: timeout = timeoutSeconds
+        case .login, .loginBrowser: (whole, timeout) = (false, loginTimeoutSeconds)
+        case .removeAccount, .shareSessions: (whole, timeout) = (true, waitingTimeoutSeconds)
+        default: (whole, timeout) = (false, timeoutSeconds)
         }
         let result = await Task.detached { Result { try runner.run(arguments, timeout: timeout) } }
             .value
@@ -263,18 +281,26 @@ public final class ManageViewModel {
             rejection = error as? ToolRejection
         case .success(let output):
             if output.timedOut {
-                text = "The command timed out."
+                switch command {
+                case .shareSessions:
+                    text =
+                        "The command timed out, so sharing may have changed. Wait for the next check, then look at the Shared sessions row."
+                case .removeAccount(let label): text = removeTimedOut(label)
+                default: text = "The command timed out."
+                }
             } else if output.status != 0 {
                 let raw = output.stderr.isEmpty ? output.stdout : output.stderr
-                var whole = false
-                // A remove stop names each command its rerun needs, so the bar keeps all of it.
-                if case .removeAccount = command { whole = true }
                 let line = Display.firstLine(raw, whole: whole)
                 text = line.isEmpty ? "Failed (exit \(output.status))." : line
             } else {
                 ok = true
-                let line = Display.firstLine(output.stdout)
-                text = line.isEmpty ? "Done." : line
+                let lines =
+                    whole
+                    ? output.stdout.split(whereSeparator: \.isNewline).map(String.init)
+                    : [output.stdout]
+                text = lines.map { Display.firstLine($0, whole: whole) }.filter { !$0.isEmpty }
+                    .joined(separator: " ")
+                if text.isEmpty { text = "Done." }
             }
             // A sign-in prints its advice or its opening line first, so the bar picks the line
             // that answers.
@@ -288,7 +314,9 @@ public final class ManageViewModel {
                 if let answer { text = answer }
             }
         }
-        bar = ManageBar(command: shown, ok: ok, text: text, at: clock(), rejection: rejection)
+        bar = ManageBar(
+            command: shown, ok: ok, text: text, at: clock(), rejection: rejection,
+            showsAnswer: whole)
         busy = false
         reload()
         if endWaits {
@@ -392,6 +420,71 @@ public final class ManageViewModel {
         await run(.setMain(label: label))
     }
 
+    /// Runs the no-limit setting the status advises, once a fresh read still lists the account in
+    /// the pool with that advice. Any other account runs nothing. The role in `config.json` must
+    /// be pool too: `config set-main` saves it there before the status is written again.
+    public func setNoFiveHourLimit(_ label: String) async {
+        reload()
+        guard canAct, let account = accounts.first(where: { $0.label == label }),
+            ManageBuilder.offersNoFiveHourLimit(account)
+        else { return }
+        guard reader.validConfig()?.account(label)?.role == Role.pool else {
+            bar = ManageBar(
+                command: "", ok: false,
+                text:
+                    "Nothing was changed: the saved settings do not show \(label) as a pool account.",
+                at: clock())
+            return
+        }
+        await run(.setNoFiveHourLimit(label: label))
+    }
+
+    // MARK: Shared sessions sheet
+
+    /// Asks whether the selected folder account starts (`on`) or stops sharing its sessions.
+    /// Nothing runs until `confirmSharing`.
+    public func openSharing(_ on: Bool) {
+        guard canAct, let account = selected, ManageBuilder.panelKind(account) == .folder else {
+            return
+        }
+        askedSharing = SharingDraft(label: account.label, on: on, email: account.email)
+        sharing = askedSharing
+    }
+
+    /// What the sheet says. It follows the status file while it is open.
+    public var sharingSheet: SharingSheet {
+        ManageBuilder.sharingSheet(sharing ?? askedSharing, accounts: accounts)
+    }
+
+    /// Closing waits for a running `share-sessions`, as the sheet's Cancel and Esc do.
+    public func closeSharing() {
+        guard !busy else { return }
+        sharing = nil
+    }
+
+    /// The person's yes: one `share-sessions <label> on|off`, once a fresh read still lists the
+    /// folder account the sheet was opened for. The tool decides whether a session still runs or a
+    /// chat asked, so its answer, a refusal included, shows in the bar and the sheet closes.
+    public func confirmSharing() async {
+        guard let draft = sharing, canAct else { return }
+        reload()
+        guard
+            let account = accounts.first(where: { $0.label == draft.label }),
+            ManageBuilder.panelKind(account) == .folder, account.email == draft.email
+        else {
+            sharing = nil
+            let label = Display.safe(draft.label, limit: 32)
+            bar = ManageBar(
+                command: "", ok: false,
+                text:
+                    "Nothing was changed: \(label) is no longer listed as the same folder account.",
+                at: clock())
+            return
+        }
+        await run(.shareSessions(label: draft.label, on: draft.on))
+        sharing = nil
+    }
+
     // MARK: End choice
 
     /// The one command a change of the end choice runs. The tool keeps one end marker per
@@ -464,9 +557,10 @@ public final class ManageViewModel {
 
     // MARK: Add sheet
 
-    /// Opens the Add sheet. Before `init` it does nothing, so the window shows the setup.
+    /// Opens the Add sheet. Before `init` it does nothing, so the window shows the setup, and the
+    /// menu's Add account opens no second sheet over the one that asks about sharing.
     public func openAdd() {
-        guard isOn, registered else { return }
+        guard isOn, registered, sharing == nil else { return }
         addSheetCount += 1
         add = AddDraft(endDate: ManageFormat.isoDay(clock()))
     }
@@ -564,7 +658,9 @@ public final class ManageViewModel {
         else { return }
         let text: String
         if ManageBuilder.panelKind(account) == .folder {
-            text = "It stops getting workers. Its folder, login and chats stay."
+            // `remove` takes the sessions link out of the folder too.
+            let sharing = account.sessionsShared == true ? " and sharing its sessions" : ""
+            text = "It stops getting workers\(sharing). Its folder, login and chats stay."
         } else {
             text = "It stops getting workers and its token file is deleted. Its chats stay."
         }
@@ -635,5 +731,17 @@ public final class ManageViewModel {
             return "Nothing was removed: \(safe) is another account now. Open Remove again."
         case .other, .ok: return "Nothing was removed: \(safe) cannot be removed here."
         }
+    }
+
+    /// What the bar says of a remove that ran out of time. One that stopped part way can leave a
+    /// folder account that has lost its links, and only that kind has links to record again.
+    private func removeTimedOut(_ label: String) -> String {
+        let account = accounts.first { $0.label == label }
+        let keep =
+            account.map(ManageBuilder.panelKind) == .folder
+            ? ", or run `agent-balancer link \(Display.safe(label, limit: 32))` in Terminal to keep it"
+            : ""
+        return
+            "The command timed out, so a part of the account may be gone already. Wait for the next check. If the account is still there, remove it again\(keep)."
     }
 }

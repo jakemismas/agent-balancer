@@ -71,13 +71,7 @@ public enum Linker {
             )
         }
         let folder = try FolderPaths.configDir(context: context, label: label)
-        switch FolderPaths.state(context: context, label: label) {
-        case .ready: break
-        case .missing:
-            throw ToolError(FolderPaths.missingText(label))
-        case .refused:
-            throw ToolError(FolderPaths.refusalText(context: context, label: label))
-        }
+        try requireFolder(context: context, label: label)
         let source = try HookRecord.sharedSource(config: config, context: context)
         let writer = NoFollowWriter(root: context.dataRoot)
         let hooks = HookRecord(context: context)
@@ -162,6 +156,16 @@ public enum Linker {
         }
         return LinkPlan(
             label: label, folder: folder, items: items, state: state, verdict: verdict)
+    }
+
+    /// Refuses an account whose folder is missing or that the folder checks refuse, with its fix.
+    public static func requireFolder(context: ToolContext, label: String) throws {
+        switch FolderPaths.state(context: context, label: label) {
+        case .ready: break
+        case .missing: throw ToolError(FolderPaths.missingText(label))
+        case .refused:
+            throw ToolError(FolderPaths.refusalText(context: context, label: label))
+        }
     }
 
     /// The final target of a source that may itself be a link. It must be a regular file or a
@@ -279,16 +283,29 @@ public enum Linker {
 
     /// Removes each listed link of one folder account that is still a symlink with the recorded
     /// target, then forgets the account's entries, so it counts as not linked. A path that is a
-    /// regular file, a folder or a link elsewhere stays. `expecting` is the record the person was
-    /// shown; if it changed since, nothing is removed.
+    /// regular file, a folder or a link elsewhere stays. The sessions link goes the way
+    /// `SessionsLink.turnOff` takes it out, and before the others, since a live session stops it.
+    /// `expecting` and `sharing` are the record the person was shown; if either changed since,
+    /// nothing is removed.
     public static func removeLinks(
-        context: ToolContext, label: String, expecting: HookRecord.LinkState
+        context: ToolContext, label: String, expecting: HookRecord.LinkState,
+        sharing: LinkEntry? = nil, sessions: (() -> SessionsSnapshot)? = nil
     ) throws -> (removed: Int, kept: Int) {
         guard ConfigValidator.isValidLabel(label) else { throw ToolError("Label is not valid.") }
         let hooks = HookRecord(context: context)
+        let link = SessionsLink(context: context)
         return try hooks.changeLinks(label: label, expecting: expecting) { save in
+            guard link.entry(for: label) == sharing else {
+                throw ToolError(HookRecord.changedMeanwhileText(label))
+            }
             var removed = 0
             var kept = 0
+            if let sharing {
+                try link.requireIdle(label, sessions?())
+                let inPlace = hooks.isIntact(sharing)
+                _ = try link.takeOutHeld(label)
+                if inPlace { removed += 1 } else { kept += 1 }
+            }
             for entry in expecting.entries {
                 if hooks.removeLink(entry) { removed += 1 } else { kept += 1 }
             }

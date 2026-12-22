@@ -8,7 +8,7 @@ public struct MeterModel: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         /// A solid fill: fraction of the cap used, 0 to 1.
         case solid(Double)
-        /// Before a first Fable reading: the span that may be used, and the part that is free.
+        /// With no Fable reading: the span that may be used, and the part that is free.
         case estimate(free: Double, possible: Double)
     }
 
@@ -65,7 +65,7 @@ public struct SignInNoteModel: Equatable, Sendable {
 
 /// The advice to set no-limit for five hours, from the status's `fiveHourSuggestion`.
 public struct FiveHourHintModel: Equatable, Sendable {
-    /// The short line a row shows.
+    /// The short sentence behind the row's Copy button, as its help tag and VoiceOver hint.
     public var rowText: String
     /// The sentence the CLI prints before the command, for the Manage accounts window.
     public var text: String
@@ -73,11 +73,16 @@ public struct FiveHourHintModel: Equatable, Sendable {
 
     /// The whole sentence the CLI prints.
     public var sentence: String { text + " " + command }
+
+    /// The sentence over the button that runs the command in the Manage accounts window.
+    public var buttonText: String { rowText + ". If this plan has none, set it here:" }
 }
 
 /// The meters of a row, in the order they draw: five hours, all models, Fable.
 public struct MetersModel: Equatable, Sendable {
     public var fiveHour: MeterModel? = nil
+    /// The words in the five-hour meter's place when a Claude row draws none.
+    public var noFiveHour: String? = nil
     public var all: MeterModel
     public var fable: MeterModel?
     /// The reset line under the meters: the weekly reset alone, or each reset named with its
@@ -240,7 +245,7 @@ public enum RefreshState: Equatable, Sendable {
 /// Every tip text the menu shows. A test lists them and sees none longer than two sentences.
 public enum MenuTips {
     public static let fableMeter =
-        "Weekly use of the Fable model, read about once a day. Before the first reading, the dashed span is the most that may be used."
+        "Weekly use of the Fable model, read about once a day. With no reading, the dashed span is the most that may be used."
     public static let all = [fableMeter]
 }
 
@@ -257,11 +262,13 @@ public struct MenuInputs: Sendable {
     public var cliRefusal: String?
     /// What the last check found when the tool is older than this app, or nil.
     public var olderTool: ToolMismatch?
+    /// When the refresh whose failed line shows ended, or nil while no such line shows.
+    public var refreshFailedAt: Date?
 
     public init(
         configExists: Bool, configAccounts: Int? = nil, cliFound: Bool, cliTried: [String],
         status: StatusLoad, now: Date, backgroundMinutes: Int, cliRefusal: String? = nil,
-        olderTool: ToolMismatch? = nil
+        olderTool: ToolMismatch? = nil, refreshFailedAt: Date? = nil
     ) {
         self.configExists = configExists
         self.configAccounts = configAccounts
@@ -272,6 +279,7 @@ public struct MenuInputs: Sendable {
         self.backgroundMinutes = backgroundMinutes
         self.cliRefusal = cliRefusal
         self.olderTool = olderTool
+        self.refreshFailedAt = refreshFailedAt
     }
 }
 
@@ -351,7 +359,7 @@ public enum MenuBuilder {
         let rows = snapshot.accounts.map {
             row(
                 $0, staleAfter: staleAfter, showFable: snapshot.showFable, now: inputs.now,
-                generatedAt: snapshot.generatedAt)
+                generatedAt: snapshot.generatedAt, limitedAt: snapshot.limitedAtPercent)
         }
         var banner: BannerModel?
         if let b = snapshot.banner {
@@ -367,7 +375,11 @@ public enum MenuBuilder {
             next = NextModel.picks(all: n.all.label, fable: n.fable.label)
         }
         var updated: String?
-        if let at = snapshot.generatedAt {
+        // The status poll rewrites the time after a failed refresh, so the title says when it failed.
+        if let failed = inputs.refreshFailedAt {
+            let age = Int(min(max(0, inputs.now.timeIntervalSince(failed)), 1e12))
+            updated = "Refresh failed " + MenuFormat.ago(seconds: age)
+        } else if let at = snapshot.generatedAt {
             let age = Int(inputs.now.timeIntervalSince(at))
             updated = "Updated " + MenuFormat.ago(seconds: age)
         }
@@ -523,7 +535,7 @@ public enum MenuBuilder {
 
     static func row(
         _ a: AccountSnapshot, staleAfter: Double, showFable: Bool = false, now: Date? = nil,
-        generatedAt: Date? = nil
+        generatedAt: Date? = nil, limitedAt: Double = SnapshotSettings.defaultLimitedAtPercent
     ) -> RowModel {
         let isMain = a.role == "main"
         var endBadge: String?
@@ -558,7 +570,9 @@ public enum MenuBuilder {
             body = .note(plain(a.error?.text ?? "Account ended."))
         } else if let weekly = a.weekly, let used = weekly.usedPercent {
             body = .meters(
-                meters(a, weekly: weekly, used: used, showFable: showFable, now: now))
+                meters(
+                    a, weekly: weekly, used: used, showFable: showFable, now: now,
+                    limitedAt: limitedAt))
             if a.state == "limited" {
                 let until = a.limited?.until.map { " until " + MenuFormat.when($0) } ?? ""
                 notes.append(RowNote(text: "Limited\(until).", style: .limit))
@@ -615,9 +629,10 @@ public enum MenuBuilder {
     }
 
     /// The five-hour advice of a row, or nil when there is none or its command is not the one
-    /// command this app accepts.
+    /// command this app accepts. Nil too before the week is read: the advice comes from the
+    /// account's history, which after a change of email is an earlier sign-in's.
     static func fiveHourHint(_ a: AccountSnapshot) -> FiveHourHintModel? {
-        guard let s = a.fiveHourSuggestion,
+        guard a.weekly?.usedPercent != nil, let s = a.fiveHourSuggestion,
             let command = allowedFiveHourCommand(s.command, label: a.label)
         else { return nil }
         let since = LoginKind.shortDate(s.since)
@@ -627,33 +642,45 @@ public enum MenuBuilder {
             command: command)
     }
 
-    static func tone(_ used: Double) -> MeterTone {
-        if used >= 95 { return .crit }
+    /// The words in the five-hour meter's place: the setting's, or a reading's without the window.
+    static let noFiveHourLimit = "No 5-hour limit"
+    static let noFiveHourUse = "No 5-hour use reported"
+
+    /// Whether a person has set that the account's plan has no five-hour limit.
+    static func noFiveHourLimitIsSet(_ a: AccountSnapshot) -> Bool {
+        a.noLimit?.contains(WindowName.fiveHour) == true
+    }
+
+    /// A bar's tone: critical from the lower of 95 and `limitedAt`, where the tool counts the
+    /// account as limited, and warning from 80 below that.
+    static func tone(_ used: Double, limitedAt: Double) -> MeterTone {
+        if used >= min(95, limitedAt) { return .crit }
         if used >= 80 { return .warn }
         return .normal
     }
 
     static func meters(
         _ a: AccountSnapshot, weekly: SnapshotWindow, used: Double, showFable: Bool = false,
-        now: Date? = nil
+        now: Date? = nil, limitedAt: Double = SnapshotSettings.defaultLimitedAtPercent
     ) -> MetersModel {
         let label = shownLabel(a.label)
         let reset = weekly.resetsAt
         let resetWords = reset.map { ", resets " + MenuFormat.when($0) } ?? ""
         let allModels = MeterModel(
-            name: WindowName.allModelsTitle, kind: .solid(clamp(used) / 100), tone: tone(used),
+            name: WindowName.allModelsTitle, kind: .solid(clamp(used) / 100),
+            tone: tone(used, limitedAt: limitedAt),
             valueText: MenuFormat.percent(used) + " used",
             accessibilityLabel: "\(label), all models" + resetWords,
             accessibilityValue: MenuFormat.percent(used) + " used")
         var fiveHour: MeterModel?
         var fiveReset: Date?
-        if let five = a.fiveHour, let fu = five.usedPercent,
-            a.noLimit?.contains(WindowName.fiveHour) != true
-        {
+        // Drawn with the setting on too, since the tool counts a window the reading holds.
+        if let five = a.fiveHour, let fu = five.usedPercent {
             fiveReset = five.resetsAt
             let words = five.resetsAt.map { ", resets " + MenuFormat.resetWhen($0, now: now) } ?? ""
             fiveHour = MeterModel(
-                name: WindowName.fiveHourTitle, kind: .solid(clamp(fu) / 100), tone: tone(fu),
+                name: WindowName.fiveHourTitle, kind: .solid(clamp(fu) / 100),
+                tone: tone(fu, limitedAt: limitedAt),
                 valueText: MenuFormat.percent(fu) + " used",
                 accessibilityLabel: "\(label), \(WindowName.fiveHourTitle)" + words,
                 accessibilityValue: MenuFormat.percent(fu) + " used")
@@ -682,7 +709,10 @@ public enum MenuBuilder {
             }
         }
         return MetersModel(
-            fiveHour: fiveHour, all: allModels, fable: fable,
+            fiveHour: fiveHour,
+            noFiveHour: fiveHour != nil
+                ? nil : noFiveHourLimitIsSet(a) ? noFiveHourLimit : noFiveHourUse,
+            all: allModels, fable: fable,
             resetText: resetText(five: fiveHour == nil ? nil : fiveReset, weekly: reset, now: now))
     }
 

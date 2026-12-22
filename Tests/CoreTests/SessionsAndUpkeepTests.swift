@@ -146,6 +146,30 @@ import Testing
         #expect(snapshot.named.count == 1)
     }
 
+    /// The chat's own record has no job id, and the old job's record stays beside it.
+    @Test(arguments: ["done", "stopped"])
+    func aChatOpenedAgainFromAFinishedBackgroundSessionIsLive(state: String) throws {
+        let t = try TestHome()
+        let url = try fileURL(t, "pool-a", leaseId)
+        try entry(t, pid: 101, id: "aaaaaaaa-1111")
+        try job(t, folder: "aaaaaaaa", id: "aaaaaaaa-1111", naming: url, state: state)
+        let snapshot = SessionsReader.read(context: t.context, isAlive: { _ in true })
+        #expect(snapshot.clean && snapshot.live.map(\.id) == ["aaaaaaaa-1111"])
+        #expect(snapshot.live.map(\.background) == [false])
+        // The chat does not use the job's launch file, which stays named and so is never deleted.
+        #expect(snapshot.live.map(\.refs) == [[]] && snapshot.live.map(\.name) == ["w"])
+        #expect(snapshot.named == [LaunchRef(label: "pool-a", leaseId: leaseId)])
+    }
+
+    @Test func onlyASessionThatRunsAsAJobIsABackgroundOne() throws {
+        let t = try TestHome()
+        try entry(t, pid: 101, id: "aaaaaaaa-1111", jobId: "j1")
+        try entry(t, pid: 102, id: "bbbbbbbb-2222")
+        let live = SessionsReader.read(context: t.context, isAlive: { _ in true }).live
+        #expect(live.map(\.background) == [true, false])
+        #expect(live.allSatisfy { !$0.mayRun(on: "spare") })
+    }
+
     @Test func aForegroundSessionNamesNoFile() throws {
         let t = try TestHome()
         try entry(t, pid: 101, id: "aaaaaaaa-1111")

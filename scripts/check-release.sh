@@ -10,6 +10,11 @@
 # ls-remote or the tag check's variables. It reads the workflow's text only, so a step that
 # reaches the tag without naming it in one of these ways, such as a script the workflow runs, is
 # not seen.
+# It also checks that the release workflow, after its Package step and before its Attest step,
+# installs the formula it built from a local tap by the commands this script holds, each line
+# whole and in order, with no if:, continue-on-error: or shell: on that step or on Attest and no
+# defaults: in the workflow, and that the formula template keeps the url line that step points at
+# the archive.
 # It also checks that CI keeps its jobs' time limits and its concurrency group, with no job-level
 # group and no other workflow named ci.
 # Usage: check-release.sh [root]
@@ -224,6 +229,69 @@ TAG_WORDS="$TAG_WORDS|tag_(refs|commit)"
 while IFS= read -r hit; do
   [ -z "$hit" ] || bad "$WORKFLOW names the tag outside the checks this script knows, on line $hit"
 done <<<"$(stray_lines "$WORKFLOW" "$TAG_CHECK$KNOWN_TAG_LINES" "$TAG_WORDS")"
+
+# A formula that does not install stops the release run before anything is attested or published,
+# so the install comes after Package and before Attest, and no condition on it or on Attest may
+# skip it or attest after it fails.
+SMOKE='      - name: Install the release formula from a local tap'
+ATTEST='      - name: Attest'
+line_of() { awk -v want="$1" '$0 == want { print NR; exit }' "$WORKFLOW"; }
+package_at="$(line_of '      - name: Package')"
+smoke_at="$(line_of "$SMOKE")"
+attest_at="$(line_of "$ATTEST")"
+smoke_step="$(block "$SMOKE" <"$WORKFLOW")"
+attest_step="$(block "$ATTEST" <"$WORKFLOW")"
+# The step's commands, matched whole and in order with comments and blank lines left out, so no
+# tail such as || true, and no line put between them, lets a failed command pass.
+IFS= read -r -d '' SMOKE_RUN <<'EOF' || true
+shopt -s nullglob
+archives=(build/release/agent-balancer-*-arm64.tar.gz)
+if [ "${#archives[@]}" -ne 1 ]; then
+  echo "Expected one tool archive in build/release." >&2
+  exit 1
+fi
+archive="$PWD/${archives[0]}"
+brew tap-new --no-git local/ab
+tap="$(brew --repository local/ab)"
+mkdir -p "$tap/Formula"
+awk -v url="  url \"file://$archive\"" '/^  url "/ { $0 = url } { print }' \
+  build/release/agent-balancer.rb > "$tap/Formula/agent-balancer.rb"
+if [ "$(diff build/release/agent-balancer.rb "$tap/Formula/agent-balancer.rb" | grep -c '^[<>]')" != 2 ]; then
+  echo "The tap formula must differ from build/release/agent-balancer.rb in its url line only." >&2
+  exit 1
+fi
+if brew trust --help >/dev/null 2>&1; then
+  brew trust --formula local/ab/agent-balancer
+fi
+brew install local/ab/agent-balancer
+test "$(command -v agent-balancer)" = "$(brew --prefix)/bin/agent-balancer"
+agent-balancer --version
+test -f "$(brew --prefix)/share/agent-balancer/skill/agent-balancer/SKILL.md"
+brew test local/ab/agent-balancer
+brew info local/ab/agent-balancer | grep -q 'agent-balancer uninstall'
+test ! -e "$HOME/.agent-balancer"
+brew uninstall local/ab/agent-balancer
+EOF
+smoke_ok=1
+if [ -z "$package_at" ] || [ -z "$smoke_at" ] || [ -z "$attest_at" ] \
+  || [ "$package_at" -ge "$smoke_at" ] || [ "$smoke_at" -ge "$attest_at" ]; then
+  smoke_ok=0
+fi
+smoke_run="$(block '        run: |' <<<"$smoke_step")"
+[ "$(sed 's/^          //' <<<"$smoke_run")" = "$(printf '%s' "$SMOKE_RUN")" ] || smoke_ok=0
+for text in "$smoke_step" "$attest_step"; do
+  if grep -qE "^[[:space:]]*[\"$Q]?(if|continue-on-error|shell)[\"$Q]?[[:space:]]*:" <<<"$text"; then
+    smoke_ok=0
+  fi
+done
+[ "$smoke_ok" -eq 1 ] \
+  || bad "$WORKFLOW must install the formula it built from a local tap after Package and before Attest"
+# That step points this line at the archive it built.
+grep -qxF '  url "@URL@"' "$FORMULA" || bad "$FORMULA lacks the line:   url \"@URL@\""
+while IFS=: read -r n _; do
+  [ -z "$n" ] \
+    || bad "$WORKFLOW has a defaults: key on line $n, which can turn off the install step's stop on error"
+done <<<"$(grep -nE "^[[:space:]]*[\"$Q]?defaults[\"$Q]?[[:space:]]*:" "$WORKFLOW" || true)"
 
 # CI installs the formula the script writes.
 has "$CI_WORKFLOW" 'build/release/agent-balancer.rb'

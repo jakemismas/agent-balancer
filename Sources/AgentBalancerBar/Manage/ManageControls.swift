@@ -17,6 +17,11 @@ struct ManageActions {
     var openUsagePage: (String) -> Void = { _ in }
     /// Adds the main role to the selected pool account; other main accounts keep theirs.
     var addMainRole: () -> Void = {}
+    /// Says the selected pool account's plan has no 5-hour limit, as the status advises.
+    var setNoFiveHourLimit: () -> Void = {}
+    /// Asks, in a sheet, whether the selected folder account starts (true) or stops sharing its
+    /// sessions.
+    var openSharing: (Bool) -> Void = { _ in }
     /// Tells the model the panel has brought the Sign-in group into view.
     var revealedSignIn: () -> Void = {}
 }

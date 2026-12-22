@@ -22,12 +22,7 @@ struct AddSheetContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                TileIcon().frame(width: 22, height: 22)
-                Text("Add an account").font(.ui(13, .semibold))
-                Spacer(minLength: 0)
-            }
-            .padding(.bottom, 9)
+            SheetTitle(text: "Add an account")
             form
             if !steps.isEmpty { stepList }
             if let note, note.isError {
@@ -42,9 +37,7 @@ struct AddSheetContent: View {
             }
             buttons
         }
-        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 12)
-        .frame(width: 418)
-        .foregroundStyle(palette.text1)
+        .sheetRoom(palette)
     }
 
     private var form: some View {
@@ -218,12 +211,7 @@ struct RemoveSheetContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                TileIcon().frame(width: 22, height: 22)
-                Text("Remove \"\(draft.label)\"?").font(.ui(13, .semibold))
-                Spacer(minLength: 0)
-            }
-            .padding(.bottom, 9)
+            SheetTitle(text: "Remove \"\(draft.label)\"?")
             Text(draft.text).font(.ui(12)).foregroundStyle(palette.text2)
                 .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
             HStack(spacing: 8) {
@@ -237,6 +225,7 @@ struct RemoveSheetContent: View {
                         .accessibilityLabel("Type the label to confirm")
                 }
             }
+            WorkingLine(busy: busy, palette: palette)
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 // Cancel while `remove` runs would hide a remove that still finishes.
@@ -245,15 +234,112 @@ struct RemoveSheetContent: View {
                     title: "Remove", style: .danger, enabled: canConfirm && !busy,
                     action: actions.confirm)
             }
-            .padding(.top, 12)
         }
-        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 12)
-        .frame(width: 418)
-        .foregroundStyle(palette.text1)
+        .sheetRoom(palette)
     }
 }
 
 struct RemoveSheetActions {
     var cancel: () -> Void = {}
     var confirm: () -> Void = {}
+}
+
+/// The sheet that asks whether a folder account starts or stops sharing its sessions: what that lets
+/// chats do, the live sessions to close first, and one button for yes.
+struct SharingSheetContent: View {
+    /// The list of sessions is as tall as they need up to this, then it scrolls, so the sheet stays
+    /// inside the window.
+    static let listHeight: CGFloat = 150
+
+    let sheet: SharingSheet
+    /// False while management is off.
+    let canConfirm: Bool
+    var busy = false
+    var cancel: () -> Void = {}
+    var confirm: () -> Void = {}
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.flatMaterials) private var flat
+
+    private var palette: Palette { Palette.of(scheme) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SheetTitle(text: sheet.title)
+            Text(sheet.text).font(.ui(12)).fixedSize(horizontal: false, vertical: true)
+            if let closeFirst = sheet.closeFirst {
+                Text(closeFirst).font(.ui(12)).fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+                if !sheet.sessions.isEmpty { sessions.padding(.top, 5).padding(.leading, 10) }
+            }
+            WorkingLine(busy: busy, palette: palette)
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                // Cancel while the command runs would hide a change that still finishes.
+                ChromeButton(title: "Cancel", enabled: !busy, action: cancel)
+                ChromeButton(
+                    title: sheet.button, style: .primary, enabled: canConfirm && !busy,
+                    action: confirm)
+            }
+        }
+        .sheetRoom(palette)
+    }
+
+    @ViewBuilder private var sessions: some View {
+        let list = VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(sheet.sessions.enumerated()), id: \.offset) { _, session in
+                Text(session).font(.ui(12)).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // The render tool draws a scroll view empty, so it draws the list whole.
+        if flat {
+            list
+        } else {
+            ScrollView(.vertical) { list }.frame(maxHeight: Self.listHeight)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// What a sheet says above its buttons while its command runs, which can wait for other commands to
+/// end. The room between the text and the buttons is this line's, so the sheet never jumps.
+private struct WorkingLine: View {
+    let busy: Bool
+    let text: String
+    let palette: Palette
+
+    init(busy: Bool, palette: Palette) {
+        self.busy = busy
+        text = busy ? "Working. This can take up to two minutes." : " "
+        self.palette = palette
+    }
+
+    var body: some View {
+        Text(text).font(.ui(11)).foregroundStyle(palette.text2).padding(.vertical, 6)
+            .accessibilityHidden(!busy)
+    }
+}
+
+/// A sheet's first line: the app's icon and what the sheet is about, whole.
+private struct SheetTitle: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TileIcon().frame(width: 22, height: 22)
+            Text(text).font(.ui(13, .semibold)).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.bottom, 9)
+    }
+}
+
+extension View {
+    /// The room, width and text color every sheet of the window has.
+    fileprivate func sheetRoom(_ palette: Palette) -> some View {
+        padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 12)
+            .frame(width: 418)
+            .foregroundStyle(palette.text1)
+    }
 }

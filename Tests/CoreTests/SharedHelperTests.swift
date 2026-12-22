@@ -42,7 +42,11 @@ import Testing
         #expect(ToolError.text(of: Plain()) == "plain text")
     }
 
-    @Test func aHeldPickLockGivesTheCallersOwnBusyText() throws {
+    @Test func aHeldPickLockGivesTheOneBusyText() throws {
+        #expect(
+            Messages.pickBusy
+                == "pick busy: another command is picking or changing accounts. Try again in a moment."
+        )
         let t = try TestHome()
         let context = ToolContext(home: t.home, ambient: [:])
         let writer = NoFollowWriter(root: context.dataRoot)
@@ -50,17 +54,15 @@ import Testing
             try writer.acquireLock(
                 folders: Layout.locksFolders, name: Layout.pickLockName, wait: 0))
         defer { held.release() }
-        for busy in ["Another pick is running. Try again in a moment.", "pick busy"] {
-            do {
-                _ = try PickLock.take(context: context, wait: 0, busy: busy)
-                Issue.record("the lock was taken while held")
-            } catch {
-                #expect(ToolError.text(of: error) == busy)
-            }
+        do {
+            _ = try PickLock.take(context: context, wait: 0)
+            Issue.record("the lock was taken while held")
+        } catch {
+            #expect(ToolError.text(of: error) == Messages.pickBusy)
         }
     }
 
-    @Test func tokenAccountsGiveTheirOwnBusyTextWhileThePickLockIsHeld() throws {
+    @Test func tokenAccountsGiveTheOneBusyTextWhileThePickLockIsHeld() throws {
         let t = try TestHome()
         let context = ToolContext(home: t.home, ambient: [:])
         let writer = NoFollowWriter(root: context.dataRoot)
@@ -72,7 +74,7 @@ import Testing
             _ = try TokenAccounts.takeLock(context, wait: 0)
             Issue.record("the lock was taken while held")
         } catch {
-            #expect(ToolError.text(of: error) == "Another pick is running. Try again in a moment.")
+            #expect(ToolError.text(of: error) == Messages.pickBusy)
         }
     }
 

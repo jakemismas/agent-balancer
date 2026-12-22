@@ -213,6 +213,19 @@ import Testing
         return t
     }
 
+    /// Waits as the tool does until each lock in `names` is free. A child another test is
+    /// starting can hold a lock an earlier rebuild let go for a moment, and a rebuild that waits
+    /// only briefly would then stop at the wrong lock.
+    func waitUntilFree(_ t: TestHome, _ names: [String]) throws {
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        for name in names {
+            let lock = try #require(
+                try writer.acquireLock(
+                    folders: Layout.locksFolders, name: name, wait: StatusBuilder.lockWaitSeconds))
+            lock.release()
+        }
+    }
+
     /// The names of the fields lab's entry in `state/current.json` holds.
     func entryFields(_ t: TestHome) throws -> Set<String> {
         let data = try #require(
@@ -641,6 +654,7 @@ import Testing
         // A later probe of the token, as a `pick` runs one, finds it rejected.
         var later = StatusObservations()
         later.add([AccountRefresh(label: "lab", status: .failed(rejection), fable: .notRun)])
+        try waitUntilFree(t, [StatusBuilder.lockName])
         let held = try #require(
             try NoFollowWriter(root: t.context.dataRoot).acquireLock(
                 folders: Layout.locksFolders, name: StatusBuilder.recordsLockName, wait: 120))
@@ -694,11 +708,15 @@ extension ProbeRejectionRecordTests {
         var later = StatusObservations()
         later.add([AccountRefresh(label: "lab", status: .failed(rejection), fable: .notRun)])
         var held: FileLock?
+        try waitUntilFree(t, [StatusBuilder.lockName, StatusBuilder.recordsLockName])
         let rebuilt = try StatusBuilder.rebuilt(
             context: t.context, observations: later, now: Date(), lockWait: 0.2,
             afterRecordsRead: {
+                // A child another test is starting can hold the lock the rebuild just let go for
+                // a moment.
                 held = try? NoFollowWriter(root: t.context.dataRoot).acquireLock(
-                    folders: Layout.locksFolders, name: StatusBuilder.recordsLockName, wait: 5)
+                    folders: Layout.locksFolders, name: StatusBuilder.recordsLockName,
+                    wait: StatusBuilder.lockWaitSeconds)
             })
         held?.release()
         #expect(held != nil)

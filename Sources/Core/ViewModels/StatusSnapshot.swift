@@ -116,17 +116,37 @@ public struct SnapshotFiveHourSuggestion: Decodable, Equatable, Sendable {
 }
 
 /// The top-level `settings` object. A missing or odd `showFable` reads as false, so Fable stays
-/// hidden unless the file says otherwise.
+/// hidden unless the file says otherwise. A missing or odd `limitedAtPercent`, or one outside 1
+/// to 100, reads as 95, the setting's default, so an older tool's status changes no bar.
 public struct SnapshotSettings: Decodable, Equatable, Sendable {
+    public static let defaultLimitedAtPercent = 95.0
+
     public var showFable: Bool
+    /// The `picker.limitedAtPercent` setting the status was written with, from 1 to 100.
+    public var limitedAtPercent: Double
 
-    public init(showFable: Bool = false) { self.showFable = showFable }
+    public init(
+        showFable: Bool = false,
+        limitedAtPercent: Double = SnapshotSettings.defaultLimitedAtPercent
+    ) {
+        self.showFable = showFable
+        self.limitedAtPercent = Self.limitedAt(limitedAtPercent)
+    }
 
-    private enum CodingKeys: String, CodingKey { case showFable }
+    private enum CodingKeys: String, CodingKey { case showFable, limitedAtPercent }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         showFable = ((try? c.decodeIfPresent(Bool.self, forKey: .showFable)) ?? nil) ?? false
+        limitedAtPercent = Self.limitedAt(
+            (try? c.decodeIfPresent(Double.self, forKey: .limitedAtPercent)) ?? nil)
+    }
+
+    static func limitedAt(_ value: Double?) -> Double {
+        guard let value, value.isFinite, value >= 1, value <= 100 else {
+            return defaultLimitedAtPercent
+        }
+        return value
     }
 }
 
@@ -216,6 +236,9 @@ public struct AccountSnapshot: Decodable, Equatable, Sendable {
     public var fullLogin: Bool?
     public var configDir: String?
     public var linked: Bool?
+    /// Whether a folder account shares its sessions. Nil on another kind, in a status written
+    /// without the field, when the value is not a boolean, and when the tool cannot say.
+    public var sessionsShared: Bool?
     public var loginExpiresAt: Date?
     public var loginExpiresSource: String?
     /// When the tool first saw the current state. A value that is not a date reads as none, since
@@ -236,7 +259,7 @@ public struct AccountSnapshot: Decodable, Equatable, Sendable {
         case label, email, role, endingSoon, state, limited, error, warnings, weekly, fable,
             fiveHour, noLimit, signIn, windows, fiveHourSuggestion,
             readingsAge, inUse, endsAt, reserve, kind, fullLogin, configDir, linked,
-            loginExpiresAt, loginExpiresSource, stateSince, planTier, signInCheck
+            sessionsShared, loginExpiresAt, loginExpiresSource, stateSince, planTier, signInCheck
     }
 
     public init(from decoder: Decoder) throws {
@@ -267,6 +290,7 @@ public struct AccountSnapshot: Decodable, Equatable, Sendable {
         fullLogin = try c.decodeIfPresent(Bool.self, forKey: .fullLogin)
         configDir = try c.decodeIfPresent(String.self, forKey: .configDir)
         linked = try c.decodeIfPresent(Bool.self, forKey: .linked)
+        sessionsShared = (try? c.decodeIfPresent(Bool.self, forKey: .sessionsShared)) ?? nil
         loginExpiresAt = try c.decodeIfPresent(Date.self, forKey: .loginExpiresAt)
         loginExpiresSource = try c.decodeIfPresent(String.self, forKey: .loginExpiresSource)
         stateSince = (try? c.decodeIfPresent(Date.self, forKey: .stateSince)) ?? nil
@@ -377,6 +401,11 @@ public struct StatusSnapshot: Decodable, Equatable, Sendable {
     /// Whether the menu shows the Fable meter: false unless the status says true.
     public var showFable: Bool { settings?.showFable ?? false }
 
+    /// The percent from which the tool counts an account as limited: 95 unless the status says.
+    public var limitedAtPercent: Double {
+        settings?.limitedAtPercent ?? SnapshotSettings.defaultLimitedAtPercent
+    }
+
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, generatedAt, banner, accounts, next, settings, engines
     }
@@ -439,8 +468,9 @@ public enum StatusLoad: Equatable, Sendable {
     case loaded(StatusSnapshot)
 }
 
-/// What the menu app reads from the data folder: `state/status.json`, and whether `config.json`
-/// exists. Both reads go through the no-follow reader. The app writes no file.
+/// What the menu app reads from the data folder: `state/status.json`, and of `config.json` whether
+/// it is there, its number of accounts, the refresh interval and one account's role. Both reads go
+/// through the no-follow reader. The app writes no file.
 public struct StatusReader: Sendable {
     public let context: ToolContext
     private let reader: NoFollowReader

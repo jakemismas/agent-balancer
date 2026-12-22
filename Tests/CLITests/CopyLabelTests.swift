@@ -18,7 +18,6 @@ import Testing
         ("agent-balancer login lab --browser", "Copy the command that signs in lab"),
         ("agent-balancer link lab", "Copy the command that links lab"),
         ("agent-balancer remove lab", "Copy the command that removes lab"),
-        ("agent-balancer run lab", "Copy the command that runs lab"),
         (
             "agent-balancer config set lab email <address>",
             "Copy the command that sets the email for lab"

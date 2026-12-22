@@ -243,7 +243,7 @@ struct CLIHome {
         for (k, v) in extra { env[k] = v }
         // These commands need a person at a terminal, so what a test pipes in is typed on one.
         let needsTerminal =
-            ["init", "uninstall"].contains(args.first ?? "")
+            ["init", "uninstall", "share-sessions"].contains(args.first ?? "")
             || (args.first == "login" && args.contains("--paste"))
         if needsTerminal {
             return try Support.runOnTerminal(exe, args, env: env, input: stdin ?? "")

@@ -185,7 +185,8 @@ import Testing
         // Like a field, a variable the source defines counts only where the contract names it.
         let variables = Set(Recipe.unsetNames).union(ProtectedEnv.credentialNames)
             .union(ProtectedEnv.loginLocationNames).union(EnginePick.protectedNames)
-            .union([ProtectedEnv.childSessionVariable])
+            .union([ProtectedEnv.childSessionVariable, ProtectedEnv.checkpointVariable])
+            .union(ChildEnvironment.passNames)
             .intersection(contract.matches(of: /`([A-Z][A-Z0-9_]*)`/).map { String($0.output.1) })
         let subcommands = Set(try Self.subcommands())
         let config = try #require(
@@ -263,13 +264,19 @@ import Testing
         try ReadmeTests.expectPoints(
             [
                 (
+                    "Pick an account",
+                    [
+                        "When your labels leave one account, your earlier picks no longer count against it, so start only as many workers as it can hold. |"
+                    ]
+                ),
+                (
                     "Read the exit code",
                     [
                         "Treat any other exit code as a failed call, like exit 1.",
                         "At exit 0 and 2 the answer is JSON on standard output; at exit 1 the error text is on standard error.",
                         "| 0 | A recipe, or none with `--dry-run` | Launch with the recipe. With `--dry-run` there is none, so launch nothing |",
                         "| 2 | Nothing fits | Do not launch. Leave the work waiting, show `reason` and pick again later |",
-                        "| 1 | No pick: a refused flag, refused settings, a busy lock or another error | Report the error text. No lease was written, and a launch file stays only when the error names it: never use that file; the commands the error names are for a person in their own terminal |",
+                        "| 1 | No pick: a refused flag, refused settings, a busy lock or another error | Retry a `pick busy:` error as the rule below says; report any other error text. No lease was written, and a launch file stays only when the error names it: never use that file; the commands the error names are for a person in their own terminal |",
                     ]
                 ),
                 (
@@ -282,7 +289,7 @@ import Testing
                         "| `reason` | Why, in every answer. Show it; do not parse it |",
                         "| `env` | Names and values to add to the environment of `claude`. Null at exit 2 and with `--dry-run` |",
                         "| `args` | Arguments to put after your own flags: always `--settings` and a path. Null at exit 2 and with `--dry-run` |",
-                        "| `unsetEnv` | Names to remove from the environment of `claude`: a fixed list that never depends on an environment and names every account home variable, such as `CODEX_HOME`, and every credential and sign-in name the tool lists by name, plus each other protected name the environment `pick` runs in holds, less any name `env` sets. Remove the protected families your own environment holds as well (see Launch Claude Code). A list under `--caller launcher`; null at exit 2 and with `--dry-run` |",
+                        "| `unsetEnv` | Names to remove from the environment of `claude`: a fixed list that never depends on an environment and names every account home variable, such as `CODEX_HOME`, and every credential and sign-in name the tool lists by name, plus each other protected name but `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING` that the environment `pick` runs in holds, less any name `env` sets. Remove the protected families your own environment holds as well (see Launch Claude Code). A list under `--caller launcher`; null at exit 2 and with `--dry-run` |",
                         "| `candidates` | One entry per account, with `label` and `eligible`, and a `reason` to show |",
                     ]
                 ),
@@ -290,12 +297,12 @@ import Testing
                     "Launch Claude Code",
                     [
                         "Start `claude` with your own environment, minus every name in `unsetEnv` and each name of the protected families your environment holds, plus every entry of `env`, and with `args` after your own flags, as an argument array.",
-                        "The protected families are every `ANTHROPIC_*` name, every `CLAUDE_CODE_*` name but `CLAUDE_CODE_CHILD_SESSION`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name.",
+                        "The protected families are every `ANTHROPIC_*` name, every `CLAUDE_CODE_*` name but `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name.",
                         "`unsetEnv` names a family name that the tool does not list by name only when the environment `pick` runs in holds it, and the MCP server's `pick` runs in the server's environment, not yours.",
                         "Never paste any of it into a shell string, and never branch on the account kind: the recipe is the same for every account.",
                         "Launch within the lease window, `picker.leaseMinutes` (10 minutes by default).",
                         "Never reuse a recipe; pick again for the next launch.",
-                        "After each launch, check that it landed, as [CONTRACT.md](CONTRACT.md#check-the-launch) says: if its session is missing, stop launching onto that account and report it.",
+                        "After each launch, check that it landed, as [CONTRACT.md](CONTRACT.md#check-the-launch) says: if its session is missing, stop launching onto that account and report it. A worker that ended for lack of trust is no such case: the next section says what to do.",
                     ]
                 ),
                 (
@@ -383,7 +390,9 @@ import Testing
                 same("A recipe, or none with `--dry-run`"),
             ],
             "1": [
-                same("Report the error text. No lease was written"),
+                same(
+                    "Retry a `pick busy:` error as the rule below says; report any other error text. No lease was written"
+                ),
                 same(
                     "a launch file stays only when the error names it: never use that file; the commands the error names are for a person in their own terminal"
                 ),
@@ -477,6 +486,10 @@ import Testing
             "one pick is for one launch",
             "Do not decide a launch from this read: only `pick` applies the checks that gate one.",
             "Read the exit code before anything else: 0 is a recipe (none with `--dry-run`, so launch nothing then), 2 means nothing fits and you do not launch, and 1 is an error with no pick.",
+            "Pick again after an exit 1 only when standard error starts with `Error: pick busy:`, by the rule in [Read the exit code](#read-the-exit-code).",
+            "Before you start a worker with `claude --bg` or `claude -p`, see that its account trusts the folder: [A worker in a folder its account does not trust](#a-worker-in-a-folder-its-account-does-not-trust).",
+            // The sample starts `claude -p`, which never asks for trust.
+            "It reads state, picks, picks again for up to 5 minutes while the pick is busy, and launches only when a pick exits 0. It does not check trust: before its `claude -p` starts in a project folder, add the step that [A worker in a folder its account does not trust](#a-worker-in-a-folder-its-account-does-not-trust) shows.",
             "`agent-balancer run <label>` is the other way to start Claude Code, and it is for a person in their own terminal.",
             "It takes the label you give it and does not pick",
             "it prints the line to type in your own terminal and exits 1",
@@ -492,6 +505,7 @@ import Testing
                 [
                     "[\"agent-balancer\", \"status\", \"--json\", \"--cached\"]",
                     "[\"agent-balancer\", \"pick\", \"--json\", \"--caller\", \"launcher\"",
+                    "done.stderr.startswith(\"Error: pick busy:\")", "time.sleep(10)",
                     "if done.returncode not in (0, 2):", "answer = json.loads(done.stdout)",
                     "if done.returncode == 2:", "env.update(answer[\"env\"])",
                     "subprocess.run([\"claude\"",
@@ -512,6 +526,122 @@ import Testing
         for key in keys { #expect(written.contains(key), "\(key)") }
     }
 
+    /// How the page's whole-path example ended, and the picks, launches and waits it made.
+    struct WholePathRun {
+        var status: Int32
+        var stderr: String
+        var picks: [String]
+        var launches: [String]
+        var waits: [String]
+    }
+
+    /// Runs the whole-path example with a fake `agent-balancer` whose pick is busy `busy` times
+    /// and then ends with `exit`. The example's `time` is a clock that moves only while it sleeps.
+    static func runWholePath(
+        busy: Int, exit: Int32 = 0, error: String = "", user: String? = nil
+    ) throws -> WholePathRun {
+        let doc = try ReadmeTests.read(page)
+        let example = try #require(pythonExamples(doc).first { $0.contains("\"pick\"") })
+        let fake = try Support.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: fake) }
+        let answer = """
+            {"env": {"AB_ENV": "lab"}, "args": ["--settings", "/x.json"],
+             "unsetEnv": ["AB_GONE"], "reason": "All full."}
+            """
+        let scripts = [
+            "agent-balancer": """
+            #!/bin/sh
+            if [ "$1" = status ]; then echo '{"accounts":[]}'; exit 0; fi
+            printf '%s\\n' "$*" >> "$FAKE/picks.log"
+            if [ "$(wc -l < "$FAKE/picks.log")" -le \(busy) ]; then
+              echo 'Error: \(Messages.pickBusy)' >&2
+              exit 1
+            fi
+            echo '\(answer)'
+            echo '\(error)' >&2
+            exit \(exit)
+            """,
+            "claude": """
+            #!/bin/sh
+            printf '%s\\n' "$* env=$AB_ENV gone=$AB_GONE kept=$\(ProtectedEnv.checkpointVariable) user=$USER" >> "$FAKE/launches.log"
+            """,
+        ]
+        for (name, script) in scripts {
+            let url = fake.appendingPathComponent(name)
+            try script.write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        // `subprocess` is loaded first, so only the example gets this clock.
+        let clock = """
+            import os, subprocess, sys, types
+            clock = types.ModuleType("time")
+            clock.now = 0
+            def sleep(seconds):
+                clock.now += seconds
+                with open(os.environ["FAKE"] + "/waits.log", "a") as log:
+                    print(seconds, file=log)
+            clock.sleep = sleep
+            clock.monotonic = lambda: clock.now
+            sys.modules["time"] = clock
+
+            """
+        var env = [
+            "PATH": "\(fake.path):/usr/bin:/bin", "HOME": fake.path, "FAKE": fake.path,
+            "AB_GONE": "yes", ProtectedEnv.checkpointVariable: "true",
+        ]
+        env["USER"] = user
+        let out = try Support.run(
+            URL(fileURLWithPath: "/usr/bin/python3"), ["-c", clock + example], env: env)
+        func lines(_ name: String) -> [String] {
+            let log = fake.appendingPathComponent(name)
+            return ((try? String(contentsOf: log, encoding: .utf8)) ?? "")
+                .split(separator: "\n").map(String.init)
+        }
+        return WholePathRun(
+            status: out.status, stderr: String(decoding: out.stderr, as: UTF8.self),
+            picks: lines("picks.log"), launches: lines("launches.log"), waits: lines("waits.log"))
+    }
+
+    static let wholePathPick = "pick --json --caller launcher --model opus"
+
+    /// The example picks again with the same arguments, 10 seconds after each busy answer, and
+    /// launches once with the recipe of the pick that exits 0. The launch keeps the editor's file
+    /// checkpoint switch and has a `USER`, the environment's own when it holds one.
+    @Test func theWholePathWaitsOutABusyPickAndLaunchesOnce() throws {
+        for (busy, user) in [(0, nil), (2, "someone")] {
+            let run = try Self.runWholePath(busy: busy, user: user)
+            #expect(run.status == 0, "\(run.stderr)")
+            #expect(run.picks == Array(repeating: Self.wholePathPick, count: busy + 1))
+            #expect(run.waits == Array(repeating: "10", count: busy))
+            #expect(
+                run.launches == [
+                    "-p --model opus --settings /x.json Summarize the open issues env=lab gone= kept=true user=\(user ?? NSUserName())"
+                ])
+        }
+    }
+
+    /// Five minutes after the first busy answer the example stops with the busy text, and any
+    /// other answer that gives no account stops it at once. Neither starts anything.
+    @Test func theWholePathStopsAfterFiveBusyMinutesAndAtAnyOtherAnswer() throws {
+        let stuck = try Self.runWholePath(busy: 1000)
+        #expect(stuck.status == 1)
+        #expect(stuck.stderr == "Error: \(Messages.pickBusy)\n")
+        #expect(stuck.waits == Array(repeating: "10", count: 30))
+        #expect(stuck.picks.count == 31)
+        #expect(stuck.launches.isEmpty)
+
+        let refused = try Self.runWholePath(busy: 0, exit: 1, error: "Error: Setup has not run.")
+        #expect(refused.status == 1)
+        #expect(refused.stderr == "Error: Setup has not run.\n")
+        let full = try Self.runWholePath(busy: 1, exit: 2)
+        #expect(full.status == 1)
+        #expect(full.stderr == "No account has room: All full.\n")
+        #expect(refused.picks.count == 1 && full.picks.count == 2)
+        #expect(refused.waits.isEmpty && full.waits == ["10"])
+        #expect(refused.launches.isEmpty && full.launches.isEmpty)
+    }
+
     /// Each field the section lists is one of the contract's, with its type and meaning.
     @Test func theStartToFinishFieldsAreTheContracts() throws {
         let section = try ReadmeTests.section("Start to finish", of: ReadmeTests.read(Self.page))
@@ -520,7 +650,7 @@ import Testing
         let status = [
             "accounts[].windows", "accounts[].windows[].name", "accounts[].windows[].usedPercent",
             "accounts[].windows[].resetsAt", "accounts[].signIn", "accounts[].signIn.level",
-            "accounts[].signIn.command", "settings.showFable",
+            "accounts[].signIn.command", "settings.showFable", "settings.limitedAtPercent",
         ]
         let pick = ["label", "reason", "env", "args", "unsetEnv"]
         #expect(Set(rows.keys) == Set(status + pick))

@@ -10,7 +10,7 @@ extension ToolInterfaceTests {
     static let notice = BannerModel(
         text: "The command line tool is out of date. Update it to use every feature:",
         command: "brew upgrade agent-balancer",
-        detail: "Tool 1.3.0 (interface 1), app \(Version.current) (interface 3).")
+        detail: "Tool 1.3.0 (interface 1), app \(Version.current) (interface 4).")
     static let now = ManageViewModelTests.now
 
     @MainActor static func waitFor(_ seconds: Double, _ condition: () -> Bool) async -> Bool {
@@ -129,7 +129,7 @@ extension ToolInterfaceTests {
     /// A tool at a later interface than the app's lacks nothing the app runs: no notice, every
     /// call runs, and an answer shaped like usage text is a rejection, never a mismatch.
     @Test @MainActor func aLaterToolIsNeverToldToUpdate() async throws {
-        for later in ["1.4.0\ninterface 3", "1.3.0\ninterface 9999", "2.0.0\nInterface: 3"] {
+        for later in ["1.4.0\ninterface 4", "1.3.0\ninterface 9999", "2.0.0\nInterface: 4"] {
             let tool = try FakeTool(
                 version: later, body: "echo '\(FakeTool.rc1Usage)' >&2\nexit 1")
             try tool.status()
@@ -233,7 +233,7 @@ extension ToolInterfaceTests {
         let runner = tool.runner
         let vm = ManageViewModel(context: tool.context, runner: runner, clock: { Self.now })
         vm.windowOpened()
-        let rejection = ToolRejection(tool: ToolVersion(release: "1.3.0", interface: 3))
+        let rejection = ToolRejection(tool: ToolVersion(release: "1.3.0", interface: 4))
         await vm.setShowFable(true)
         #expect(vm.fableRejection == rejection && vm.fableError == Self.rejectionText)
         await Self.checkOffMain(runner)
@@ -361,13 +361,14 @@ extension ToolInterfaceTests {
         await vm.setShowFable(true)
         #expect(tool.calls() == before)
         #expect(vm.bar == nil && vm.fableError == nil)
-        // Every other change runs; the setting, run anyway, gets the plain message.
+        // Every change this tool knows runs; the setting, run anyway, and any other it is too old
+        // for get the plain message.
         for command in Self.manageCommands(now: Self.now, label: "tok-ok") {
             let arguments = try #require(command.arguments(now: Self.now))
             let count = tool.calls().count
             let ok = await vm.run(command)
             let ran = Array(tool.calls().dropFirst(count))
-            if Self.cameWithInterface2(arguments) {
+            if Self.cameWith(arguments) > 1 {
                 #expect(!ok && ran == ["--version"], "\(command)")
                 #expect(vm.bar?.text == Self.mismatchText, "\(command)")
             } else {
@@ -381,7 +382,7 @@ extension ToolInterfaceTests {
         let tool = try FakeTool(version: FakeTool.current)
         try tool.status()
         let runner = tool.runner
-        #expect(await Self.checkOffMain(runner) == ToolVersion(release: "1.3.0", interface: 3))
+        #expect(await Self.checkOffMain(runner) == ToolVersion(release: "1.3.0", interface: 4))
         let vm = ManageViewModel(context: tool.context, runner: runner, clock: { Self.now })
         #expect(vm.olderTool == nil && !vm.fableNeedsNewerTool)
         await vm.setShowFable(true)

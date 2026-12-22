@@ -112,6 +112,7 @@ import Testing
         let shellAdded: Set<String> = ["PWD", "SHLVL", "_", "OLDPWD"]
         let allowed: Set<String> = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "TMPDIR"]
         #expect(seen.subtracting(shellAdded).isSubset(of: allowed), "saw \(seen)")
+        #expect(seen.isSuperset(of: ["USER", "LOGNAME"]), "saw \(seen)")
         #expect(
             t.fakeRecord("config-dir.txt").trimmingCharacters(in: .whitespacesAndNewlines)
                 == "unset")
@@ -162,8 +163,8 @@ import Testing
         // Another vendor's keys pass; Claude's credentials and every ambient home variable do not.
         #expect(
             seen.subtracting(shellAdded) == [
-                "HOME", "PATH", "TERM", "EDITOR", "OPENAI_API_KEY", "CODEX_API_KEY",
-                "GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY",
+                "HOME", "PATH", "USER", "LOGNAME", "TERM", "EDITOR", "OPENAI_API_KEY",
+                "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY",
             ], "saw \(seen)")
     }
 

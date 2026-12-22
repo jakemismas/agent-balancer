@@ -148,7 +148,8 @@ import Testing
                         spec: EngineTable.claude, context: ctx, configDir: dir))
         }
         let person = ChildEnvironment.person(context: ctx, configDir: folder)
-        #expect(names(person) == ["USER", "TERM", "LC_ALL", "FOO", "CLAUDE_CONFIG_DIR"])
+        #expect(
+            names(person) == ["USER", "LOGNAME", "TERM", "LC_ALL", "FOO", "CLAUDE_CONFIG_DIR"])
     }
 
     @Test func anEngineGetsAtMostItsOwnHomeVariable() throws {
@@ -165,7 +166,7 @@ import Testing
         #expect(standard["CODEX_HOME"] == nil)
         let forAgy = ChildEnvironment.probe(
             spec: agy, context: ctx, programFolder: bin, configDir: folder, passProxyEnv: false)
-        #expect(names(forAgy) == ["PATH", "HOME", "USER"])
+        #expect(names(forAgy) == ["PATH", "HOME", "USER", "LOGNAME"])
     }
 
     // MARK: Program check

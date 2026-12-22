@@ -135,6 +135,13 @@ public enum ManageBuilder {
         state == .signedOut || state == .notSignedIn
     }
 
+    /// The window sets no-limit for five hours only where the status advises it and only on a pool
+    /// account: on a main account the setting lifts the guard on its 5-hour use, so that stays a
+    /// typed command.
+    static func offersNoFiveHourLimit(_ a: AccountSnapshot) -> Bool {
+        a.role == Role.pool && MenuBuilder.fiveHourHint(a) != nil
+    }
+
     /// Why `login --browser` would refuse a folder whatever its sign-in: an expected email it
     /// cannot pass to claude. Nil when nothing stops it.
     static func signInBlocked(_ a: AccountSnapshot) -> String? {
@@ -295,6 +302,11 @@ public enum ManageBuilder {
         terminalCommand("config set", label).map { $0 + " email <address>" }
     }
 
+    /// The command that takes no-limit back, which the window shows and never runs.
+    static func noLimitOffCommand(_ label: String) -> String {
+        "agent-balancer config set \(label) no-limit none"
+    }
+
     /// The folder path a folder panel shows and copies. It is made from the plain label and the
     /// data folder, never taken from the status file, so the clipboard gets only a path the tool
     /// would make.
@@ -358,7 +370,8 @@ public enum ManageBuilder {
 
     public static func panel(
         _ a: AccountSnapshot, settings: ManageSettings, now: Date, checked: Date?,
-        canAct: Bool = true, folderPath: String? = nil
+        canAct: Bool = true, folderPath: String? = nil,
+        limitedAt: Double = SnapshotSettings.defaultLimitedAtPercent
     ) -> ManagePanel {
         let kind = panelKind(a)
         let state = signInState(a)
@@ -382,9 +395,13 @@ public enum ManageBuilder {
             endingSoonTip: ManageTips.endingSoon, endsOnTip: ManageTips.endsOn, remove: nil)
         panel.account = accountRows(a, kind: kind)
         panel.addMainRole = a.role == Role.pool ? AddMainRoleControl(enabled: canAct) : nil
+        let noLimit = MenuBuilder.noFiveHourLimitIsSet(a)
+        panel.noGuardCommand =
+            panel.addMainRole != nil && noLimit && ConfigValidator.isValidLabel(label)
+            ? noLimitOffCommand(label) : nil
         panel.clearMainCommand = isMain ? terminalCommand("config clear-main", label) : nil
         panel.reserve = isMain ? reserveRow(a) : nil
-        panel.usage = usage(a, now: now)
+        panel.usage = usage(a, now: now, limitedAt: limitedAt)
         panel.limited = limitedRow(a, now: now)
         panel.inUse = inUseRow(a)
         panel.lastChecked = lastChecked(a, checked: checked, now: now)
@@ -394,8 +411,7 @@ public enum ManageBuilder {
         panel.warnings = warningRows(a)
         panel.endsText = endsText(ends)
         panel.noLimit = DetailRow(
-            name: "No 5-hour limit",
-            value: a.noLimit?.contains(WindowName.fiveHour) == true ? "On" : "Off")
+            name: "No 5-hour limit", value: noLimit ? "On" : "Off")
 
         let signedOut = signedOutText(kind, since: a.stateSince, now: now)
         switch state {
@@ -411,6 +427,7 @@ public enum ManageBuilder {
             panel.expiring = MenuBuilder.signIn(a, text: MenuBuilder.plain(warning.text))
         }
         panel.fiveHour = MenuBuilder.fiveHourHint(a)
+        panel.setNoFiveHourLimit = offersNoFiveHourLimit(a) ? canAct : nil
 
         switch kind {
         case .login:
@@ -439,6 +456,7 @@ public enum ManageBuilder {
             } else {
                 panel.sharedText = "Not linked"
             }
+            panel.sharedSessions = sharedSessions(a, canAct: canAct)
             if offersSignIn(state), let blocked = signInBlocked(a) {
                 panel.signInNote = blocked
                 panel.signInNoteCommand = emailCommand(label)
@@ -514,21 +532,23 @@ public enum ManageBuilder {
     }
 
     /// Five hours, weekly all models and Fable, whatever the menu shows, then every other window
-    /// the status holds in its order. A window with no reading says so in words.
-    static func usage(_ a: AccountSnapshot, now: Date) -> [UsageRow] {
-        let noLimit = a.noLimit?.contains(WindowName.fiveHour) == true
+    /// the status holds in its order. A window with no reading says so in words, and five hours
+    /// in the menu's own words once the week has a reading, whose reply left it out.
+    static func usage(_ a: AccountSnapshot, now: Date, limitedAt: Double) -> [UsageRow] {
+        let unread = a.weekly?.usedPercent == nil ? noReading : MenuBuilder.noFiveHourUse
         var rows = [
             usageRow(
                 WindowName.fiveHour,
                 a.fiveHour?.usedPercent.map {
-                    meter(name: windowName(WindowName.fiveHour), used: $0)
+                    meter(name: windowName(WindowName.fiveHour), used: $0, limitedAt: limitedAt)
                 },
                 reset: a.fiveHour?.resetsAt, today: true, now: now,
-                missing: noLimit ? "No limit, by your setting" : noReading),
+                missing: MenuBuilder.noFiveHourLimitIsSet(a) ? "No limit, by your setting" : unread
+            ),
             usageRow(
                 WindowName.sevenDay,
                 a.weekly?.usedPercent.map {
-                    meter(name: windowName(WindowName.sevenDay), used: $0)
+                    meter(name: windowName(WindowName.sevenDay), used: $0, limitedAt: limitedAt)
                 },
                 reset: a.weekly?.resetsAt, now: now),
             usageRow(
@@ -540,21 +560,25 @@ public enum ManageBuilder {
             let name = windowName(window.name)
             rows.append(
                 usageRow(
-                    window.name, window.usedPercent.map { meter(name: name, used: $0) },
+                    window.name,
+                    window.usedPercent.map { meter(name: name, used: $0, limitedAt: limitedAt) },
                     reset: window.resetsAt, now: now))
         }
         return rows
     }
 
     /// A solid meter as the menu draws one, with the menu's tones.
-    static func meter(name: String, used: Double) -> MeterModel {
+    static func meter(
+        name: String, used: Double, limitedAt: Double = SnapshotSettings.defaultLimitedAtPercent
+    ) -> MeterModel {
         let text = MenuFormat.percent(used) + " used"
         return MeterModel(
-            name: name, kind: .solid(MenuBuilder.clamp(used) / 100), tone: MenuBuilder.tone(used),
-            valueText: text, accessibilityLabel: name, accessibilityValue: text)
+            name: name, kind: .solid(MenuBuilder.clamp(used) / 100),
+            tone: MenuBuilder.tone(used, limitedAt: limitedAt), valueText: text,
+            accessibilityLabel: name, accessibilityValue: text)
     }
 
-    /// The Fable meter as the menu draws it with the setting on: its reading, or before one, the
+    /// The Fable meter as the menu draws it with the setting on: its reading, or with none, the
     /// estimate of the most that may be used.
     static func fableMeter(_ a: AccountSnapshot) -> MeterModel? {
         guard let f = a.fable else { return nil }
@@ -755,21 +779,73 @@ public enum ManageBuilder {
         return DetailRow(name: "Limited", value: shown + ", " + (until ?? "until not known"))
     }
 
-    /// The live sessions on the account: how many, each by its name and the start of its id,
-    /// both through the token and display-safe passes; "Not known" when the tool could not count.
-    static func inUseRow(_ a: AccountSnapshot) -> DetailRow {
-        guard let use = a.inUse, !use.unknown, let count = use.count else {
-            return DetailRow(name: "In use", value: notKnown)
-        }
-        guard count > 0 else { return DetailRow(name: "In use", value: "None") }
-        let sessions = (use.sessions ?? []).map { session -> String in
+    /// The live sessions on the account: how many, and each by its name and the start of its id,
+    /// both through the token and display-safe passes. Nil when the tool could not count.
+    static func liveSessions(_ a: AccountSnapshot) -> (count: Int, names: [String])? {
+        guard let use = a.inUse, !use.unknown, let count = use.count else { return nil }
+        let names = (use.sessions ?? []).map { session -> String in
             let id = Display.safe(Scrubber.tokenPass(session.id), limit: 8)
             let name = session.name.map { Display.safe(Scrubber.tokenPass($0), limit: 80) } ?? ""
             return name.isEmpty ? id : "\(name) (\(id))"
         }
-        let lead = count == 1 ? "1 session" : "\(count) sessions"
-        let value = sessions.isEmpty ? lead : lead + ": " + sessions.joined(separator: ", ")
+        return (count, names)
+    }
+
+    /// Those sessions in one row; "Not known" when the tool could not count.
+    static func inUseRow(_ a: AccountSnapshot) -> DetailRow {
+        guard let live = liveSessions(a) else { return DetailRow(name: "In use", value: notKnown) }
+        guard live.count > 0 else { return DetailRow(name: "In use", value: "None") }
+        let lead = live.count == 1 ? "1 session" : "\(live.count) sessions"
+        let value = live.names.isEmpty ? lead : lead + ": " + live.names.joined(separator: ", ")
         return DetailRow(name: "In use", value: value)
+    }
+
+    /// A folder account's Shared sessions row: Off offers to share, On to stop, and a broken link
+    /// both. Without a value the row offers to share: in a status written before the field, since
+    /// the tool that wrote it could not have started it, and when the tool cannot say.
+    static func sharedSessions(_ a: AccountSnapshot, canAct: Bool) -> SharedSessionsControl {
+        let broken = a.warnings.contains { $0.code == StateCode.sessionsLinkBroken.rawValue }
+        let value =
+            broken ? "Broken" : a.sessionsShared.map { $0 ? "On" : "Off" } ?? notKnown
+        return SharedSessionsControl(
+            row: DetailRow(name: "Shared sessions", value: value),
+            offersShare: broken || a.sessionsShared != true,
+            offersStop: broken || a.sessionsShared == true, enabled: canAct)
+    }
+
+    /// The sheet that asks whether an account starts or stops sharing its sessions, from the rows
+    /// the status holds now: its live sessions, which the person is asked to close first, and
+    /// whether another account shares. The tool decides whether a session still runs, so the sheet
+    /// never holds the answer back.
+    public static func sharingSheet(_ draft: SharingDraft, accounts: [AccountSnapshot])
+        -> SharingSheet
+    {
+        let label = Display.safe(draft.label, limit: 32)
+        let live = accounts.first { $0.label == draft.label }.flatMap(liveSessions)
+        let closeFirst: String?
+        switch live?.count {
+        case nil:
+            closeFirst =
+                "The last check could not count the sessions on \(label). Close any that run there first, because the tool changes nothing while one runs."
+        case 1?:
+            closeFirst = "Close this session first, because the tool changes nothing while it runs."
+        case let count? where count > 1:
+            closeFirst =
+                "Close these \(count) sessions first, because the tool changes nothing while one runs."
+        default: closeFirst = nil
+        }
+        var text = Messages.sharingReach(draft.label, .then)
+        if !draft.on {
+            text = ManageTips.stopSharing
+            if accounts.contains(where: { $0.label != draft.label && $0.sessionsShared == true }) {
+                text += " " + Messages.sharingStays
+            }
+        }
+        return SharingSheet(
+            title: (draft.on ? "Share" : "Stop sharing") + " sessions of \"\(label)\"?",
+            text: text, closeFirst: closeFirst,
+            sessions: closeFirst == nil ? [] : live?.names ?? [],
+            button: SharingSheet.button(on: draft.on))
     }
 
     /// The main account's reserve in words: whether its line lets a launch go to it now, the line
@@ -831,7 +907,8 @@ public enum ManageBuilder {
 
     /// The Add sheet's steps once `draft` is added, from `account` as the status file shows it
     /// now (nil before the status lists it). A folder's Sign in stays off until it is linked and
-    /// reads done only once a check has seen it signed in.
+    /// reads done only once a check has seen it signed in. The setup is complete once every step
+    /// reads done.
     public static func addSteps(
         _ draft: AddDraft, account: AccountSnapshot?, settings: ManageSettings, canAct: Bool,
         now: Date
@@ -878,10 +955,6 @@ public enum ManageBuilder {
                 actionTitle: byButton ? "Sign in..." : nil,
                 actionEnabled: canAct && linked && offersSignIn(state)
                     && account.flatMap(signInBlocked) == nil, note: blocked),
-            AddStep(
-                id: 4, title: "Trust each project once, in Terminal",
-                command: terminalCommand("run", label), state: .todo, action: nil,
-                actionTitle: nil, actionEnabled: false),
         ]
     }
 }

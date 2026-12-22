@@ -233,6 +233,19 @@ import Testing
             }
         }
 
+        /// Waits until the view shows `end` within `gap`, up to the main actor's ceiling, and is
+        /// then at rest. After a change a busy main thread can draw the old picture for a while,
+        /// which `settle` alone takes for rest.
+        func settle(on end: PNGPixels, within gap: Double) async {
+            let deadline = Date().addingTimeInterval(MainActorWait.ceiling)
+            while Date() < deadline, !Task.isCancelled {
+                guard let now = try? picture() else { return }
+                if ChangeMotionTests.difference(now, end) <= gap { break }
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+            await settle()
+        }
+
         func close() { window.close() }
     }
 
@@ -427,7 +440,7 @@ import Testing
             })
         #expect(slid, "no frame between \(oldRun) and \(newRun)")
         box.meter = new
-        await stage.settle()
+        await stage.settle(on: newPicture, within: 1.5 / 255)
         #expect(Self.difference(try stage.picture(), newPicture) <= 1.5 / 255)
     }
 
@@ -459,7 +472,7 @@ import Testing
                 })
             #expect(faded, "no frame showed the two fills blended")
             box.meter = new
-            await stage.settle()
+            await stage.settle(on: newPicture, within: 1.5 / 255)
             #expect(Self.difference(try stage.picture(), newPicture) <= 1.5 / 255)
         }
     }
@@ -541,7 +554,8 @@ import Testing
         func m(_ name: String, _ u: Double) -> MeterModel {
             let words = MenuFormat.percent(u) + " used"
             return MeterModel(
-                name: name, kind: .solid(u / 100), tone: MenuBuilder.tone(u), valueText: words,
+                name: name, kind: .solid(u / 100), tone: MenuBuilder.tone(u, limitedAt: 95),
+                valueText: words,
                 accessibilityLabel: "lab, \(name)", accessibilityValue: words)
         }
         return RowModel(
@@ -627,7 +641,7 @@ import Testing
         }
         #expect(blurred, "no frame showed the blur")
         // The reveal ends by itself, sharp.
-        await stage.settle()
+        await stage.settle(on: rest, within: 1 / 255)
         #expect(Self.difference(try stage.picture(), rest) <= 1 / 255)
     }
 
@@ -704,7 +718,7 @@ import Testing
         #expect(rolled, "no frame between the old and new words")
         box.text = "48% used"
         box.value = 0.48
-        await stage.settle()
+        await stage.settle(on: new, within: 1 / 255)
         #expect(Self.difference(try stage.picture(), new) <= 1 / 255)
     }
 

@@ -1,5 +1,44 @@
 import Foundation
 
+/// The name a request and its answer share. Each program names them in its own way, and the request
+/// the tool sends decides which way an exchange waits for.
+enum ExchangeID: Hashable, Sendable, ExpressibleByIntegerLiteral {
+    /// A numeric top-level `id`, as `codex app-server` uses.
+    case number(Int)
+    /// The `request_id` of a `control_request`, as Claude Code uses. Its `control_response` holds the
+    /// same text inside `response`.
+    case control(String)
+
+    init(integerLiteral value: Int) { self = .number(value) }
+
+    /// The name of a request, or nil for one that gets no answer.
+    static func asked(by request: [String: Any]) -> ExchangeID? {
+        if request["type"] as? String == "control_request" {
+            return (request["request_id"] as? String).map(ExchangeID.control)
+        }
+        return number(request["id"])
+    }
+
+    /// Every name `line` answers. A request that Claude Code sends back carries a `request_id` too
+    /// and answers nothing.
+    static func answered(by line: [String: Any]) -> [ExchangeID] {
+        var names = [number(line["id"])]
+        if line["type"] as? String == "control_response",
+            let response = line["response"] as? [String: Any]
+        {
+            names.append((response["request_id"] as? String).map(ExchangeID.control))
+        }
+        return names.compactMap { $0 }
+    }
+
+    private static func number(_ value: Any?) -> ExchangeID? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
+            return nil
+        }
+        return Int(exactly: number.doubleValue).map(ExchangeID.number)
+    }
+}
+
 /// Reads a child's output as lines and keeps only the answers to the requests the tool sent. Every
 /// byte is looked at once, so the work grows with the size of the output and never faster. The
 /// output has a total cap and each line has a cap of its own; past either, the exchange fails.
@@ -7,14 +46,14 @@ final class ExchangeLines: @unchecked Sendable {
     private let condition = NSCondition()
     private let totalCap: Int
     private let lineCap: Int
-    private let wanted: Set<Int>
+    private let wanted: Set<ExchangeID>
     private var pending: [UInt8] = []
     private var seen = 0
-    private var answers: [Int: Data] = [:]
+    private var answers: [ExchangeID: Data] = [:]
     private var broken = false
     private var ended = false
 
-    init(wanted: Set<Int>, totalCap: Int, lineCap: Int) {
+    init(wanted: Set<ExchangeID>, totalCap: Int, lineCap: Int) {
         self.wanted = wanted
         self.totalCap = totalCap
         self.lineCap = lineCap
@@ -37,15 +76,14 @@ final class ExchangeLines: @unchecked Sendable {
         }
     }
 
-    /// The answer a line gives when it is a JSON object whose top-level `id` is one the tool is
-    /// waiting for. Every other line, a notification included, is dropped.
+    /// The answer a line gives when it is a JSON object that names a request the tool is waiting
+    /// for. Every other line, a notification included, is dropped.
     private func take(_ line: [UInt8]) {
         guard !line.isEmpty else { return }
         let data = Data(line)
         guard let object = (try? BoundedJSON.object(data)) as? [String: Any],
-            let number = object["id"] as? NSNumber,
-            CFGetTypeID(number) != CFBooleanGetTypeID(),
-            let id = Int(exactly: number.doubleValue), wanted.contains(id), answers[id] == nil
+            let id = ExchangeID.answered(by: object).first(where: { wanted.contains($0) }),
+            answers[id] == nil
         else { return }
         answers[id] = data
         condition.broadcast()
@@ -66,7 +104,7 @@ final class ExchangeLines: @unchecked Sendable {
 
     /// Waits until the answer to `id` has come, the child has ended, the output has failed or
     /// `end` has passed; true only when the answer is here.
-    func wait(for id: Int, until end: Date) -> Bool {
+    func wait(for id: ExchangeID, until end: Date) -> Bool {
         condition.lock()
         defer { condition.unlock() }
         while answers[id] == nil && !broken && !ended {
@@ -76,7 +114,7 @@ final class ExchangeLines: @unchecked Sendable {
     }
 
     /// The answers in the order of `ids`, and whether the output broke its caps.
-    func collected(order ids: [Int]) -> (lines: [Data], over: Bool) {
+    func collected(order ids: [ExchangeID]) -> (lines: [Data], over: Bool) {
         condition.lock()
         defer { condition.unlock() }
         return (ids.compactMap { answers[$0] }, broken)
@@ -84,28 +122,33 @@ final class ExchangeLines: @unchecked Sendable {
 }
 
 /// A one-shot exchange with a child over its standard input and output, one JSON object per line.
-/// The tool sends its requests in order, waits for the answer to each that carries an `id` before it
-/// sends the next, and stops at the answer to `responseID`. Then it closes the child's input, waits
-/// `closeGrace` seconds for the child to end, and terminates it if it has not. No shell, no request
-/// from anywhere but the caller, and a bound on the time, on the output and on each line.
+/// The tool sends its requests in order, waits for the answer to each that has a name
+/// (`ExchangeID`) before it sends the next, and stops at the answer to `responseID`. Then it closes
+/// the child's input, waits `closeGrace` seconds for the child to end, and terminates it if it has
+/// not. A child that gave no answer is terminated at once, unless the caller asks for the same wait.
+/// No shell, no request from anywhere but the caller, and a bound on the time, on the output and on
+/// each line.
 enum ChildExchange {
     /// Seconds between closing the child's input and ending it.
     static let closeGrace: TimeInterval = 5
     /// Seconds between the terminate signal and the kill signal.
     static let killGrace: TimeInterval = 2
-    /// The most bytes of one line of the child's output.
+    /// The most bytes of one line of the child's output, unless the caller allows more.
     static let lineCap = 262_144
 
     /// A child that ended must not turn a write to its input into a signal for this tool; the
     /// setting is made once for the process.
     private static let ignoresBrokenPipe: Void = { signal(SIGPIPE, SIG_IGN) }()
 
-    /// `killSignal` is the kill signal; tests give one a child survives, as a stuck child does.
+    /// `closeGrace` is worked out once the child's input is closed, so it can depend on the time that
+    /// is left then. With `graceUnanswered` a child that gave no answer gets it too. `killSignal` is
+    /// the kill signal; tests give one a child survives, as a stuck child does.
     static func run(
         executable exe: URL, program: String, arguments: [String],
         environment env: [String: String], workingDirectory: URL, requests: [Data],
-        responseID: Int, timeout: TimeInterval, outputCap: Int,
-        closeGrace: TimeInterval = closeGrace, killSignal: Int32 = SIGKILL
+        responseID: ExchangeID, timeout: TimeInterval, outputCap: Int, lineCap: Int = lineCap,
+        closeGrace: @autoclosure () -> TimeInterval = closeGrace, graceUnanswered: Bool = false,
+        killSignal: Int32 = SIGKILL
     ) throws -> RunOutput {
         let timeout = ChildDeadline.allowed(timeout)
         if timeout <= 0 {
@@ -182,8 +225,9 @@ enum ChildExchange {
         let timedOut = !complete && Date() >= end
         try? inPipe.fileHandleForWriting.close()
 
-        // A child that gave its answer is let go in its own time; one that did not is ended now.
-        var ended = finished.wait(timeout: .now() + (complete ? closeGrace : 0)) == .success
+        // A child that gave its answer is let go in its own time; another only when the caller says so.
+        let grace = complete || graceUnanswered ? closeGrace() : 0
+        var ended = finished.wait(timeout: .now() + grace) == .success
         if !ended {
             proc.terminate()
             ended = finished.wait(timeout: .now() + killGrace) == .success
@@ -212,11 +256,8 @@ enum ChildExchange {
             timedOut: timedOut || abandoned, truncated: found.over || errOver)
     }
 
-    /// The `id` of a request, or nil for a notification, which has none.
-    static func requestID(_ request: Data) -> Int? {
-        guard let object = (try? BoundedJSON.object(request)) as? [String: Any],
-            let number = object["id"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID()
-        else { return nil }
-        return Int(exactly: number.doubleValue)
+    /// The name of a request, or nil for a notification, which has none.
+    static func requestID(_ request: Data) -> ExchangeID? {
+        ((try? BoundedJSON.object(request)) as? [String: Any]).flatMap(ExchangeID.asked)
     }
 }

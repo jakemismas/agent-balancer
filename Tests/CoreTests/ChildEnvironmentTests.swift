@@ -175,7 +175,7 @@ import Testing
             context: context(ambient), programFolder: claudeDir, configDir: nil,
             passProxyEnv: false)
         #expect(
-            Set(env.keys) == ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR"])
+            Set(env.keys) == ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR"])
         #expect(env["PATH"]!.hasPrefix(claudeDir.path + ":/opt/homebrew/bin"))
         #expect(env["HOME"] == home.path)
     }
@@ -189,6 +189,43 @@ import Testing
             context: context(ambient), programFolder: claudeDir, configDir: nil, passProxyEnv: true)
         #expect(off["HTTPS_PROXY"] == nil)
         #expect(on["HTTPS_PROXY"] == "p" && on["NO_PROXY"] == "n" && on["SSL_CERT_FILE"] == "c")
+    }
+
+    /// Claude Code answers "signed out" to a child without the user's name, so the caller's own
+    /// values, missing, empty or another user's, never decide it.
+    @Test(
+        arguments: [
+            [:], ["USER": "", "LOGNAME": ""], ["USER": "someone-else", "LOGNAME": "another"],
+            ["LOGNAME": "another"],
+        ] as [[String: String]])
+    func everyChildGetsTheUsersOwnNameWhateverTheCallerPasses(ambient: [String: String]) {
+        let own = NSUserName()
+        for spec in EngineTable.specs {
+            let probe = ChildEnvironment.probe(
+                spec: spec, context: context(ambient), programFolder: claudeDir, configDir: nil,
+                passProxyEnv: false)
+            let person = ChildEnvironment.person(
+                spec: spec, context: context(ambient), configDir: nil)
+            for env in [probe, person] {
+                #expect(env["USER"] == own && env["LOGNAME"] == own, "\(spec.engine)")
+            }
+        }
+    }
+
+    /// With no user record there is no name to set, so a child gets what the caller has and a
+    /// missing name stays missing.
+    @Test func withNoUserRecordTheCallersNamesPassAsTheyAre() {
+        for ambient in [[:], ["USER": "pat"], ["USER": "pat", "LOGNAME": "pat"]]
+            as [[String: String]]
+        {
+            let probe = ChildEnvironment.probe(
+                spec: EngineTable.claude, context: context(ambient), programFolder: claudeDir,
+                configDir: nil, passProxyEnv: false, user: nil)
+            let person = ChildEnvironment.person(
+                spec: EngineTable.claude, context: context(ambient), configDir: nil, user: nil)
+            #expect(person == ambient)
+            #expect(probe.filter { $0.key != "PATH" && $0.key != "HOME" } == ambient)
+        }
     }
 
     @Test func configDirIsSetOnlyForANonDefaultFolder() {
@@ -263,7 +300,7 @@ import Testing
     func aPersonLaunchGetsExactlyTheNamesOfTheTable(index: Int) {
         let row = Self.personTable[index]
         let ctx = context(plantedEverything())
-        let base: Set<String> = ["PATH", "USER", "TERM", "EDITOR"]
+        let base: Set<String> = ["PATH", "USER", "LOGNAME", "TERM", "EDITOR"]
         let env = ChildEnvironment.person(spec: row.spec, context: ctx, configDir: nil)
         #expect(Set(env.keys) == base.union(row.passes))
         let made = home.appendingPathComponent("acct", isDirectory: true)
@@ -280,12 +317,14 @@ import Testing
         let env = ChildEnvironment.probe(
             spec: row.spec, context: ctx, programFolder: claudeDir, configDir: nil,
             passProxyEnv: false)
-        #expect(Set(env.keys) == ["PATH", "HOME", "USER"])
+        #expect(Set(env.keys) == ["PATH", "HOME", "USER", "LOGNAME"])
         let made = home.appendingPathComponent("acct", isDirectory: true)
         let folder = ChildEnvironment.probe(
             spec: row.spec, context: ctx, programFolder: claudeDir, configDir: made,
             passProxyEnv: false)
-        #expect(Set(folder.keys) == Set(["PATH", "HOME", "USER"] + (row.home.map { [$0] } ?? [])))
+        #expect(
+            Set(folder.keys)
+                == Set(["PATH", "HOME", "USER", "LOGNAME"] + (row.home.map { [$0] } ?? [])))
         for name in Self.sevenNames where name != row.home {
             #expect(folder[name] == nil, "\(name)")
         }
@@ -421,12 +460,13 @@ import Testing
         let base: Set<String> = ["PATH", "USER", "TERM", "EDITOR"]
         let listed = Set(Self.sevenNames + Self.claudeCredentialNames)
         let person = ChildEnvironment.person(spec: row.spec, context: ctx, configDir: nil)
-        #expect(Set(person.keys) == base.union(row.person), "\(row.spec.engine)")
+        #expect(
+            Set(person.keys) == base.union(row.person).union(["LOGNAME"]), "\(row.spec.engine)")
         #expect(listed.subtracting(person.keys) == listed.subtracting(row.person))
         let probe = ChildEnvironment.probe(
             spec: row.spec, context: ctx, programFolder: claudeDir, configDir: nil,
             passProxyEnv: false)
-        #expect(Set(probe.keys) == ["PATH", "HOME", "USER"], "\(row.spec.engine)")
+        #expect(Set(probe.keys) == ["PATH", "HOME", "USER", "LOGNAME"], "\(row.spec.engine)")
         // A launcher starts the program with its own environment minus `unsetEnv`.
         let unset = try launcherUnsetEnv(row.spec, context: ctx)
         #expect(unset == row.unsetEnv, "\(row.spec.engine): \(unset)")

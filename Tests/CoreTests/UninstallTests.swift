@@ -403,6 +403,119 @@ import Testing
         #expect(text(links.kept) == "mine")
     }
 
+    /// Shares the sessions of the folder account `spare`, whose own `sessions` folder holds a note.
+    /// Returns the account's folder.
+    func shareSpare(_ t: TestHome) throws -> URL {
+        let store = ConfigStore(context: t.context)
+        var config = try store.loadRequired()
+        config.accounts.append(Account(label: "spare", kind: Kind.folder, role: Role.pool))
+        try store.save(config)
+        _ = try plant(t, FolderPaths.folders(label: "spare") + ["sessions"], "note", "own")
+        try FileManager.default.createDirectory(
+            at: t.context.defaultClaudeFolder.appendingPathComponent("sessions"),
+            withIntermediateDirectories: true)
+        _ = try SessionsLink(context: t.context).turnOn("spare") { .empty }
+        return try FolderPaths.configDir(context: t.context, label: "spare")
+    }
+
+    @Test func uninstallTakesTheSessionsLinkOutAndPutsTheFolderBack() throws {
+        let (t, _) = try setUp()
+        let folder = try shareSpare(t)
+        let sessions = folder.appendingPathComponent("sessions")
+        let plan = try Uninstall.plan(context: t.context, leaseMinutes: 30)
+        #expect(plan.links == 1 && plan.linksIntact == 1)
+        let manifest = t.context.dataRoot.appendingPathComponent("links.json")
+        #expect(throws: Stop.self) {
+            _ = try run(t) { step in if step == .links { throw Stop() } }
+        }
+        // The record that a stop leaves names no link that is gone.
+        #expect(exists(manifest) && !text(manifest).contains("spare"))
+        #expect(!isLink(sessions) && text(sessions.appendingPathComponent("note")) == "own")
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["sessions"])
+        let done = try run(t)
+        #expect(done.linksRemoved == 0 && !exists(manifest))
+    }
+
+    @Test func uninstallCountsTheSessionsLinkWithTheOthers() throws {
+        let (t, _) = try setUp()
+        let folder = try shareSpare(t)
+        let done = try run(t)
+        #expect(done.linksRemoved == 1 && done.linksKept == 0)
+        #expect(!isLink(folder.appendingPathComponent("sessions")))
+        // One the user replaced stays, and its folder stays under the name it was kept under.
+        let (u, _) = try setUp()
+        let other = try shareSpare(u)
+        let sessions = other.appendingPathComponent("sessions")
+        try FileManager.default.removeItem(at: sessions)
+        try "mine".write(to: sessions, atomically: true, encoding: .utf8)
+        #expect(try Uninstall.plan(context: u.context, leaseMinutes: 30).linksIntact == 0)
+        let kept = try run(u)
+        #expect(kept.linksRemoved == 0 && kept.linksKept == 1 && text(sessions) == "mine")
+        #expect(text(other.appendingPathComponent("sessions-before-sharing/note")) == "own")
+    }
+
+    @Test func aSessionsLinkThatIsOutCountsAsRemovedWhenItsFolderCannotGoBack() throws {
+        let (t, _) = try setUp()
+        let folder = try shareSpare(t)
+        let aside = folder.appendingPathComponent("sessions-before-sharing")
+        #expect(chflags(aside.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(aside.path, 0) }
+        let done = try run(t)
+        #expect(done.linksRemoved == 1 && done.linksKept == 0)
+        #expect(!exists(folder.appendingPathComponent("sessions")))
+        #expect(text(aside.appendingPathComponent("note")) == "own")
+        #expect(done.sessionsLinksLeft.isEmpty)
+    }
+
+    /// A folder of mode 0500 passes the folder checks and lets nothing in it go.
+    @Test func aSessionsLinkThatStaysInPlaceIsNamedAndNotCalledSomeoneElses() throws {
+        let (t, _) = try setUp()
+        let folder = try shareSpare(t)
+        chmod(folder.path, 0o500)
+        defer { chmod(folder.path, 0o700) }
+        let done = try run(t)
+        #expect(done.linksRemoved == 0 && done.linksKept == 0)
+        #expect(done.sessionsLinksLeft == ["~/.agent-balancer/accounts/spare/.claude/sessions"])
+        #expect(isLink(folder.appendingPathComponent("sessions")))
+    }
+
+    @Test func aLiveSessionOnASharingAccountStopsUninstallBeforeItRemovesAnything() throws {
+        let (t, launch) = try setUp()
+        let folder = try shareSpare(t)
+        let live = SessionsSnapshot(
+            clean: true, live: [LiveSession(id: "0f8fad5b-d9cb", folderLabel: "spare")])
+        for step in ["plan", "run"] {
+            do {
+                if step == "plan" {
+                    _ = try Uninstall.plan(context: t.context, snapshot: live)
+                } else {
+                    _ = try Uninstall.run(context: t.context, snapshot: live)
+                }
+                Issue.record("\(step) went ahead")
+            } catch let error as ToolError {
+                #expect(error.message == Messages.sessionsLive("spare", live.live))
+            }
+        }
+        #expect(isLink(folder.appendingPathComponent("sessions")))
+        #expect(try exists(launch) && exists(tokenFile(t)))
+        // A record it cannot read never keeps a person from uninstalling.
+        let done = try Uninstall.run(context: t.context, snapshot: .unreadable)
+        #expect(done.linksRemoved == 1 && done.tokenFiles == 1)
+    }
+
+    @Test func aRefusedAccountFolderWithOnlyASessionsLinkStopsUninstall() throws {
+        let (t, launch) = try setUp()
+        let folder = try shareSpare(t)
+        chmod(folder.path, 0o755)
+        defer { chmod(folder.path, 0o700) }
+        #expect(throws: ToolError.self) {
+            _ = try Uninstall.plan(context: t.context, leaseMinutes: 30)
+        }
+        #expect(throws: ToolError.self) { _ = try run(t) }
+        #expect(exists(launch))
+    }
+
     @Test func aListedPathWithAnEmptyDotOrDotDotSegmentNamesNoLink() throws {
         let (t, _) = try setUp()
         let links = try listedLinks(t)

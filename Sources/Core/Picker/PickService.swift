@@ -179,8 +179,7 @@ public struct PickService: Sendable {
 
         // The decision, the launch file and the lease happen under the pick lock.
         let writer = NoFollowWriter(root: context.dataRoot)
-        let lock = try PickLock.take(
-            context: context, wait: lockWaitSeconds, busy: "pick busy")
+        let lock = try PickLock.take(context: context, wait: lockWaitSeconds)
         defer { lock.release() }
 
         let now = clock()
@@ -225,16 +224,38 @@ public struct PickService: Sendable {
         for late in watch.results() where Self.rejectsSignIn(late) {
             skips[late.label] = "login rejected"
         }
+        // The settings and the folder links may have changed while the probes ran or the pick
+        // waited, so they are read again just before the decision and refuse as they would have
+        // before the probes.
+        let again = settingsState()
+        observations.settings = SettingsObservation(
+            issue: again.kind, carriesKey: again.carriesKey, hooksOff: again.hooksOff)
+        for account in accounts where skips[account.label] == nil {
+            if let skip = settingsSkip(
+                account, settingsIssue: again.issue, carriesKey: again.carriesKey)
+            {
+                skips[account.label] = skip.reason
+            }
+        }
         var decision: PickDecision
         var leaseId: String?
         var path: URL?
         var typedArgs: String?
         var typedPrefix = ""
+        let active = current.config.active
+        // The accounts this pick judges, those of the other engines of its scope included.
+        let judged =
+            accounts
+            + active.accounts.filter {
+                $0.resolvedEngine != Engine.claude
+                    && scope?.order.contains($0.resolvedEngine) == true
+            }
+        let counted = Self.leavesOneAccount(request, of: judged.map(\.label)) ? [] : leases
         // The other engines of a scoped pick are judged once, from their stored readings.
         let others = scope.map {
             otherEvaluation(
-                scope: $0, config: current.config.active, store: store, request: request,
-                leases: leases, now: now)
+                scope: $0, config: active, store: store, request: request, leases: counted,
+                now: now)
         }
         var otherWinner: EnginePick.Contender?
         while true {
@@ -244,7 +265,7 @@ public struct PickService: Sendable {
             }
             decision = Picker.decide(
                 inputs: inputs, config: decided, model: model,
-                openLeases: LeaseStore.counts(leases), now: now)
+                openLeases: LeaseStore.counts(counted), now: now)
             if let scope, let others, !others.contenders.isEmpty {
                 var field = others.contenders
                 if let index = decision.chosen, let rank = decision.rank {
@@ -395,6 +416,14 @@ public struct PickService: Sendable {
         TokenStore.blockedText(context: context, label: label) ?? "no token saved"
     }
 
+    /// True for a launcher whose exclusions take accounts out of `labels` and leave one. Leases
+    /// spread picks over accounts, so here they would only hold the launcher's own picks against
+    /// that account.
+    static func leavesOneAccount(_ request: PickRequest, of labels: [String]) -> Bool {
+        request.caller == .launcher && labels.contains(where: request.exclude.contains)
+            && labels.filter { !request.exclude.contains($0) }.count == 1
+    }
+
     /// Why an account is left out, and the state code when one applies.
     struct Skip {
         var reason: String
@@ -474,9 +503,8 @@ public struct PickService: Sendable {
             }
             return nil
         }
-        if let settingsIssue { return Skip(settingsIssue, code: .settingsChanged) }
-        if carriesKey {
-            return Skip("settings carry an API key or key helper", code: .keyInSettings)
+        if let skip = settingsSkip(account, settingsIssue: settingsIssue, carriesKey: carriesKey) {
+            return skip
         }
         if account.kind == Kind.token {
             // A file that does not parse counts as no token, so it is never probed or offered.
@@ -493,6 +521,27 @@ public struct PickService: Sendable {
             if let issue = check.issues.first(where: { $0.severity == .error }) {
                 return Skip(Display.safe(issue.text, limit: 200), code: issue.code)
             }
+        }
+        return nil
+    }
+
+    /// The reason the default folder's settings, as read in `settingsIssue` and `carriesKey`, keep
+    /// `account` out, or nil: for a folder account the key, then verify checks 1 to 3; for any
+    /// other kind the settings issue, then the key. It starts no child process.
+    func settingsSkip(_ account: Account, settingsIssue: String?, carriesKey: Bool) -> Skip? {
+        if account.kind == Kind.folder {
+            if carriesKey {
+                return Skip("settings carry an API key or key helper", code: .keyInSettings)
+            }
+            let failure = Verifier.linkFailures(
+                context: context, account: account, settingsIssue: settingsIssue,
+                stopAtFirst: true
+            ).first
+            return failure.map { Skip($0.reason, code: $0.code) }
+        }
+        if let settingsIssue { return Skip(settingsIssue, code: .settingsChanged) }
+        if carriesKey {
+            return Skip("settings carry an API key or key helper", code: .keyInSettings)
         }
         return nil
     }
@@ -527,7 +576,9 @@ public struct PickService: Sendable {
         }
     }
 
-    /// One line per pick: time, model, label or none, lease id, reason. Nothing personal.
+    /// One line per pick: time, model, label or none, lease id, reason. Nothing personal. Every
+    /// caller holds the pick lock, which orders this file's writers, so a full log moves to its
+    /// older copy here.
     func logPick(
         time: Date, model: String, label: String?, leaseId: String?, reason: String,
         writer: NoFollowWriter
@@ -537,7 +588,8 @@ public struct PickService: Sendable {
                 ISO8601DateFormatter().string(from: time), model, label ?? "none", leaseId ?? "-",
                 Display.safe(Scrubber.scrubText(reason), limit: 300),
             ].joined(separator: " ") + "\n"
-        try? writer.append(Data(line.utf8), folders: Layout.stateFolders, name: Layout.picksLogName)
+        try? writer.appendRotating(
+            Data(line.utf8), folders: Layout.stateFolders, name: Layout.picksLogName)
     }
 }
 

@@ -72,9 +72,7 @@ public enum TokenAccounts {
     static func takeLock(_ context: ToolContext, wait: TimeInterval = lockWaitSeconds) throws
         -> FileLock
     {
-        try PickLock.take(
-            context: context, wait: wait,
-            busy: "Another pick is running. Try again in a moment.")
+        try PickLock.take(context: context, wait: wait)
     }
 
     /// How long a command waits for a label's probe lock: a refresh holds it through the plain

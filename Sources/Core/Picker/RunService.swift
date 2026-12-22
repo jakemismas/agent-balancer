@@ -18,10 +18,13 @@ public struct RunLaunch: Sendable {
     public let line: String
     /// The account folder to start `claude` in, for a folder account; nil for the other kinds.
     public let configDir: URL?
+    /// What became of the folder's trust, for the person to read before the session starts; nil
+    /// when there is nothing to say.
+    public let trustLine: String?
 
     public init(
         label: String, program: Program = .claude, kind: String, leaseId: String,
-        arguments: [String], line: String, configDir: URL?
+        arguments: [String], line: String, configDir: URL?, trustLine: String? = nil
     ) {
         self.label = label
         self.program = program
@@ -30,6 +33,7 @@ public struct RunLaunch: Sendable {
         self.arguments = arguments
         self.line = line
         self.configDir = configDir
+        self.trustLine = trustLine
     }
 }
 
@@ -53,9 +57,10 @@ enum ClaudeSubcommands {
 }
 
 /// `run`: the recipe of `pick` for a person who names the account (docs/ARCHITECTURE.md sections
-/// 4A.2, 4A.5 and 5.7). It runs the kind's checks without the reading check, takes a lease and
-/// writes one launch file under the pick lock, and starts nothing itself. It never opens the
-/// default folder's settings file: it uses the verdict a reader saved (`HookRecord.seenVerdict`).
+/// 4A.2, 4A.5, 5.7 and 5.8). It runs the kind's checks without the reading check, copies the
+/// folder's trust, takes a lease and writes one launch file under the pick lock, and starts no
+/// session itself. It never opens the default folder's settings file: it uses the verdict a reader
+/// saved (`HookRecord.seenVerdict`).
 extension PickService {
     /// Quotes one argument for a printed line so it reads back as one literal in a shell. An
     /// argument with a control character is written in `$'...'` form, so the line is display-safe
@@ -172,6 +177,21 @@ extension PickService {
     public func prepareRun(label: String, arguments: [String], printOnly: Bool = false) throws
         -> RunLaunch
     {
+        var left: String?
+        do {
+            return try prepareRun(
+                label: label, arguments: arguments, printOnly: printOnly, left: &left)
+        } catch {
+            // No session follows to say what the copy did to the account's trust.
+            guard let left else { throw error }
+            throw ToolError.adding(left, to: error)
+        }
+    }
+
+    /// `left` is set as soon as the copy is made, for a check after it that refuses (`carryTrust`).
+    private func prepareRun(
+        label: String, arguments: [String], printOnly: Bool, left: inout String?
+    ) throws -> RunLaunch {
         let (config, account) = try checkedAccount(label: label, arguments: arguments)
         if account.resolvedEngine == Engine.codex {
             return try prepareCodexRun(account: account, config: config, printOnly: printOnly)
@@ -194,7 +214,8 @@ extension PickService {
             _ = try runner.locate()
         }
 
-        let seen = HookRecord(context: context).seenVerdict()
+        let hooks = HookRecord(context: context)
+        let seen = hooks.seenVerdict()
         var observations = StatusObservations()
         // The person's child environment drops the protected group, so an ambient folder or key
         // variable cannot change where a started session lands.
@@ -213,11 +234,13 @@ extension PickService {
             }
             throw ToolError(skip.reason, code: skip.code)
         }
+        // The checks under the lock below come after this wait too, and a run stopped during it
+        // leaves no launch file and no lease.
+        let trust = printOnly ? nil : carryTrust(to: label, config: config)
+        left = trust?.left
 
         let writer = NoFollowWriter(root: context.dataRoot)
-        let lock = try PickLock.take(
-            context: context, wait: lockWaitSeconds,
-            busy: "Another pick is running. Try again in a moment.")
+        let lock = try PickLock.take(context: context, wait: lockWaitSeconds)
         defer { lock.release() }
 
         let now = clock()
@@ -235,6 +258,13 @@ extension PickService {
             let issue = Refresher.identityIssue(account: account, runner: runner, now: now)
         {
             throw ToolError(issue.text, code: issue.code)
+        }
+        // The settings or the folder's links may have changed while this run waited.
+        let again = hooks.seenVerdict()
+        if let skip = settingsSkip(
+            account, settingsIssue: again.issue, carriesKey: again.carriesKey)
+        {
+            throw ToolError(skip.reason, code: skip.code)
         }
         let leaseStore = LeaseStore(context: context)
         var leases = try leaseStore.current(now: now, leaseMinutes: config.picker.leaseMinutes)
@@ -282,7 +312,8 @@ extension PickService {
         }
         return RunLaunch(
             label: label, program: .claude, kind: account.kind, leaseId: id,
-            arguments: ["--settings", path] + arguments, line: line, configDir: configDir)
+            arguments: ["--settings", path] + arguments, line: line, configDir: configDir,
+            trustLine: trust?.line)
     }
 
     /// What `run` says when the token of `label` cannot be used: what keeps it from use when that
@@ -296,6 +327,31 @@ extension PickService {
     func tokenRejectedText() -> String {
         StatusBuilder.tokenRejectionsUnreadable(context: context)
             ? Messages.tokenRejectionsUnreadable : Messages.probeLoginRejected
+    }
+
+    /// Copies the current folder's trust to the account `label` before its session starts, and
+    /// returns the one line `run` shows: what was copied, or why it was not and what Claude Code
+    /// does next. `left` is what a refusal after the copy says instead, nil when no change to the
+    /// account's trust is known. Nil when there is nothing to say: the account trusts the folder
+    /// already, no other account keeps a trust list of its own, or the folder's trust is never copied.
+    /// No failure stops the session, so it throws nothing. It is private so that no pick can call it.
+    private func carryTrust(to label: String, config: Config) -> (line: String, left: String?)? {
+        do {
+            let carry = TrustCarry(context: context, config: config)
+            guard try carry.hasOthers(than: label) else { return nil }
+            let outcome = try carry.ensure(label)
+            let text = outcome.text(for: label)
+            return outcome == .already ? nil : (text, text)
+        } catch is TrustCarry.NeverCopied {
+            return nil
+        } catch let error as TrustCarry.NotCopied {
+            return (
+                "Warning: \(error.reason) \(error.next)",
+                error.landed ? "Warning: " + ToolError.text(of: error) : nil
+            )
+        } catch {
+            return ("Warning: " + ToolError.text(of: error), nil)
+        }
     }
 
     /// Drops the launch file and the lease of a run whose session could not be started, so no

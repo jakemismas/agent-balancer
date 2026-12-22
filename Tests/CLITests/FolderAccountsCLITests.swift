@@ -111,10 +111,12 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(out.status == 0, "\(text(out.stderr))")
         let shown = text(out.stdout)
         let steps = [
-            "agent-balancer link spare", "agent-balancer login spare", Messages.trustStep,
+            "agent-balancer link spare", "agent-balancer login spare",
             "MCP servers and plugins do not carry over", Messages.oneAccountPerFolder,
         ].map { shown.range(of: $0)?.lowerBound }
         #expect(!steps.contains { $0 == nil })
+        // Trust follows each folder by itself, so no step asks for it.
+        #expect(!shown.contains("  3. ") && !shown.contains("trust"))
         let positions = steps.compactMap { $0 }
         #expect(positions == positions.sorted())
         let folder = URL(fileURLWithPath: try folderPath(cli))
@@ -663,11 +665,20 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
             cli.dataEntries().contains { $0.lastPathComponent.hasPrefix("l-") })
         let chat = try cli.run(["remove", "spare"], env: ["CLAUDE_CODE_CHILD_SESSION": "1"])
         #expect(chat.status == 1)
+        let chatFolder = try folderPath(cli) + "/projects/p"
+        try FileManager.default.createDirectory(
+            atPath: chatFolder, withIntermediateDirectories: true)
+        let chatFile = chatFolder + "/chat.jsonl"
+        try "chat".write(toFile: chatFile, atomically: true, encoding: .utf8)
         let out = try cli.run(["remove", "spare"])
         #expect(out.status == 0)
         let shown = text(out.stdout)
         #expect(
             shown.contains("stays") && shown.contains("~/.agent-balancer/accounts/spare/.claude"))
+        #expect(shown.contains("with the account's chats and the links in it"))
+        #expect(shown.contains("Deleting that folder deletes those chats for good."))
+        #expect(!shown.contains("agent-balancer unlink"))
+        #expect(FileManager.default.fileExists(atPath: chatFile))
         #expect(FileManager.default.fileExists(atPath: try folderPath(cli)))
         #expect(try destination(cli, "CLAUDE.md") != nil)
         #expect(!cli.dataEntries().contains { $0.lastPathComponent.hasPrefix("l-") })
@@ -676,6 +687,858 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         // Added again, the account is not linked until `link` runs again.
         #expect(try cli.run(["add", "spare", "--kind", "folder"]).status == 0)
         #expect(try row(cli, "spare")["linked"] as? Bool == false)
+    }
+
+    // MARK: share-sessions
+
+    /// A home whose default folder and account `spare` each have a `sessions` folder of their own.
+    func setUpSessions() throws -> CLIHome {
+        let cli = try setUp()
+        try linked(cli)
+        for folder in [cli.home.path + "/.claude", try folderPath(cli)] {
+            try FileManager.default.createDirectory(
+                atPath: folder + "/sessions", withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+        }
+        try "own".write(
+            toFile: folderPath(cli) + "/sessions/2.key", atomically: true, encoding: .utf8)
+        return cli
+    }
+
+    /// Lists a running session of the account in its `sessions`: the test's own process. Unless
+    /// `held` is false, as before a chat's first start hook or shell command, the account has the
+    /// folder Claude Code makes for that session.
+    func liveSession(
+        _ cli: CLIHome, _ id: String, name: String, job: String? = nil, held: Bool = true
+    ) throws {
+        var record: [String: Any] = [
+            "sessionId": id, "pid": Int(ProcessInfo.processInfo.processIdentifier), "name": name,
+        ]
+        record["jobId"] = job
+        try JSONSerialization.data(withJSONObject: record).write(
+            to: URL(fileURLWithPath: folderPath(cli)).appendingPathComponent("sessions/\(id).json"))
+        guard held else { return }
+        try FileManager.default.createDirectory(
+            atPath: folderPath(cli) + "/session-env/\(id)", withIntermediateDirectories: true)
+    }
+
+    /// Runs `share-sessions <label> <setting>` at a terminal, with `typing`, or else the label, at
+    /// its prompt.
+    func share(
+        _ cli: CLIHome, _ setting: String, label: String = "spare", typing: String? = nil
+    ) throws -> Support.Output {
+        try cli.run(["share-sessions", label, setting], stdin: typing ?? label + "\n")
+    }
+
+    /// What sharing brings into reach, word for word: before the change it says "can then", and
+    /// after it "can now".
+    func reach(_ when: String, of account: String = "spare") -> String {
+        "Any chat on \(account), on your login account, on a token account and on any other account that shares can \(when) send instructions to any of the others. This includes a chat that skips permission prompts."
+    }
+
+    /// Whether the account's own `sessions` folder, with its note, is where it belongs.
+    func hasOwnSessions(_ cli: CLIHome) throws -> Bool {
+        try destination(cli, "sessions") == nil
+            && (try? String(
+                contentsOfFile: folderPath(cli) + "/sessions/2.key", encoding: .utf8)) == "own"
+    }
+
+    @Test func theMenuAppTurnsSharingOnAndOffAndEveryCommandKnowsTheLink() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let app = try StandIn(Self.appProgram, in: cli.home)
+        // A pipe as input, as the app runs the tool. It has asked the person itself.
+        func share(_ cli: CLIHome, _ setting: String) throws -> Support.Output {
+            try app.run(cli, ["share-sessions", "spare", setting])
+        }
+        #expect(try row(cli, "spare")["sessionsShared"] as? Bool == false)
+        let on = try share(cli, "on")
+        #expect(on.status == 0, "\(text(on.stderr))")
+        #expect(
+            text(on.stdout) == """
+                'spare' now shares its sessions.
+                \(reach("now"))
+                Its earlier sessions folder is kept as `sessions-before-sharing` in the account folder.
+
+                """)
+        #expect(try destination(cli, "sessions")?.hasSuffix("/.claude/sessions") == true)
+        // Rebuilt at the end, so the saved status already shows it.
+        #expect(cli.read("state/status.json").contains(#""sessionsShared" : true"#))
+        let shared = try row(cli, "spare")
+        #expect(shared["sessionsShared"] as? Bool == true && shared["linked"] as? Bool == true)
+        let again = try share(cli, "on")
+        #expect(
+            again.status == 0
+                && text(again.stdout)
+                    == "'spare' already shares its sessions. Nothing was changed.\n"
+        )
+
+        let verify = try cli.run(["verify", "spare", "--no-reading"])
+        #expect(verify.status == 0)
+        #expect(
+            text(verify.stdout)
+                == "sessions: shared with the default folder\nverify spare: passed\n")
+        let doctor = text(try cli.run(["doctor"]).stdout)
+        #expect(doctor.contains("  links: intact\n  sessions: shared with the default folder\n"))
+        #expect(try cli.run(["pick", "--json", "--exclude", "main"]).status == 0)
+
+        let off = try share(cli, "off")
+        #expect(
+            off.status == 0 && text(off.stdout) == "'spare' no longer shares its sessions.\n",
+            "\(text(off.stderr))")
+        #expect(try hasOwnSessions(cli))
+        #expect(try row(cli, "spare")["sessionsShared"] as? Bool == false)
+        let none = try share(cli, "off")
+        #expect(
+            none.status == 0
+                && text(none.stdout)
+                    == "'spare' does not share its sessions. Nothing was changed.\n"
+        )
+        #expect(!text(try cli.run(["doctor"]).stdout).contains("  sessions: "))
+    }
+
+    @Test func aTerminalIsToldWhatSharingAllowsAndTypesTheLabelBack() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let help = text(try cli.run(["share-sessions", "--help"]).stdout)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(help.contains(" " + reach("then", of: "the account") + " "), "\(help)")
+        let prompt = "\(reach("then"))\nType the label (spare) to share its sessions: "
+        for answer in ["", "\n", "yes\n", "main\n"] {
+            let out = try share(cli, "on", typing: answer)
+            #expect(out.status == 1 && text(out.stdout) == prompt, "\(answer)")
+            #expect(text(out.stderr) == "Error: Not confirmed. Nothing was changed.\n")
+            #expect(try hasOwnSessions(cli))
+        }
+        let on = try share(cli, "on")
+        #expect(on.status == 0, "\(text(on.stderr))")
+        #expect(text(on.stdout).hasPrefix(prompt + "'spare' now shares its sessions.\n"))
+        // Nothing to do, and ending it, ask nothing.
+        for (setting, said) in [
+            ("on", "'spare' already shares its sessions. Nothing was changed.\n"),
+            ("off", "'spare' no longer shares its sessions.\n"),
+        ] {
+            let out = try share(cli, setting, typing: "")
+            #expect(out.status == 0 && text(out.stdout) == said, "\(text(out.stderr))")
+        }
+        #expect(try hasOwnSessions(cli))
+        // A refusal comes before the question.
+        try liveSession(cli, "0f8fad5b-d9cb-469f", name: "n")
+        #expect(try share(cli, "on").stdout.isEmpty)
+    }
+
+    /// Only a link in place counts: an account whose link is broken shares nothing.
+    @Test(arguments: [
+        ["share-sessions", "spare", "off"], ["unlink", "spare"], ["remove", "spare"],
+    ])
+    func theEndOfSharingSaysWhoStillReachesEachOtherWhileAnotherAccountShares(
+        command: [String]
+    ) throws {
+        let stays =
+            "\nChats on your login account, your token accounts and any other account that shares still reach each other.\n"
+        for other in ["on", "off", "broken"] {
+            let cli = try setUpSessions()
+            defer { cli.cleanup() }
+            #expect(try cli.run(["add", "other", "--kind", "folder"]).status == 0)
+            #expect(try share(cli, "on").status == 0)
+            if other != "off" { #expect(try share(cli, "on", label: "other").status == 0) }
+            if other == "broken" {
+                let folder = try FolderPaths.configDir(context: context(cli), label: "other")
+                try FileManager.default.removeItem(at: folder.appendingPathComponent("sessions"))
+            }
+            let out = try cli.runOnTerminal(command, typing: "spare\n")
+            #expect(out.status == 0, "\(text(out.stderr))")
+            #expect(text(out.stdout).contains(stays) == (other == "on"), "\(text(out.stdout))")
+            #expect(try hasOwnSessions(cli))
+        }
+    }
+
+    /// The Manage accounts window on this build's own tool. The window starts one file, whose
+    /// interpreter stands in for the menu app and stays the tool's parent.
+    @MainActor func manageWindow(_ cli: CLIHome) throws -> ManageViewModel {
+        let app = try StandIn(Self.appProgram, in: cli.home)
+        let start = cli.home.appendingPathComponent("stand-in/agent-balancer")
+        try "#!\(app.url.path)\n\"\(cli.exe.path)\" \"$@\"\nexit $?\n".write(
+            to: start, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755], ofItemAtPath: start.path)
+        let context = context(cli)
+        return ManageViewModel(
+            context: context,
+            runner: CLIRunner(
+                context: context, candidates: [start], versionWait: MainActorWait.ceiling))
+    }
+
+    /// The window's own buttons against this build's own tool: Share sessions makes the link, Stop
+    /// sharing puts the account's own folder back, and while a session runs neither changes a
+    /// thing, the bar shows the tool's refusal whole, and it names the session the sheet asked to
+    /// close.
+    @Test @MainActor func theManageButtonsShareAndStopSharingThroughTheTool() async throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let window = try manageWindow(cli)
+        for on in [true, false] {
+            #expect(try row(cli, "spare")["sessionsShared"] as? Bool == !on)
+            window.reload()
+            window.selection = "spare"
+            #expect(window.panel?.sharedSessions?.row.value == (on ? "Off" : "On"))
+            try liveSession(cli, "c0ffee00-window", name: "build")
+            #expect(try row(cli, "spare")["inUse"] != nil)
+            window.reload()
+            window.openSharing(on)
+            #expect(window.sharingSheet.sessions == ["build (c0ffee00)"], "\(on)")
+            await window.confirmSharing()
+            let refusal = try #require(window.bar)
+            #expect(!refusal.ok && refusal.text.contains("chat c0ffee00"), "\(refusal.text)")
+            #expect(refusal.text.hasSuffix("Nothing was changed."), "\(refusal.text)")
+            #expect(try hasOwnSessions(cli) == on, "\(on)")
+            // The person closed it.
+            for path in ["sessions/c0ffee00-window.json", "session-env/c0ffee00-window"] {
+                try FileManager.default.removeItem(atPath: folderPath(cli) + "/" + path)
+            }
+            window.openSharing(on)
+            await window.confirmSharing()
+            #expect(window.bar?.ok == true, "\(on): \(window.bar?.text ?? "nothing ran")")
+            #expect(window.panel?.sharedSessions?.row.value == (on ? "On" : "Off"))
+            #expect(try hasOwnSessions(cli) == !on, "\(on)")
+        }
+    }
+
+    // MARK: Who may ask
+
+    static let appProgram = "AgentBalancerBar.app/Contents/MacOS/AgentBalancerBar"
+
+    /// A program that starts the tool: a copy of the system's shell under another name, which stays
+    /// the tool's parent until the tool ends.
+    struct StandIn {
+        let url: URL
+
+        init(_ path: String, in folder: URL) throws {
+            url = folder.appendingPathComponent("stand-in").appendingPathComponent(path)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/bash"), to: url)
+            // macOS ends a copy that still has the system's own signature.
+            let signed = try Support.run(
+                URL(fileURLWithPath: "/usr/bin/codesign"), ["--force", "--sign", "-", url.path],
+                env: ["PATH": "/usr/bin:/bin"])
+            #expect(signed.status == 0, "\(text(signed.stderr))")
+        }
+
+        /// Starts the tool with `args`, through each of `between` in turn, on a terminal when
+        /// `typing` is set and with a pipe otherwise. `first` runs before that.
+        func run(
+            _ cli: CLIHome, _ args: [String], between: [URL] = [], first: String = "",
+            typing: String? = nil
+        ) throws -> Support.Output {
+            let next = #""$0" "$@"; exit $?"#
+            // Each program but the last starts the next one with the same line.
+            var words = [cli.exe.path] + args
+            for program in between.reversed() { words = [program.path, "-c", next] + words }
+            let all = ["-c", first + next] + words
+            let env = ["HOME": cli.home.path, "PATH": "/usr/bin:/bin", "SELF": url.path]
+            guard let typing else { return try Support.run(url, all, env: env) }
+            return try Support.runOnTerminal(url, all, env: env, input: typing)
+        }
+    }
+
+    @Test func aChatProgramAboveTheToolIsRefusedAtAnyLevel() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let chat = try StandIn("codex", in: cli.home)
+        let app = try StandIn(Self.appProgram, in: cli.home)
+        let shell = URL(fileURLWithPath: "/bin/bash")
+        let refusal = "Error: \(Messages.startedByChat)\n"
+        func refused(_ setting: String) throws {
+            let args = ["share-sessions", "spare", setting]
+            let manifest = cli.read("links.json")
+            for out in [
+                try chat.run(cli, args, typing: "spare\n"), try chat.run(cli, args),
+                try chat.run(cli, args, between: [shell], typing: "spare\n"),
+                // An app that a chat started is a chat's app, whoever clicks in it.
+                try chat.run(cli, args, between: [app.url]),
+            ] {
+                #expect(out.status == 1 && out.stdout.isEmpty, "\(text(out.stdout))")
+                #expect(text(out.stderr) == refusal)
+            }
+            #expect(cli.read("links.json") == manifest)
+        }
+        try refused("on")
+        #expect(try hasOwnSessions(cli))
+        #expect(try share(cli, "on").status == 0)
+        try refused("off")
+        #expect(try destination(cli, "sessions") != nil)
+    }
+
+    @Test func onlyTheAppItselfOrATerminalMayAsk() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let on = ["share-sessions", "spare", "on"]
+        let shell = try StandIn("helper", in: cli.home)
+        let app = try StandIn(Self.appProgram, in: cli.home)
+        for out in [
+            try shell.run(cli, on), try cli.runPiped(on, stdin: "spare\n"),
+            // The app further up did not ask for this.
+            try app.run(cli, on, between: [shell.url]),
+        ] {
+            #expect(out.status == 1 && out.stdout.isEmpty)
+            #expect(text(out.stderr) == "Error: \(Messages.needsPersonOrApp)\n")
+        }
+        // A program whose file is gone has no name the tool could judge.
+        let gone = try StandIn(
+            Self.appProgram.replacingOccurrences(of: ".app", with: "-old.app"), in: cli.home)
+        let unknown = try gone.run(cli, on, first: #"/bin/unlink "$SELF"; "#)
+        #expect(unknown.status == 1)
+        #expect(text(unknown.stderr) == "Error: \(Messages.callerUnknown)\n")
+        #expect(try hasOwnSessions(cli))
+        // A second copy of the app gets another bundle name and is the app all the same.
+        let second = try StandIn(
+            "AgentBalancerBar 2.app/Contents/MacOS/AgentBalancerBar", in: cli.home)
+        let done = try second.run(cli, on)
+        #expect(done.status == 0, "\(text(done.stderr))")
+        #expect(try shell.run(cli, ["share-sessions", "spare", "off"], typing: "").status == 0)
+        #expect(try hasOwnSessions(cli))
+    }
+
+    @Test func aShellWithTheChatVariableIsRefusedBeforeAnythingElse() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let chat = ["CLAUDE_CODE_CHILD_SESSION": ""]
+        func refused(_ setting: String) throws {
+            let manifest = cli.read("links.json")
+            for out in [
+                try cli.runPiped(["share-sessions", "spare", setting], env: chat),
+                try cli.runOnTerminal(
+                    ["share-sessions", "spare", setting], env: chat, typing: "spare\n"),
+            ] {
+                #expect(out.status == 1 && out.stdout.isEmpty)
+                #expect(text(out.stderr) == "Error: \(Messages.chatShellRefusal)\n")
+            }
+            #expect(cli.read("links.json") == manifest)
+        }
+        try refused("on")
+        #expect(try hasOwnSessions(cli))
+        #expect(try share(cli, "on").status == 0)
+        try refused("off")
+        #expect(try destination(cli, "sessions") != nil)
+    }
+
+    @Test func shareSessionsRefusesWhatIsNoUsableClaudeFolderAccount() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        func refusal(_ args: [String], _ status: Int32 = 1) throws -> String {
+            let out = try cli.run(["share-sessions"] + args)
+            #expect(out.status == status && out.stdout.isEmpty, "\(args)")
+            return text(out.stderr)
+        }
+        for args in [[], ["spare"], ["spare", "yes"], ["spare", "on", "--yes"], ["spare", "ON"]] {
+            _ = try refusal(args, 64)
+        }
+        for label in ["main", "nobody", "Bad"] {
+            #expect(
+                try refusal([label, "on"]) == "Error: No folder account is labelled '\(label)'.\n")
+        }
+        #expect(try cli.run(["add", "cf", "--engine", "codex", "--kind", "folder"]).status == 0)
+        #expect(try refusal(["cf", "on"]).contains("'cf' is a Codex account."))
+        #expect(try cli.run(["add", "gone", "--kind", "folder"]).status == 0)
+        try FileManager.default.removeItem(at: cli.dataRoot.appendingPathComponent("accounts/gone"))
+        #expect(try refusal(["gone", "on"]).contains("The folder of 'gone' is missing."))
+        let folder = try folderPath(cli)
+        chmod(folder, 0o755)
+        #expect(try refusal(["spare", "on"]).contains("is wider than 0700."))
+        chmod(folder, 0o700)
+        #expect(try hasOwnSessions(cli))
+        #expect(!cli.read("links.json").contains("sessionsLinks"))
+    }
+
+    @Test func eachLiveSessionIsNamedByItsShortIdAndNothingChanges() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let secret = "name-" + Canary.randomTail(12)
+        try liveSession(cli, "0f8fad5b-d9cb-469f", name: secret)
+        let one = try share(cli, "on")
+        #expect(one.status == 1 && one.stdout.isEmpty)
+        #expect(
+            text(one.stderr)
+                == "Error: 'spare' has a live session: chat 0f8fad5b. End it, then try again. Nothing was changed.\n"
+        )
+        try liveSession(cli, "7c9e6679-7425-40de", name: secret, job: "7c9e6679")
+        let two = text(try share(cli, "on").stderr)
+        #expect(two.contains("'spare' has 2 live sessions: "))
+        #expect(two.contains("chat 0f8fad5b") && two.contains("background session 7c9e6679"))
+        #expect(!two.contains(secret) && !cli.read("logs/agent-balancer.log").contains(secret))
+        #expect(try hasOwnSessions(cli))
+        // A record nobody can read may be a live session's.
+        let records = try folderPath(cli) + "/sessions/"
+        for id in ["0f8fad5b-d9cb-469f", "7c9e6679-7425-40de"] {
+            try FileManager.default.removeItem(atPath: records + id + ".json")
+        }
+        try "not json".write(toFile: records + "1.json", atomically: true, encoding: .utf8)
+        let unclean = try share(cli, "on")
+        #expect(
+            unclean.status == 1
+                && text(unclean.stderr).hasPrefix("Error: Some session records cannot be read"))
+        #expect(try hasOwnSessions(cli))
+    }
+
+    /// A record as a chat has it that was opened again from a background session: no job id, and a
+    /// job of that session id that ended.
+    @Test(arguments: ["done", "stopped"])
+    func aChatOpenedAgainFromAFinishedBackgroundSessionStopsTheCommand(state: String) throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let id = "0f8fad5b-d9cb-469f"
+        let folder = try folderPath(cli)
+        let fm = FileManager.default
+        try fm.createDirectory(
+            atPath: folder + "/jobs/0f8fad5b", withIntermediateDirectories: true)
+        try #"{"sessionId":"\#(id)","state":"\#(state)"}"#.write(
+            toFile: folder + "/jobs/0f8fad5b/state.json", atomically: true, encoding: .utf8)
+        try liveSession(cli, id, name: "n")
+        func refused(_ setting: String) throws {
+            let out = try share(cli, setting)
+            #expect(out.status == 1, "\(setting): \(text(out.stdout))")
+            #expect(text(out.stderr).contains("'spare' has a live session: chat 0f8fad5b."))
+        }
+        try refused("on")
+        #expect(try hasOwnSessions(cli))
+        try fm.removeItem(atPath: folder + "/sessions/\(id).json")
+        #expect(try share(cli, "on").status == 0)
+        try liveSession(cli, id, name: "n")
+        try refused("off")
+        #expect(try destination(cli, "sessions") != nil)
+    }
+
+    /// A worker goes on in the same process after its job ended, so every change of the folder
+    /// waits for it, although no account counts it.
+    @Test(
+        arguments: ["done", "stopped", "failed"],
+        [
+            ["share-sessions", "spare", "on"], ["share-sessions", "spare", "off"],
+            ["unlink", "spare"], ["remove", "spare"], ["uninstall"],
+        ])
+    func aBackgroundSessionThatEndedStopsEachChangeWhileItsProcessRuns(
+        state: String, command: [String]
+    ) throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let shares = command.last != "on"
+        if shares { #expect(try share(cli, "on").status == 0) }
+        let id = "7c9e6679-7425-40de"
+        let job = try folderPath(cli) + "/jobs/7c9e6679"
+        try FileManager.default.createDirectory(atPath: job, withIntermediateDirectories: true)
+        try #"{"sessionId":"\#(id)","state":"\#(state)"}"#.write(
+            toFile: job + "/state.json", atomically: true, encoding: .utf8)
+        try liveSession(cli, id, name: "n", job: "7c9e6679")
+        let list = cli.read("links.json")
+        let out = try cli.runOnTerminal(command, typing: "spare\n")
+        #expect(out.status == 1 && out.stdout.isEmpty, "\(text(out.stdout))")
+        #expect(
+            text(out.stderr)
+                == "Error: 'spare' has a live session: background session 7c9e6679. End it, then try again. Nothing was changed.\n"
+        )
+        #expect(cli.read("links.json") == list)
+        #expect(try shares ? destination(cli, "sessions") != nil : hasOwnSessions(cli))
+        let inUse = try row(cli, "spare")["inUse"] as? [String: Any]
+        #expect(inUse?["count"] as? Int == 0)
+    }
+
+    @Test func aChatOfTheDefaultFolderDoesNotKeepAnAccountFromLeaving() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try share(cli, "on").status == 0)
+        let id = "0f8fad5b-d9cb-469f"
+        try liveSession(cli, id, name: "n", held: false)
+        try FileManager.default.createDirectory(
+            atPath: cli.home.path + "/.claude/session-env/\(id)", withIntermediateDirectories: true)
+        #expect(!text(try cli.run(["doctor"]).stdout).contains("cannot tell which account"))
+        #expect(try share(cli, "off").status == 0)
+        #expect(try hasOwnSessions(cli))
+    }
+
+    @Test(arguments: [
+        ["share-sessions", "spare", "off"], ["unlink", "spare"], ["remove", "spare"], ["uninstall"],
+    ])
+    func aChatNoAccountHoldsStopsTheEndOfSharingAndIsNotSaidToRunThere(command: [String]) throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try share(cli, "on").status == 0)
+        try liveSession(cli, "0f8fad5b-d9cb-469f", name: "n", held: false)
+        let out = try cli.runOnTerminal(command, typing: "spare\n")
+        #expect(out.status == 1 && out.stdout.isEmpty, "\(text(out.stdout))")
+        #expect(
+            text(out.stderr)
+                == "Error: The tool cannot show that these sessions run on another account than 'spare': chat 0f8fad5b. Accounts that share sessions are listed together. End them, then try again. Nothing was changed.\n"
+        )
+        #expect(try destination(cli, "sessions") != nil)
+    }
+
+    @Test func doctorNamesOnceTheLiveSessionNoAccountHolds() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try share(cli, "on").status == 0)
+        let id = "0f8fad5b-d9cb-469f"
+        try liveSession(cli, id, name: "n", held: false)
+        /// What `doctor` says about sessions outside the lines of an account.
+        func said() throws -> [String] {
+            text(try cli.run(["doctor"]).stdout).split(separator: "\n").map(String.init)
+                .filter { $0.hasPrefix("sessions: ") }
+        }
+        #expect(
+            try said() == [
+                "sessions: the tool cannot tell which account these live sessions run on, so they count for the default folder: chat 0f8fad5b"
+            ])
+        try liveSession(cli, id, name: "n")
+        #expect(try said().isEmpty)
+    }
+
+    /// One record that cannot be read stops a change to every account, also when it is on one that
+    /// shares nothing. `doctor`, where that refusal sends a person, says which record it is.
+    @Test func doctorNamesEachRecordItCannotRead() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let folder = try folderPath(cli)
+        let main = cli.home.path + "/.claude"
+        let fm = FileManager.default
+        func said() throws -> [String] {
+            text(try cli.run(["doctor"]).stdout).split(separator: "\n").map(String.init)
+                .filter { $0.hasPrefix("sessions: ") && $0.contains("could not be read") }
+        }
+        func line(_ places: String) -> [String] {
+            ["sessions: these records could not be read, so in-use is unknown: \(places)."]
+        }
+        #expect(try said().isEmpty)
+        let job = folder + "/jobs/1a2b3c4d"
+        try fm.createDirectory(atPath: job, withIntermediateDirectories: true)
+        try "not json".write(toFile: job + "/state.json", atomically: true, encoding: .utf8)
+        #expect(try said() == line("`jobs/1a2b3c4d` of 'spare'"))
+
+        // A name from the disk is shown as safely as any other text.
+        let odd = ["4242", "7\u{1B}[2J", Canary.realShapeToken()].map {
+            main + "/sessions/\($0).json"
+        }
+        for path in odd { try "not json".write(toFile: path, atomically: true, encoding: .utf8) }
+        #expect(
+            try said()
+                == line(
+                    "`sessions/4242.json` of the default folder, `sessions/7\\u{1b}[2J.json` of the default folder, `sessions/[redacted].json` of the default folder, `jobs/1a2b3c4d` of 'spare'"
+                ))
+
+        // The folder of ids that says who holds a session, named once for all of them.
+        for path in odd + [job] { try fm.removeItem(atPath: path) }
+        #expect(try share(cli, "on").status == 0)
+        try liveSession(cli, "0f8fad5b-d9cb-469f", name: "n")
+        try liveSession(cli, "7c9e6679-7425-40de", name: "n")
+        chmod(folder + "/session-env", 0o000)
+        defer { chmod(folder + "/session-env", 0o700) }
+        #expect(try said() == line("`session-env` of 'spare'"))
+
+        // A whole folder that cannot be listed.
+        chmod(folder + "/session-env", 0o700)
+        chmod(main + "/sessions", 0o000)
+        defer { chmod(main + "/sessions", 0o700) }
+        #expect(try said() == line("`sessions` of the default folder"))
+    }
+
+    @Test func offRefusesWhileTheRecordCannotBeReadAndTheLinkIsInPlace() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try share(cli, "on").status == 0)
+        let damaged = #"{"schemaVersion":1,"sessionsLinks":[{"path":7}]}"#
+        try Data(damaged.utf8).write(to: cli.dataRoot.appendingPathComponent("links.json"))
+        for setting in ["off", "on"] {
+            let out = try share(cli, setting)
+            #expect(out.status == 1 && out.stdout.isEmpty, "\(text(out.stdout))")
+            #expect(text(out.stderr).hasPrefix("Error: links.json cannot be read"))
+        }
+        #expect(cli.read("links.json") == damaged)
+        #expect(try destination(cli, "sessions") != nil)
+    }
+
+    /// Version 1.4.0 saves links.json without the list of sessions links, and a person moves a
+    /// damaged file aside. The link stays in the account's folder both times.
+    @Test func aSharingAccountWhoseLinkNoListNamesIsNotCalledUnshared() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try share(cli, "on").status == 0)
+        let url = cli.dataRoot.appendingPathComponent("links.json")
+        var list = try #require(
+            JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        list["sessionsLinks"] = nil
+        try JSONSerialization.data(withJSONObject: list).write(to: url)
+        let off = try share(cli, "off")
+        #expect(off.status == 1 && off.stdout.isEmpty, "\(text(off.stdout))")
+        #expect(
+            text(off.stderr)
+                == "Error: `~/.agent-balancer/accounts/spare/.claude/sessions` is a link that links.json does not list, so the tool left it. The chats of 'spare' share the sessions it leads to. End those chats, then delete the link yourself. Nothing was changed.\n"
+        )
+        let out = try cli.run(["remove", "spare"])
+        #expect(out.status == 0, "\(text(out.stderr))")
+        #expect(
+            text(out.stdout).hasSuffix(
+                "\nThe `sessions` link of 'spare' stays in its folder, because links.json does not list it. If you keep that folder, end its chats, then delete the link yourself, or chats there still share the sessions it leads to.\n"
+            ), "\(text(out.stdout))")
+        #expect(!text(out.stdout).contains("no longer shares"))
+        #expect(text(out.stdout).contains("still kept as `sessions-before-sharing` in"))
+        #expect(try destination(cli, "sessions") != nil)
+    }
+
+    /// A link that a person put in place of the tool's own, which links.json still lists. The
+    /// refusal is one line, the same in the window, and following it ends the sharing.
+    @Test @MainActor func offSaysHowToFinishWhenAnotherLinkTookThePlaceOfTheToolsOwn()
+        async throws
+    {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try share(cli, "on").status == 0)
+        let path = try folderPath(cli) + "/sessions"
+        let other = cli.home.appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+        let list = cli.read("links.json")
+        let line =
+            "Error: `~/.agent-balancer/accounts/spare/.claude/sessions` is a link, but not the one the tool made, so the tool left it. The chats of 'spare' share the sessions it leads to. End those chats, delete the link yourself, then run `agent-balancer share-sessions spare off` again to finish. Nothing was changed."
+        // One made by hand can also reach the tool's own target by another path, so the line does
+        // not say that it leads somewhere else.
+        let same = try #require(try destination(cli, "sessions"))
+            .replacingOccurrences(of: "/.claude/", with: "/.claude/./")
+        for target in [same, other.path] {
+            try FileManager.default.removeItem(atPath: path)
+            try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: target)
+            let off = try share(cli, "off")
+            #expect(off.status == 1 && off.stdout.isEmpty, "\(target): \(text(off.stdout))")
+            #expect(text(off.stderr) == line + "\n", "\(target)")
+        }
+
+        #expect(try row(cli, "spare")["sessionsShared"] as? Bool == false)
+        let window = try manageWindow(cli)
+        window.selection = "spare"
+        window.openSharing(false)
+        await window.confirmSharing()
+        #expect(window.bar?.ok == false && window.bar?.text == line, "\(window.bar?.text ?? "")")
+        #expect(try destination(cli, "sessions") == other.path && cli.read("links.json") == list)
+
+        try FileManager.default.removeItem(atPath: path)
+        let done = try share(cli, "off")
+        #expect(
+            done.status == 0 && text(done.stdout) == "'spare' no longer shares its sessions.\n",
+            "\(text(done.stderr))")
+        #expect(try hasOwnSessions(cli))
+    }
+
+    /// The link is out by the time the list is saved, so a stop there never reads as no change.
+    @Test(arguments: [
+        ["share-sessions", "spare", "off"], ["unlink", "spare"], ["remove", "spare"],
+    ])
+    func theEndOfSharingIsSaidWhenItsListCannotBeSaved(command: [String]) throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try share(cli, "on").status == 0)
+        let list = cli.dataRoot.appendingPathComponent("links.json").path
+        #expect(chflags(list, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(list, 0) }
+        let out = try cli.runOnTerminal(command, typing: "spare\n")
+        #expect(out.status == 1)
+        #expect(
+            text(out.stderr)
+                == "Error: Could not write links.json. 'spare' no longer shares its sessions, but links.json still lists the link. Run `agent-balancer share-sessions spare off` again to finish.\n"
+        )
+        #expect(try hasOwnSessions(cli))
+        #expect(chflags(list, 0) == 0)
+        #expect(try share(cli, "off").status == 0)
+        #expect(!cli.read("links.json").contains("sessionsLinks"))
+    }
+
+    @Test func anOffThatStopsPartWayShowsInTheSavedStatus() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try share(cli, "on").status == 0)
+        #expect(!cli.read("state/status.json").contains("sessions_link_broken"))
+        let aside = try folderPath(cli) + "/sessions-before-sharing"
+        #expect(chflags(aside, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(aside, 0) }
+        let out = try share(cli, "off")
+        #expect(out.status == 1 && out.stdout.isEmpty)
+        #expect(
+            text(out.stderr)
+                == "Error: The sessions link of 'spare' is out, but its earlier sessions folder could not be put back. It is kept as `sessions-before-sharing` in the account folder. Run `agent-balancer share-sessions spare off` again.\n"
+        )
+        let saved = cli.read("state/status.json")
+        #expect(saved.contains("sessions_link_broken"))
+        #expect(!saved.contains(#""sessionsShared" : true"#))
+        #expect(chflags(aside, 0) == 0)
+        #expect(try share(cli, "off").status == 0)
+        #expect(try hasOwnSessions(cli))
+    }
+
+    @Test(arguments: [
+        ["share-sessions", "spare", "off"], ["unlink", "spare"], ["remove", "spare"],
+    ])
+    func theEndOfSharingNamesAFolderThatStaysAside(command: [String]) throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let first = try folderPath(cli) + "/sessions-before-sharing"
+        try FileManager.default.createDirectory(
+            atPath: first, withIntermediateDirectories: false)
+        #expect(
+            try text(share(cli, "on").stdout).contains("is kept as `sessions-before-sharing-2`"))
+        let out = try cli.runOnTerminal(command, typing: "spare\n")
+        #expect(out.status == 0, "\(text(out.stderr))")
+        #expect(
+            text(out.stdout).contains(
+                "\nAn earlier sessions folder is still kept as `sessions-before-sharing` in the account folder.\n"
+            ), "\(text(out.stdout))")
+        #expect(try hasOwnSessions(cli) && FileManager.default.fileExists(atPath: first))
+    }
+
+    @Test func aBrokenSessionsLinkIsAWarningThatFailsNothing() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        try cli.fakeFixture("logged_in")
+        try cli.fake("auth-default.json", cli.fakeRecord("auth.json"))
+        try signedIn(cli)
+        #expect(try share(cli, "on").status == 0)
+        let healthy = try cli.run(["doctor"]).status
+        try FileManager.default.removeItem(atPath: folderPath(cli) + "/sessions")
+        let warning = "Warning sessions_link_broken: \(Messages.sessionsLinkBroken("spare"))"
+        let verify = try cli.run(["verify", "spare", "--no-reading"])
+        #expect(verify.status == 0, "\(text(verify.stdout))")
+        #expect(text(verify.stdout) == warning + "\nverify spare: passed\n")
+        let doctor = try cli.run(["doctor"])
+        #expect(doctor.status == healthy, "\(text(doctor.stdout))")
+        #expect(text(doctor.stdout).contains("  links: intact\n  \(warning)\n"))
+        let pick = try json(try cli.run(["pick", "--json", "--exclude", "main"]))
+        #expect(pick["label"] as? String == "spare")
+        // The command the warning names repairs it.
+        #expect(try share(cli, "on").status == 0)
+        #expect(try row(cli, "spare")["sessionsShared"] as? Bool == true)
+        #expect(!text(try cli.run(["doctor"]).stdout).contains("sessions_link_broken"))
+    }
+
+    /// Each of these texts ends with a command, which a cut would leave unusable.
+    @Test func theStatusPrintsAWarningAndAnErrorOfTheLongestLabelWhole() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let label = String(repeating: "x", count: 32)
+        #expect(try cli.run(["add", label, "--kind", "folder"]).status == 0)
+        #expect(try share(cli, "on", label: label).status == 0)
+        let folder = try FolderPaths.configDir(context: context(cli), label: label)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("sessions"))
+        let warning = Messages.sessionsLinkBroken(label)
+        let broken = text(try cli.run(["status", "--cached"]).stdout)
+        #expect(broken.contains("\n  warning sessions_link_broken: \(warning)\n"), "\(broken)")
+        #expect(chmod(folder.path, 0) == 0)
+        defer { chmod(folder.path, 0o700) }
+        let refusal = FolderPaths.refusalText(context: context(cli), label: label)
+        let refused = text(try cli.run(["status", "--cached"]).stdout)
+        #expect(refused.contains("\n  error check_failed: \(refusal)\n"), "\(refused)")
+    }
+
+    @Test func unlinkListsAndTakesOutTheSessionsLinkUnlessASessionIsLive() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try share(cli, "on").status == 0)
+        let out = try cli.runOnTerminal(["unlink", "spare"], typing: "spare\n")
+        #expect(out.status == 0, "\(text(out.stderr))")
+        let shown = text(out.stdout)
+        #expect(shown.contains("Links listed for 'spare': 3"))
+        #expect(shown.contains("  sessions: a link made by this tool"))
+        #expect(shown.contains("Removed 3 links. Left 0 paths that are not the recorded link."))
+        #expect(try hasOwnSessions(cli) && destination(cli, "CLAUDE.md") == nil)
+
+        try linked(cli)
+        #expect(try share(cli, "on").status == 0)
+        try liveSession(cli, "0f8fad5b-d9cb-469f", name: "n")
+        let live = try cli.runOnTerminal(["unlink", "spare"], typing: "spare\n")
+        #expect(live.status == 1 && text(live.stderr).contains("chat 0f8fad5b"))
+        #expect(!text(live.stdout).contains("Type the label"), "it refuses before it asks")
+        #expect(try destination(cli, "sessions") != nil && destination(cli, "CLAUDE.md") != nil)
+    }
+
+    @Test func removeTakesTheSessionsLinkOutAndPutsTheFolderBack() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try share(cli, "on").status == 0)
+        try liveSession(cli, "0f8fad5b-d9cb-469f", name: "n")
+        let manifest = cli.read("links.json")
+        let live = try cli.run(["remove", "spare"])
+        #expect(live.status == 1)
+        #expect(
+            text(live.stderr).contains(
+                "'spare' has a live session: chat 0f8fad5b. End it, then try again. Nothing was changed."
+            ))
+        #expect(cli.read("links.json") == manifest)
+        #expect(try ConfigStore(context: context(cli)).loadRequired().account("spare") != nil)
+        try FileManager.default.removeItem(
+            at: cli.home.appendingPathComponent(".claude/sessions/0f8fad5b-d9cb-469f.json"))
+
+        let out = try cli.run(["remove", "spare"])
+        #expect(out.status == 0, "\(text(out.stderr))")
+        #expect(
+            text(out.stdout).contains(
+                "\n'spare' no longer shares its sessions.\nThe folder ~/.agent-balancer/accounts/spare/.claude stays"
+            ))
+        #expect(try hasOwnSessions(cli))
+        #expect(!cli.read("links.json").contains("sessionsLinks"))
+        #expect(try ConfigStore(context: context(cli)).loadRequired().account("spare") == nil)
+    }
+
+    @Test func aRemoveThatStopsAfterwardsSaysTheAccountSharesNoMore() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try share(cli, "on").status == 0)
+        #expect(try cli.run(["pick", "--json", "--exclude", "main"]).status == 0)
+        // A launch file that cannot be cleared stops the remove once the links are out.
+        let launch = try #require(
+            cli.dataEntries().first { $0.lastPathComponent.hasPrefix("l-") })
+        #expect(chflags(launch.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(launch.path, 0) }
+        let out = try cli.run(["remove", "spare"])
+        #expect(out.status == 1)
+        #expect(text(out.stderr).hasSuffix(" \(Messages.sharingOffBeforeStop("spare"))\n"))
+        #expect(try ConfigStore(context: context(cli)).loadRequired().account("spare") != nil)
+        #expect(try hasOwnSessions(cli))
+    }
+
+    /// Said too when the remove stops after it forgot the link, since no list names it any more.
+    @Test(arguments: [false, true])
+    func removeOfARefusedFolderSaysItsSessionsLinkStays(stops: Bool) throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try share(cli, "on").status == 0)
+        #expect(try cli.run(["pick", "--json", "--exclude", "main"]).status == 0)
+        let launch = try #require(
+            cli.dataEntries().first { $0.lastPathComponent.hasPrefix("l-") })
+        if stops { #expect(chflags(launch.path, UInt32(UF_IMMUTABLE)) == 0) }
+        defer { chflags(launch.path, 0) }
+        let folder = try folderPath(cli)
+        chmod(folder, 0o755)
+        defer { chmod(folder, 0o700) }
+        let out = try cli.run(["remove", "spare"])
+        #expect(out.status == (stops ? 1 : 0), "\(text(out.stderr))")
+        let said = text(stops ? out.stderr : out.stdout)
+        #expect(
+            said.hasSuffix(
+                "The `sessions` link of 'spare' stays in its folder, because the tool changes nothing in a folder it refuses. If you keep that folder, end its chats, then delete the link yourself, or chats there still share the sessions it leads to.\n"
+            ), "\(said)")
+        #expect(try destination(cli, "sessions") != nil)
+        #expect(!cli.read("links.json").contains("sessionsLinks"))
+        let kept = try ConfigStore(context: context(cli)).loadRequired().account("spare") != nil
+        #expect(kept == stops)
+    }
+
+    @Test func anAccountLinkedByAnEarlierVersionNeedsNothing() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let manifest = cli.read("links.json")
+        #expect(!manifest.contains("sessionsLinks"))
+        let verify = try cli.run(["verify", "spare", "--no-reading"])
+        #expect(verify.status == 0 && text(verify.stdout) == "verify spare: passed\n")
+        let spare = try row(cli, "spare")
+        #expect(spare["linked"] as? Bool == true && spare["sessionsShared"] as? Bool == false)
+        #expect((spare["warnings"] as? [Any])?.isEmpty == true)
+        #expect(try cli.run(["pick", "--json", "--exclude", "main"]).status == 0)
+        #expect(cli.read("links.json") == manifest)
+        #expect(try hasOwnSessions(cli))
     }
 
     // MARK: run
@@ -711,7 +1574,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
 
     // MARK: doctor, status, uninstall
 
-    @Test func doctorRepeatsTheTrustStepAndNeverReadsTheClaudeJson() throws {
+    @Test func doctorAsksForNoTrustStepAndNeverReadsTheClaudeJson() throws {
         let cli = try setUp()
         defer { cli.cleanup() }
         let canary = Canary.randomTail(24)
@@ -719,7 +1582,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
             to: cli.home.appendingPathComponent(".claude.json"), atomically: true, encoding: .utf8)
         let out = try cli.run(["doctor"])
         let shown = text(out.stdout)
-        #expect(shown.contains(Messages.trustStep) && shown.contains(Messages.notCarriedOver))
+        #expect(!shown.contains("trust") && shown.contains(Messages.notCarriedOver))
         #expect(shown.contains("Settings not shared."))
         #expect(shown.contains("session folder: default"))
         #expect(!leakText(cli, out).contains(canary))

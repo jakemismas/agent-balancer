@@ -10,12 +10,12 @@ struct AgentBalancer: ParsableCommand {
         version: ToolInterface.versionText,
         subcommands: [
             InitCommand.self, DoctorCommand.self, ConfigCommand.self, LinkCommand.self,
-            UnlinkCommand.self, VerifyCommand.self,
+            UnlinkCommand.self, VerifyCommand.self, ShareSessionsCommand.self,
             RefreshCommand.self, PickCommand.self, StatusCommand.self, EventsCommand.self,
             HistoryCommand.self, AddCommand.self, LoginCommand.self, LogoutCommand.self,
             RemoveCommand.self,
             RunCommand.self, UninstallCommand.self, SignInCheckCommand.self,
-            SignInNotedCommand.self, MCPCommand.self,
+            SignInNotedCommand.self, MCPCommand.self, TrustCommand.self,
         ]
     )
 }

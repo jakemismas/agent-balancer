@@ -9,9 +9,10 @@ import Testing
 
 /// What the panel adds to its rows: each row one VoiceOver element that ignores the views inside
 /// it, Add main role on a pool account's Role row and the Terminal command that takes the role
-/// off on a main account's, a State that wraps whole, and the reveal of the Sign-in group when
-/// the menu's fix opens the window. Views are read by reflection or laid out off screen, and the
-/// reveal is hosted in a borderless window placed off every screen and never ordered in.
+/// off on a main account's, a State that wraps whole, a folder account's Shared sessions row with
+/// the sheet its buttons open, and the reveal of the Sign-in group when the menu's fix opens the
+/// window. Views are read by reflection or laid out off screen, and the reveal is hosted in a
+/// borderless window placed off every screen and never ordered in.
 extension ManageDetailViewTests {
     // MARK: One element per row
 
@@ -82,7 +83,7 @@ extension ManageDetailViewTests {
                 ]
                 if panel.kind == .folder {
                     named += [
-                        "Shared settings, \(panel.sharedText ?? "")",
+                        "Shared settings, \(panel.sharedText ?? "")", "Shared sessions, On",
                         "Folder, \(panel.folderPath ?? "")",
                     ]
                 }
@@ -100,6 +101,16 @@ extension ManageDetailViewTests {
             let found = try Self.labelledElements(in: UsageRowView(row: row, palette: .light).body)
             #expect(found.count == 1 && found[0].label == row.spoken && found[0].ignores)
         }
+    }
+
+    /// The code of the window's content from the brace after `marker` to the one that closes it, on
+    /// one line and with its string text.
+    static func codeBlock(_ marker: String) throws -> String {
+        ColorSchemeTests.folded(
+            try #require(
+                AppSurfaceTests.block(
+                    after: marker, in: try AppSurfaceTests.source("Manage/ManageContent.swift")),
+                "\(marker)"))
     }
 
     // MARK: The main role
@@ -133,11 +144,7 @@ extension ManageDetailViewTests {
                 if control != nil { #expect(panel.label == "lab", "\(place)") }
             }
         }
-        let account = ColorSchemeTests.folded(
-            try #require(
-                AppSurfaceTests.block(
-                    after: "private var account: some View",
-                    in: try AppSurfaceTests.source("Manage/ManageContent.swift"))))
+        let account = try Self.codeBlock("private var account: some View")
         #expect(
             account.contains(
                 #"detailRow(panel.account.role) { if let control = panel.addMainRole { ChromeButton( title: "Add main role", small: true, enabled: control.enabled, accessibility: "Add the main role to \(panel.label)", outlined: true, action: actions.addMainRole ) .help(ManageTips.addMainRole) .accessibilityHint(ManageTips.addMainRole)"#
@@ -184,9 +191,11 @@ extension ManageDetailViewTests {
                     TipMarkTests.helpTags(in: body).contains([Self.mainRoleTip]), "\(place)")
                 let hint = try #require(
                     TipMarkTests.entryKey(Color.clear.accessibilityHint("x")))
+                // A folder account's Stop sharing hints its own tip further down.
+                let others = panel.kind == .folder ? [[ManageTips.stopSharing]] : []
                 #expect(
                     TipMarkTests.accessibility(in: body).filter { $0.key == hint }.map(\.texts)
-                        == [[Self.mainRoleTip]], "\(place)")
+                        == [[Self.mainRoleTip]] + others, "\(place)")
                 // On the Role row: after the role's words and before the email's row.
                 let order = Self.sequence(in: body)
                 let made = try #require(order.firstIndex(of: "[Add main role]"), "\(place)")
@@ -201,7 +210,7 @@ extension ManageDetailViewTests {
     }
 
     static let mainRoleTip =
-        "Gives this account the main role and its reserve. Other main accounts keep theirs."
+        "Gives this account the main role and its reserve, and turns its Fable launches off unless you allowed them. Other main accounts keep theirs."
 
     /// A main account's Role row says how the role comes off, in Terminal only: the line, then
     /// `agent-balancer config clear-main <label>` with Copy, which VoiceOver names. Its Copy
@@ -328,6 +337,516 @@ extension ManageDetailViewTests {
         try home.files(config: true, status: status.replacingOccurrences(of: "pool", with: "main"))
         home.model.reload()
         #expect(try ManageLookTests.windowContent(home.model).panel?.addMainRole == nil)
+    }
+
+    // MARK: No 5-hour limit
+
+    /// `fields` with the status's advice to set no-limit for `label`.
+    static func advised(_ fields: String, label: String) -> String {
+        #""fiveHourSuggestion": { "since": "2026-11-01T20:00:00Z", "command": "agent-balancer config set \#(label) no-limit five_hour" }, "#
+            + fields
+    }
+
+    /// Where the status advises the setting, a pool account shows the advice with its date and
+    /// one button right after it, which VoiceOver names with the account, and which calls the
+    /// window's action and copies nothing. A main account keeps the sentence the CLI prints and
+    /// the command to copy. With no advice there is neither. The model and the code prove the
+    /// button on every system; the built one is read on macOS 27 and later.
+    @Test(.localZone("America/Los_Angeles"))
+    func theAdviceShowsAButtonOnAPoolAccountAndTheCommandOnAMainOne() throws {
+        final class Calls { var made: [String] = [] }
+        let tip =
+            "This account then ranks by its weekly reset, as the others do. To undo it, run in Terminal: agent-balancer config set lab no-limit none"
+        #expect(ManageTips.noFiveHourLimit(label: "lab") == tip)
+        #expect(
+            try Self.codeBlock("private var fiveHourBox: some View").contains(
+                #"if let enabled = panel.setNoFiveHourLimit { let tip = ManageTips.noFiveHourLimit(label: panel.label) ChromeButton( title: "Set no 5-hour limit", small: true, enabled: enabled, accessibility: "Set no 5-hour limit for \(panel.label)", outlined: true, action: actions.setNoFiveHourLimit ) .help(tip).accessibilityHint(tip) } else { CommandField("#
+            ))
+        for (name, fields) in Self.kinds {
+            for advice in [true, false] {
+                for canAct in [true, false] {
+                    let place = "\(name) \(advice) \(canAct)"
+                    let label = name == "login" ? "me" : "lab"
+                    let panel = ManageBuilder.panel(
+                        try Self.account(advice ? Self.advised(fields, label: label) : fields),
+                        settings: ManageSettings(), now: Self.now, checked: Self.generated,
+                        canAct: canAct)
+                    #expect(
+                        panel.setNoFiveHourLimit == (advice && !panel.isMain ? canAct : nil),
+                        "\(place)")
+                    let calls = Calls()
+                    var actions = ManageActions()
+                    actions.copy = { calls.made.append("copy " + $0) }
+                    actions.setNoFiveHourLimit = { calls.made.append("set") }
+                    let body = ManagePanelView(
+                        panel: panel, endsDate: .constant("2026-12-01"), actions: actions,
+                        removeEnabled: true
+                    ).body
+                    let buttons = ViewTree.all(ChromeButton.self, in: body).filter {
+                        $0.title == "Set no 5-hour limit"
+                    }
+                    let commands = ViewTree.all(CommandField.self, in: body).map(\.command)
+                        .filter { $0.hasSuffix("no-limit five_hour") }
+                    let order = Self.sequence(in: body)
+                    let texts = order.filter { $0.contains("since Nov 1") }
+                    guard advice else {
+                        #expect(buttons.isEmpty && commands.isEmpty && texts.isEmpty, "\(place)")
+                        continue
+                    }
+                    guard !panel.isMain else {
+                        #expect(
+                            buttons.isEmpty
+                                && commands == ["agent-balancer config set me no-limit five_hour"],
+                            "\(place)")
+                        #expect(
+                            texts == [
+                                "No five-hour window seen since Nov 1. If this plan has none, run:"
+                            ], "\(place)")
+                        continue
+                    }
+                    #expect(commands.isEmpty, "\(place)")
+                    #expect(
+                        texts == [
+                            "No 5-hour limit seen since Nov 1. If this plan has none, set it here:"
+                        ], "\(place)")
+                    let row = try #require(order.firstIndex(of: "No 5-hour limit"), "\(place)")
+                    let said = try #require(
+                        texts.first.flatMap(order.firstIndex(of:)), "\(place)")
+                    #expect(row < said, "\(place): \(order)")
+                    // Below macOS 27 the tree readers cannot follow the button's help tag.
+                    guard #available(macOS 27, *) else { continue }
+                    try #require(buttons.count == 1, "\(place)")
+                    #expect(buttons[0].enabled == canAct && buttons[0].outlined, "\(place)")
+                    #expect(buttons[0].accessibility == "Set no 5-hour limit for lab", "\(place)")
+                    buttons[0].action()
+                    #expect(calls.made == ["set"], "\(place)")
+                    let made = try #require(
+                        order.firstIndex(of: "[Set no 5-hour limit]"), "\(place)")
+                    #expect(made == said + 1, "\(place): \(order)")
+                    #expect(TipMarkTests.helpTags(in: body).contains([tip]), "\(place)")
+                }
+            }
+        }
+    }
+
+    /// The setting would leave a main account without its guard, so while it is on, a pool
+    /// account's Role row says so under Add main role, with the Terminal command that takes the
+    /// setting off, its Copy, and nothing that runs it. No other account shows it.
+    @Test func whileTheSettingIsOnAddMainRoleSaysTheGuardIsOff() throws {
+        final class Calls { var made: [String] = [] }
+        let line =
+            "While No 5-hour limit is on, the main role has no guard for 5-hour use the tool cannot read. To put the guard back, run this in Terminal."
+        for role in [Role.pool, Role.main, "reserve"] {
+            for kind in [Kind.login, Kind.token, Kind.folder] {
+                for set in [true, false] {
+                    let calls = Calls()
+                    var actions = ManageActions()
+                    actions.copy = { calls.made.append("copy " + $0) }
+                    let place = "\(role) \(kind) \(set)"
+                    let panel = try Self.panel(
+                        #""label": "lab", "role": "\#(role)", "kind": "\#(kind)", "state": "ok""#
+                            + (set ? #", "noLimit": ["five_hour"]"# : ""))
+                    let body = ManagePanelView(
+                        panel: panel, endsDate: .constant("2026-12-01"), actions: actions,
+                        removeEnabled: true
+                    ).body
+                    let shown = ViewTree.all(CommandField.self, in: body).filter {
+                        $0.command.contains("no-limit")
+                    }
+                    let order = Self.sequence(in: body)
+                    guard role == Role.pool, set else {
+                        #expect(shown.isEmpty && !order.contains(line), "\(place)")
+                        continue
+                    }
+                    try #require(shown.count == 1, "\(place)")
+                    #expect(
+                        shown[0].command == "agent-balancer config set lab no-limit none",
+                        "\(place)")
+                    shown[0].copy(shown[0].command)
+                    #expect(
+                        calls.made == ["copy agent-balancer config set lab no-limit none"],
+                        "\(place)")
+                    let role = try #require(order.firstIndex(of: "Role"), "\(place)")
+                    let said = try #require(order.firstIndex(of: line), "\(place)")
+                    let email = try #require(order.firstIndex(of: "Email"), "\(place)")
+                    #expect(role < said && said < email, "\(place): \(order)")
+                    // Below macOS 27 the tree readers cannot follow the button's help tag.
+                    if #available(macOS 27, *) {
+                        let button = try #require(
+                            order.firstIndex(of: "[Add main role]"), "\(place)")
+                        #expect(role < button && button < said, "\(place): \(order)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Through the window: the button runs the advised command for the selected account and the
+    /// bar names it, and once the status carries the setting the button is gone and the row says
+    /// On.
+    @Test func theNoLimitButtonRunsThroughTheWindowsModel() async throws {
+        func status(_ fields: String) -> String {
+            """
+            { "schemaVersion": 1, "generatedAt": "2026-11-09T21:10:00Z", "banner": null,
+              "accounts": [ { "label": "me", "role": "main", "kind": "login", "state": "ok" },
+                { \(fields) "label": "lab", "role": "pool", "kind": "token", "state": "ok" } ] }
+            """
+        }
+        let week =
+            #""weekly": { "usedPercent": 12.0, "resetsAt": "2026-11-13T17:00:00Z", "source": "probe" }, "#
+        let home = try ManageLookTests.SetupHome(
+            config: true, status: status(Self.advised(week, label: "lab")))
+        home.model.selection = "lab"
+        let content = try ManageLookTests.windowContent(home.model)
+        #expect(content.panel?.setNoFiveHourLimit == true)
+        content.actions.setNoFiveHourLimit()
+        let deadline = Date().addingTimeInterval(MainActorWait.ceiling)
+        while home.model.bar == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(home.model.bar?.command == "agent-balancer config set lab no-limit five_hour")
+        #expect(home.model.bar?.ok == true)
+        try home.files(config: true, status: status(#""noLimit": ["five_hour"],"#))
+        home.model.reload()
+        let after = try #require(try ManageLookTests.windowContent(home.model).panel)
+        #expect(after.setNoFiveHourLimit == nil && after.noLimit.value == "On")
+    }
+
+    // MARK: Shared sessions
+
+    /// Off holds Share sessions, On holds Stop sharing, and a broken link both, right after the
+    /// row's words, in the Sign-in group under Shared settings. VoiceOver names each with the
+    /// account and hints its tip. A click only asks, for the change its button names, and no other
+    /// kind of account has a button. The model and the code prove it on every system; the built
+    /// buttons are read on macOS 27 and later.
+    @Test func theSharedSessionsRowHoldsTheButtonThatAsks() throws {
+        try Self.expectRowElementsInTheCode()
+        #expect(
+            try Self.codeBlock("private func sharedSessions(")
+                == "{ detailRow(control.row) { if control.offersShare { sharingButton(on: true, enabled: control.enabled) } if control.offersStop { sharingButton(on: false, enabled: control.enabled) } } }"
+        )
+        #expect(
+            try Self.codeBlock("private func sharingButton(").hasPrefix(
+                #"{ let title = SharingSheet.button(on: on) let tip = on ? ManageTips.shareSessions : ManageTips.stopSharing return ChromeButton( title: title, small: true, enabled: enabled, accessibility: "\(title) for \(panel.label)", outlined: true, action: { actions.openSharing(on) } ) .fixedSize() .help(tip).accessibilityHint(tip)"#
+            ))
+        final class Calls { var made: [String] = [] }
+        let broken = #""warnings": [ { "code": "sessions_link_broken", "text": "Broken." } ]"#
+        let states: [(fields: String, value: String, titles: [String])] = [
+            (#""sessionsShared": false"#, "Off", ["Share sessions"]),
+            (#""sessionsShared": true"#, "On", ["Stop sharing"]),
+            (#""sessionsShared": false, "# + broken, "Broken", ["Share sessions", "Stop sharing"]),
+            (#""sessionsShared": null"#, "Not known", ["Share sessions"]),
+        ]
+        let tips = [
+            "Share sessions":
+                "Chats on this account, your login account, your token accounts and any other account that shares can then list and message each other.",
+            "Stop sharing":
+                "This account's chats then list and message only each other. Chats on your other accounts no longer see them.",
+        ]
+        #expect([true, false].map(SharingSheet.button) == ["Share sessions", "Stop sharing"])
+        #expect(
+            [ManageTips.shareSessions, ManageTips.stopSharing]
+                == [tips["Share sessions"], tips["Stop sharing"]])
+        for kind in [Kind.folder, Kind.token, Kind.login] {
+            for state in states {
+                for canAct in [true, false] {
+                    let place = "\(kind) \(state.value) \(canAct)"
+                    let panel = ManageBuilder.panel(
+                        try Self.account(
+                            #""label": "lab", "role": "pool", "kind": "\#(kind)", "state": "ok", "#
+                                + state.fields),
+                        settings: ManageSettings(), now: Self.now, checked: Self.generated,
+                        canAct: canAct)
+                    let calls = Calls()
+                    var actions = ManageActions()
+                    actions.copy = { calls.made.append("copy " + $0) }
+                    actions.openSharing = { calls.made.append("ask \($0)") }
+                    let body = ManagePanelView(
+                        panel: panel, endsDate: .constant("2026-12-01"), actions: actions,
+                        removeEnabled: true
+                    ).body
+                    let buttons = ViewTree.all(ChromeButton.self, in: body).filter {
+                        tips.keys.contains($0.title)
+                    }
+                    let order = Self.sequence(in: body)
+                    guard kind == Kind.folder else {
+                        #expect(panel.sharedSessions == nil && buttons.isEmpty, "\(place)")
+                        #expect(!order.contains("Shared sessions"), "\(place)")
+                        continue
+                    }
+                    #expect(
+                        panel.sharedSessions
+                            == SharedSessionsControl(
+                                row: DetailRow(name: "Shared sessions", value: state.value),
+                                offersShare: state.titles.contains("Share sessions"),
+                                offersStop: state.titles.contains("Stop sharing"),
+                                enabled: canAct), "\(place)")
+                    let settings = try #require(
+                        order.firstIndex(of: "Shared settings"), "\(place)")
+                    let row = try #require(order.firstIndex(of: "Shared sessions"), "\(place)")
+                    let warnings = try #require(order.firstIndex(of: "Warnings"), "\(place)")
+                    #expect(settings < row && row < warnings, "\(place): \(order)")
+                    // Below macOS 27 the tree readers cannot follow the buttons' help tags.
+                    guard #available(macOS 27, *) else { continue }
+                    #expect(buttons.map(\.title) == state.titles, "\(place)")
+                    #expect(
+                        buttons.allSatisfy { $0.enabled == canAct && $0.small && $0.outlined },
+                        "\(place)")
+                    #expect(
+                        buttons.map(\.accessibility) == state.titles.map { $0 + " for lab" },
+                        "\(place)")
+                    for button in buttons { button.action() }
+                    #expect(
+                        calls.made == state.titles.map { "ask \($0 == "Share sessions")" },
+                        "\(place): \(calls.made)")
+                    let first = try #require(
+                        order.firstIndex(of: "[\(state.titles[0])]"), "\(place)")
+                    let words = ["Shared sessions", state.value, "Shared sessions, \(state.value)"]
+                    #expect(
+                        row < first && first < warnings
+                            && order[row..<first].allSatisfy(words.contains),
+                        "\(place): \(order)")
+                    let expected = state.titles.compactMap { tips[$0] }
+                    let tags = TipMarkTests.helpTags(in: body).flatMap { $0 }
+                    #expect(tags.filter(tips.values.contains) == expected, "\(place)")
+                    let hint = try #require(
+                        TipMarkTests.entryKey(Color.clear.accessibilityHint("x")))
+                    let hints = TipMarkTests.accessibility(in: body).filter { $0.key == hint }
+                        .flatMap(\.texts)
+                    #expect(hints.filter(tips.values.contains) == expected, "\(place)")
+                }
+            }
+        }
+    }
+
+    /// The sheet draws the words the model gives it, each live session on a line of its own, then
+    /// Cancel and one button for yes. Both wait for a running command, and yes needs management on.
+    @Test func theSharingSheetAsksOnceInTheModelsWords() throws {
+        final class Calls { var made: [String] = [] }
+        let allows =
+            "Any chat on lab, on your login account, on a token account and on any other account that shares can then send instructions to any of the others. This includes a chat that skips permission prompts."
+        let live =
+            #", "inUse": { "count": 2, "sessions": [ { "id": "1a2b3c4d", "name": "build" }, { "id": "5e6f7a8b" } ] }"#
+        for on in [true, false] {
+            for use in ["", live, #", "inUse": { "count": 0, "sessions": [] }"#] {
+                let sheet = ManageBuilder.sharingSheet(
+                    SharingDraft(label: "lab", on: on),
+                    accounts: [
+                        try Self.account(
+                            #""label": "lab", "role": "pool", "kind": "folder", "state": "ok""#
+                                + use)
+                    ])
+                for (management, busy) in [(true, false), (true, true), (false, false)] {
+                    let place = "\(on) \(use) \(management) \(busy)"
+                    let calls = Calls()
+                    let body = SharingSheetContent(
+                        sheet: sheet, canConfirm: management, busy: busy,
+                        cancel: { calls.made.append("cancel") },
+                        confirm: { calls.made.append("confirm") }
+                    ).body
+                    let said = TipMarkTests.strings(in: body)
+                    let words = [sheet.title, sheet.text] + [sheet.closeFirst].compactMap { $0 }
+                    for text in words + sheet.sessions {
+                        #expect(said.contains(text), "\(place): \(text)")
+                    }
+                    #expect(said.contains(allows) == on, "\(place)")
+                    #expect(said.contains(Self.working) == busy, "\(place)")
+                    #expect(
+                        said.contains("build (1a2b3c4d)") == (use == live)
+                            && said.contains("5e6f7a8b") == (use == live), "\(place)")
+                    let buttons = ViewTree.all(ChromeButton.self, in: body)
+                    try #require(buttons.count == 2, "\(place)")
+                    #expect(
+                        buttons.map(\.title) == ["Cancel", on ? "Share sessions" : "Stop sharing"],
+                        "\(place)")
+                    #expect(
+                        buttons.map(\.enabled) == [!busy, management && !busy], "\(place)")
+                    for button in buttons { button.action() }
+                    #expect(calls.made == ["cancel", "confirm"], "\(place)")
+                }
+            }
+        }
+    }
+
+    static let working = "Working. This can take up to two minutes."
+
+    /// Each sheet that waits for its command says so while it runs. The line keeps its room, so
+    /// neither sheet jumps when the command is quick.
+    @Test func aSheetSaysThatItsCommandRunsAndKeepsItsSize() {
+        func remove(_ busy: Bool) -> RemoveSheetContent {
+            RemoveSheetContent(
+                draft: .constant(RemoveDraft(label: "lab", text: "It stops getting workers.")),
+                canConfirm: true, busy: busy, actions: RemoveSheetActions())
+        }
+        func share(_ busy: Bool) -> SharingSheetContent {
+            SharingSheetContent(
+                sheet: ManageBuilder.sharingSheet(
+                    SharingDraft(label: "lab", on: true), accounts: []),
+                canConfirm: true, busy: busy)
+        }
+        for busy in [true, false] {
+            for said in [
+                TipMarkTests.strings(in: remove(busy).body),
+                TipMarkTests.strings(in: share(busy).body),
+            ] {
+                #expect(said.contains(Self.working) == busy, "\(busy): \(said)")
+            }
+        }
+        #expect(
+            NSHostingView(rootView: remove(true)).fittingSize
+                == NSHostingView(rootView: remove(false)).fittingSize)
+        #expect(
+            NSHostingView(rootView: share(true)).fittingSize
+                == NSHostingView(rootView: share(false)).fittingSize)
+    }
+
+    /// The sheet for the longest label keeps its width and wraps the title whole, and however many
+    /// sessions run, it stays inside the window at its smallest size.
+    @Test func theSharingSheetStaysInsideTheSmallestWindow() throws {
+        func size(_ label: String, sessions: Int, on: Bool) throws -> CGSize {
+            let name = String(repeating: "wide name ", count: 8)
+            let list = (0..<sessions).map {
+                #"{ "id": "\#(String(format: "%08d", $0))", "name": "\#(name)" }"#
+            }
+            let sheet = ManageBuilder.sharingSheet(
+                SharingDraft(label: label, on: on),
+                accounts: [
+                    try Self.account(
+                        #""label": "\#(label)", "role": "pool", "kind": "folder", "state": "ok", "inUse": { "count": \#(sessions), "sessions": [ \#(list.joined(separator: ", ")) ] }"#
+                    ),
+                    // Another account that shares gives the sheet for stopping its longest words.
+                    try Self.account(
+                        #""label": "other", "role": "pool", "kind": "folder", "state": "ok", "sessionsShared": true"#
+                    ),
+                ])
+            #expect(sheet.sessions.count == sessions)
+            return NSHostingView(rootView: SharingSheetContent(sheet: sheet, canConfirm: true))
+                .fittingSize
+        }
+        let longest = String(repeating: "m", count: 32)
+        #expect(ConfigValidator.isValidLabel(longest))
+        for on in [true, false] {
+            let short = try size("lab", sessions: 0, on: on)
+            let long = try size(longest, sessions: 0, on: on)
+            #expect(short.width == 418 && long.width == 418, "\(on): \(short) \(long)")
+            #expect(long.height >= short.height + 12, "\(on): the title is cut")
+            // Each name takes two lines: two of them show whole, eight and forty scroll.
+            var heights: [CGFloat] = [long.height]
+            for sessions in [1, 2, 8, 40] {
+                heights.append(try size(longest, sessions: sessions, on: on).height)
+                #expect(
+                    heights[heights.count - 1] <= ManageWindowView.minimumSize.height,
+                    "\(on) \(sessions): \(heights)")
+            }
+            #expect(heights[0] < heights[1] && heights[1] + 24 < heights[2], "\(on): \(heights)")
+            #expect(heights[2] < heights[3] && heights[3] == heights[4], "\(on): \(heights)")
+        }
+    }
+
+    /// Through the window: a click asks in the window's sheet and runs nothing, and the answer
+    /// runs one `share-sessions` for the account it was asked about, whichever is selected since.
+    /// The row then offers the way back. No view names the command, so none can run it past the
+    /// sheet.
+    @Test func sharingRunsThroughTheWindowsModel() async throws {
+        func status(_ shared: Bool) -> String {
+            """
+            { "schemaVersion": 1, "generatedAt": "2026-11-09T21:10:00Z", "banner": null,
+              "accounts": [ { "label": "me", "role": "main", "kind": "login", "state": "ok" },
+                { "label": "lab", "role": "pool", "kind": "folder", "state": "ok",
+                  "linked": true, "sessionsShared": \(shared) } ] }
+            """
+        }
+        let home = try ManageLookTests.SetupHome(config: true, status: status(false))
+        var heard: [String] = []
+        let view = ManageWindowView(
+            model: home.model, copy: { _ in }, announce: { heard.append($0) })
+        for on in [true, false] {
+            home.model.selection = "lab"
+            let content = try ManageLookTests.windowContent(home.model)
+            #expect(content.panel?.sharedSessions?.row.value == (on ? "Off" : "On"))
+            let before = home.model.bar
+            content.actions.openSharing(on)
+            // Time enough for a command that the click had started to show.
+            await AuthorizationGateTests.settle()
+            #expect(home.model.sharing == SharingDraft(label: "lab", on: on))
+            #expect(home.model.bar == before && !home.model.busy, "\(on): a click ran it")
+            home.model.selection = "me"
+            heard = []
+            await view.answer { await home.model.confirmSharing() }
+            #expect(
+                home.model.bar?.command
+                    == "agent-balancer share-sessions lab " + (on ? "on" : "off"))
+            #expect(home.model.bar?.ok == true && home.model.sharing == nil, "\(on)")
+            // The sheet is gone, so VoiceOver is told what the bar says now, once.
+            #expect(heard == [ManageContent.barSpoken(home.model.bar)], "\(on)")
+            #expect(heard.first?.hasSuffix("Done: Fine: share-sessions") == true, "\(heard)")
+            await view.answer { await home.model.confirmSharing() }
+            #expect(heard.count == 1, "\(on): nothing ran")
+            try home.files(config: true, status: status(on))
+            home.model.reload()
+        }
+        let window = ColorSchemeTests.folded(
+            try AppSurfaceTests.source("Manage/ManageWindow.swift"))
+        #expect(
+            window.contains(
+                ".sheet( isPresented: Binding( get: { model.sharing != nil }, set: { if !$0 { model.closeSharing() } }) ) { SharingSheetContent( sheet: model.sharingSheet, canConfirm: model.isOn, busy: model.busy, cancel: { model.closeSharing() }, confirm: { Task { await answer { await model.confirmSharing() } } } )"
+            ))
+        #expect(
+            window.contains("confirm: { Task { await answer { await model.confirmRemove() } } }"))
+        for (path, text) in try AppSurfaceTests.appSources() {
+            for name in ["share-sessions", ".shareSessions("] {
+                #expect(!text.contains(name), "\(path): \(name)")
+            }
+        }
+    }
+
+    /// The documents say what the window may do with a link, in the words of the sheet and the
+    /// commands it builds, and that the tool refuses a chat it can recognize, never that no chat
+    /// can do it: they name the two ways past that check through the window. The rule for a sheet
+    /// whose command runs and the list of the outlined buttons name the ones about sharing too.
+    @Test func theDocsSayHowTheWindowSharesSessions() throws {
+        let menu = try ContractAndArchitectureTextTests.section("## 11. Menu bar", level: "##")
+        let on = ManageBuilder.sharingSheet(SharingDraft(label: "<label>", on: true), accounts: [])
+        for phrase in [
+            "the window runs ten command shapes only:",
+            "and `share-sessions <label> on|off` (Share sessions and Stop sharing, a folder account).",
+            "The window makes a link only through `share-sessions`, after one confirmation. The tool makes that link, which shares no hooks, and the window makes none itself. Stop sharing takes the link out again, and so does Remove, whose sheet says so while the account shares its sessions.",
+            "For Share sessions the sheet says \"\(on.text)\"; for Stop sharing",
+            "and, while another account shares, that chats on your login account, your token accounts and any other account that shares still reach each other.",
+            "the tool reads the sessions again and decides, and the bar shows its refusal whole.",
+            "so the app starts the tool with no shell or helper between them.",
+            "The tool refuses a chat that it can recognize (5.1). An app opened from a chat without the chat-shell variable, or a chat that controls the screen, is not detected.",
+            "Share sessions and Stop sharing only while the label still names a folder account with the email the sheet was opened for",
+            "Share sessions and Stop sharing, which need interface 4, then fail with that one line in the Manage accounts bar,",
+            "The third sheet, which asks about sharing sessions, follows the same rule: its Cancel and Esc are off while `share-sessions` runs.",
+            "apart from the outlined Remove, Copy, Open usage page, Add main role, Set no 5-hour limit, Share sessions and Stop sharing buttons,",
+            "A folder's row leaves `sessionsShared` out, as one written before that field does, so its Shared sessions row reads \"Not known\".",
+        ] {
+            #expect(menu.contains(phrase), "\(phrase)")
+        }
+        // The last sentence goes once a scene's row holds the field.
+        let scenes = try AppSurfaceTests.source("Manage/ManageScenes.swift")
+        #expect(!scenes.contains("sessionsShared"))
+        let threats = try ContractAndArchitectureTextTests.section(
+            "## 14. Threat model", level: "##")
+        for phrase in [
+            "The window runs ten command shapes only: its one role change is `config set-main`,",
+            "it makes a link only through `share-sessions`, after one confirmation that says what sharing lets chats do, and takes that link out again only for Stop sharing and Remove;",
+            "the tool also looks at the programs that started the app and refuses a chat it can recognize (5.1);",
+            "that check is the window's own, because the app starts the tool without the variable; an app opened from a chat without the variable, or a chat that controls the screen, is not detected;",
+        ] {
+            #expect(threats.contains(phrase), "\(phrase)")
+        }
+        // The app starts the tool without the chat-shell variable, so the tool refuses nothing for it.
+        #expect(!threats.contains("where `config set-main` refuses too"))
+        let guide = try ContractAndArchitectureTextTests.prose("docs/GUIDE.md")
+        for phrase in [
+            "press Share sessions on its Shared sessions row.",
+            "Its chats and those on your login account, your token accounts and any other account that shares can then list and message each other.",
+            "Stop sharing, on the same row, turns it off again.",
+        ] {
+            #expect(guide.contains(phrase), "\(phrase)")
+        }
     }
 
     // MARK: The reveal of the Sign-in group

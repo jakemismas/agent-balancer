@@ -14,9 +14,10 @@ import Testing
         Account(label: label, kind: Kind.token, role: Role.pool)
     }
 
+    /// A refresher that waits for an account's lock as the tool does, unless `lockWait` is given.
     func refresher(
         _ t: TestHome, accounts: [Account], clock: ClockBox, hook: HookCalls? = nil,
-        tune: (inout Config) -> Void = { _ in }
+        lockWait: TimeInterval? = nil, tune: (inout Config) -> Void = { _ in }
     ) -> Refresher {
         var config = Config(accounts: accounts)
         tune(&config)
@@ -24,7 +25,9 @@ import Testing
         if let hook { store.afterProbe = { label, _ in hook.add(label) } }
         var r = Refresher(context: t.context, config: config, store: store)
         r.clock = { clock.now }
-        r.lockWaitSeconds = 0.3
+        // A child another test is starting can hold a lock let go here for a moment, so only a
+        // test that holds the lock itself asks for a short wait.
+        if let lockWait { r.lockWaitSeconds = lockWait }
         return r
     }
 
@@ -233,16 +236,19 @@ import Testing
         try t.fake("probe-\(ProbeForm.fableModel).jsonl", "not stream json\n")
         let clock = ClockBox(Self.start)
         let r = refresher(t, accounts: [login()], clock: clock)
-        let first = r.refresh(account: login(), force: false)
+        let steps = RefreshSteps(t)
+        let first = steps.run { r.refresh(account: login(), force: false) }
         guard case .failed = first.fable else {
-            Issue.record("expected a Fable failure")
+            Issue.record("expected a Fable failure; \(steps.text)")
             return
         }
-        let stored = try #require(try ReadingStore(context: t.context).load(label: "main"))
-        #expect(stored.fable?.source == "estimate")
+        let store = ReadingStore(context: t.context)
+        guard let stored = steps.read({ try store.load(label: "main") }) else { return }
+        #expect(stored.fable?.source == "estimate", "\(steps.text)")
         clock.advance(3600)
-        _ = r.refresh(account: login(), force: true)
-        #expect(t.fakeLines("models.log") == ["haiku", ProbeForm.fableModel, "haiku"])
+        _ = steps.run { r.refresh(account: login(), force: true) }
+        #expect(
+            t.fakeLines("models.log") == ["haiku", ProbeForm.fableModel, "haiku"], "\(steps.text)")
     }
 
     @Test func aFreshReadingSkipsTheProbeUnlessForced() throws {
@@ -287,12 +293,17 @@ import Testing
     @Test func aHeldLockMakesTheCallerUseTheStoredReading() throws {
         let t = try setUp()
         let clock = ClockBox(Self.start)
-        let r = refresher(t, accounts: [login()], clock: clock) { $0.fable.probe = false }
+        let r = refresher(t, accounts: [login()], clock: clock, lockWait: 0.3) {
+            $0.fable.probe = false
+        }
         _ = r.refresh(account: login(), force: false)
         let writer = NoFollowWriter(root: t.context.dataRoot)
+        // The refresh just let this lock go, and a child another test is starting can hold it for
+        // a moment, so the test takes it with a command's wait.
         let held = try #require(
             try writer.acquireLock(
-                folders: Layout.locksFolders, name: Layout.lockName("main"), wait: 1))
+                folders: Layout.locksFolders, name: Layout.lockName("main"),
+                wait: TokenAccounts.probeLockWait(nil)))
         defer { held.release() }
         clock.advance(3600)
         let started = Date()
@@ -308,7 +319,7 @@ import Testing
 
     @Test func aHeldLockWithNothingStoredFails() throws {
         let t = try setUp()
-        let r = refresher(t, accounts: [login()], clock: ClockBox(Self.start))
+        let r = refresher(t, accounts: [login()], clock: ClockBox(Self.start), lockWait: 0.3)
         let writer = NoFollowWriter(root: t.context.dataRoot)
         let held = try #require(
             try writer.acquireLock(
@@ -319,6 +330,26 @@ import Testing
             return
         }
         #expect(issue.code == .checkFailed)
+    }
+
+    /// A lock the account's last probe let go can stay held for a moment while a child another
+    /// test is starting still has it. A refresh waits that out, as the tool does, and probes.
+    @Test func aLockStillHeldForAMomentAfterItsReleaseIsWaitedFor() throws {
+        let t = try setUp()
+        let steps = RefreshSteps(t)
+        let r = refresher(t, accounts: [login()], clock: ClockBox(Self.start)) {
+            $0.fable.probe = false
+        }
+        let held = try #require(
+            try NoFollowWriter(root: t.context.dataRoot).acquireLock(
+                folders: Layout.locksFolders, name: Layout.lockName("main"), wait: 1))
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { held.release() }
+        let result = steps.run { r.refresh(account: login(), force: false) }
+        guard case .probed = result.status else {
+            Issue.record("expected the refresh to wait for the lock; \(steps.text)")
+            return
+        }
+        #expect(t.fakeLines("models.log") == ["haiku"], "\(steps.text)")
     }
 
     /// Polls `condition` for at most two minutes.
@@ -829,9 +860,11 @@ import Testing
         let watch = RefreshWatch(onResult: { _ in watched.value = lockIsHeld() })
         _ = r.refresh(accounts: [account], force: true, watch: watch)
         #expect(watched.value == true)
-        // Free again once the refresh has returned.
+        // Free again once the refresh has returned, though a child another test is starting can
+        // hold it for a moment.
         let free = try NoFollowWriter(root: context.dataRoot).acquireLock(
-            folders: Layout.locksFolders, name: Layout.lockName(account.label), wait: 5)
+            folders: Layout.locksFolders, name: Layout.lockName(account.label),
+            wait: TokenAccounts.probeLockWait(nil))
         #expect(free != nil)
         free?.release()
         #expect(t.fakeLines("models.log") == ["haiku", "haiku"])
@@ -1077,26 +1110,32 @@ import Testing
         let r = refresher(t, accounts: [login()], clock: ClockBox(Self.start)) {
             $0.fable.probe = false
         }
+        let steps = RefreshSteps(t)
         try t.fake("probe.jsonl", stream(sevenDayText))
-        guard case .probed(let first) = r.refresh(account: login(), force: false).status else {
-            Issue.record("expected a weekly-only reply to be read when no five_hour is stored")
+        let weeklyOnly = steps.run { r.refresh(account: login(), force: false) }
+        guard case .probed(let first) = weeklyOnly.status else {
+            Issue.record(
+                "expected a weekly-only reply to be read when no five_hour is stored; \(steps.text)"
+            )
             return
         }
-        #expect(first.fiveHour == nil)
+        #expect(first.fiveHour == nil, "\(steps.text)")
         // Once a five_hour is stored, a reply without it is refused and changes nothing.
         try t.fakeProbe("ok.jsonl", now: Self.start)
-        guard case .probed = r.refresh(account: login(), force: true).status else {
-            Issue.record("expected a probe")
+        guard case .probed = steps.run({ r.refresh(account: login(), force: true) }).status else {
+            Issue.record("expected a probe; \(steps.text)")
             return
         }
-        let before = try Data(contentsOf: readingFile(t))
+        guard let before = steps.read({ try Data(contentsOf: readingFile(t)) }) else { return }
         try t.fake("probe.jsonl", stream(sevenDayText))
-        guard case .failed(let issue) = r.refresh(account: login(), force: true).status else {
-            Issue.record("expected a failure")
+        let refused = steps.run { r.refresh(account: login(), force: true) }
+        guard case .failed(let issue) = refused.status else {
+            Issue.record("expected a failure; \(steps.text)")
             return
         }
-        #expect(issue.text == ProbeReader.noFiveHour)
-        #expect(try Data(contentsOf: readingFile(t)) == before)
+        #expect(issue.text == ProbeReader.noFiveHour, "\(steps.text)")
+        guard let after = steps.read({ try Data(contentsOf: readingFile(t)) }) else { return }
+        #expect(after == before, "\(steps.text)")
     }
 
     @Test func aFableReplyTheStoreRefusesFailsOnlyTheFableProbe() throws {
@@ -1184,6 +1223,101 @@ private final class RefreshInBackground: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return results
+    }
+}
+
+/// Each refresh a test runs, with its status and time, and what a refresh of the account depends
+/// on besides the probe's reply, so a failure says which status came back and why.
+private final class RefreshSteps {
+    private let t: TestHome
+    private let label: String
+    private var steps: [String] = []
+
+    init(_ t: TestHome, label: String = "main") {
+        self.t = t
+        self.label = label
+    }
+
+    func run(_ refresh: () -> AccountRefresh) -> AccountRefresh {
+        let started = Date()
+        let result = refresh()
+        let seconds = String(format: "%.2f", Date().timeIntervalSince(started))
+        var fable = "\(result.fable)"
+        if case .failed(let issue) = result.fable { fable = "failed \(issue.text)" }
+        steps.append(
+            "refresh \(steps.count + 1): \(Self.name(result.status)), fable \(fable), \(seconds) s")
+        return result
+    }
+
+    /// What `body` reads, or nil once a failure is recorded that names the refreshes so far, when
+    /// the read throws or finds nothing.
+    func read<Value>(
+        _ body: () throws -> Value?, sourceLocation: SourceLocation = #_sourceLocation
+    ) -> Value? {
+        do {
+            if let value = try body() { return value }
+            Issue.record("found nothing; \(text)", sourceLocation: sourceLocation)
+        } catch {
+            Issue.record(error, "\(text)", sourceLocation: sourceLocation)
+        }
+        return nil
+    }
+
+    /// The refreshes so far, then the account lock, the saved registry, the stored windows, the
+    /// calls the fake answered in order, its models log and the load average, as they are now.
+    var text: String {
+        let lock: String
+        do {
+            let held = try NoFollowWriter(root: t.context.dataRoot).acquireLock(
+                folders: Layout.locksFolders, name: Layout.lockName(label), wait: 0)
+            lock = held == nil ? "held" : "free"
+            held?.release()
+        } catch {
+            lock = "not opened (\(ToolError.text(of: error)))"
+        }
+        let registry: String
+        do {
+            registry = try ConfigStore(context: t.context).load() == nil ? "none saved" : "saved"
+        } catch {
+            registry = "unreadable (\(ToolError.text(of: error)))"
+        }
+        let stored: String
+        do {
+            stored =
+                try ReadingStore(context: t.context).load(label: label).map(Self.windows)
+                ?? "none"
+        } catch {
+            stored = "unreadable (\(ToolError.text(of: error)))"
+        }
+        let calls = t.fakeLines("args.log").map { line -> String in
+            guard line.hasPrefix("-p") else { return line }
+            let words = line.split(separator: " ")
+            guard let at = words.firstIndex(of: "--model"), at + 1 < words.count else {
+                return "probe"
+            }
+            return "probe " + words[at + 1]
+        }
+        var load = [Double](repeating: 0, count: 3)
+        let loads = getloadavg(&load, 3) == 3 ? String(format: "%.1f", load[0]) : "unknown"
+        return steps.joined(separator: "; ")
+            + "; lock \(lock); registry \(registry); stored [\(stored)]; calls \(calls); "
+            + "models \(t.fakeLines("models.log")); load \(loads); "
+            + "home \(t.home.lastPathComponent)"
+    }
+
+    static func name(_ status: RefreshStatus) -> String {
+        switch status {
+        case .probed(let reading): return "probed [\(windows(reading))]"
+        case .fresh(let reading): return "fresh [\(windows(reading))]"
+        case .usedStored(let reading): return "usedStored [\(windows(reading))]"
+        case .failed(let issue): return "failed \(issue.code.rawValue): \(issue.text)"
+        case .notStarted: return "notStarted"
+        }
+    }
+
+    static func windows(_ reading: Reading) -> String {
+        reading.windows.keys.sorted().joined(separator: ",")
+            + ", fable \(reading.fable?.source ?? "none")"
     }
 }
 

@@ -160,7 +160,8 @@ import Testing
         #expect(
             folded.contains(
                 "CopyChip(text: hint.command, what: \"command\", copy: copy, outlined: true)"))
-        #expect(folded.contains("Text(hint.rowText)"))
+        #expect(folded.contains(".accessibilityHint(hint.rowText)"))
+        #expect(folded.contains(#".help(model.fiveHourHint?.rowText ?? "")"#))
         let model = try Self.row(Self.account(level: nil, suggestion: true, warning: false))
         #expect(model.fiveHourHint?.rowText == "No 5-hour limit seen since Nov 20")
     }

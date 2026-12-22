@@ -19,6 +19,16 @@ import Testing
         return String(cString: dir)
     }
 
+    /// Every Swift file under Sources, by its path there.
+    static func sources() throws -> [(path: String, text: String)] {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        return try FileManager.default.subpathsOfDirectory(atPath: root.path).sorted()
+            .filter { $0.hasSuffix(".swift") }
+            .map { ($0, try String(contentsOf: root.appendingPathComponent($0), encoding: .utf8)) }
+    }
+
     @Test(arguments: homes.map(\.home))
     func theContextAndTheRenderFlagsHoldOneRule(home: String) throws {
         let usable = try #require(Self.homes.first { $0.home == home }).usable
@@ -69,14 +79,47 @@ import Testing
         #expect(Env.userDatabaseHome() == Self.userDatabaseHome)
     }
 
+    /// The render flags take the same fallback for a HOME that is not set, and with no home to
+    /// protect they stop. A HOME that is set needs no user database.
+    @Test func theRenderFlagsFallBackToTheUserDatabaseHomeToo() throws {
+        let fallback = try RenderOutput.homes(
+            environment: [:], userDatabaseHome: { "/Users/pat" })
+        #expect(Set(fallback.map(\.path)) == ["/Users/pat"])
+        for database in [nil, "", "x", "/a/../b"] as [String?] {
+            #expect(throws: RenderOutput.toolFolderRefusal, "\(database ?? "none")") {
+                try RenderOutput.homes(environment: [:], userDatabaseHome: { database })
+            }
+        }
+        let given = try RenderOutput.homes(
+            environment: ["HOME": "/a/b"], userDatabaseHome: { nil })
+        #expect(given.map(\.path) == ["/a/b"])
+    }
+
+    /// The user's name and home come from one lookup, which the context, the scrubber, the render
+    /// flags, the capture build and every child environment share.
+    @Test func onePlaceReadsTheUserDatabase() throws {
+        let record = try #require(Env.userRecord())
+        #expect(record.name == NSUserName())
+        #expect(record.home == Self.userDatabaseHome)
+        let homes = try RenderOutput.homes(environment: ["HOME": "/a/b"])
+        #expect(homes.map(\.path) == ["/a/b", record.home])
+        let lookups = [
+            "getpw", "getlogin", "NSUserName", "NSFullUserName", "NSHomeDirectory", "homeDirectory",
+        ]
+        let sources = try Self.sources()
+        #expect(sources.count > 100)
+        for (path, text) in sources {
+            let found = lookups.reduce(0) { $0 + text.components(separatedBy: $1).count - 1 }
+            #expect(found == (path == "Core/Env/Env.swift" ? 1 : 0), "\(path)")
+        }
+    }
+
     /// Foundation's home follows `CFFIXED_USER_HOME`, which can name a folder under the current
     /// one, so neither the context nor the scrubber's own home name asks it.
     @Test func neitherTheContextNorTheScrubberTakesFoundationsHome() throws {
-        let sources = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/Core")
-        for file in ["Env/Env.swift", "Scrub/Scrubber.swift"] {
-            let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+        let sources = try Self.sources()
+        for file in ["Core/Env/Env.swift", "Core/Scrub/Scrubber.swift"] {
+            let text = try #require(sources.first { $0.path == file }).text
             #expect(!text.contains("NSHomeDirectory"), "\(file)")
             #expect(!text.contains("homeDirectory"), "\(file)")
             #expect(text.contains("userDatabaseHome()"), "\(file)")

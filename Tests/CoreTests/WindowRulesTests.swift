@@ -29,6 +29,14 @@ import Testing
         #expect(ReadingMerge.evictAfter > WindowName.otherLength + 2 * ResetBounds.slack)
     }
 
+    /// A pick or a refresh leaves a younger reading alone, so with the defaults the probe after a
+    /// low reading comes late enough to decide.
+    @Test func theNextProbeOfAPickOrARefreshIsLateEnoughToConfirmAnEarlyReset() {
+        #expect(ReadingMerge.earlyResetGap == 5 * 60)
+        #expect(ReadingMerge.earlyResetGap <= Double(PickerSettings().maxReadingAgeMinutes) * 60)
+        #expect(ReadingMerge.earlyResetGap <= Double(RefreshSettings().backgroundMinutes) * 60)
+    }
+
     @Test func aReplyAndAStoredReadingKeepTheSameNumberOfOtherWindows() {
         #expect(WindowName.maxOthers == 14)
         #expect(ProbeReader.maxOtherWindows == WindowName.maxOthers)

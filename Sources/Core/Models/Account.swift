@@ -95,6 +95,10 @@ public struct Account: Codable, Equatable, Sendable {
 
     public var resolvedEngine: String { Engine.resolved(engine) }
 
+    /// Whether a pick may give the account a Fable launch (section 7.2 rule 4). With no `fable`
+    /// key, the main account takes none and a pool account may.
+    public var fableLaunchesAllowed: Bool { fable?.allowLaunches ?? (role != Role.main) }
+
     public init(
         label: String, kind: String, role: String, email: String? = nil,
         expectedPlanTier: String? = nil, accountKey: String = Account.makeKey(),

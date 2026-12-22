@@ -126,6 +126,7 @@ extension MenuBuilder {
                 let age = engineAge(account, now: inputs.now, generatedAt: snapshot.generatedAt)
                 let row = engineRow(
                     account, engine: entry.title, age: age, staleAfter: staleAfter, now: inputs.now,
+                    limitedAt: snapshot.limitedAtPercent,
                     refreshStep: refreshStep(entry.engine, title: entry.title))
                 if case .meters = row.body, let age { ages.append(age) }
                 rows.append(row)
@@ -157,7 +158,7 @@ extension MenuBuilder {
     /// a Claude row shows before its first reading. It carries no email and no role badge.
     static func engineRow(
         _ a: EngineAccountSnapshot, engine: String, age: Int?, staleAfter: Double, now: Date,
-        refreshStep: String = "Choose Refresh now."
+        limitedAt: Double, refreshStep: String = "Choose Refresh now."
     ) -> RowModel {
         var notes: [RowNote] = []
         var dimmed = false
@@ -167,7 +168,8 @@ extension MenuBuilder {
                 unavailableModel(
                     unavailable, engine: engine, label: a.label, refreshStep: refreshStep))
         } else if let weekly = a.window(WindowName.sevenDay), let used = weekly.usedPercent {
-            body = .meters(engineMeters(a, weekly: weekly, used: used, now: now))
+            body = .meters(
+                engineMeters(a, weekly: weekly, used: used, now: now, limitedAt: limitedAt))
             if let group = a.modelGroup {
                 notes.append(
                     RowNote(text: "Model group: \(Display.safe(group, limit: 64)).", style: .info))
@@ -191,12 +193,14 @@ extension MenuBuilder {
     }
 
     static func engineMeters(
-        _ a: EngineAccountSnapshot, weekly: SnapshotStoredWindow, used: Double, now: Date
+        _ a: EngineAccountSnapshot, weekly: SnapshotStoredWindow, used: Double, now: Date,
+        limitedAt: Double
     ) -> MetersModel {
         let label = shownLabel(a.label)
         let resetWords = weekly.resetsAt.map { ", resets " + MenuFormat.when($0) } ?? ""
         let week = MeterModel(
-            name: weeklyTitle, kind: .solid(clamp(used) / 100), tone: tone(used),
+            name: weeklyTitle, kind: .solid(clamp(used) / 100),
+            tone: tone(used, limitedAt: limitedAt),
             valueText: MenuFormat.percent(used) + " used",
             accessibilityLabel: "\(label), weekly" + resetWords,
             accessibilityValue: MenuFormat.percent(used) + " used")
@@ -206,7 +210,8 @@ extension MenuBuilder {
             fiveReset = five.resetsAt
             let words = five.resetsAt.map { ", resets " + MenuFormat.resetWhen($0, now: now) } ?? ""
             fiveHour = MeterModel(
-                name: WindowName.fiveHourTitle, kind: .solid(clamp(fu) / 100), tone: tone(fu),
+                name: WindowName.fiveHourTitle, kind: .solid(clamp(fu) / 100),
+                tone: tone(fu, limitedAt: limitedAt),
                 valueText: MenuFormat.percent(fu) + " used",
                 accessibilityLabel: "\(label), \(WindowName.fiveHourTitle)" + words,
                 accessibilityValue: MenuFormat.percent(fu) + " used")

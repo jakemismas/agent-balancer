@@ -48,7 +48,6 @@ enum CopyLabel {
         case "link": return "Copy the command that links \(label)"
         case "add": return "Copy the command that adds \(label)"
         case "remove": return "Copy the command that removes \(label)"
-        case "run": return "Copy the command that runs \(label)"
         case "config":
             if words.count == 4, words[2] == "clear-main", !words[3].hasPrefix("-") {
                 return "Copy the command that removes the main role from \(words[3])"

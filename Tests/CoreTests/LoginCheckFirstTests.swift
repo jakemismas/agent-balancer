@@ -216,11 +216,11 @@ enum SeamRules {
     /// A home where each step after a sign-in reaches every target of its plan: the token account
     /// `lab`, a folder account `work` (not linked, so each status rebuild that sees no record of
     /// it drafts an event), `main` with a reading and a history file, a config backup, a writer's
-    /// leftover in the token folder, a `state/current.json` that does not parse and a rejection of
-    /// `lab` that a working new token ends. On a renewal `lab` is signed in once, with a launch
-    /// file to rewrite, one that does not parse, a leftover in its launch folder, a history file
-    /// whose last line does not parse and an events record that does not parse; on a first use it
-    /// has none.
+    /// leftover in the token folder, a `state/current.json` that does not parse, a rejection of
+    /// `lab` that a working new token ends and a full log. On a renewal `lab` is signed in once,
+    /// with a launch file to rewrite, one that does not parse, a leftover in its launch folder, a
+    /// history file whose last line does not parse and an events record that does not parse; on
+    /// a first use it has none.
     func home(renewal: Bool, lease: String = "l-0a0b0c0d") throws -> TestHome {
         let t = try TestHome()
         try t.installFake()
@@ -289,6 +289,11 @@ enum SeamRules {
         try writer.put(
             try EventLog.encoder().encode(rejections) + Data([0x0A]), folders: Layout.stateFolders,
             name: StatusBuilder.rejectionsName)
+        // A full log, so the rebuild after the sign-in moves it to its older copy.
+        let logged = try writer.info(folders: Layout.logsFolders, name: Layout.logName)?.size ?? 0
+        try writer.append(
+            Data(repeating: 0x2E, count: max(1, NoFollowWriter.logCap - Int(logged))),
+            folders: Layout.logsFolders, name: Layout.logName)
         try t.fake("setup-token.out", "Your token is \(Canaries.oauthRealShape())\n")
         return t
     }

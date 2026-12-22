@@ -35,6 +35,7 @@ exit 0
       "readingsAge" : null,
       "reserve" : null,
       "role" : "pool",
+      "sessionsShared" : null,
       "signIn" : {
         "command" : null,
         "endsAt" : "<time>",
@@ -91,6 +92,7 @@ exit 0
       "readingsAge" : null,
       "reserve" : null,
       "role" : "pool",
+      "sessionsShared" : null,
       "signIn" : {
         "command" : null,
         "endsAt" : "<time>",
@@ -129,6 +131,7 @@ exit 0
   },
   "schemaVersion" : 1,
   "settings" : {
+    "limitedAtPercent" : 95,
     "showFable" : false
   }
 }

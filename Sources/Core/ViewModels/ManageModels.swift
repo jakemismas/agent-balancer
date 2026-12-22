@@ -15,9 +15,23 @@ public enum ManageTips {
         "Opens your browser. The token goes straight to its file and is never shown, then one short check reads its use."
     public static let addTokenCommand =
         "Adds the account, then shows the command that signs it in. The token goes straight to its file and is never shown."
-    /// Add main role's tip: `config set-main` adds the role and moves it from no other account.
+    /// Add main role's tip: `config set-main` adds the role and moves it from no other account,
+    /// and a main account takes Fable launches only once a person allows them.
     public static let addMainRole =
-        "Gives this account the main role and its reserve. Other main accounts keep theirs."
+        "Gives this account the main role and its reserve, and turns its Fable launches off unless you allowed them. Other main accounts keep theirs."
+
+    /// The tip of the button that sets no-limit for five hours: what it does and how to undo it.
+    public static func noFiveHourLimit(label: String) -> String {
+        "This account then ranks by its weekly reset, as the others do. To undo it, run in Terminal: "
+            + ManageBuilder.noLimitOffCommand(label)
+    }
+
+    /// Share sessions' tip: whose chats reach each other once it is on.
+    public static let shareSessions =
+        "Chats on this account, your login account, your token accounts and any other account that shares can then list and message each other."
+    /// Stop sharing's tip, which its sheet says too.
+    public static let stopSharing =
+        "This account's chats then list and message only each other. Chats on your other accounts no longer see them."
 
     public static func tokenSignIn(mode: SignInMode, email: String?) -> String {
         let who = email.map { " Sign in as \($0)." } ?? ""
@@ -44,6 +58,7 @@ public enum ManageTips {
             addMainRole,
             tokenSignIn(mode: .run, email: email), tokenSignIn(mode: .showCommand, email: email),
             folderSignIn(email: email), sharedSettings(label: label),
+            noFiveHourLimit(label: label), shareSessions, stopSharing,
         ]
     }
 }
@@ -76,6 +91,17 @@ public struct RemoveControl: Equatable, Sendable {
 /// Add main role, on a pool account's Role row: it runs `config set-main <label>`, which adds the
 /// main role and takes it from no other account.
 public struct AddMainRoleControl: Equatable, Sendable {
+    public var enabled: Bool
+}
+
+/// A folder account's Shared sessions row and the buttons on it, each of which asks in a sheet
+/// before it runs `share-sessions`. While the link is broken both show: Share sessions makes it
+/// again, and Stop sharing gives it up.
+public struct SharedSessionsControl: Equatable, Sendable {
+    /// "On", "Off", "Broken", or "Not known" when the status has no value for it.
+    public var row: DetailRow
+    public var offersShare: Bool
+    public var offersStop: Bool
     public var enabled: Bool
 }
 
@@ -140,6 +166,8 @@ public struct ManagePanel: Equatable, Sendable {
     public var sharedOK: Bool
     public var sharedTip: String?
     public var linkCommand: String?
+    /// Whether a folder account shares its sessions. Nil on any other kind.
+    public var sharedSessions: SharedSessionsControl? = nil
     public var ends: EndChoice
     public var canChangeEnds: Bool
     public var endingSoonTip: String
@@ -153,6 +181,9 @@ public struct ManagePanel: Equatable, Sendable {
     public var expiring: SignInNoteModel? = nil
     /// The advice to set no-limit for five hours, with its command.
     public var fiveHour: FiveHourHintModel? = nil
+    /// Whether the button that runs that command is on. Nil where the window offers none: with no
+    /// advice, or on an account outside the pool, whose command is only shown.
+    public var setNoFiveHourLimit: Bool? = nil
     /// Label, kind, role, email and plan.
     public var account = AccountRows(
         label: DetailRow(name: "Label", value: ""), kind: DetailRow(name: "Kind", value: ""),
@@ -174,6 +205,9 @@ public struct ManagePanel: Equatable, Sendable {
     public var noLimit = DetailRow(name: "No 5-hour limit", value: "Off")
     /// Add main role, on a pool account only.
     public var addMainRole: AddMainRoleControl? = nil
+    /// On a pool account set as having no five-hour limit, the Terminal command that takes the
+    /// setting off, shown under Add main role: a main account would have no five-hour guard.
+    public var noGuardCommand: String? = nil
     /// On a main account, the Terminal command that takes its main role off, which the window
     /// shows with a Copy button and never runs.
     public var clearMainCommand: String? = nil
@@ -194,21 +228,26 @@ public struct ManagePanel: Equatable, Sendable {
 public struct ManageBar: Equatable, Sendable {
     public var command: String
     public var ok: Bool
-    /// The tool's first output line on success, or its scrubbed error text.
+    /// The tool's first output line on success, or its scrubbed error text. With `showsAnswer`,
+    /// every output line on success.
     public var text: String
     public var at: Date
     /// Set when a current tool did not accept the command: the bar shows its lines, and `text`
     /// holds them as one line.
     public var rejection: ToolRejection?
+    /// True when the bar draws the answer of a command that worked, as it draws an error.
+    public var showsAnswer: Bool
 
     public init(
-        command: String, ok: Bool, text: String, at: Date, rejection: ToolRejection? = nil
+        command: String, ok: Bool, text: String, at: Date, rejection: ToolRejection? = nil,
+        showsAnswer: Bool = false
     ) {
         self.command = command
         self.ok = ok
         self.text = text
         self.at = at
         self.rejection = rejection
+        self.showsAnswer = showsAnswer
     }
 }
 
@@ -293,4 +332,33 @@ public struct RemoveDraft: Equatable, Sendable {
         self.kind = kind
         self.email = email
     }
+}
+
+/// The open question whether a folder account starts (`on`) or stops sharing its sessions.
+public struct SharingDraft: Equatable, Sendable {
+    public var label: String
+    public var on: Bool
+    /// The email of the account it was asked for, so the answer never changes another account
+    /// that took the label since.
+    public var email: String?
+
+    public init(label: String, on: Bool, email: String? = nil) {
+        self.label = label
+        self.on = on
+        self.email = email
+    }
+}
+
+/// What the sheet with that question says, from the status as it is now.
+public struct SharingSheet: Equatable, Sendable {
+    public var title: String
+    public var text: String
+    /// Asks the person to close the account's live sessions, nil when it has none.
+    public var closeFirst: String?
+    /// Each of those sessions by its name and the start of its id.
+    public var sessions: [String]
+    public var button: String
+
+    /// The name of the row's button that opens the sheet and of the sheet's own.
+    public static func button(on: Bool) -> String { on ? "Share sessions" : "Stop sharing" }
 }

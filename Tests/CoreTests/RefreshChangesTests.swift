@@ -32,7 +32,8 @@ import Testing
             let words = MenuFormat.percent(used) + " used"
             return MeterModel(
                 name: name, kind: .solid(MenuBuilder.clamp(used) / 100),
-                tone: MenuBuilder.tone(used), valueText: words, accessibilityLabel: "lab, \(name)",
+                tone: MenuBuilder.tone(used, limitedAt: 95), valueText: words,
+                accessibilityLabel: "lab, \(name)",
                 accessibilityValue: words)
         case .estimate:
             let words = "up to 59% used (est.)"

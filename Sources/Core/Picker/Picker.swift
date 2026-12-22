@@ -263,7 +263,7 @@ public enum Picker {
         account: Account, model: PickModel, reading: Reading, used: Double, config: Config,
         now: Date
     ) -> FableVerdict {
-        if account.fable?.allowLaunches == false {
+        if !account.fableLaunchesAllowed {
             let place = account.role == Role.main ? "the main account" : "this account"
             return .no(
                 model == .fable

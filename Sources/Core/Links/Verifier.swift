@@ -97,6 +97,16 @@ public enum Verifier {
         return FolderFacts(verdict: .ok, sharesSettings: shares)
     }
 
+    /// The warning about a sessions link that is not in place, or nil. It is no failure: the
+    /// account keeps its settings and stays in every pick. A folder the checks refuse gives none,
+    /// since its own error names the fix.
+    public static func sessionsWarning(context: ToolContext, label: String) -> Issue? {
+        guard SessionsLink(context: context).state(label) == .broken,
+            FolderPaths.refusalIfAny(context: context, label: label) == nil
+        else { return nil }
+        return Issue(.sessionsLinkBroken, .warning, Messages.sessionsLinkBroken(label))
+    }
+
     /// The hook refusal text for a folder: it names `--all` because the folder is affected.
     static func folderSettingsText(_ issue: String) -> String {
         switch issue {
@@ -114,6 +124,28 @@ public enum Verifier {
         context: ToolContext, account: Account, runner: ClaudeRunner, settingsIssue: String?,
         now: Date, stopAtFirst: Bool
     ) -> (failures: [Failure], check: AccountCheck?) {
+        var found = linkFailures(
+            context: context, account: account, settingsIssue: settingsIssue,
+            stopAtFirst: stopAtFirst)
+        if stopAtFirst, !found.isEmpty { return (found, nil) }
+        let check = FolderKind().check(account: account, runner: runner, now: now)
+        // The folder check names a refused folder again; each text is shown once.
+        for issue in check.issues
+        where issue.severity == .error && !found.contains(where: { $0.text == issue.text }) {
+            found.append(
+                Failure(
+                    code: issue.code, reason: Display.safe(issue.text, limit: 200),
+                    text: issue.text))
+        }
+        return (found, check)
+    }
+
+    /// Checks 1 to 3 for one folder account, in the order and with the texts of `failures`: the
+    /// link facts, then `settingsIssue` when the folder shares the settings link. It reads the
+    /// link record and checks files by metadata, and starts no process.
+    public static func linkFailures(
+        context: ToolContext, account: Account, settingsIssue: String?, stopAtFirst: Bool
+    ) -> [Failure] {
         var found: [Failure] = []
         let facts = linkFacts(context: context, label: account.label)
         switch facts.verdict {
@@ -141,21 +173,11 @@ public enum Verifier {
             found.append(Failure(code: .checkFailed, reason: text, text: text))
         case .ok: break
         }
-        if stopAtFirst, !found.isEmpty { return (found, nil) }
+        if stopAtFirst, !found.isEmpty { return found }
         if facts.verdict != .notLinked, facts.sharesSettings, let issue = settingsIssue {
             let text = folderSettingsText(issue)
             found.append(Failure(code: .settingsChanged, reason: text, text: text))
         }
-        if stopAtFirst, !found.isEmpty { return (found, nil) }
-        let check = FolderKind().check(account: account, runner: runner, now: now)
-        // The folder check names a refused folder again; each text is shown once.
-        for issue in check.issues
-        where issue.severity == .error && !found.contains(where: { $0.text == issue.text }) {
-            found.append(
-                Failure(
-                    code: issue.code, reason: Display.safe(issue.text, limit: 200),
-                    text: issue.text))
-        }
-        return (found, check)
+        return found
     }
 }

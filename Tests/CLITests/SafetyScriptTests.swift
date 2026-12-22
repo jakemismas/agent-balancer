@@ -12,6 +12,10 @@ import Testing
 
     static let script = Support.root.appendingPathComponent("scripts/check-safety.sh")
 
+    /// The one line of the log move the write scan lets through, in `LogRotation.swift` only.
+    static let logMove =
+        "        guard rena" + "meat(dir, name, dir, copy) == 0 else { return false }\n"
+
     static func plants() -> [Plant] {
         let cl = "Clau" + "de"
         let verb = "gener" + "ated"
@@ -400,6 +404,29 @@ import Testing
             Plant(
                 rule: "write", path: "Sources/Core/Paths/NoFollowWriter.swift.c",
                 body: "try d.wri" + "te(to: u)\n"),
+            // The log move's one line passes only as itself, alone on its line, in its own file.
+            Plant(
+                rule: "write", path: "Sources/Core/Paths/LogRotation.swift",
+                body: "_ = rena" + "meat(a, b, a, c)\n"),
+            Plant(
+                rule: "write", path: "Sources/Core/Paths/LogRotation.swift",
+                body: logMove + "try d.wri" + "te(to: u)\n"),
+            Plant(
+                rule: "write", path: "Sources/Core/Paths/LogRotation.swift",
+                body: "_ = 1; " + logMove),
+            Plant(rule: "write", path: "Sources/Core/A/A.swift", body: logMove),
+            Plant(
+                rule: "write", path: "Sources/Core/Paths/LogRotation.swift/A.swift", body: logMove),
+            Plant(
+                rule: "delete", path: "Sources/Core/Paths/LogRotation.swift",
+                body: logMove + "_ = unlink" + "at(d, n, 0)\n"),
+            // A rename that takes flags moves a file too.
+            Plant(
+                rule: "write", path: "Sources/Core/A/A.swift",
+                body: "_ = rena" + "mex_np(a, b, 0)\n"),
+            Plant(
+                rule: "write", path: "Sources/Core/A/A.swift",
+                body: "_ = rena" + "meatx_np(d, a, d, b, 0)\n"),
             Plant(rule: "layout", path: "Sources/Core/X/a.c", body: "int a;\n"),
             Plant(rule: "layout", path: "Sources/Core/X/a.h", body: "int a;\n"),
             Plant(rule: "layout", path: "Plugins/P/P.swift", body: "let a = 1\n"),
@@ -638,6 +665,7 @@ import Testing
                 "Sources/Core/Paths/NoFollowWriter.swift",
                 "try d.wri" + "te(to: u)\nunlink" + "(p)\n_ = acl_set" + "_fd_np(fd, e, t)\n"
             ),
+            ("Sources/Core/Paths/LogRotation.swift", Self.logMove),
             (
                 "Sources/Core/Runner/ChildProcess.swift",
                 "let p = Pro" + "cess()\np.environment = env\n"

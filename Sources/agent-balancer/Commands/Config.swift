@@ -44,6 +44,10 @@ struct ConfigCommand: ParsableCommand {
                     print("  no-limit: \(Display.safe(names.joined(separator: ", ")))")
                 }
                 if let reserve = a.reserve { print("  reserve: \(reserve.summary)") }
+                if a.resolvedEngine == Engine.claude {
+                    let note = a.fable == nil ? " (default)" : ""
+                    print("  \(SetField.fableLaunches): \(a.fableLaunchesAllowed)\(note)")
+                }
                 if a.freePersonal == true { print("  free-personal: confirmed at add") }
                 if let group = a.modelGroup { print("  model-group: \(Display.safe(group))") }
             }
@@ -80,8 +84,17 @@ struct ConfigCommand: ParsableCommand {
                     config.accounts[index].reserve = .standard
                 }
             }
-            let reserve = config.account(label)?.reserve ?? .standard
-            print("'\(Display.safe(label))' is the main account. Reserve: \(reserve.summary).")
+            let account = config.account(label)
+            let reserve = account?.reserve ?? .standard
+            let safe = Display.safe(label)
+            print("'\(safe)' is the main account. Reserve: \(reserve.summary).")
+            if let account, account.resolvedEngine == Engine.claude, account.fable == nil,
+                !account.fableLaunchesAllowed
+            {
+                print(
+                    "Fable launches on '\(safe)' are off while it is the main account. To allow them, run `agent-balancer config set \(safe) \(SetField.fableLaunches) true`."
+                )
+            }
             Shared.rebuildStatus(context)
         }
     }
@@ -113,6 +126,7 @@ struct ConfigCommand: ParsableCommand {
             abstract: "Change one field.",
             discussion: """
                 config set <label> email|ends|ending-soon|label|no-limit <value>
+                config set <label> fable-launches true|false
                 config set <label> model-group <name>|none
                 config set refresh.backgroundMinutes <n>
                 config set menu.showFable true|false
@@ -120,10 +134,13 @@ struct ConfigCommand: ParsableCommand {
                 config set task.<name> claude,codex
                 An account keeps one end marker: `ends <date>` clears ending-soon, `ending-soon
                 true` clears the date, and `ends none` clears both. `no-limit five_hour` says the
-                account's plan has no 5-hour limit; `no-limit none` takes it back. Antigravity is
-                not verified with a real account yet and is off until `antigravity.enabled true`.
-                `model-group <name>` names the model group of an Antigravity account that `pick`
-                judges, and `model-group none` judges the most used group again.
+                account's plan has no 5-hour limit; `no-limit none` takes it back.
+                `fable-launches true|false` says whether `pick` may give a Claude Code account a
+                Fable launch; with neither, the main account takes none and a pool account may.
+                Antigravity is not verified with a real account yet and is off until
+                `antigravity.enabled true`. `model-group <name>` names the model group of an
+                Antigravity account that `pick` judges, and `model-group none` judges the most used
+                group again.
                 """)
 
         @Argument(parsing: .remaining) var words: [String] = []
@@ -170,6 +187,7 @@ struct ConfigCommand: ParsableCommand {
         }
 
         static let taskPrefix = "task."
+        static let fableLaunches = "fable-launches"
 
         /// `task.<name> claude,codex`: the engines a task may use, in the person's order. `none`
         /// takes the task back.
@@ -242,7 +260,7 @@ struct ConfigCommand: ParsableCommand {
             ]
             guard words.count == 3, !globalKeys.contains(words[0]) else {
                 throw ToolError(
-                    "Usage: config set <label> email|ends|ending-soon|label|no-limit <value>, or config set <label> model-group <name>|none, or config set refresh.backgroundMinutes <n>, or config set menu.showFable true|false, or config set antigravity.enabled true|false, or config set task.<name> claude,codex."
+                    "Usage: config set <label> email|ends|ending-soon|label|no-limit <value>, or config set <label> fable-launches true|false, or config set <label> model-group <name>|none, or config set refresh.backgroundMinutes <n>, or config set menu.showFable true|false, or config set antigravity.enabled true|false, or config set task.<name> claude,codex."
                 )
             }
             let label = words[0]
@@ -324,6 +342,14 @@ struct ConfigCommand: ParsableCommand {
                     }
                     account.modelGroup = value
                 }
+            case Self.fableLaunches:
+                guard account.resolvedEngine == Engine.claude else {
+                    throw ToolError("fable-launches applies only to Claude Code accounts.")
+                }
+                guard value == "true" || value == "false" else {
+                    throw ToolError("fable-launches must be true or false.")
+                }
+                account.fable = AccountFable(allowLaunches: value == "true")
             case "no-limit":
                 if value == "none" {
                     account.noLimit = nil
@@ -335,7 +361,7 @@ struct ConfigCommand: ParsableCommand {
                 }
             default:
                 throw ToolError(
-                    "Unknown field '\(Display.safe(field))'. Use email, ends, ending-soon, label or no-limit. An Antigravity account also takes model-group."
+                    "Unknown field '\(Display.safe(field))'. Use email, ends, ending-soon, label, no-limit or fable-launches. An Antigravity account also takes model-group."
                 )
             }
             config.accounts[index] = account

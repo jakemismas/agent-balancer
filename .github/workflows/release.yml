@@ -80,6 +80,40 @@ jobs:
         run: |
           scripts/package-release.sh --version "$VERSION" --owner "$OWNER" \
             --base-url "https://github.com/$REPO/releases/download/v$VERSION"
+      - name: Install the release formula from a local tap
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_FROM_API: "1"
+        run: |
+          shopt -s nullglob
+          archives=(build/release/agent-balancer-*-arm64.tar.gz)
+          if [ "${#archives[@]}" -ne 1 ]; then
+            echo "Expected one tool archive in build/release." >&2
+            exit 1
+          fi
+          archive="$PWD/${archives[0]}"
+          brew tap-new --no-git local/ab
+          tap="$(brew --repository local/ab)"
+          mkdir -p "$tap/Formula"
+          # Only the url changes, so Homebrew checks the archive that ships against the sha256.
+          awk -v url="  url \"file://$archive\"" '/^  url "/ { $0 = url } { print }' \
+            build/release/agent-balancer.rb > "$tap/Formula/agent-balancer.rb"
+          if [ "$(diff build/release/agent-balancer.rb "$tap/Formula/agent-balancer.rb" | grep -c '^[<>]')" != 2 ]; then
+            echo "The tap formula must differ from build/release/agent-balancer.rb in its url line only." >&2
+            exit 1
+          fi
+          # Homebrew 7 refuses a formula from an untrusted tap. Older Homebrew has no brew trust.
+          if brew trust --help >/dev/null 2>&1; then
+            brew trust --formula local/ab/agent-balancer
+          fi
+          brew install local/ab/agent-balancer
+          test "$(command -v agent-balancer)" = "$(brew --prefix)/bin/agent-balancer"
+          agent-balancer --version
+          test -f "$(brew --prefix)/share/agent-balancer/skill/agent-balancer/SKILL.md"
+          brew test local/ab/agent-balancer
+          brew info local/ab/agent-balancer | grep -q 'agent-balancer uninstall'
+          test ! -e "$HOME/.agent-balancer"
+          brew uninstall local/ab/agent-balancer
       - name: Attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

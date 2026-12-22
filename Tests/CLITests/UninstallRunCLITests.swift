@@ -81,6 +81,88 @@ extension PersonCommandsCLITests {
             ))
     }
 
+    /// The folder set aside goes back also when the link is gone already, such as one that the
+    /// person deleted, so the listing counts it too.
+    @Test(arguments: [false, true])
+    func uninstallListsTheSessionsLinkAndLeavesTheAccountItsOwnFolder(linkGone: Bool) throws {
+        let suite = FolderAccountsCLITests()
+        let cli = try suite.setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try suite.share(cli, "on").status == 0)
+        try suite.liveSession(cli, "0f8fad5b-d9cb-469f", name: "n")
+        let live = try cli.run(["uninstall"], stdin: "uninstall\n")
+        #expect(live.status == 1 && output(live.stderr).contains("chat 0f8fad5b"))
+        #expect(!output(live.stdout).contains("Type uninstall"))
+        #expect(try suite.destination(cli, "sessions") != nil)
+        try FileManager.default.removeItem(
+            at: cli.home.appendingPathComponent(".claude/sessions/0f8fad5b-d9cb-469f.json"))
+        if linkGone {
+            try FileManager.default.removeItem(atPath: suite.folderPath(cli) + "/sessions")
+        }
+        let gone = linkGone ? 1 : 0
+        let out = try cli.run(["uninstall"], stdin: "uninstall\n")
+        #expect(out.status == 0, "\(output(out.stderr))")
+        #expect(output(out.stdout).contains("\n  links: 3 listed, \(3 - gone) still in place\n"))
+        #expect(output(out.stdout).contains("Removed \(3 - gone) links. Kept \(gone) listed paths"))
+        // What the person agrees to names the one thing of theirs that moves.
+        #expect(
+            output(out.stdout).contains(
+                "\nAccounts whose own sessions folder goes back to its place, since their sharing ends: 1.\nAccount folders, every login and anything else the tool did not make stay where they are."
+            ), "\(output(out.stdout))")
+        #expect(!output(out.stdout).contains("earlier sessions folders"))
+        #expect(try suite.hasOwnSessions(cli))
+        #expect(cli.read("links.json").isEmpty)
+    }
+
+    @Test func uninstallNamesASessionsFolderThatCouldNotGoBack() throws {
+        let suite = FolderAccountsCLITests()
+        let cli = try suite.setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try suite.share(cli, "on").status == 0)
+        let aside = try suite.folderPath(cli) + "/sessions-before-sharing"
+        #expect(chflags(aside, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(aside, 0) }
+        let shown = output(try cli.run(["uninstall"], stdin: "uninstall\n").stdout)
+        #expect(shown.contains("Removed 3 links. Kept 0 listed paths"))
+        #expect(
+            shown.contains(
+                "\nThese earlier sessions folders of accounts stay under the name they were kept under: `~/.agent-balancer/accounts/spare/.claude/sessions-before-sharing`.\n"
+            ), "\(shown)")
+    }
+
+    @Test func uninstallNamesASessionsLinkItCouldNotTakeOut() throws {
+        let suite = FolderAccountsCLITests()
+        let cli = try suite.setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try suite.share(cli, "on").status == 0)
+        let folder = try suite.folderPath(cli)
+        chmod(folder, 0o500)
+        defer { chmod(folder, 0o700) }
+        let shown = output(try cli.run(["uninstall"], stdin: "uninstall\n").stdout)
+        #expect(
+            shown.contains(
+                "\nThese `sessions` links could not be taken out, and each leads into the default folder's sessions until you end the account's chats and then delete it: `~/.agent-balancer/accounts/spare/.claude/sessions`.\n"
+            ), "\(shown)")
+        #expect(try suite.destination(cli, "sessions") != nil)
+    }
+
+    @Test func uninstallSaysThatLinksItCannotReadStay() throws {
+        let suite = FolderAccountsCLITests()
+        let cli = try suite.setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try suite.share(cli, "on").status == 0)
+        try Data(#"{"schemaVersion":1,"sessionsLinks":[{"path":7}]}"#.utf8).write(
+            to: cli.dataRoot.appendingPathComponent("links.json"))
+        let out = try cli.run(["uninstall"], stdin: "uninstall\n")
+        #expect(out.status == 0, "\(output(out.stderr))")
+        // Before the typed word and after the removal.
+        let said =
+            "\nlinks.json cannot be read in full, so a link it lists may stay in an account folder. A `sessions` link that stays leads into the default folder's sessions until you end the account's chats and then delete it.\n"
+        #expect(
+            output(out.stdout).components(separatedBy: said).count == 3, "\(output(out.stdout))")
+        #expect(try suite.destination(cli, "sessions") != nil)
+    }
+
     @Test func uninstallSaysWhenTheLeaseFileCannotBeRead() throws {
         let cli = try setUp(token: Canary.realShapeToken())
         defer { cli.cleanup() }

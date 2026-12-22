@@ -116,10 +116,26 @@ struct HookRecordFile: Codable, Equatable {
     var links: [LinkEntry]?
     /// The folder accounts a `link` run completed for. An empty manifest still counts as linked.
     var linkedLabels: [String]?
+    /// The sessions link of each folder account that shares its sessions (`SessionsLink`). Apart
+    /// from `links`, so an account without one is still fully linked.
+    var sessionsLinks: [LinkEntry]?
+}
+
+extension HookRecordFile {
+    /// A sessions link list that does not decode reads as none: it never hides the hook record or
+    /// the links, which would keep every account out of a pick.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
+        defaultFolder = try c.decodeIfPresent(DefaultFolderRecord.self, forKey: .defaultFolder)
+        links = try c.decodeIfPresent([LinkEntry].self, forKey: .links)
+        linkedLabels = try c.decodeIfPresent([String].self, forKey: .linkedLabels)
+        sessionsLinks = (try? c.decodeIfPresent([LinkEntry].self, forKey: .sessionsLinks)) ?? nil
+    }
 }
 
 /// The five things a folder account may share with the shared source, in the order they are
-/// linked. Nothing else is ever linked.
+/// linked. `link` links nothing else; the sessions link is apart (`SessionsLink`).
 public enum SharedItems {
     public struct Item: Equatable, Sendable {
         public let name: String
@@ -370,20 +386,21 @@ public struct HookRecord: Sendable {
         return file
     }
 
-    /// What a save keeps of the file as it stands: the link list, the linked labels and the
-    /// default folder's record. A file whose link list or linked labels cannot be decoded stops
+    /// What a save keeps of the file as it stands: the link lists, the linked labels and the
+    /// default folder's record. A file whose link lists or linked labels cannot be decoded stops
     /// every save. One whose default folder record cannot be decoded stops a links save, and only
     /// the save of a new default folder record, which replaces it, goes ahead.
     private struct Kept: Decodable {
         var schemaVersion: Int?
         var links: [LinkEntry]?
         var linkedLabels: [String]?
+        var sessionsLinks: [LinkEntry]?
         var defaultFolder: DefaultFolderRecord?
         /// True when a `defaultFolder` value is present and does not decode.
         var defaultFolderUnreadable = false
 
         enum CodingKeys: String, CodingKey {
-            case schemaVersion, links, linkedLabels, defaultFolder
+            case schemaVersion, links, linkedLabels, sessionsLinks, defaultFolder
         }
 
         init(from decoder: Decoder) throws {
@@ -391,6 +408,7 @@ public struct HookRecord: Sendable {
             schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion)
             links = try c.decodeIfPresent([LinkEntry].self, forKey: .links)
             linkedLabels = try c.decodeIfPresent([String].self, forKey: .linkedLabels)
+            sessionsLinks = try c.decodeIfPresent([LinkEntry].self, forKey: .sessionsLinks)
             if c.contains(.defaultFolder), !(try c.decodeNil(forKey: .defaultFolder)) {
                 do {
                     let record = try c.decode(DefaultFolderRecord.self, forKey: .defaultFolder)
@@ -413,7 +431,7 @@ public struct HookRecord: Sendable {
     }
 
     private static let unreadableText =
-        "links.json cannot be read, so nothing was saved and the file is unchanged. Move links.json aside, run `agent-balancer link --accept-source-change` to record the hooks again, then run `agent-balancer link <label>` again for each folder account."
+        "links.json cannot be read, so nothing was saved and the file is unchanged. Move links.json aside, run `agent-balancer link --accept-source-change` to record the hooks again, then run `agent-balancer link <label>` again for each folder account. Also end the chats of each account that shares its sessions, then delete the `sessions` link in its folder, because the tool no longer knows that link. If an earlier folder is kept beside it as `\(SessionsLink.asideName)`, rename that folder to `sessions`."
 
     private static let unreadableDefaultText =
         "The hook record in links.json cannot be read, so nothing was saved and the file is unchanged. Run `agent-balancer link --accept-source-change` to record the hooks again. The links stay listed."
@@ -429,9 +447,13 @@ public struct HookRecord: Sendable {
         return parsed
     }
 
+    /// Refuses, with the fix, when part of `links.json` cannot be read. The readers show such a
+    /// file as one that lists nothing. A file that is not there passes.
+    func requireReadable() throws { _ = try kept() }
+
     /// Holds one lock for a whole read-modify-write of `links.json`, so two writers never lose
     /// each other's change.
-    private func locked<T>(_ body: () throws -> T) throws -> T {
+    func locked<T>(_ body: () throws -> T) throws -> T {
         guard
             let lock = try writer.acquireLock(
                 folders: Layout.locksFolders, name: Layout.linksLockName, wait: 30)
@@ -468,7 +490,8 @@ public struct HookRecord: Sendable {
                     schemaVersion: 1,
                     defaultFolder: DefaultFolderRecord(
                         disableAllHooks: facts.hooksOff, hooks: facts.hooks),
-                    links: old.links, linkedLabels: old.linkedLabels))
+                    links: old.links, linkedLabels: old.linkedLabels,
+                    sessionsLinks: old.sessionsLinks))
         }
     }
 
@@ -493,7 +516,20 @@ public struct HookRecord: Sendable {
         try saveFile(
             HookRecordFile(
                 schemaVersion: 1, defaultFolder: old.defaultFolder, links: others + entries,
-                linkedLabels: labels.sorted()))
+                linkedLabels: labels.sorted(), sessionsLinks: old.sessionsLinks))
+    }
+
+    /// Lists `entry` as the account's sessions link, or none with nil, and keeps the rest of the
+    /// file. The caller holds the links lock.
+    func saveSessionsLinkHeld(label: String, entry: LinkEntry?) throws {
+        let old = try kept()
+        let all =
+            (old.sessionsLinks ?? []).filter { location(of: $0)?.folders[1] != label }
+            + (entry.map { [$0] } ?? [])
+        try saveFile(
+            HookRecordFile(
+                schemaVersion: 1, defaultFolder: old.defaultFolder, links: old.links,
+                linkedLabels: old.linkedLabels, sessionsLinks: all.isEmpty ? nil : all))
     }
 
     /// What `links.json` holds for one folder account: its listed links and whether it is marked
@@ -507,6 +543,10 @@ public struct HookRecord: Sendable {
         LinkState(entries: entries(for: label), linked: isLinked(label))
     }
 
+    static func changedMeanwhileText(_ label: String) -> String {
+        "The links of '\(Display.safe(label, limit: 32))' changed after you were shown them, so nothing was changed. Run the command again."
+    }
+
     /// Runs `body` under the links lock when the account's record is still `expected`, the state a
     /// person approved a change against. Otherwise nothing runs and nothing is written. The lock
     /// is not held while a person is asked, only from this check to the final save.
@@ -515,12 +555,10 @@ public struct HookRecord: Sendable {
         _ body: (_ save: (_ entries: [LinkEntry], _ linked: Bool) throws -> Void) throws -> T
     ) throws -> T {
         try locked {
-            // Refuses before anything else runs when part of the file cannot be read.
-            _ = try kept()
+            // Before anything else runs.
+            try requireReadable()
             guard linkState(for: label) == expected else {
-                throw ToolError(
-                    "The links of '\(Display.safe(label, limit: 32))' changed after you were shown them, so nothing was changed. Run the command again."
-                )
+                throw ToolError(Self.changedMeanwhileText(label))
             }
             return try body { entries, linked in
                 try saveLinksHeld(label: label, entries: entries, linked: linked)
@@ -530,13 +568,14 @@ public struct HookRecord: Sendable {
 
     /// Forgets every folder account's links and linked mark, keeping the default folder's record.
     /// `uninstall` calls it after the links are removed, so a file that stays says nothing is linked.
+    /// Each sessions link is forgotten as it is taken out (`SessionsLink.turnAllOff`).
     public func forgetAllLinks() throws {
         try locked {
             let old = try kept()
             try saveFile(
                 HookRecordFile(
-                    schemaVersion: 1, defaultFolder: old.defaultFolder, links: [], linkedLabels: [])
-            )
+                    schemaVersion: 1, defaultFolder: old.defaultFolder, links: [], linkedLabels: [],
+                    sessionsLinks: old.sessionsLinks))
         }
     }
 
@@ -691,6 +730,9 @@ public struct HookRecord: Sendable {
 
     /// The links `links.json` lists, or none when the record is missing or unreadable.
     public func listedLinks() -> [LinkEntry] { loadFile()?.links ?? [] }
+
+    /// The sessions links `links.json` lists, or none when that list is missing or unreadable.
+    func listedSessionsLinks() -> [LinkEntry] { loadFile()?.sessionsLinks ?? [] }
 
     /// Where a listed link sits as folders under the data folder, or nil when it is not directly
     /// inside `accounts/<label>/.claude/`. Nothing outside the data folder is ever named. A path

@@ -5,7 +5,7 @@ import Testing
 
 /// The menu's refresh line and the Manage accounts bar show a failed command's text by one rule:
 /// its first line, with tokens cut, through the display-safe pass and cut at 240 characters,
-/// except a failed remove's, which the bar shows whole.
+/// except a failed remove's and a failed change of sharing's, which the bar shows whole.
 @Suite struct FirstLineTests {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -163,15 +163,30 @@ import Testing
         )
     }
 
-    /// A failed remove names each command its rerun needs, so the bar keeps its whole line; any
-    /// other failed command's line is cut at 240 characters.
-    @Test @MainActor func onlyAFailedRemoveShowsItsWholeLineInTheBar() async throws {
+    /// A failed remove names each command its rerun needs, and a refusal to change sharing each
+    /// session to end, so the bar keeps their whole line; any other failed command's line is cut at
+    /// 240 characters.
+    @Test @MainActor func onlyAFailedRemoveOrChangeOfSharingShowsItsWholeLineInTheBar()
+        async throws
+    {
         let long = (0..<60).map { "step\($0)" }.joined(separator: " ")
         #expect(long.count > 240)
         let fake = try Fake(long + "\nnext\n")
-        #expect(await fake.barLine(.removeAccount(label: "spare")) == long)
+        for whole in [
+            ManageCommand.removeAccount(label: "spare"), .shareSessions(label: "spare", on: true),
+            .shareSessions(label: "spare", on: false),
+        ] {
+            #expect(await fake.barLine(whole) == long, "\(whole)")
+        }
         let cutLine = String(long.prefix(240)) + "..."
-        #expect(await fake.barLine(Self.ending) == cutLine)
+        for cut in [
+            Self.ending, .setEnds(label: "spare", date: nil), .setMain(label: "spare"),
+            .setNoFiveHourLimit(label: "spare"), .setShowFable(true), .login(label: "spare"),
+            .loginBrowser(label: "spare"),
+            .add(label: "new", email: nil, kind: Kind.token, end: .never),
+        ] {
+            #expect(await fake.barLine(cut) == cutLine, "\(cut)")
+        }
         #expect(await fake.menuLine() == cutLine)
     }
 }

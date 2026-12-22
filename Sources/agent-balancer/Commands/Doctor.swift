@@ -128,7 +128,7 @@ struct DoctorCommand: ParsableCommand {
                     // The sign-in check above already named the folder and its fix.
                     failed = true
                 }
-                print("  trust: \(Messages.trustStep)")
+                if let line = Shared.sharingLine(context, account.label) { print("  " + line) }
                 print("  note: \(Messages.notCarriedOver)")
             }
         }
@@ -167,11 +167,17 @@ struct DoctorCommand: ParsableCommand {
 
         let sessions = SessionsReader.read(context: context)
         if !sessions.clean {
-            print("sessions: some session records could not be read, so in-use is unknown")
+            let places = sessions.unread.joined(separator: ", ")
+            print(
+                Display.safe(
+                    "sessions: these records could not be read, so in-use is unknown: \(places).",
+                    limit: 1200))
         }
+        let unplaced = sessions.live.filter(\.unplaced)
+        if !unplaced.isEmpty { print(Messages.sessionsUnplaced(unplaced)) }
         var namesUnchecked = false
         for session in sessions.live {
-            let id = Display.safe(String(session.id.prefix(8)), limit: 8)
+            let id = Messages.shortId(session)
             let found = session.refs.map { LaunchFiles.presence(context: context, ref: $0) }
             // A launch file that cannot be checked may hold a token, so it is never called gone.
             if found.contains(.unchecked) {

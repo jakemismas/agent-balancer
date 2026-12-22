@@ -79,7 +79,7 @@ import Testing
             _ = try service.prepareRun(label: "main", arguments: [], printOnly: true)
             Issue.record("the run started while the lock was held")
         } catch {
-            #expect(ToolError.text(of: error) == "Another pick is running. Try again in a moment.")
+            #expect(ToolError.text(of: error) == Messages.pickBusy)
         }
         #expect(launchFiles(t).isEmpty)
     }

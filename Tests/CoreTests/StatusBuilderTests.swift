@@ -415,6 +415,31 @@ import Testing
         #expect(both.document.next.all.reason == "Soonest weekly reset: resets \(resets).")
     }
 
+    @Test func nextFableLeavesOutAMainAccountWithNoFableKey() throws {
+        var obs = StatusObservations()
+        obs.auth["main"] = AuthObservation(
+            error: nil, planTier: "max_20x", loginExpiresAt: now.addingTimeInterval(30 * 86_400),
+            signedIn: true)
+        let pool = account("pool-a", kind: Kind.token)
+        var later = reading()
+        later.windows[WindowName.sevenDay]?.resetsAt = now.addingTimeInterval(3 * 86_400)
+        func next(_ fable: AccountFable?) -> (all: NextChoice, fable: NextChoice) {
+            var main = account(role: Role.main)
+            main.fable = fable
+            let built = build(
+                [main, pool], readings: ["main": reading(), "pool-a": later], observations: obs,
+                tokens: ["pool-a": TokenInfo(usable: true, modified: now)])
+            return (built.document.next.all, built.document.next.fable)
+        }
+        for fable in [nil, AccountFable(allowLaunches: false)] {
+            #expect(next(fable).all.label == "main")
+            #expect(next(fable).fable.label == "pool-a")
+        }
+        let allowed = next(AccountFable(allowLaunches: true))
+        #expect(allowed.all.label == "main")
+        #expect(allowed.fable.label == "main")
+    }
+
     // MARK: The reserve answer at its edges
 
     func launchAllowed(points: [ReservePoint], margin: Int, weekly: Double) -> Bool? {
@@ -438,6 +463,38 @@ import Testing
         #expect(launchAllowed(points: points, margin: 5, weekly: 45) == true)
         #expect(launchAllowed(points: points, margin: 5, weekly: 45.1) == false)
         #expect(launchAllowed(points: points, margin: 0, weekly: 0) == true)
+    }
+
+    // MARK: The log
+
+    /// Both lines are written under the history lock, so each moves a log it would take past its
+    /// cap: one about a damaged rejections file, one about a records lock that stayed held.
+    @Test(arguments: [true, false])
+    func aLineWrittenUnderTheHistoryLockMovesAFullLogFirst(damaged: Bool) throws {
+        let t = try TestHome()
+        try ConfigStore(context: t.context).save(Config(accounts: [account()]))
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        let full = Data(repeating: 0x2E, count: NoFollowWriter.logCap)
+        try writer.put(full, folders: Layout.logsFolders, name: Layout.logName)
+        var held: FileLock?
+        if damaged {
+            try writer.put(
+                Data("not json".utf8), folders: Layout.stateFolders,
+                name: StatusBuilder.rejectionsName)
+        } else {
+            held = try writer.acquireLock(
+                folders: Layout.locksFolders, name: StatusBuilder.recordsLockName, wait: 1)
+        }
+        defer { held?.release() }
+        let document = try StatusBuilder.rebuild(context: t.context, now: now, lockWait: 0.1)
+        #expect((document != nil) == damaged)
+        let reader = NoFollowReader(root: t.context.dataRoot)
+        let copy = try reader.read(
+            folders: Layout.logsFolders, name: NoFollowWriter.olderCopy(of: Layout.logName))
+        #expect(copy == full)
+        let log = try #require(try reader.read(folders: Layout.logsFolders, name: Layout.logName))
+        let line = damaged ? "token-rejections.json could not be read" : "lock stayed held"
+        #expect(log.count < 1_000 && String(decoding: log, as: UTF8.self).contains(line))
     }
 
     // MARK: In use

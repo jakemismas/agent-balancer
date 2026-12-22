@@ -2,11 +2,12 @@ import Foundation
 
 /// When a refresh runs the Fable probe (docs/ARCHITECTURE.md section 4A.6).
 public enum FableMode: Equatable, Sendable {
-    /// Once a day per account, counting only a probe whose result was taken. What `refresh` does.
+    /// Once a day per account, counting only a probe whose result was taken, and again after an
+    /// early reset of the week. What `refresh` does.
     case daily
     /// Never. A pick that is not for Fable.
     case none
-    /// A pick for Fable: once a day, and also when all-models use has risen by
+    /// A pick for Fable: as `daily`, and also when all-models use has risen by
     /// `fable.recheckAfterWeeklyRisePercent` since the Fable reading, or the Fable window has reset.
     case forPick
 }
@@ -455,7 +456,8 @@ public struct Refresher: Sendable {
 
     /// What a check of `account` does under the data folder (`steps`): it reads the config and
     /// the stored reading, opens the account's probe lock, makes its probe folder in `probe/` and
-    /// removes it, as each probe does with its own, and writes the reading over the stored one;
+    /// removes it, as each probe does with its own, and writes the reading over the stored one,
+    /// adding a line to the log when what it replaces was not a reading (`saveFromReader`);
     /// it also opens the token folder for a token account, or the account's folders for a folder
     /// account. The token file it reads is the one the token save makes in that folder, a new
     /// file the save's own plan proves the reader can open there. When it keeps rejections
@@ -467,6 +469,7 @@ public struct Refresher: Sendable {
             .file(Layout.locksFolders, Layout.lockName(account.label), [.lock]),
             .scratch(Layout.probeFolders, prefix: Layout.probeFolderPrefix, staleAfter: staleAfter),
             .file(Layout.readingsFolders, Layout.readingName(account.label), [.read, .replace]),
+            .file(Layout.logsFolders, Layout.logName, [.append]),
         ]
         if account.kind == Kind.token {
             targets.append(.folder(TokenPaths.folders, [.open]))
@@ -485,8 +488,8 @@ public struct Refresher: Sendable {
     }
 
     /// A Fable probe runs when `fable.probe` is on, a reading is stored and the last Fable probe
-    /// was more than a day ago. `--force` does not lift this limit, because a Fable probe costs
-    /// cents rather than fractions of one.
+    /// was more than a day ago, or its time went with an early reset of the week. `--force` does
+    /// not lift this limit, because a Fable probe costs cents rather than fractions of one.
     func fableDue(_ stored: Reading, now: Date) -> Bool {
         fableDue(stored, now: now, mode: .daily)
     }

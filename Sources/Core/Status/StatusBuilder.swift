@@ -20,10 +20,12 @@ struct TokenInfo: Sendable {
     var stamp: String? = nil
 }
 
-/// What the status shows for one folder account: the manifest verdict and the folder as `~` text.
+/// What the status shows for one folder account: the manifest verdict, the folder as `~` text and
+/// whether the account shares its sessions, nil when the tool cannot say.
 struct FolderInfo: Sendable {
     var facts: FolderFacts
     var display: String
+    var sessions: SessionsLink.State? = .off
 }
 
 /// Merges readings, sign-in checks and in-use sessions into the status document, and rebuilds
@@ -83,7 +85,7 @@ public enum StatusBuilder {
         let loginLabel = config.loginAccount?.label
         for session in sessions.live {
             var labels = Set(session.refs.map(\.label))
-            // A session in an account's own folder counts toward that account.
+            // A session a folder account holds counts toward that account.
             if let owner = session.folderLabel {
                 labels = [owner]
             } else if labels.isEmpty, let loginLabel {
@@ -106,7 +108,13 @@ public enum StatusBuilder {
 
         let retention = config.history.retentionDays
         for account in config.accounts {
-            let known = byKey[account.accountKey]?.entry
+            var known = byKey[account.accountKey]?.entry
+            if observations.readingDropped.contains(account.label) {
+                // A limit kept through an error goes too, and a new one gets its own start.
+                known?.limitedWindow = nil
+                known?.limitedUntil = nil
+                known?.limitedSince = nil
+            }
             let reading = readings[account.label]
             let probe = observations.probe(for: account)
             let entry = Transitions.observed(
@@ -144,6 +152,11 @@ public enum StatusBuilder {
                     + " a launch file that cannot be checked. Run `agent-balancer doctor` in Terminal."
                 evaluation.warnings.append(Issue(.launchFileUnchecked, .warning, text))
             }
+            if folders[account.label]?.sessions == .broken {
+                evaluation.warnings.append(
+                    Issue(
+                        .sessionsLinkBroken, .warning, Messages.sessionsLinkBroken(account.label)))
+            }
 
             if known == nil {
                 events.append(
@@ -152,13 +165,11 @@ public enum StatusBuilder {
                         type: EventType.accountAdded, code: nil, window: nil, resetsAt: nil,
                         notBefore: nil, text: "Account added."))
             }
-            var drafted = Transitions.event(
+            var drafted = Transitions.events(
                 previous: known, account: account, evaluation: evaluation, now: now)
             // The old sign-in's limit went with its reading; it did not clear.
-            if drafted?.type == EventType.limitCleared,
-                observations.readingDropped.contains(account.label)
-            {
-                drafted = nil
+            if observations.readingDropped.contains(account.label) {
+                drafted.removeAll { $0.type == EventType.limitCleared }
             }
 
             var next = entry
@@ -171,11 +182,16 @@ public enum StatusBuilder {
             }
             next.state = evaluation.state
             next.code = code
-            if evaluation.state == "limited" {
+            switch evaluation.state {
+            case "limited":
                 next.limitedWindow = evaluation.limitedWindow
                 next.limitedUntil = evaluation.limitedUntil
-                next.limitedSince = known?.state == "limited" ? (known?.limitedSince ?? now) : now
-            } else {
+                let held = known?.state == "limited" || known?.limitedWindow != nil
+                next.limitedSince = held ? (known?.limitedSince ?? now) : now
+            case "error", "ended":
+                // The limit stays through the error, so its recovery can say whether it cleared.
+                break
+            default:
                 next.limitedWindow = nil
                 next.limitedUntil = nil
                 next.limitedSince = nil
@@ -190,19 +206,21 @@ public enum StatusBuilder {
                 // An older reading, put back or read after a clock change, never dates it earlier.
                 next.lastReadingAt = max(next.lastReadingAt ?? seen, seen)
             }
-            if drafted == nil, let expires = evaluation.signIn?.endsAt,
+            if drafted.isEmpty, let expires = evaluation.signIn?.endsAt,
                 let warning = evaluation.warnings.first(where: { $0.code == .loginExpiring })
             {
                 let day = Self.day(expires)
                 if day != entry.expiringNotified {
-                    drafted = EventDraft(
-                        label: account.label, accountKey: account.accountKey,
-                        type: EventType.loginExpiring, code: nil, window: nil, resetsAt: nil,
-                        notBefore: known?.lastReadingAt, text: warning.text)
+                    drafted = [
+                        EventDraft(
+                            label: account.label, accountKey: account.accountKey,
+                            type: EventType.loginExpiring, code: nil, window: nil, resetsAt: nil,
+                            notBefore: known?.lastReadingAt, text: warning.text)
+                    ]
                     next.expiringNotified = day
                 }
             }
-            if let drafted { events.append(drafted) }
+            events += drafted
             if observations.tokenReplaced.contains(account.label) {
                 events.append(
                     EventDraft(
@@ -231,8 +249,7 @@ public enum StatusBuilder {
                 ? InUseStatus(
                     count: sessionsHere.count,
                     sessions: sessionsHere.map {
-                        SessionStatus(
-                            id: Display.safe(String($0.id.prefix(8)), limit: 8), name: $0.name)
+                        SessionStatus(id: Messages.shortId($0), name: $0.name)
                     }, unknown: false) : .unknownValue
             let row = Self.row(
                 account: account, config: config, reading: reading, entry: next,
@@ -274,7 +291,8 @@ public enum StatusBuilder {
         let document = StatusDocument(
             generatedAt: now, banner: banner, accounts: rows,
             next: NextStatus(all: choice(all), fable: choice(fable)),
-            settings: StatusSettings(showFable: config.showFable))
+            settings: StatusSettings(
+                showFable: config.showFable, limitedAtPercent: config.picker.limitedAtPercent))
         return StatusBuild(document: document, current: current, events: events, history: history)
     }
 
@@ -367,7 +385,8 @@ public enum StatusBuilder {
             label: account.label, email: account.email, role: account.role, kind: account.kind,
             fullLogin: Kind.hasFullLogin(account.kind), configDir: folder?.display,
             accountKey: account.accountKey, endingSoon: account.endingSoon == true,
-            linked: folder.map { $0.facts.verdict == .ok }, state: e.state,
+            linked: folder.map { $0.facts.verdict == .ok },
+            sessionsShared: folder?.sessions.map { $0 == .shared }, state: e.state,
             stateSince: showSince ? entry.since : nil, limited: limited,
             error: e.error.map { StatusIssue(code: $0.code.rawValue, text: $0.text) },
             warnings: e.warnings.map { StatusIssue(code: $0.code.rawValue, text: $0.text) },
@@ -444,12 +463,18 @@ public enum StatusBuilder {
         // The token records also change outside this lock, as a probe's rejection is kept, so
         // their own lock is held only while they are read here and saved at the end, and a
         // rebuild that stalls in between does not hold up that write.
-        guard let read = try readRecords(context: context, writer: writer, wait: wait) else {
+        guard let read = try readRecords(context: context, writer: writer, wait: wait, held: lock)
+        else {
             return nil
         }
         afterRecordsRead()
 
         let fullConfig = try ConfigStore(context: context).loadRequired()
+        // Lines written without the history lock can take the tool log past its cap, so a rebuild
+        // that gets this far moves it, though it may log no line.
+        _ = try? writer.rotate(
+            folders: Layout.logsFolders, name: Layout.logName, adding: 0, cap: NoFollowWriter.logCap
+        )
         // `accounts[]` and everything built from it stay the accounts of `claude`.
         let config = fullConfig.claudeOnly
         let store = ReadingStore(context: context)
@@ -480,7 +505,8 @@ public enum StatusBuilder {
                 file.dropUnsoundCause()
                 previous = file
             } else {
-                Self.log(context, "state/current.json did not parse and was started over")
+                Self.log(
+                    context, "state/current.json did not parse and was started over", held: lock)
             }
         }
         let sessions = SessionsReader.read(context: context)
@@ -488,9 +514,16 @@ public enum StatusBuilder {
         let provider = ProviderSeam.make(context: context, config: config).provider
         for account in config.accounts where account.kind == Kind.folder {
             guard let dir = provider.homeFolder(of: account) else { continue }
+            let facts = Verifier.linkFacts(context: context, label: account.label)
+            let link = SessionsLink(context: context)
+            var sessions: SessionsLink.State? = link.state(account.label)
+            // A folder the checks refuse already says so, with its own fix. The system may still
+            // follow the link in it.
+            if sessions == .broken, case .refused = facts.verdict { sessions = nil }
+            // The account shares whatever sessions a link that no list names leads to.
+            if sessions == .off, link.hasOtherLink(account.label) { sessions = nil }
             folders[account.label] = FolderInfo(
-                facts: Verifier.linkFacts(context: context, label: account.label),
-                display: context.display(dir))
+                facts: facts, display: context.display(dir), sessions: sessions)
         }
         // One read of each launch file, so a file that changes between two reads is never gone.
         var presences: [LaunchRef: LaunchFiles.Presence] = [:]
@@ -540,10 +573,14 @@ public enum StatusBuilder {
         // saved lets the next rebuild detect them again instead of losing them.
         var eventsSaved = true
         do {
-            for note in try events.append(built.events, now: now) { Self.log(context, note) }
+            for note in try events.append(built.events, now: now) {
+                Self.log(context, note, held: lock)
+            }
         } catch {
             eventsSaved = false
-            Self.log(context, "events step failed: \((error as? ToolError)?.message ?? "unknown")")
+            Self.log(
+                context, "events step failed: \((error as? ToolError)?.message ?? "unknown")",
+                held: lock)
         }
         let history = ReadingHistory(context: context)
         // A label whose line could not be saved keeps its old signature, so the next rebuild
@@ -552,15 +589,16 @@ public enum StatusBuilder {
             do {
                 let written = try history.append(item.line, label: item.label)
                 if written.dropped > 0 {
-                    Self.log(context, Self.droppedText(written.dropped, label: item.label))
+                    Self.log(
+                        context, Self.droppedText(written.dropped, label: item.label), held: lock)
                 }
             } catch {
                 current.accounts[item.label]?.historyAt = item.priorAt
                 current.accounts[item.label]?.historySignature = item.priorSignature
                 Self.log(
                     context,
-                    "history append failed for \(item.label): \((error as? ToolError)?.message ?? "unknown")"
-                )
+                    "history append failed for \(item.label): \((error as? ToolError)?.message ?? "unknown")",
+                    held: lock)
             }
         }
         do {
@@ -584,15 +622,17 @@ public enum StatusBuilder {
             if due && eventsSaved, let newest {
                 let from = min(now, newest)
                 try events.prune(retentionDays: days, now: from) { count in
-                    Self.log(context, Self.droppedText(count, label: nil))
+                    Self.log(context, Self.droppedText(count, label: nil), held: lock)
                 }
                 try history.prune(retentionDays: days, now: from) { label, count in
-                    Self.log(context, Self.droppedText(count, label: label))
+                    Self.log(context, Self.droppedText(count, label: label), held: lock)
                 }
                 current.prunedAt = now
             }
         } catch {
-            Self.log(context, "history step failed: \((error as? ToolError)?.message ?? "unknown")")
+            Self.log(
+                context, "history step failed: \((error as? ToolError)?.message ?? "unknown")",
+                held: lock)
         }
         let savedState: Bool
         if let records = try writer.acquireLock(
@@ -601,13 +641,15 @@ public enum StatusBuilder {
             defer { records.release() }
             savedState = try saveRecords(
                 context: context, read: read, config: config, current: current,
-                observations: observations, eventsSaved: eventsSaved,
+                observations: observations, eventsSaved: eventsSaved, held: lock,
                 seen: tokens.reduce(into: [:]) { seen, item in
                     seen[item.key] = Transitions.TokenSeen(
                         stamp: item.value.stamp, reading: readings[item.key])
                 })
         } else {
-            Self.log(context, "token records step skipped: the token records lock stayed held")
+            Self.log(
+                context, "token records step skipped: the token records lock stayed held",
+                held: lock)
             savedState = false
         }
         try writer.put(
@@ -619,13 +661,14 @@ public enum StatusBuilder {
     /// Reads the durable rejections under the records lock, then lets it go. Nil, logged, when
     /// that lock stayed held.
     private static func readRecords(
-        context: ToolContext, writer: NoFollowWriter, wait: TimeInterval
+        context: ToolContext, writer: NoFollowWriter, wait: TimeInterval, held: FileLock
     ) throws -> RecordsRead? {
         guard
             let records = try writer.acquireLock(
                 folders: Layout.locksFolders, name: recordsLockName, wait: wait)
         else {
-            Self.log(context, "status rebuild skipped: the token records lock stayed held")
+            Self.log(
+                context, "status rebuild skipped: the token records lock stayed held", held: held)
             return nil
         }
         defer { records.release() }
@@ -639,7 +682,8 @@ public enum StatusBuilder {
     /// stays as it is: that command's probe came after every one the rebuild saw.
     private static func saveRecords(
         context: ToolContext, read: RecordsRead, config: Config, current: CurrentFile,
-        observations: StatusObservations, eventsSaved: Bool, seen: [String: Transitions.TokenSeen]
+        observations: StatusObservations, eventsSaved: Bool, held: FileLock,
+        seen: [String: Transitions.TokenSeen]
     ) throws -> Bool {
         let writer = NoFollowWriter(root: context.dataRoot)
         let reader = NoFollowReader(root: context.dataRoot)
@@ -652,7 +696,7 @@ public enum StatusBuilder {
         }
         recordRejections(
             context: context, config: config, current: current, observations: observations,
-            settled: settled, seen: seen)
+            settled: settled, seen: seen, held: held)
         guard eventsSaved else { return false }
         try writer.put(
             try EventLog.encoder().encode(current) + Data([0x0A]),
@@ -767,12 +811,14 @@ public enum StatusBuilder {
     static func recordRejections(
         context: ToolContext, config: Config, current: CurrentFile,
         observations: StatusObservations, settled: Set<String> = [],
-        seen: [String: Transitions.TokenSeen] = [:]
+        seen: [String: Transitions.TokenSeen] = [:], held: FileLock? = nil
     ) {
         let reader = NoFollowReader(root: context.dataRoot)
         let loaded = loadRecords(reader, name: rejectionsName)
         guard loaded.sound else {
-            Self.log(context, "state/token-rejections.json could not be read and was left as found")
+            Self.log(
+                context, "state/token-rejections.json could not be read and was left as found",
+                held: held)
             return
         }
         var file = loaded.file
@@ -896,7 +942,8 @@ public enum StatusBuilder {
     /// stored readings and the token files; writes `current.json`, `status.json` and the token
     /// rejections over what is in `state/`, rewrites or adds lines to the events record and each
     /// history file there now, and sets a damaged events record aside and starts the history of a
-    /// label that has none as new files; and adds lines to the log. Its other reads, whether the
+    /// label that has none as new files; and adds lines to the log, which moves to its older copy
+    /// when full (`NoFollowWriter.appendRotating`). Its other reads, whether the
     /// launch file a session record names is there and whether a folder account's links are
     /// intact, answer without a refusal for a folder the checks refuse and change nothing, so
     /// they are not in the plan.
@@ -925,7 +972,10 @@ public enum StatusBuilder {
                     ReadingHistory.folders, ReadingHistory.fileName($0),
                     [.read, .replace, .append], readLimit: ReadingHistory.readLimit)
             }
-            + [.file(Layout.logsFolders, Layout.logName, [.append])]
+            + [
+                .file(Layout.logsFolders, Layout.logName, [.append]),
+                .file(Layout.logsFolders, NoFollowWriter.olderCopy(of: Layout.logName), [.replace]),
+            ]
         return NoFollowWriter.Plan(step: "status rebuild", targets: targets)
     }
 
@@ -983,11 +1033,17 @@ public enum StatusBuilder {
         return "dropped \(lines) that did not parse from \(file)"
     }
 
-    /// One scrubbed line in `logs/agent-balancer.log`.
-    static func log(_ context: ToolContext, _ message: String) {
+    /// One scrubbed line in `logs/agent-balancer.log`. `held` is the history lock a rebuild holds,
+    /// which orders the log's writers: only with it may a full log move to its older copy first.
+    static func log(_ context: ToolContext, _ message: String, held: FileLock? = nil) {
         let stamp = ISO8601DateFormatter().string(from: Date())
         let line = stamp + " " + Display.safe(Scrubber.scrubText(message), limit: 300) + "\n"
-        try? NoFollowWriter(root: context.dataRoot).append(
-            Data(line.utf8), folders: Layout.logsFolders, name: Layout.logName)
+        let writer = NoFollowWriter(root: context.dataRoot)
+        if held != nil {
+            try? writer.appendRotating(
+                Data(line.utf8), folders: Layout.logsFolders, name: Layout.logName)
+        } else {
+            try? writer.append(Data(line.utf8), folders: Layout.logsFolders, name: Layout.logName)
+        }
     }
 }

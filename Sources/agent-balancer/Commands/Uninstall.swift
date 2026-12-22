@@ -89,8 +89,12 @@ struct UninstallCommand: ParsableCommand {
         lines.append(
             "A launch file that a session record names, that an open lease holds or that is younger than \(leaseMinutes) minutes is overwritten with a tombstone that holds no token, and kept with its folders."
         )
+        if !plan.linksReadable { lines.append(Messages.uninstallLinksUnreadable) }
+        if plan.sessionsFoldersGoingBack > 0 {
+            lines.append(Messages.uninstallPutsFoldersBack(plan.sessionsFoldersGoingBack))
+        }
         lines.append(
-            "Account folders, every login and anything the tool did not make stay where they are. The data folder goes too when nothing is left in it."
+            "Account folders, every login and anything \(plan.sessionsFoldersGoingBack > 0 ? "else " : "")the tool did not make stay where they are. The data folder goes too when nothing is left in it."
         )
         return lines
     }
@@ -102,6 +106,13 @@ struct UninstallCommand: ParsableCommand {
             "Removed \(done.linksRemoved) links. Kept \(done.linksKept) listed paths that are no longer the link the tool made.",
             "Deleted \(done.tokenFiles) token files and \(done.launchFiles) launch files.",
         ]
+        if !done.linksReadable { lines.append(Messages.uninstallLinksUnreadable) }
+        if !done.sessionsLinksLeft.isEmpty {
+            lines.append(Messages.uninstallSessionsLinksLeft(done.sessionsLinksLeft))
+        }
+        if !done.sessionsFoldersLeft.isEmpty {
+            lines.append(Messages.uninstallFoldersKept(done.sessionsFoldersLeft))
+        }
         if done.tokenFilesLeft > 0 {
             lines.append(TokenAccounts.undeletedTokenFilesText(done.tokenFilesLeft))
         }

@@ -30,6 +30,11 @@ if grep -E 'AB_CAPTURE_|ReadmeCapture|readme-capture|CGWindowListCreateImage' bu
   echo "the app binary holds README capture code" >&2
   exit 1
 fi
+# Only a debug build may hold what tests use to stand in for a person or for time.
+if grep -E 'swiftpm-testing-helper|AGENT_BALANCER_TEST_' build/app-strings.txt > /dev/null; then
+  echo "the app binary holds test code of a debug build" >&2
+  exit 1
+fi
 
 # The app binary draws the icon sizes through the no-follow writer. It creates the folder itself.
 "$BIN" --iconset "$ROOT/build/AppIcon.iconset"

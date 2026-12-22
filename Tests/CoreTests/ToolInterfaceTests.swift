@@ -27,8 +27,8 @@ import Testing
 
         static let fine = "echo \"Done: $1\"\nexit 0"
         static let older = "1.3.0"
-        static let current = "1.3.0\ninterface 3"
-        static let later = "1.4.0\ninterface 3"
+        static let current = "1.3.0\ninterface 4"
+        static let later = "1.4.0\ninterface 4"
         /// What the 1.3.0 rc1 tool prints for `config set menu.showFable true`.
         static let rc1Usage =
             "Error: Usage: config set <label> email|ends|ending-soon|label|no-limit <value>, or config set refresh.backgroundMinutes <n>."
@@ -140,7 +140,7 @@ import Testing
         "The command line tool is out of date. Update it to use every feature: brew upgrade agent-balancer"
     /// The small line for a 1.3.0 tool that prints no interface: this build's release on the app's
     /// side, so a release bump keeps these.
-    static let olderDetail = "Tool 1.3.0 (interface 1), app \(Version.current) (interface 3)."
+    static let olderDetail = "Tool 1.3.0 (interface 1), app \(Version.current) (interface 4)."
     /// The one line a current tool's refusal shows where a screen shows text only.
     static let rejectionText =
         "The command line tool did not accept this command. Run agent-balancer doctor in Terminal for details."
@@ -178,7 +178,7 @@ import Testing
         }
         #expect(ToolVersion(release: "1.3.0", interface: nil).speaks == 1)
         #expect(ToolVersion(release: "1.3.0", interface: 7).speaks == 7)
-        #expect(ToolVersion.app == ToolVersion(release: Version.current, interface: 3))
+        #expect(ToolVersion.app == ToolVersion(release: Version.current, interface: 4))
     }
 
     /// Every way to write the interface line: a form the app can read gives its number, one it
@@ -252,12 +252,13 @@ import Testing
             .setEnds(label: label, date: day), .setEndingSoon(label: label, on: true),
             .setEndingSoon(label: label, on: false), .login(label: label),
             .loginBrowser(label: label), .setShowFable(true), .setShowFable(false),
-            .setMain(label: label),
+            .setMain(label: label), .setNoFiveHourLimit(label: label),
+            .shareSessions(label: label, on: true), .shareSessions(label: label, on: false),
         ]
         for command in all {
             switch command {
             case .add, .removeAccount, .setEnds, .setEndingSoon, .login, .loginBrowser,
-                .setShowFable, .setMain:
+                .setShowFable, .setMain, .setNoFiveHourLimit, .shareSessions:
                 break
             }
         }
@@ -286,9 +287,13 @@ import Testing
         call.starts(with: ["refresh", "--engine"])
     }
 
+    /// The call interface 4 added: a folder account starts or stops sharing its sessions.
+    static func cameWithInterface4(_ call: [String]) -> Bool { call.first == "share-sessions" }
+
     /// The interface a call came with, worked out apart from the rule under test.
     static func cameWith(_ call: [String]) -> Int {
-        cameWithInterface3(call) ? 3 : cameWithInterface2(call) ? 2 : 1
+        if cameWithInterface4(call) { return 4 }
+        return cameWithInterface3(call) ? 3 : cameWithInterface2(call) ? 2 : 1
     }
 
     @Test func everyCallTheAppMakesNeedsTheInterfaceItCameWith() {
@@ -305,6 +310,10 @@ import Testing
         #expect(ToolInterface.needed(["refresh"]) == 1)
         #expect(ToolInterface.needed(["refresh", "--force"]) == 1)
         #expect(ToolInterface.needed(["refresh", "--engine=antigravity"]) == 3)
+        for call in [["share-sessions", "lab", "on"], ["share-sessions", "lab", "off"]] {
+            #expect(ToolInterface.needed(call) == Self.cameWith(call), "\(call)")
+        }
+        #expect(ToolInterface.needed(["share-sessions"]) == ToolInterface.current)
         // Shapes next to them still need only interface 1.
         for call in [
             ["config", "set", "lab", "ends", "none"],
@@ -315,7 +324,7 @@ import Testing
             let expected = call == ["config", "set", "menu.showFable"] ? 2 : 1
             #expect(ToolInterface.needed(call) == expected, "\(call)")
         }
-        #expect(ToolInterface.versionText == "\(Version.current)\ninterface 3")
+        #expect(ToolInterface.versionText == "\(Version.current)\ninterface 4")
     }
 
     /// The app runs the tool only through these calls: a call added to a view model without a
@@ -425,8 +434,8 @@ import Testing
             (nil, nil), ("Fine", nil),
             (FakeTool.older, ToolVersion(release: "1.3.0", interface: nil)),
             ("1.3.0\ninterface 1", ToolVersion(release: "1.3.0", interface: 1)),
-            (FakeTool.current, ToolVersion(release: "1.3.0", interface: 3)),
-            (FakeTool.later, ToolVersion(release: "1.4.0", interface: 3)),
+            (FakeTool.current, ToolVersion(release: "1.3.0", interface: 4)),
+            (FakeTool.later, ToolVersion(release: "1.4.0", interface: 4)),
         ]
         for (body, own) in answers {
             for (answer, version) in versions {
@@ -490,7 +499,7 @@ import Testing
             ToolVersion(release: "1.2.0", interface: 1),
             ToolVersion(release: "1.3.0-rc2", interface: 1),
             ToolVersion(release: "1.3.0", interface: 2),
-            ToolVersion(release: "1.4.0", interface: 3),
+            ToolVersion(release: "1.4.0", interface: 4),
         ]
         for tool in tools {
             let mismatch = ToolMismatch(tool: tool)
@@ -501,7 +510,7 @@ import Testing
             if let tool {
                 #expect(
                     mismatch.detail
-                        == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 3)."
+                        == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 4)."
                 )
             } else {
                 #expect(mismatch.detail == nil)
@@ -529,7 +538,7 @@ import Testing
         let tools: [ToolVersion?] = [
             nil, ToolVersion(release: "1.3.0", interface: 2),
             ToolVersion(release: "1.3.0-rc2", interface: 2),
-            ToolVersion(release: "1.4.0", interface: 3),
+            ToolVersion(release: "1.4.0", interface: 4),
             ToolVersion(release: "2.0.0", interface: 9999),
         ]
         for tool in tools {
@@ -543,7 +552,7 @@ import Testing
             if let tool {
                 #expect(
                     rejection.detail
-                        == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 3)."
+                        == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 4)."
                 )
             } else {
                 #expect(rejection.detail == nil)
@@ -632,7 +641,7 @@ import Testing
     @Test func aCheckThatJudgesNothingKeepsTheLastAnswerForTheSameFile() throws {
         let verdicts: [(String, ToolVersion)] = [
             (FakeTool.older, ToolVersion(release: "1.3.0", interface: nil)),
-            (FakeTool.current, ToolVersion(release: "1.3.0", interface: 3)),
+            (FakeTool.current, ToolVersion(release: "1.3.0", interface: 4)),
         ]
         for (answer, verdict) in verdicts {
             let tool = try FakeTool(version: nil)
@@ -725,11 +734,11 @@ import Testing
         // An upgrade puts a new file at the path; the next call asks again and runs.
         try tool.install(version: FakeTool.current, body: FakeTool.fine)
         #expect(try runner.run(["signin-check"], timeout: 30).status == 0)
-        #expect(runner.version(at: tool.exe) == ToolVersion(release: "1.3.0", interface: 3))
+        #expect(runner.version(at: tool.exe) == ToolVersion(release: "1.3.0", interface: 4))
         #expect(runner.olderTool(at: tool.exe) == nil)
         // A copy of the runner reads the same answer.
         let copy = runner
-        #expect(copy.version(at: tool.exe) == ToolVersion(release: "1.3.0", interface: 3))
+        #expect(copy.version(at: tool.exe) == ToolVersion(release: "1.3.0", interface: 4))
         // And a downgrade is seen before the next command, which is then not run.
         try tool.install(version: FakeTool.older, body: FakeTool.fine)
         #expect(throws: ToolMismatch.self) { _ = try runner.run(["signin-noted", "lab"]) }

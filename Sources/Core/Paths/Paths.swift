@@ -53,7 +53,8 @@ public enum Paths {
 /// Folder and file names under the data folder (docs/ARCHITECTURE.md section 13).
 ///
 /// Lock order: `pick.lock`, then `probe-<label>.lock`; `history.lock`, then `token-records.lock`.
-/// Take locks in this order everywhere so two commands never wait on each other.
+/// Take locks in this order everywhere so two commands never wait on each other. A trust lock is
+/// taken while no other lock is held, and none is taken under it.
 public enum Layout {
     public static let readingsFolders = ["state", "readings"]
     public static let locksFolders = ["locks"]
@@ -71,6 +72,8 @@ public enum Layout {
 
     public static func readingName(_ label: String) -> String { label + ".json" }
     public static func lockName(_ label: String) -> String { "probe-" + label + ".lock" }
+    /// `hash` stands for an account folder and a trusted folder, so the name holds no path.
+    static func trustLockName(_ hash: String) -> String { "trust-" + hash + ".lock" }
 }
 
 /// What the runner needs to know about a path before it trusts it.

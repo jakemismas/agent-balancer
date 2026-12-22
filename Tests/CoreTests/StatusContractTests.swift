@@ -27,10 +27,12 @@ import Testing
     func build(
         _ accounts: [Account], readings: [String: Reading] = [:],
         observations: StatusObservations = .init(), tokens: [String: TokenInfo] = [:],
-        suggestions: [String: FiveHourSuggestion] = [:], showFable: Bool = false
+        suggestions: [String: FiveHourSuggestion] = [:], showFable: Bool = false,
+        limitedAt: Int? = nil
     ) -> StatusBuild {
         var config = Config(accounts: accounts)
         config.menu.showFable = showFable
+        if let limitedAt { config.picker.limitedAtPercent = limitedAt }
         return StatusBuilder.build(
             config: config, readings: readings, previous: CurrentFile(),
             observations: observations, sessions: .empty, tokens: tokens,
@@ -169,6 +171,71 @@ import Testing
         let built = build([account()], readings: ["main": wideReading()], showFable: on)
         #expect(built.document.settings.showFable == on)
         try golden("contract-settings-\(on ? "fable-on" : "fable-off")", built.document)
+    }
+
+    /// `settings.limitedAtPercent` is the picker's setting, a number, 95 when config.json sets
+    /// none, and the app reads back what the status wrote.
+    @Test(arguments: [nil, 1, 70, 85, 95, 100] as [Int?])
+    func settingsReportsTheLimitSetting(limit: Int?)
+        throws
+    {
+        let built = build([account()], readings: ["main": wideReading()], limitedAt: limit)
+        #expect(built.document.settings.limitedAtPercent == limit ?? 95)
+        let data = try StatusDocument.encoder().encode(built.document)
+        let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let settings = try #require(root["settings"] as? [String: Any])
+        #expect(settings["limitedAtPercent"] as? Int == limit ?? 95)
+        guard case .loaded(let snapshot) = StatusSnapshot.parse(data) else {
+            Issue.record("the status did not load")
+            return
+        }
+        #expect(snapshot.limitedAtPercent == Double(limit ?? 95))
+    }
+
+    // MARK: shared sessions
+
+    /// The key is on every row, null where the kind has no sessions of its own to share, and the
+    /// app reads back what the status wrote.
+    @Test func eachRowSaysWhetherItsSessionsAreShared() throws {
+        let accounts = [
+            account("main"), account("tok", kind: Kind.token), account("on", kind: Kind.folder),
+            account("off", kind: Kind.folder), account("cut", kind: Kind.folder),
+        ]
+        func info(_ state: SessionsLink.State) -> FolderInfo {
+            FolderInfo(
+                facts: FolderFacts(verdict: .ok, sharesSettings: true), display: "~/x",
+                sessions: state)
+        }
+        let document = StatusBuilder.build(
+            config: Config(accounts: accounts), readings: [:], previous: CurrentFile(),
+            observations: .init(), sessions: .empty, tokens: [:], launchExists: { _ in true },
+            now: now, folders: ["on": info(.shared), "off": info(.off), "cut": info(.broken)]
+        ).document
+        let expected: [Bool?] = [nil, nil, true, false, false]
+        #expect(document.accounts.map(\.sessionsShared) == expected)
+        #expect(
+            document.accounts.map { $0.warnings.map(\.code).contains("sessions_link_broken") }
+                == [false, false, false, false, true])
+        let data = try StatusDocument.encoder().encode(document)
+        let root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let rows = try #require(root["accounts"] as? [[String: Any]])
+        #expect(rows.allSatisfy { $0["sessionsShared"] != nil })
+        #expect(rows[0]["sessionsShared"] is NSNull && rows[2]["sessionsShared"] as? Bool == true)
+        guard case .loaded(let snapshot) = StatusSnapshot.parse(data) else {
+            Issue.record("the status did not load")
+            return
+        }
+        #expect(snapshot.accounts.map(\.sessionsShared) == expected)
+        // A status without the key, or with an odd value, still loads and shares nothing.
+        for text in ["\"other\" : true", "\"sessionsShared\" : \"yes\""] {
+            let odd = String(decoding: data, as: UTF8.self).replacingOccurrences(
+                of: "\"sessionsShared\" : true", with: text)
+            guard case .loaded(let older) = StatusSnapshot.parse(Data(odd.utf8)) else {
+                Issue.record("the status did not load with \(text)")
+                continue
+            }
+            #expect(older.accounts.count == 5 && older.accounts[2].sessionsShared == nil)
+        }
     }
 
     // MARK: sign-in
@@ -318,13 +385,15 @@ import Testing
         }
     }
 
-    func rebuilt(noLimit: [String]? = nil, current five: Bool = false, showFable: Bool = false)
-        throws -> StatusDocument
-    {
+    func rebuilt(
+        noLimit: [String]? = nil, current five: Bool = false, showFable: Bool = false,
+        limitedAt: Int? = nil
+    ) throws -> StatusDocument {
         let t = try TestHome()
         let context = t.context
         var config = Config(accounts: [account("main", noLimit: noLimit)])
         config.menu.showFable = showFable
+        if let limitedAt { config.picker.limitedAtPercent = limitedAt }
         try ConfigStore(context: context).save(config)
         let at = now.addingTimeInterval(-300)
         var windows = [
@@ -359,6 +428,12 @@ import Testing
         #expect(try !rebuilt(showFable: false).settings.showFable)
     }
 
+    /// The rebuild `status --cached` runs reports the limit from config.json, as a refresh does.
+    @Test func aRebuildReportsTheLimitSetting() throws {
+        #expect(try rebuilt(limitedAt: 85).settings.limitedAtPercent == 85)
+        #expect(try rebuilt().settings.limitedAtPercent == 95)
+    }
+
     // MARK: the old fields
 
     static let oldRowKeys: Set<String> = [
@@ -381,7 +456,7 @@ import Testing
         #expect(Self.oldRowKeys.isSubset(of: Set(row.keys)))
         #expect(
             Set(row.keys).subtracting(Self.oldRowKeys) == [
-                "signIn", "windows", "fiveHourSuggestion",
+                "signIn", "windows", "fiveHourSuggestion", "sessionsShared",
             ])
         #expect(row["label"] is String && row["state"] is String && row["warnings"] is [Any])
         #expect(row["weekly"] is [String: Any] && row["fable"] is [String: Any])
@@ -393,6 +468,8 @@ import Testing
         #expect(Set(weekly.keys) == ["usedPercent", "resetsAt", "source", "readAt"])
         let settings = try #require(root["settings"] as? [String: Any])
         #expect(settings["showFable"] as? Bool == true)
+        #expect(Set(settings.keys) == ["showFable", "limitedAtPercent"])
+        #expect(settings["limitedAtPercent"] as? Int == 95)
         let first = try #require((row["windows"] as? [[String: Any]])?.first)
         #expect(Set(first.keys) == ["name", "usedPercent", "resetsAt", "readAt", "source"])
     }

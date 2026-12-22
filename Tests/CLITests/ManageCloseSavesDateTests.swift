@@ -259,9 +259,13 @@ import Testing
             #expect(place.iso(picker.dateValue) == day, "\(note)")
         }
 
+        /// Waits until `condition` holds, or until `seconds` have passed and it was asked five
+        /// times: the checks share the main thread, which can stay busy past a short wait.
         static func wait(seconds: Double, until condition: () -> Bool) async {
             let deadline = Date().addingTimeInterval(seconds)
-            while !condition(), Date() < deadline {
+            var asked = 0
+            while !condition(), asked < 5 || Date() < deadline {
+                asked += 1
                 try? await Task.sleep(for: .milliseconds(25))
             }
         }
@@ -282,6 +286,7 @@ import Testing
         case notKeyAfterAPause
 
         var closes: Bool { self == .closeButton || self == .close }
+        var leavesKey: Bool { self == .notKey || self == .notKeyAfterAPause }
 
         @MainActor func run(_ rig: Rig) {
             switch self {
@@ -411,9 +416,9 @@ import Testing
         date.map { EndDateEdit(label: label, date: $0) }
     }
 
-    /// Waits past midnight when it is less than a minute away here or in this Mac's own zone, so
+    /// Waits past midnight when it is less than `seconds` away here or in this Mac's own zone, so
     /// a case that counts on today does not cross into tomorrow.
-    static func clearOfMidnight(_ place: Place) async {
+    static func clearOfMidnight(_ place: Place, within seconds: Double = 60) async {
         for zone in [place.zone, TimeZone.current] {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = zone
@@ -424,23 +429,73 @@ import Testing
                     matchingPolicy: .nextTime)
             else { continue }
             let left = next.timeIntervalSince(now)
-            if left < 60 { try? await Task.sleep(for: .seconds(left + 1)) }
+            if left < seconds { try? await Task.sleep(for: .seconds(left + 1)) }
         }
     }
 
+    /// One check of a grid: the entry of `list` named `name`, ended by `route` in `place`.
+    struct Check {
+        let name: String
+        let route: Route
+        let place: Place
+        var list: @MainActor (Place) -> [Entry] = ManageCloseSavesDateTests.entries
+    }
+
+    /// Runs the checks of a grid, eight at once: each spends nearly all its time waiting, on a
+    /// home, window and model of its own. Returns the notes of those that ran to their end, so
+    /// a grid sees one that was dropped, or replaced by a second run of another.
+    static func run(_ checks: [Check]) async -> Set<String> {
+        var ran: Set<String> = []
+        mostEditsOpen = 0
+        // The content hears of any Manage window that stops being key and saves its own edit, as
+        // the app has only one. So no check stops being key while another counts on its edit.
+        for some in [checks.filter { !$0.route.leavesKey }, checks.filter(\.route.leavesKey)] {
+            await withTaskGroup(of: Set<String>.self) { group in
+                let atOnce = 8
+                for first in 0..<atOnce {
+                    group.addTask {
+                        var ran: Set<String> = []
+                        for index in stride(from: first, to: some.count, by: atOnce) {
+                            let check = some[index]
+                            // Recorded, not thrown, so the checks after it still run.
+                            do { ran.insert(try await Self.check(check)) } catch {
+                                Issue.record(error, "\(check.place) \(check.route) \(check.name)")
+                            }
+                        }
+                        return ran
+                    }
+                }
+                for await notes in group { ran.formUnion(notes) }
+            }
+        }
+        // One after another, the checks take more than twice as long and nothing else fails.
+        #expect((2...8).contains(mostEditsOpen), "\(mostEditsOpen) edits open at once")
+        return ran
+    }
+
+    /// True while a check whose window stops being key is between its first key and its save.
+    static var keyTurnTaken = false
+    /// The edits open now, and the most open at once in the grid that runs.
+    static var editsOpen = 0
+    static var mostEditsOpen = 0
+
     /// Types one entry, ends the edit by one route, and checks the save, the field, the window
-    /// reopened after a close, and that a second end saves nothing more.
-    static func check(
-        _ name: String, by route: Route, in place: Place, from list: (Place) -> [Entry]
-    )
-        async throws
-    {
-        await clearOfMidnight(place)
-        let entry = try #require(list(place).first { $0.name == name })
+    /// reopened after a close, and that a second end saves nothing more. Returns its note.
+    static func check(_ check: Check) async throws -> String {
+        let (route, place) = (check.route, check.place)
+        // Up to seven other checks can take their turn first.
+        await clearOfMidnight(place, within: route.leavesKey ? 300 : 60)
+        let entry = try #require(check.list(place).first { $0.name == check.name })
         let note = "\(place) \(route) \(entry.name)"
         let rig = try Rig(start: entry.start, place: place)
         let picker = try await rig.openOnPicker()
         #expect(picker.timeZone?.identifier == place.zone.identifier, "\(note)")
+        if route.leavesKey {
+            while keyTurnTaken { try await Task.sleep(for: .milliseconds(25)) }
+            keyTurnTaken = true
+        }
+        editsOpen += 1
+        mostEditsOpen = max(mostEditsOpen, editsOpen)
         #expect(rig.window.makeFirstResponder(picker), "\(note)")
         rig.press(entry.keys, into: picker)
         #expect(rig.model.endDateEdit == edit(entry.before), "\(note): as typed")
@@ -465,6 +520,8 @@ import Testing
         } else {
             await rig.expectNothingSaved(note)
         }
+        editsOpen -= 1
+        if route.leavesKey { keyTurnTaken = false }
         if route.closes {
             rig.opener.present()
             #expect(rig.made.count == 1, "\(note)")
@@ -472,46 +529,66 @@ import Testing
         }
         #expect(rig.model.panel?.ends == .on(entry.saved ?? entry.start), "\(note)")
         await rig.expectShown(entry.saved ?? entry.shows ?? entry.start, by: picker, note)
+        #expect(!rig.window.isVisible, "\(note): on screen")
         // A second end, here a close, has nothing left to save.
         let calls = rig.home.calls()
         rig.window.performClose(nil)
         await Rig.wait(seconds: 0.5) { rig.model.busy || rig.home.calls() != calls }
         #expect(rig.home.calls() == calls && !rig.model.busy, "\(note): second close")
+        return note
+    }
+
+    /// The end of an edit takes two turns of the main thread, which another check can hold for
+    /// longer than a short wait lasts.
+    @Test func aWaitLeavesABusyMainThreadTimeForTheTurnsItWaitsFor() async {
+        var ended = false
+        Task {
+            usleep(200_000)
+            Task { ended = true }
+        }
+        await Rig.wait(seconds: 0.05) { ended }
+        #expect(ended)
     }
 
     @Test func everyRouteSavesTheDateTheFieldShows() async throws {
         let place = Place()
-        for route in Route.allCases {
-            for entry in Self.entries(place) {
-                try await Self.check(entry.name, by: route, in: place, from: Self.entries)
-            }
-        }
+        let names = Self.entries(place).map(\.name)
+        let ran = await Self.run(
+            Route.allCases.flatMap { route in
+                names.map { Check(name: $0, route: route, place: place) }
+            })
+        #expect(ran.count == 145)
     }
 
     @Test func yearFirstRegionsSaveTheDateTheFieldShows() async throws {
+        var checks: [Check] = []
         for locale in ["sv_SE", "en_CA", "ja_JP"] {
             let place = Place(locale: locale)
             for route in Route.allCases {
-                for entry in Self.yearFirstEntries {
-                    try await Self.check(
-                        entry.name, by: route, in: place, from: { _ in Self.yearFirstEntries })
+                checks += Self.yearFirstEntries.map {
+                    Check(
+                        name: $0.name, route: route, place: place,
+                        list: { _ in Self.yearFirstEntries })
                 }
             }
         }
+        let ran = await Self.run(checks)
+        #expect(ran.count == 90)
     }
 
     /// The field's dates sit at noon in the picker's own zone, so the day saved is the day shown
     /// in a zone far either side of UTC, whatever this Mac's own zone is.
     @Test func zonesFarFromUTCSaveTheDateTheFieldShows() async throws {
         let names = ["whole month", "part day", "today in full", "part year 20", "already past"]
+        var checks: [Check] = []
         for zone in ["Pacific/Kiritimati", "Etc/GMT+12"] {
             let place = Place(zone: try #require(TimeZone(identifier: zone)))
             for route in Route.allCases {
-                for name in names {
-                    try await Self.check(name, by: route, in: place, from: Self.entries)
-                }
+                checks += names.map { Check(name: $0, route: route, place: place) }
             }
         }
+        let ran = await Self.run(checks)
+        #expect(ran.count == 50)
     }
 
     /// The first day of 2040 on which a clock change skips midnight in `place`.

@@ -290,7 +290,7 @@ extension FolderAccountsCLITests {
             said(stopped.stderr)
                 == "Error: Could not write leases.json. The account was removed. "
                 + PersonCommandsCLITests.picksStay("spare")
-                + " The folder \(folder) stays, with its login and the links in it. To delete it, delete that folder yourself.\n"
+                + " The folder \(folder) stays, with the account's chats and the links in it, and so does its login. Deleting that folder deletes those chats for good. What the links lead to stays.\n"
         )
         #expect(try ConfigStore(context: context(cli)).loadRequired().account("spare") == nil)
         let leases = {

@@ -71,6 +71,7 @@ extension ManageViewModelTests {
         #expect(listed.accessibilityLabel == "spare, folder account, not signed in")
         #expect(try signInStep().state == .todo)
         #expect(try !signInStep().actionEnabled)
+        #expect(vm.addSteps(draft).map(\.state) == [.done, .todo, .todo])
         await vm.signIn("spare")
         #expect(Self.lines(tool.log).isEmpty)
 
@@ -88,6 +89,7 @@ extension ManageViewModelTests {
         #expect(vm.rows.first { $0.label == "spare" }?.signedIn == false)
         #expect(try signInStep().state == .todo)
         #expect(try signInStep().actionEnabled)
+        #expect(vm.addSteps(draft).map(\.state) == [.done, .done, .todo])
         await vm.signIn("spare")
         #expect(Self.lines(tool.log) == ["login spare --browser"])
 
@@ -108,6 +110,8 @@ extension ManageViewModelTests {
         #expect(vm.rows.first { $0.label == "spare" }?.subtitle == "Signed in")
         #expect(try signInStep().state == .done)
         #expect(try !signInStep().actionEnabled)
+        // Linked and signed in: nothing is left to do, so the setup is complete.
+        #expect(vm.addSteps(draft).map(\.state) == [.done, .done, .done])
     }
 
     @Test @MainActor func aFolderThatIsNotLinkedIsNotSignedInWhateverItsTier() async throws {

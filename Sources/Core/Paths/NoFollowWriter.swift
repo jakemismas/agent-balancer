@@ -1,9 +1,10 @@
 import Foundation
 
-/// The only file that writes or deletes. Every create, rename and mode change works relative to a
-/// folder handle opened with `O_NOFOLLOW`, so a planted symlink never redirects a write. The safety
-/// scan lets only this file name the calls that write or delete, in comments and strings too, so
-/// keep such words out of other files.
+/// The only file that writes or deletes, but for the one rename in its extension in
+/// `LogRotation.swift` that moves a full log to its older copy. Every create, rename and mode change
+/// works relative to a folder handle opened with `O_NOFOLLOW`, so a planted symlink never redirects
+/// a write. The safety scan lets only this file name the calls that write or delete, in comments
+/// and strings too, and that one line, so keep such words out of other files.
 public struct NoFollowWriter: Sendable {
     public let root: URL
     /// Off only for `doctor`'s reads of names and access lists, which go on inside a folder the
@@ -64,7 +65,11 @@ public struct NoFollowWriter: Sendable {
                 to: ToolError("Could not write \(name)."))
         }
         // The handle holds the file's lock, which keeps upkeep off it, until after the rename.
-        defer { close(fd) }
+        defer {
+            // A child another thread is starting holds a copy of the handle, and with it the lock.
+            flock(fd, LOCK_UN)
+            close(fd)
+        }
         if let (root, folders) = traced {
             trace.note(root, .file(joined(folders + [temp]), .create))
         }
@@ -143,6 +148,7 @@ public struct NoFollowWriter: Sendable {
         guard fd >= 0 else { return .notMade }
         // A new file takes its folder's inheritable entries, so they go before the first byte.
         guard shutOthersOut(fd) else {
+            flock(fd, LOCK_UN)
             close(fd)
             return discardTemporary(temp, in: dir) ? .notMade : .left(temp)
         }
@@ -188,11 +194,13 @@ public struct NoFollowWriter: Sendable {
                 // An inherited entry that denies deleting it goes with the file's own list.
                 _ = Self.clearList(made.0)
                 let kept = unlinkat(dir, made.1, 0) != 0 && errno != ENOENT
+                flock(made.0, LOCK_UN)
                 close(made.0)
                 Self.trace.note(root, .refused(path))
                 let left = kept ? " " + Messages.checkLeft(place + "/" + made.1, folder: false) : ""
                 throw ToolError(Self.notWritableText(dir, place) + left)
             }
+            flock(made.0, LOCK_UN)
             close(made.0)
             if vanished && tries == 1 { continue }
             guard listed == .closed && opens else {
@@ -361,6 +369,8 @@ public struct NoFollowWriter: Sendable {
             /// A step began under its plan, and ended.
             case began(String, [Target])
             case ended(String)
+            /// `lstat` ran, in the folder, on the entry of that name (`folderEntry`, `listFolders`).
+            case looked(String, String)
         }
 
         enum FileCheck: String, Sendable {
@@ -688,6 +698,7 @@ public final class FileLock: @unchecked Sendable {
 
     public func release() {
         if descriptor >= 0 {
+            flock(descriptor, LOCK_UN)
             close(descriptor)
             descriptor = -1
         }
@@ -900,6 +911,7 @@ extension NoFollowWriter {
                 let held = NoFollowWriter.lockFolder(in: dir, name: entry)
             else { continue }
             NoFollowWriter.removeTree(in: dir, name: entry, depth: 0)
+            flock(held, LOCK_UN)
             close(held)
         }
         let name = prefix + Paths.randomHex(8)
@@ -1064,7 +1076,15 @@ extension NoFollowWriter {
             NoFollowWriter.trace.note(root, .file(path, .create))
         }
         NoFollowWriter.trace.note(root, .file(path, .append))
-        let fd = openat(dir, name, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        // A log's move to its older copy can leave the name missing for a moment, so retry a few times.
+        let flags = O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC
+        var fd = openat(dir, name, flags, 0o600)
+        var tries = 0
+        while fd < 0 && (errno == ENOENT || errno == EEXIST) && tries < 20 {
+            tries += 1
+            usleep(10_000)
+            fd = openat(dir, name, flags, 0o600)
+        }
         guard fd >= 0 else { throw ToolError("Could not write \(name).") }
         defer { close(fd) }
         var st = stat()
@@ -1331,7 +1351,10 @@ extension NoFollowWriter {
         if let expected, named.st_size == 0 || named.st_size > expected.count { return false }
         let fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_EXLOCK)
         guard fd >= 0 else { return false }
-        defer { close(fd) }
+        defer {
+            flock(fd, LOCK_UN)
+            close(fd)
+        }
         var opened = stat()
         guard fstat(fd, &opened) == 0, Self.isSameFile(opened, named) else { return false }
         if let expected {
@@ -1496,7 +1519,10 @@ extension NoFollowWriter {
             decoding: buffer[0..<length].map { UInt8(bitPattern: $0) }, as: UTF8.self)
         guard actual == target else { return false }
         Self.trace.note(root, .changed(Self.joined(folders)))
-        return unlinkat(dir, name, 0) == 0
+        guard unlinkat(dir, name, 0) == 0 else { return false }
+        // The link record forgets the link next, so a power cut must not bring the link back.
+        _ = Self.folderSync.call(name, dir)
+        return true
     }
 
     /// Whether `<root>/<folders...>/<name>` is a symbolic link owned by the user with that target.
@@ -1532,6 +1558,7 @@ extension NoFollowWriter {
             root: root, folders: parent, create: false, strict: strict)
         if dir < 0 { return .missing }
         defer { close(dir) }
+        Self.trace.note(root, .looked(Self.joined(parent), name))
         var st = stat()
         guard fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 else {
             if errno == ENOENT { return .missing }
@@ -1753,12 +1780,14 @@ extension NoFollowWriter {
     }
 
     /// Lists the names directly under `<root>/<folders...>` that `lstat` shows as folders owned by
-    /// the user. A link to a folder is not one.
+    /// the user. A link to a folder is not one. It checks every entry there, so it is never for a
+    /// vendor's configuration folder, which holds sign-in files.
     public func listFolders(folders: [String]) throws -> [String] {
         let dir = try NoFollowWriter.openFolder(root: root, folders: folders, create: false)
         if dir < 0 { return [] }
         defer { close(dir) }
         return try NoFollowWriter.entries(of: dir).sorted().filter { name in
+            Self.trace.note(root, .looked(Self.joined(folders), name))
             var st = stat()
             return fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0
                 && (st.st_mode & S_IFMT) == S_IFDIR && st.st_uid == getuid()
@@ -1782,6 +1811,34 @@ extension NoFollowWriter {
         guard symlinkat(target, dir, name) == 0 else {
             throw ToolError("Could not create the link \(name).")
         }
+    }
+
+    /// Run in `moveFolder` right before and right after the move, by the folder's full path, so a
+    /// test can see what a stop there would leave.
+    static let beforeFolderMove = WriteHook()
+    static let afterFolderMove = WriteHook()
+
+    /// Renames the folder `<root>/<folders...>/<name>` to `newName` beside it, with all it holds:
+    /// only while `lstat` shows a real folder of the user's, and never over an entry that has the
+    /// new name. Nothing in the folder is opened or listed. Returns whether it moved.
+    func moveFolder(folders: [String], name: String, to newName: String) throws -> Bool {
+        try Paths.checkName(name)
+        try Paths.checkName(newName)
+        let dir = try NoFollowWriter.openFolder(root: root, folders: folders, create: false)
+        if dir < 0 { return false }
+        defer { close(dir) }
+        var st = stat()
+        guard fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0,
+            (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == getuid()
+        else { return false }
+        let path = root.path + "/" + Self.joined(folders + [name])
+        try Self.beforeFolderMove.run(path)
+        Self.trace.note(root, .changed(Self.joined(folders)))
+        guard renameatx_np(dir, name, dir, newName, UInt32(RENAME_EXCL)) == 0 else { return false }
+        // The move survives a power cut only once its folder is synced.
+        _ = Self.folderSync.call(name, dir)
+        try Self.afterFolderMove.run(path)
+        return true
     }
 }
 

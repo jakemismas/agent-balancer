@@ -2,8 +2,9 @@ import AppKit
 import Core
 import SwiftUI
 
-/// The Manage accounts window: ordinary window content with the Add and Remove sheets. Every
-/// change is one agent-balancer command run through the view model.
+/// The Manage accounts window: ordinary window content with the Add and Remove sheets and the one
+/// that asks about sharing sessions. Every change is one agent-balancer command run through the
+/// view model.
 struct ManageWindowView: View {
     @Bindable var model: ManageViewModel
     let copy: (String) -> Void
@@ -11,6 +12,7 @@ struct ManageWindowView: View {
     var openSettings: (() -> Void)?
     /// Opens an address in the browser; nil uses the system's own handler.
     var openPage: ((URL) -> Void)?
+    var announce: (String) -> Void = RefreshAnnouncer.post
     @Environment(\.openURL) private var openURL
 
     /// The size the window keeps at its smallest, as it was with the settings strip, whose room
@@ -61,9 +63,21 @@ struct ManageWindowView: View {
                 busy: model.busy,
                 actions: RemoveSheetActions(
                     cancel: { model.closeRemove() },
-                    confirm: { Task { await model.confirmRemove() } })
+                    confirm: { Task { await answer { await model.confirmRemove() } } })
             )
             // Esc stays off while `remove` runs, like the Cancel button.
+            .interactiveDismissDisabled(model.busy)
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { model.sharing != nil }, set: { if !$0 { model.closeSharing() } })
+        ) {
+            SharingSheetContent(
+                sheet: model.sharingSheet, canConfirm: model.isOn, busy: model.busy,
+                cancel: { model.closeSharing() },
+                confirm: { Task { await answer { await model.confirmSharing() } } }
+            )
+            // Esc stays off while the change runs, like the Cancel button.
             .interactiveDismissDisabled(model.busy)
         }
         .onDisappear { Task { await model.finishEndDate() } }
@@ -89,6 +103,14 @@ struct ManageWindowView: View {
                 Task { await model.finishEndDate() }
             }
         }
+    }
+
+    /// Runs what a sheet was confirmed for and tells VoiceOver what the bar says then: the sheet
+    /// closes, and the bar is at the bottom of the window, away from where VoiceOver goes.
+    func answer(_ change: () async -> Void) async {
+        let before = model.bar
+        await change()
+        if model.bar != before { announce(ManageContent.barSpoken(model.bar)) }
     }
 
     private var removeEnabled: Bool { model.panel?.remove?.enabled ?? false }
@@ -119,6 +141,10 @@ struct ManageWindowView: View {
             addMainRole: {
                 if let label = model.selection { Task { await model.addMainRole(label) } }
             },
+            setNoFiveHourLimit: {
+                if let label = model.selection { Task { await model.setNoFiveHourLimit(label) } }
+            },
+            openSharing: { on in model.openSharing(on) },
             revealedSignIn: { model.signInRevealed() })
     }
 }

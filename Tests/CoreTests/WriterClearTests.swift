@@ -323,8 +323,11 @@ private func temporaries(_ url: URL) -> [String] {
     @Test func aLockInAFolderItsOwnerCannotSearchNamesTheFolder() throws {
         let t = try TestHome()
         let writer = NoFollowWriter(root: t.context.dataRoot)
+        // A child another test is starting can hold the lock let go below for a moment.
         let lock = {
-            try writer.acquireLock(folders: Layout.locksFolders, name: "pick.lock", wait: 1)
+            try writer.acquireLock(
+                folders: Layout.locksFolders, name: "pick.lock", wait: TokenAccounts.lockWaitSeconds
+            )
         }
         try lock()?.release()
         let locks = t.context.dataRoot.appendingPathComponent("locks")

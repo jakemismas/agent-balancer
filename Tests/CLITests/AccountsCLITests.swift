@@ -179,9 +179,11 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
         #expect(text(initOut.stdout).contains("key_in_settings"))
         let doctor = try h.run(["doctor"])
         #expect(text(doctor.stdout).contains("key_in_settings"))
-        for canary in [a, b, c, d] {
-            #expect(!h.everything(initOut).contains(canary))
-            #expect(!h.everything(doctor).contains(canary))
+        let planted = ["API key": a, "auth token": b, "OAuth token": c, "helper path": d]
+            .map { Canary(name: $0, value: $1) }
+        for out in [initOut, doctor] {
+            let found = Gathered.found(planted, in: Data(h.everything(out).utf8))
+            #expect(found.isEmpty)
         }
     }
 
@@ -577,9 +579,14 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
         try h.fake("stderr.txt", "noise \(oauth) \(org) \(path)\n")
         let initOut = try h.run(["init", "--label", "main"], env: ["AB_PLANTED": oauth])
         let doctor = try h.run(["doctor"], env: ["AB_PLANTED": oauth])
+        let planted = ["token": oauth, "org id": org, "org name": orgName, "home path": path]
+            .map { Canary(name: $0, value: $1) }
         for out in [initOut, doctor] {
-            let all = h.everything(out)
-            for canary in [oauth, org, orgName, path] { #expect(!all.contains(canary)) }
+            let all = Data(h.everything(out).utf8)
+            for canary in planted {
+                let leaked = LeakDetector.contains(all, canaries: [canary])
+                #expect(!leaked, "\(canary.name)")
+            }
         }
         #expect(initOut.status == 0)
     }

@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 
+@testable import Core
+
 /// Accepted residual: the launch file hands a token account's setup-token to the launched session
 /// through settings `env`. That session exports it to its own subprocesses (shell tools, hooks,
 /// status line, MCP servers), and a misbehaving session could print it into its own transcript.
@@ -119,7 +121,8 @@ struct LeakDetector {
 
     /// Feeds one read. Returns true when any canary is now fully present.
     mutating func feed(_ chunk: Data) -> Bool {
-        let window = carry + chunk
+        // JSON puts backslashes into a path, and no canary holds one.
+        let window = carry + chunk.filter { $0 != 0x5C }
         let longest = needles.map(\.count).max() ?? 0
         carry = window.suffix(max(longest - 1, 0))
         return needles.contains { window.range(of: $0) != nil }
@@ -186,16 +189,21 @@ struct Collected {
 
     @Test func canarySplitAcrossTwoReadsIsCaught() {
         for canary in Canary.all() {
-            let bytes = Data(canary.value.utf8)
-            let filler = Data(repeating: UInt8(ascii: "."), count: 4096 - bytes.count / 2)
-            let stream = filler + bytes
-            let first = stream.prefix(4096)
-            let second = stream.dropFirst(4096)
-            var detector = LeakDetector(canaries: [canary])
-            let seenInFirst = detector.feed(Data(first))
-            let seenInSecond = detector.feed(Data(second))
-            #expect(!seenInFirst, "\(canary.name) split should not show in the first read")
-            #expect(seenInSecond, "\(canary.name) split across reads was missed")
+            // Cut in half, and as JSON spells it with only its last byte in the second read, where the
+            // first read holds more bytes than the canary has.
+            let escaped = canary.value.replacingOccurrences(of: "/", with: "\\/")
+            for (text, left) in [(canary.value, canary.value.utf8.count / 2), (escaped, 1)] {
+                let bytes = Data(text.utf8)
+                let filler = Data(repeating: UInt8(ascii: "."), count: 4096 - bytes.count + left)
+                let stream = filler + bytes
+                let first = stream.prefix(4096)
+                let second = stream.dropFirst(4096)
+                var detector = LeakDetector(canaries: [canary])
+                let seenInFirst = detector.feed(Data(first))
+                let seenInSecond = detector.feed(Data(second))
+                #expect(!seenInFirst, "\(canary.name) split should not show in the first read")
+                #expect(seenInSecond, "\(canary.name) split across reads was missed")
+            }
         }
     }
 
@@ -494,6 +502,47 @@ extension LeakTests {
                 contentsOf: Support.root.appendingPathComponent(source), encoding: .utf8)
             let shapes = LeakShapes.found(in: text)
             #expect(shapes.isEmpty, "\(source): \(shapes)")
+        }
+    }
+}
+
+extension LeakTests {
+    /// The older copy of each log stays under the data folder, so the scan's walk reads it: a
+    /// canary that reached a log before the log moved to its copy is still found, in the copy.
+    @Test func theScanReadsTheOlderCopyOfEachLog() throws {
+        let home = try Support.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let context = ToolContext(home: home, ambient: [:])
+        let writer = NoFollowWriter(root: context.dataRoot)
+        let canary = Canary(
+            name: "org-name", value: "Northwind " + Canary.randomTail(6) + " Traders")
+        let logs = [
+            (Layout.stateFolders, Layout.picksLogName), (Layout.logsFolders, Layout.logName),
+        ]
+        for (folders, name) in logs {
+            let full =
+                Data((canary.value + "\n").utf8)
+                + Data(repeating: 0x2E, count: NoFollowWriter.logCap)
+            try writer.append(full, folders: folders, name: name)
+        }
+        PickService(context: context).logPick(
+            time: Date(), model: "default", label: nil, leaseId: nil, reason: "moved",
+            writer: writer)
+        let lock = try #require(
+            try writer.acquireLock(
+                folders: Layout.locksFolders, name: StatusBuilder.lockName, wait: 5))
+        StatusBuilder.log(context, "moved", held: lock)
+        lock.release()
+        var collected = Collected()
+        try collected.addFiles(under: home)
+        let found = collected.leaks(of: [canary])
+        let copies = logs.map { folders, name in
+            (folders + [NoFollowWriter.olderCopy(of: name)]).joined(separator: "/")
+        }
+        #expect(found.count == copies.count, "\(found)")
+        for copy in copies {
+            #expect(
+                found.contains { $0.hasSuffix("/.agent-balancer/" + copy) }, "\(copy): \(found)")
         }
     }
 }

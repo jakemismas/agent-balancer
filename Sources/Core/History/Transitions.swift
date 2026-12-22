@@ -366,10 +366,12 @@ enum Transitions {
         return hours < 48 ? "\(hours) h" : "\(hours / 24) days"
     }
 
-    /// The one event for an account whose state changed this rebuild, or nil.
-    static func event(
+    /// The events for an account whose state changed this rebuild: none, one, or a `recovered`
+    /// followed by the `limited` or `limit_cleared` the error hid. The entry keeps its limit
+    /// through an error or an end, so the label's last limit event says whether it is limited.
+    static func events(
         previous: CurrentEntry?, account: Account, evaluation e: Evaluation, now: Date
-    ) -> EventDraft? {
+    ) -> [EventDraft] {
         let before = previous?.state ?? "ok"
         let beforeCode = (before == "error" || before == "ended") ? previous?.code : nil
         let afterCode = e.error?.code.rawValue
@@ -381,23 +383,29 @@ enum Transitions {
                 label: account.label, accountKey: account.accountKey, type: type, code: code,
                 window: window, resetsAt: resetsAt, notBefore: previous?.lastReadingAt, text: text)
         }
-        if let error = e.error {
-            guard afterCode != beforeCode else { return nil }
-            return draft(EventType.error, code: afterCode, text: error.text)
-        }
-        if let beforeCode {
-            return draft(EventType.recovered, text: "Recovered from \(beforeCode).")
-        }
-        if e.state == "limited" && before != "limited" {
-            return draft(
+        func limited() -> EventDraft {
+            draft(
                 EventType.limited, window: e.limitedWindow, resetsAt: e.limitedUntil,
                 text: "Limited until \(Picker.shortTime(e.limitedUntil)).")
         }
-        if e.state != "limited" && before == "limited" {
-            return draft(
+        func cleared() -> EventDraft {
+            draft(
                 EventType.limitCleared, window: previous?.limitedWindow,
                 resetsAt: previous?.limitedUntil, text: "Limit cleared.")
         }
-        return nil
+        if let error = e.error {
+            guard afterCode != beforeCode else { return [] }
+            return [draft(EventType.error, code: afterCode, text: error.text)]
+        }
+        if let beforeCode {
+            let recovered = draft(EventType.recovered, text: "Recovered from \(beforeCode).")
+            let kept = previous?.limitedWindow != nil
+            if kept && e.state != "limited" { return [recovered, cleared()] }
+            if !kept && e.state == "limited" { return [recovered, limited()] }
+            return [recovered]
+        }
+        if e.state == "limited" && before != "limited" { return [limited()] }
+        if e.state != "limited" && before == "limited" { return [cleared()] }
+        return []
     }
 }

@@ -140,6 +140,7 @@ public struct AntigravityReader: Sendable {
                 .file(
                     Layout.readingsFolders, Layout.readingName(account.label),
                     [.read, .replace, .delete]),
+                .file(Layout.logsFolders, Layout.logName, [.append]),
             ])
         return NoFollowWriter.run(context.dataRoot, plan) {
             do {
@@ -209,7 +210,7 @@ public struct AntigravityReader: Sendable {
                 return try fail(account, reason, note: nil)
             case .reading(var reading):
                 reading.vendorVersion = version
-                try store.save(reading, label: account.label)
+                try store.saveFromReader(reading, label: account.label)
                 return .read(reading)
             }
         }

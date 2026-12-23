@@ -157,6 +157,61 @@ import Testing
         #expect(pick.status == 2)
     }
 
+    @Test func aWindowLimitAfterARunIsListedAndItsEndIsListedToo() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try cli.stageCodex(week: 98)
+        let hit = try cli.run(["run", "cx"])
+        #expect(text(hit.stdout).contains("'cx' is limited until"))
+        func types() throws -> [String] {
+            let events = try object(try cli.run(["events", "--json", "--label", "cx"]))
+            let list = try #require(events["events"] as? [[String: Any]])
+            return list.compactMap { $0["type"] as? String }
+        }
+        #expect(try types().contains("limited"))
+        try cli.stageCodex(week: 5)
+        _ = try cli.run(["run", "cx"])
+        #expect(try types().suffix(2) == ["limited", "limit_cleared"])
+    }
+
+    @Test func eventsWrittenWithTheLongWindowNameStillShow() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let path = cli.dataRoot.appendingPathComponent("state/events.jsonl")
+        var body = try String(contentsOf: path, encoding: .utf8)
+        let id = try #require(body.split(separator: "\n").first.map(String.init))
+        _ = id
+        body += """
+            {"accountKey":"x","at":"2026-12-20T10:00:00Z","label":"cx","resetsAt":"2026-12-21T10:00:00Z","seq":99,"text":"Limited.","type":"limited","window":"seven_day"}
+
+            """
+        try body.write(to: path, atomically: true, encoding: .utf8)
+        let list = try #require(
+            try object(try cli.run(["events", "--json", "--label", "cx"]))["events"]
+                as? [[String: Any]])
+        #expect(list.contains { $0["seq"] as? Int == 99 })
+    }
+
+    @Test func aClearCopiesTheWindowOfAStoredLineInTheShortSpelling() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try cli.stageCodex(week: 98)
+        _ = try cli.run(["run", "cx"])
+        // A limit written by 1.5.0 names its window seven_day.
+        let path = cli.dataRoot.appendingPathComponent("state/events.jsonl")
+        let body = try String(contentsOf: path, encoding: .utf8)
+        #expect(body.contains("\"window\":\"weekly\""))
+        try body.replacingOccurrences(of: "\"window\":\"weekly\"", with: "\"window\":\"seven_day\"")
+            .write(to: path, atomically: true, encoding: .utf8)
+        try cli.stageCodex(week: 5)
+        _ = try cli.run(["run", "cx"])
+        let after = try String(contentsOf: path, encoding: .utf8)
+        let cleared = try #require(
+            after.split(separator: "\n").last { $0.contains("limit_cleared") })
+        #expect(cleared.contains("\"window\":\"weekly\""))
+        #expect(!cleared.contains("seven_day"))
+    }
+
     @Test func theExitStatusOfCodexIsTheExitStatusOfRun() throws {
         let cli = try setUp()
         defer { cli.cleanup() }

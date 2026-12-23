@@ -7,7 +7,8 @@ public enum ManageTips {
     public static let tokenFile =
         "Its token, once saved, sits in a file under ~/.agent-balancer. The tool uses it only while no other user can read that file."
     public static let endingSoon =
-        "Used up first unless it has no 5-hour reading. Treated as ended once its plan drops."
+        "Used up first, once its 5-hour use is known or No 5-hour limit is on or detected. Treated as ended once its plan drops."
+    public static let acceptPlan = "No pick uses this account until you accept its new plan."
     public static let endsOn = "Set only a date you know, because launches stop after that day."
     public static let addFolder =
         "Full sign-in in its own folder. Needed for connectors and Remote Control."
@@ -19,12 +20,6 @@ public enum ManageTips {
     /// and a main account takes Fable launches only once a person allows them.
     public static let addMainRole =
         "Gives this account the main role and its reserve, and turns its Fable launches off unless you allowed them. Other main accounts keep theirs."
-
-    /// The tip of the button that sets no-limit for five hours: what it does and how to undo it.
-    public static func noFiveHourLimit(label: String) -> String {
-        "This account then ranks by its weekly reset, as the others do. To undo it, run in Terminal: "
-            + ManageBuilder.noLimitOffCommand(label)
-    }
 
     /// Share sessions' tip: whose chats reach each other once it is on.
     public static let shareSessions =
@@ -45,8 +40,14 @@ public enum ManageTips {
         "Opens your browser." + (email.map { " Sign in as \($0)." } ?? "")
     }
 
-    public static func sharedSettings(label: String) -> String {
-        "Approve linking in Terminal: agent-balancer link \(label)"
+    /// The tip of a linked account's row, which has no button.
+    public static let sharedLinked =
+        "This account uses the settings of your default Claude Code folder and follows later changes to them."
+
+    public static func sharedSettings(repair: Bool) -> String {
+        repair
+            ? "Shows what will be made good again in this account's folder, and asks before it changes anything."
+            : "Shows what this account will share with your default folder, and asks before it changes anything."
     }
 
     /// Samples of every tip, with the longest dynamic parts, for the length test.
@@ -57,8 +58,9 @@ public enum ManageTips {
             tokenEmail, tokenFile, endingSoon, endsOn, addFolder, addTokenRun, addTokenCommand,
             addMainRole,
             tokenSignIn(mode: .run, email: email), tokenSignIn(mode: .showCommand, email: email),
-            folderSignIn(email: email), sharedSettings(label: label),
-            noFiveHourLimit(label: label), shareSessions, stopSharing,
+            folderSignIn(email: email), sharedSettings(repair: false), sharedSettings(repair: true),
+            sharedLinked,
+            shareSessions, stopSharing, acceptPlan,
         ]
     }
 }
@@ -165,13 +167,21 @@ public struct ManagePanel: Equatable, Sendable {
     public var sharedText: String?
     public var sharedOK: Bool
     public var sharedTip: String?
-    public var linkCommand: String?
+    /// The button that lists what linking would do and asks: Share settings, or Repair when the
+    /// link broke. Nil when the account is linked or has no link to make.
+    public var linkButton: String?
+    public var linkButtonEnabled = false
+    /// The Accept new plan button beside the Plan row: on or off, or nil when the account's last
+    /// sign-in check saw no other plan than the recorded one.
+    public var acceptPlan: Bool? = nil
     /// Whether a folder account shares its sessions. Nil on any other kind.
     public var sharedSessions: SharedSessionsControl? = nil
     public var ends: EndChoice
     public var canChangeEnds: Bool
     public var endingSoonTip: String
     public var endsOnTip: String
+    /// Why the day in the date field saves nothing, while an edit holds a day before today.
+    public var endDateNote: String? = nil
     public var remove: RemoveControl?
     /// Why a folder that is not signed in offers no Sign in, shown in the button's place.
     public var signInNote: String? = nil
@@ -179,11 +189,8 @@ public struct ManagePanel: Equatable, Sendable {
     public var signInNoteCommand: String? = nil
     /// The sign-in's end warning, with the command that signs in again.
     public var expiring: SignInNoteModel? = nil
-    /// The advice to set no-limit for five hours, with its command.
+    /// The advice to set no-limit for five hours, with its command, for a main account.
     public var fiveHour: FiveHourHintModel? = nil
-    /// Whether the button that runs that command is on. Nil where the window offers none: with no
-    /// advice, or on an account outside the pool, whose command is only shown.
-    public var setNoFiveHourLimit: Bool? = nil
     /// Label, kind, role, email and plan.
     public var account = AccountRows(
         label: DetailRow(name: "Label", value: ""), kind: DetailRow(name: "Kind", value: ""),
@@ -277,15 +284,29 @@ public struct EndDateEdit: Equatable, Sendable {
 public struct AddDraft: Equatable, Sendable {
     public enum Stage: Equatable, Sendable { case form, added }
 
-    public var label = ""
-    public var email = ""
-    public var kind = Kind.token
-    public var end: EndChoice = .never
-    public var endDate = ""
+    // An edit to any field drops the error of the last run: it is about the old entry.
+    public var label = "" { didSet { if label != oldValue { error = nil } } }
+    public var email = "" { didSet { if email != oldValue { error = nil } } }
+    public var kind = Kind.folder { didSet { if kind != oldValue { error = nil } } }
+    public var end: EndChoice = .never { didSet { if end != oldValue { error = nil } } }
+    public var endDate = "" { didSet { if endDate != oldValue { error = nil } } }
+    /// The day the sheet opened with, which the sheet moves on while nobody has changed it.
+    public private(set) var offeredDate = ""
     public var stage = Stage.form
     public var error: String?
 
-    public init(endDate: String = "") { self.endDate = endDate }
+    public init(endDate: String = "") {
+        self.endDate = endDate
+        offeredDate = endDate
+    }
+
+    /// Moves the day the sheet offered to `day` when nobody has changed it, so a sheet that
+    /// stands open over midnight offers today and not the day it opened.
+    mutating func moveOffered(to day: String) {
+        guard endDate == offeredDate, offeredDate < day else { return }
+        offeredDate = day
+        endDate = day
+    }
 }
 
 public struct AddStep: Equatable, Sendable, Identifiable {
@@ -349,16 +370,87 @@ public struct SharingDraft: Equatable, Sendable {
     }
 }
 
-/// What the sheet with that question says, from the status as it is now.
-public struct SharingSheet: Equatable, Sendable {
+/// A plan that the last sign-in check of an account saw and that differs from the recorded one,
+/// which a person may accept.
+public struct PlanOffer: Equatable, Sendable {
+    public var recorded: String
+    public var seen: String
+
+    public init(recorded: String, seen: String) {
+        self.recorded = recorded
+        self.seen = seen
+    }
+}
+
+/// The open question whether to share the default folder's settings with a folder account, to
+/// accept the hooks as they are or to accept a new plan, with the list the tool printed for it and the command a yes runs.
+public struct ReviewDraft: Equatable, Sendable {
+    public enum Ask: Equatable, Sendable {
+        /// `repair` is true when the account has links already, so the sheet says Repair.
+        case share(repair: Bool)
+        case hooks
+        /// The plan the account was recorded with, the one its last sign-in check saw, and what
+        /// the sheet adds about the no-limit setting.
+        case plan(recorded: String, seen: String, note: String?)
+
+        var isPlan: Bool {
+            if case .plan = self { return true }
+            return false
+        }
+    }
+
+    public var ask: Ask
+    /// The account asked about; empty for the hooks.
+    public var label: String
+    /// The kind and email of that account, so the yes never changes another account that took the
+    /// label since.
+    public var kind: String?
+    public var email: String?
+    /// The command that carries the digest of the list.
+    public var command: ManageCommand
+    /// Every line of the tool's list but the digest, each safe to show.
+    public var lines: [String]
+
+    public init(
+        ask: Ask, label: String, kind: String?, email: String?, command: ManageCommand,
+        lines: [String]
+    ) {
+        self.ask = ask
+        self.label = label
+        self.kind = kind
+        self.email = email
+        self.command = command
+        self.lines = lines
+    }
+
+    /// Stands for a sheet that was never asked.
+    static let none = ReviewDraft(
+        ask: .hooks, label: "", kind: nil, email: nil, command: .acceptHooks(digest: nil),
+        lines: [])
+}
+
+/// What a sheet that asks a question says, from the status as it is now: a title, a text, a line
+/// over a list, the list, and the one button of its yes.
+public struct ConfirmSheet: Equatable, Sendable {
     public var title: String
     public var text: String
-    /// Asks the person to close the account's live sessions, nil when it has none.
-    public var closeFirst: String?
-    /// Each of those sessions by its name and the start of its id.
-    public var sessions: [String]
+    /// The line over the list: for sharing, the request to close the live sessions; nil when
+    /// there is no list.
+    public var listTitle: String?
+    /// The lines under it: each live session by its name and the start of its id, or each line
+    /// of what a tool will do.
+    public var list: [String]
     public var button: String
 
     /// The name of the row's button that opens the sheet and of the sheet's own.
     public static func button(on: Bool) -> String { on ? "Share sessions" : "Stop sharing" }
+
+    /// The name of the button that opens the question about linking, and of its yes.
+    public static func linkButton(repair: Bool) -> String { repair ? "Repair" : "Share settings" }
+
+    /// The yes of the question about the hooks, and the name of the banner's button that opens it.
+    public static let acceptButton = "Accept hooks"
+
+    /// The yes of the question about a new plan, and the name of the panel's button that opens it.
+    public static let planButton = "Accept new plan"
 }

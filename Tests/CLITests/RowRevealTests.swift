@@ -227,7 +227,7 @@ import Testing
                         + ".opacity(textOpacity)")))
         let reset = Self.squeezed(
             try #require(AppSurfaceTests.block(after: "struct ResetLine: View", in: source)))
-        #expect(reset.contains(".valueRoll(reset).opacity(textOpacity)"))
+        #expect(reset.contains(".valueRoll(reset,key:rollKey).opacity(textOpacity)"))
         let code = Self.squeezed(NoScreenTests.code(source))
         #expect(code.components(separatedBy: ".valueRoll(").count - 1 == 2)
         for word in [".contentTransition(", "withAnimation", "keyframeAnimator", ".id("] {
@@ -429,7 +429,7 @@ import Testing
             })
         #expect(revealed, "no frame blurred the row")
         box.row = new
-        await stage.settle()
+        await stage.settle(on: rest.1, within: 1.5 / 255)
         let end = ChangeMotionTests.difference(try stage.picture(), rest.1)
         #expect(end <= 1.5 / 255, "ended \(end * 255) steps from the new row at rest")
         // The label, email, badge, in-use count and dim are not values.
@@ -469,12 +469,31 @@ import Testing
             seen: { _, _, _ in valueBlend && resetBlend })
         #expect(faded, "value blend \(valueBlend), reset blend \(resetBlend)")
         box.row = new
-        await stage.settle()
+        await stage.settle(on: rest.1, within: 1.5 / 255)
         let end = ChangeMotionTests.difference(try stage.picture(), rest.1)
         #expect(end <= 1.5 / 255, "ended \(end * 255) steps from the new row at rest")
         var other = new
         (other.inUseText, other.dimmed) = ("2 in use", true)
         try await Self.expectStill(stage, "a change of no value") { box.row = other }
+    }
+
+    /// A change that a busy main thread draws late is still waited for: the wait ends on the new
+    /// row at rest, never on the old row that two equal pictures show first.
+    @Test func aRowSetAfterTheWaitBeganEndsAtTheNewRowAtRest() async throws {
+        let (old, new) = (Self.sample(20), Self.sample(64, reset: "Resets Thu 9:00 AM"))
+        let rest = (try await Self.still(old), try await Self.still(new))
+        let box = Box(old)
+        let stage = Stage(Host(box: box))
+        defer { stage.close() }
+        await stage.settle()
+        let later = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            box.row = new
+        }
+        await stage.settle(on: rest.1, within: 1.5 / 255)
+        await later.value
+        let end = ChangeMotionTests.difference(try stage.picture(), rest.1)
+        #expect(end <= 1.5 / 255, "ended \(end * 255) steps from the new row at rest")
     }
 
     /// A change made while the menu is closed draws at once, with Reduce Motion on or off, and
@@ -609,14 +628,18 @@ import Testing
 
     @Observable final class ResetBox {
         var text: String
-        init(_ text: String) { self.text = text }
+        var moments: [Date?]
+        init(_ text: String, moments: [Date?] = []) {
+            self.text = text
+            self.moments = moments
+        }
     }
 
     struct ResetHost: View {
         let box: ResetBox
         let shown: Bool
         var body: some View {
-            ResetLine(reset: box.text, palette: Palette.of(.light))
+            ResetLine(reset: box.text, palette: Palette.of(.light), moments: box.moments)
                 .frame(width: 200, alignment: .leading).padding(6)
                 .environment(\.menuIsShown) { [shown] in shown }
         }
@@ -732,6 +755,37 @@ import Testing
         }
     }
 
+    /// A reset line whose words change with the same instant, as at midnight, changes at once and
+    /// shows no roll; the same words with another instant roll.
+    @Test func resetWordsRollWhenTheirInstantMovesAndNotWhenOnlyTheDayTurned() async throws {
+        let words = ["5 hours resets Wed 12:30 AM", "5 hours resets 12:30 AM"]
+        let moment = Date(timeIntervalSince1970: 1_800_000_000)
+        var rest: [PNGPixels] = []
+        for text in words {
+            let stage = Stage(ResetHost(box: .init(text, moments: [moment]), shown: true))
+            await stage.settle()
+            rest.append(try stage.picture())
+            stage.close()
+        }
+        for (second, rolls) in [(moment, false), (moment.addingTimeInterval(900), true)] {
+            let box = ResetBox(words[0], moments: [moment])
+            let stage = Stage(ResetHost(box: box, shown: true))
+            defer { stage.close() }
+            let seen = try await Self.filmWords(
+                (rest[0], rest[1]), stage: stage,
+                apply: { forward in
+                    box.moments = [forward ? second : moment]
+                    box.text = words[forward ? 1 : 0]
+                },
+                enough: { seen, tries in rolls ? seen.rolled && seen.blended : tries >= 2 })
+            if rolls {
+                #expect(seen.rolled && seen.blended, "\(seen)")
+            } else {
+                #expect(!seen.moved && !seen.rolled, "\(seen)")
+            }
+        }
+    }
+
     /// The pixels of the warning mark's fill: its columns, or nil when none is drawn.
     static func markColumns(_ picture: PNGPixels) -> ClosedRange<Int>? {
         let warn = RGBA(hex: 0x785200)
@@ -751,6 +805,16 @@ import Testing
     /// trailing edge, and the warning mark before them moves to its new place at once, never
     /// through the places between.
     @Test func withReduceMotionTheMarkBeforeWordsOfANewWidthNeverSlides() async throws {
+        try await Self.markNeverSlides(hold: 0)
+    }
+
+    /// A main thread that is busy for longer than the fade lets the first change pass unseen, so
+    /// the change goes back and forth until one fade is filmed.
+    @Test func aBusyMainThreadRightAfterTheChangeStillLeavesAFadeToFilm() async throws {
+        try await Self.markNeverSlides(hold: 0.7)
+    }
+
+    static func markNeverSlides(hold: Double) async throws {
         for (a, b) in [("85% used", "85.5% used"), ("85.5% used", "85% used")] {
             let old = ChangeMotionTests.meter(0.85, tone: .warn, words: a)
             let new = ChangeMotionTests.meter(0.855, tone: .warn, words: b)
@@ -769,23 +833,34 @@ import Testing
             let box = ChangeMotionTests.MeterBox(old)
             let stage = Stage(ValueHost(box: box, shown: true), reduce: true)
             defer { stage.close() }
-            await stage.settle()
-            box.meter = new
-            var blended = false
-            for frame in try await stage.film(0.6) {
-                let place = Self.markColumns(frame.picture)
-                #expect(
-                    place == ends[0] || place == ends[1],
-                    "\(a) to \(b): \(String(describing: place))")
-                let stray = Self.strayInk(frame.picture, pictures[0], pictures[1])
-                #expect(stray == 0, "\(a) to \(b)")
-                if ChangeMotionTests.difference(frame.picture, pictures[0]) > 0.1
-                    && ChangeMotionTests.difference(frame.picture, pictures[1]) > 0.1
-                {
-                    blended = true
+            // Each try changes the meter to the other one and films the fade; a frame that
+            // fails its check has failed the test, so no try follows it.
+            var (blended, failed, attempt) = (false, false, 0)
+            let deadline = Date().addingTimeInterval(MainActorWait.ceiling)
+            while !blended, !failed, Date() < deadline, !Task.isCancelled {
+                await stage.settle()
+                let forward = attempt % 2 == 0
+                let (from, to) = forward ? (pictures[0], pictures[1]) : (pictures[1], pictures[0])
+                box.meter = forward ? new : old
+                if attempt == 0, hold > 0 {
+                    await MainActor.run { Thread.sleep(forTimeInterval: hold) }
                 }
+                for frame in try await stage.film(0.6) {
+                    let place = Self.markColumns(frame.picture)
+                    let onEnd = place == ends[0] || place == ends[1]
+                    #expect(onEnd, "\(a) to \(b): \(String(describing: place))")
+                    let stray = Self.strayInk(frame.picture, from, to)
+                    #expect(stray == 0, "\(a) to \(b)")
+                    if !onEnd || stray != 0 { failed = true }
+                    if ChangeMotionTests.difference(frame.picture, from) > 0.1
+                        && ChangeMotionTests.difference(frame.picture, to) > 0.1
+                    {
+                        blended = true
+                    }
+                }
+                attempt += 1
             }
-            #expect(blended, "\(a) to \(b) did not fade")
+            #expect(blended || failed, "\(a) to \(b) did not fade")
         }
     }
 

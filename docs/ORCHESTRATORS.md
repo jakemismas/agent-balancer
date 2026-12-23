@@ -51,6 +51,7 @@ contract's meaning:
 | `accounts[].signIn.command` | string or null | The command to run, set whenever `level` is not `ok` |
 | `settings.showFable` | boolean | The `menu.showFable` setting, false by default |
 | `settings.limitedAtPercent` | number | The `picker.limitedAtPercent` setting, 95 by default. A usage bar turns critical at it or at 95, whichever is lower |
+| `settings.maxReadingAgeMinutes` | number | The `picker.maxReadingAgeMinutes` setting, 15 by default. The menu marks a reading of another engine stale after this many minutes plus the engine's read interval, as a pick does |
 
 Do not decide a launch from this read: only `pick` applies the checks that gate one.
 
@@ -81,7 +82,8 @@ A program starts `claude` itself with the recipe: its own environment, minus eve
 `unsetEnv` and each name of the protected families it holds (see
 [Launch Claude Code](#launch-claude-code)), plus every entry of `env`, and `args` after its own
 flags, as an argument array. Use the same `--model` for `claude` as for `pick`. When your environment
-has no `USER`, set it to your user name: without it, Claude Code calls a signed-in account signed out.
+has no `USER`, or an empty one, set it to your user name: without it, Claude Code calls a signed-in
+account signed out.
 
 Before you start a worker with `claude --bg` or `claude -p`, see that its account trusts the folder:
 [A worker in a folder its account does not trust](#a-worker-in-a-folder-its-account-does-not-trust).
@@ -145,7 +147,7 @@ if done.returncode not in (0, 2):
     raise SystemExit(done.stderr.strip())
 answer = json.loads(done.stdout)
 if done.returncode == 2:
-    raise SystemExit("No account has room: " + answer["reason"])
+    raise SystemExit(answer["reason"])
 
 # Step 3: launch with the recipe in the answer, without the protected families either.
 FAMILIES = ("ANTHROPIC_", "CLAUDE_CODE_", "CLAUDE_BG_", "CLAUDE_BRIDGE_", "CLAUDE_RUNNER_", "CCR_",
@@ -156,7 +158,8 @@ def kept(name):
     return name not in answer["unsetEnv"] and not family
 env = {name: value for name, value in os.environ.items() if kept(name)}
 env.update(answer["env"])
-env.setdefault("USER", pwd.getpwuid(os.getuid()).pw_name)
+if not env.get("USER"):
+    env["USER"] = pwd.getpwuid(os.getuid()).pw_name
 subprocess.run(["claude", "-p", "--model", MODEL, *answer["args"], "Summarize the open issues"], env=env)
 ```
 
@@ -169,15 +172,17 @@ agent-balancer pick --json --caller launcher --model <model>
 ```
 
 Give the command a timeout of at least 90 seconds: `pick` can refresh stale readings for up to 45
-seconds and wait up to 30 seconds for the pick lock.
+seconds, wait up to 30 seconds for the pick lock and then check sign-ins again for up to 10 seconds.
+At its end it waits up to 5 seconds for the status lock, or up to 30 seconds when it found a sign-in
+rejected, and never past the 90 seconds.
 
 | Flag | Use it to |
 |---|---|
 | `--caller launcher` | Say that your program starts `claude` itself, so the answer carries `unsetEnv`. The default, `typed`, is for a caller that types a command line. |
-| `--model <model>` | Name the model the launch is for, and start `claude` with the same model. A name with `fable` in it also needs room in the Fable allowance. Without it, or with a name the tool cannot place, such as default or best, the pick leaves out every account set to refuse Fable launches. The main account refuses them unless `agent-balancer config set <label> fable-launches true` allows them. |
+| `--model <model>` | Name the model the launch is for, and start `claude` with the same model. A name with `fable` in it also needs room in the Fable allowance. Without it, or with a name the tool cannot place, such as default or best, the pick leaves out every account set to refuse Fable launches. The main account refuses them unless `agent-balancer config set <label> fable-launches true` allows them. Some plans have a limit for Opus or Sonnet alone, and `pick` cannot see it. When a worker stops with `You've hit your Opus limit`, leave that label out for this model until the reset time in the message. |
 | `--full-login` | Get only accounts with a full login, for a session that needs claude.ai connectors, Remote Control or claude.ai skills. |
-| `--exclude <label>` | Leave out an account your own check refused, or one whose worker just hit a limit. Repeat it for more labels. When your labels leave one account, your earlier picks no longer count against it, so start only as many workers as it can hold. |
-| `--settings '<json>'` | Pass your own settings for the session, as one JSON object. Never pass `--settings` to `claude` yourself. |
+| `--exclude <label>` | Leave out an account your own check refused, or one whose worker just hit a limit. Repeat it for more labels. After a limit hit, leave the label out of every pick until the reset time that the worker's message names. With `--caller launcher`, when your labels leave one account, your earlier picks no longer count against it. A typed caller keeps counting them, so start only as many workers as the account can hold. |
+| `--settings '<json>'` | Pass your own settings for the session, as one JSON object. Never pass `--settings` to `claude` yourself. Only `env` and `crossSessionInbound` can pass, and `crossSessionInbound` only when a person added it to `launch.settingsKeys` in config.json. A name inside `env` passes only when a person listed it under `launch.envNames`. That list starts empty, so a new setup takes no `env` name at all. Any other key is refused with exit 1. |
 | `--dry-run` | Decide only. It writes no lease and no launch file and returns no recipe. It still refuses a `claude` the tool refuses, as a pick does, and exits 1. |
 
 ## Read the exit code
@@ -300,8 +305,11 @@ The fields a launcher relies on, stable in schema version 1:
 | `reason` | Why, in every answer. Show it; do not parse it |
 | `env` | Names and values to add to the environment of `claude`. Null at exit 2 and with `--dry-run` |
 | `args` | Arguments to put after your own flags: always `--settings` and a path. Null at exit 2 and with `--dry-run` |
-| `unsetEnv` | Names to remove from the environment of `claude`: a fixed list that never depends on an environment and names every account home variable, such as `CODEX_HOME`, and every credential and sign-in name the tool lists by name, plus each other protected name but `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING` that the environment `pick` runs in holds, less any name `env` sets. Remove the protected families your own environment holds as well (see Launch Claude Code). A list under `--caller launcher`; null at exit 2 and with `--dry-run` |
+| `unsetEnv` | Names to remove from the environment of `claude`: a fixed list that never depends on an environment and names every account home variable, such as `CODEX_HOME`, and every credential and sign-in name the tool lists by name, plus each other protected name that the environment `pick` runs in holds, except `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING` and `CLAUDE_CODE_ENTRYPOINT` with the exact value `claude-vscode`, less any name `env` sets. Remove the protected families your own environment holds as well (see Launch Claude Code). A list under `--caller launcher`; null at exit 2 and with `--dry-run` |
 | `candidates` | One entry per account, with `label` and `eligible`, and a `reason` to show |
+| `dryRun` | `true` only with `--dry-run`; the key is absent otherwise |
+| `model` | The model you asked for. Informational |
+| `pickedAt` | When the pick was made, as a UTC time. Informational |
 
 `launchPrefix`, `launchArgs` and `backgroundOnly` belong to the typed form below. Ignore fields you
 do not know: new ones may appear within schema version 1.
@@ -311,26 +319,48 @@ do not know: new ones may appear within schema version 1.
 Start `claude` with your own environment, minus every name in `unsetEnv` and each name of the
 protected families your environment holds, plus every entry of `env`, and with `args` after your
 own flags, as an argument array. The protected families are every `ANTHROPIC_*` name, every
-`CLAUDE_CODE_*` name but `CLAUDE_CODE_CHILD_SESSION` and
-`CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`,
-`CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name. Keep the second of those two, which
-`unsetEnv` never names: an editor sets it to turn file checkpoints on, and without it "Rewind code"
-fails in the chat you start. `unsetEnv` names a family name that the tool does not list by name only
-when the environment `pick` runs in holds it, and the MCP server's `pick` runs in the server's
-environment, not yours. Never paste any of it into a shell string, and never branch on the account
-kind: the recipe is the same for every account. Your own flags carry the same `--model` you gave
-`pick`. When your environment has no `USER`, set it to your user name: without it, Claude Code
-calls a signed-in account signed out.
+`CLAUDE_CODE_*` name but `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`
+and, for an editor's chat, `CLAUDE_CODE_ENTRYPOINT` with the exact value `claude-vscode`, and every
+`CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name.
+`unsetEnv` names a family name that the tool does not list by name only when the environment `pick`
+runs in holds it, and the MCP server's `pick` runs in the server's environment, not yours. Never
+paste any of it into a shell string, and never branch on the account kind: the recipe is the same
+for every account. Your own flags carry the same `--model` you gave `pick`. When your environment has
+no `USER`, or an empty one, set it to your user name: without it, Claude Code calls a signed-in
+account signed out.
 
-The sketch in [Start to finish](#start-to-finish) launches this way.
+An editor sets two of the kept names:
+
+- `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING` turns file checkpoints on. Keep it: without it, "Rewind
+  code" fails in the chat you start. `unsetEnv` never names it.
+- `CLAUDE_CODE_ENTRYPOINT` says which kind of program starts the chat. Keep `CLAUDE_CODE_ENTRYPOINT`
+  only in a chat that you start for the editor, as its process wrapper does, and only with the exact
+  value `claude-vscode`. Without it, Claude Code records the chat as if a script had started it, and
+  the Claude Code documentation says that the session picker and `claude --continue` leave such a
+  chat out. With it, the managed settings of an organization may not load in the chat, as in a chat
+  that the editor starts by itself.
+  - `unsetEnv` names it when the environment `pick` runs in holds any other value. Your own value
+    decides: when it is exactly `claude-vscode`, keep it in an editor's chat even when `unsetEnv`
+    names it.
+  - Remove it from a worker of your own, also when `unsetEnv` does not name it: a program that runs
+    in the shell of an editor's chat can inherit the value, and Claude Code then records the worker
+    as an editor's chat.
+
+The sketch in [Start to finish](#start-to-finish) launches this way. The example starts a worker, so
+it removes `CLAUDE_CODE_ENTRYPOINT` with every value.
 
 Launch within the lease window, `picker.leaseMinutes` (10 minutes by default). A pick you did not
-launch needs nothing: its lease lapses by itself. Never reuse a recipe; pick again for the next
+launch needs nothing: its lease ends by itself, and the next pick reads the account again. Never reuse a recipe; pick again for the next
 launch.
 
-After each launch, check that it landed, as [CONTRACT.md](CONTRACT.md#check-the-launch) says: if
-its session is missing, stop launching onto that account and report it. A worker that ended for lack
-of trust is no such case: the next section says what to do.
+After each launch, check that it landed, as [CONTRACT.md](CONTRACT.md#check-the-launch) says.
+List the sessions with `claude agents --json --all` (Claude Code 2.1.169 or later) in the
+environment you started the session with. For a typed line, type `launchPrefix` in front of
+`claude`. With shared sessions too, ask in the environment the worker was started with, because the
+list of another account leaves out its background sessions. The list also holds a session that has
+finished, as a short worker may have before the check. If a `claude --bg` session is missing there, stop launching onto that account and report
+it. A `claude -p` session is on no list once it has ended, so a missing one says nothing about the
+account. A worker that ended for lack of trust is no such case: the next section says what to do.
 
 ## A worker in a folder its account does not trust
 
@@ -339,7 +369,8 @@ for each folder account. `pick` does not look at them, so the
 account it returns can lack the trust for your worker's folder. From version 2.1.281 on, `claude --bg`
 then ends with an error where nobody can answer. `claude -p` starts all the same and never asks.
 
-Between the pick and the launch, run this in the worker's folder, with the `label` of the answer. For a
+Between the pick and the launch, run this in the worker's folder, with the `label` of the answer, and skip this command only when the
+answer's `engine` is present and is not `claude`. For a
 launch with `claude --add-dir <folder>`, run it in each added folder too: from 2.1.326 on,
 `claude --bg` refuses an added folder that the account does not trust.
 
@@ -363,6 +394,7 @@ the command for the new account too. When that pick exits 2, start nothing more 
 of `trust ensure`. With Claude Code older than 2.1.353, no account gets an exit 0, so try no other one
 for a worker that needs it: start nothing and show the line. For more workers in the same folder, keep
 the refused labels: every pick reserves part of its account for `picker.leaseMinutes`, launched or not.
+A lease that has ended still counts until the account is read again.
 
 When Claude Code is newer than the versions the tool was tested with, the command copies nothing, but
 it still exits 0 when the account trusts the folder. In your home folder, a folder above it and
@@ -412,9 +444,30 @@ and do not choose a label yourself:
    your last read, and `agent-balancer status --json --cached` shows each account's state and reset
    times.
 3. When a worker hits a limit during a run, pick again with `--exclude` and that worker's label.
+   After a limit hit, leave the label out of every pick until the reset time that the worker's message names.
 
 Decide a launch from `pick` only, never from `events`, `history` or an old `status`: only `pick`
 applies the checks that gate a launch.
+
+## Learn that a worker hit a limit
+
+A script that runs outside a Claude Code chat shell can start the program with
+`agent-balancer run <label> --report-limit`, with the arguments for `claude` after a double dash, in
+place of `claude`. When the
+program ends, `run` reads the account's usage once and prints one line on standard error:
+`limit: hit`, `limit: none` or `limit: unknown`. The exit status is 75 when a limit is hit,
+whatever the program's own status was, and the line holds that status. Otherwise it is the program's
+own status.
+
+1. On 75, pick again for the next task with that label excluded, until the reset time in the line.
+2. The task that was cut off is yours to judge. `run` never restarts it, never moves it to another
+   account and never starts a second program.
+3. Treat `limit: unknown` as no answer: it is not `limit: none`. The program's exit status stands.
+4. Read the last line of standard error that begins `limit:`, and not the exit status alone: a
+   program may end with the status 75 by itself, and may print a line of that form too. The tool never looks at the
+   output of the program.
+
+The format and the bounds are in [CONTRACT.md](CONTRACT.md#report-a-limit-hit-after-a-run).
 
 ## Pick across engines
 
@@ -478,7 +531,8 @@ then its row in `status --json` is unavailable, with `agent-balancer doctor` as 
 spends no model call, so use it for every periodic read. Plain `agent-balancer status --json` may
 check sign-in state. `agent-balancer status --line` prints one line for a person's own status
 line; a program does not parse it. For changes, keep the `cursor` of each
-`agent-balancer events --json` answer and pass it back with `--after`.
+`agent-balancer events --json` answer and pass it back with `--after`. While `more` is true, call
+again at once with the new cursor before you use the events.
 [CONTRACT.md](CONTRACT.md#what-changed) has the rules.
 
 ### Usage, sign-in state and settings in one read
@@ -507,7 +561,7 @@ call. A made-up row for a login account, cut to the fields below:
       ]
     }
   ],
-  "settings" : { "limitedAtPercent" : 95, "showFable" : false }
+  "settings" : { "limitedAtPercent" : 95, "maxReadingAgeMinutes" : 15, "showFable" : false }
 }
 ```
 
@@ -521,12 +575,17 @@ call. A made-up row for a login account, cut to the fields below:
   documents, and `level` is `ok`, `notice` (14 days before the end), `warning` (3 days before) or
   `error` (ended). While `level` is not `ok`, `command` is the command that signs the account in
   again. Tell a person to run it in their own terminal; never run it yourself.
-- `fiveHourSuggestion` is null, or advice that an account whose readings never carried a 5-hour
-  window may have none. A person decides: its `command` is theirs to run.
+- `fiveHourSuggestion` is null, or advice that a main account whose readings never carried a 5-hour
+  window may have none. A person decides: its `command` is theirs to run. A pool account has
+  `noLimitDetected` and `noLimitDetectedSince` while the tool has detected from its readings that
+  its plan has no 5-hour limit; the noLimit list stays the person's word, and a row has no key for
+  `no-limit none`.
 - `settings` holds the display settings. `showFable` is the `menu.showFable` setting.
   `limitedAtPercent` is the `picker.limitedAtPercent` setting: an account whose weekly or 5-hour
   use is at or above it counts as limited, and the menu turns a usage bar critical at it or at
-  95, whichever is lower.
+  95, whichever is lower. `maxReadingAgeMinutes` is the `picker.maxReadingAgeMinutes` setting: the
+  menu marks a reading of another engine stale after that many minutes plus the engine's read
+  interval, the age a pick refuses.
 
 A sketch in Python that lists the accounts needing a sign-in and the windows above 80 percent:
 
@@ -568,6 +627,7 @@ yourself.
 ```
 # Claude Code: run this line in your own terminal.
 claude mcp add --scope user agent-balancer -- /opt/homebrew/bin/agent-balancer mcp
+# A folder account keeps its own list: run the line once more for each, with CLAUDE_CONFIG_DIR='<its folder>' in front.
 
 # Codex: add these lines to ~/.codex/config.toml yourself.
 [mcp_servers.agent-balancer]

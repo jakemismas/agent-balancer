@@ -10,6 +10,15 @@ public struct ProbeSettings: Codable, Equatable, Sendable {
         self.timeoutSeconds = timeoutSeconds
         self.passProxyEnv = passProxyEnv
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = ProbeSettings()
+        safeMode = try c.decodeIfPresent(Bool.self, forKey: .safeMode) ?? d.safeMode
+        timeoutSeconds =
+            try c.decodeIfPresent(Int.self, forKey: .timeoutSeconds) ?? d.timeoutSeconds
+        passProxyEnv = try c.decodeIfPresent(Bool.self, forKey: .passProxyEnv) ?? d.passProxyEnv
+    }
 }
 
 public struct RefreshSettings: Codable, Equatable, Sendable {
@@ -17,6 +26,13 @@ public struct RefreshSettings: Codable, Equatable, Sendable {
 
     public init(backgroundMinutes: Int = 60) {
         self.backgroundMinutes = backgroundMinutes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        backgroundMinutes =
+            try c.decodeIfPresent(Int.self, forKey: .backgroundMinutes)
+            ?? RefreshSettings().backgroundMinutes
     }
 }
 
@@ -255,7 +271,12 @@ public struct Config: Codable, Equatable, Sendable {
         schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
         sharedSource =
             try c.decodeIfPresent(String.self, forKey: .sharedSource) ?? Config.defaultSharedSource
-        accounts = try c.decodeIfPresent([Account].self, forKey: .accounts) ?? []
+        // An empty list says the same as no key, and the validator keeps refusing other values.
+        accounts = (try c.decodeIfPresent([Account].self, forKey: .accounts) ?? []).map {
+            var account = $0
+            if account.noLimit?.isEmpty == true { account.noLimit = nil }
+            return account
+        }
         probe = try c.decodeIfPresent(ProbeSettings.self, forKey: .probe) ?? ProbeSettings()
         refresh = try c.decodeIfPresent(RefreshSettings.self, forKey: .refresh) ?? RefreshSettings()
         fable = try c.decodeIfPresent(FableSettings.self, forKey: .fable) ?? FableSettings()

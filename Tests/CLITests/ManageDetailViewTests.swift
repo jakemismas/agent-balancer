@@ -138,7 +138,10 @@ import Testing
         ] {
             #expect(account.contains(part), "\(part)")
         }
-        #expect(account.hasSuffix("detailRow(panel.account.plan) } }"))
+        #expect(
+            account.hasSuffix(
+                "detailRow(panel.account.plan) { if let enabled = panel.acceptPlan { acceptPlanButton(enabled: enabled) } } } }"
+            ))
         #expect(
             try block("private var usage: some View").contains(
                 "UsageRowView(row: row, palette: palette) } detailRow(panel.limited) detailRow(panel.inUse) detailRow(panel.lastChecked) }"

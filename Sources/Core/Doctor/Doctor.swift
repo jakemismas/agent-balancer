@@ -1,5 +1,25 @@
 import Foundation
 
+/// The oldest Claude Code versions that work: a probe in safe mode needs the first, and a folder
+/// account needs the folder its sign-in reports, from the second.
+public enum ClaudeAge {
+    public static let oldestProbeText = "2.1.169"
+    public static let oldestFolderText = "2.1.268"
+
+    /// What `doctor` says about the version line `claude --version` printed, or nil when the
+    /// version cannot be read or is not below the oldest that works for these accounts.
+    public static func problem(versionLine: String, safeMode: Bool, hasFolderAccount: Bool)
+        -> String?
+    {
+        let oldest = hasFolderAccount ? oldestFolderText : (safeMode ? oldestProbeText : nil)
+        guard let oldest, let floor = VendorVersion(oldest),
+            let word = versionLine.split(whereSeparator: { $0 == " " || $0 == "\t" }).first,
+            let version = VendorVersion(String(word)), version < floor
+        else { return nil }
+        return Messages.doctorClaudeTooOld(version: String(word), oldest: oldest)
+    }
+}
+
 /// The `doctor` checks that need no `claude`: the launch file count and age, a data folder in a
 /// synced location, and access lists that let others in (docs/ARCHITECTURE.md section 13).
 public enum DoctorChecks {
@@ -37,18 +57,23 @@ public enum DoctorChecks {
         }
         _ = folder(Layout.locksFolders)
         if folder(Layout.probeFolders) {
-            var foreign = false
+            var foreign: String?
             for name in names(Layout.probeFolders) {
                 guard NoFollowWriter.isScratchName(name, prefix: Layout.probeFolderPrefix) else {
-                    foreign = true
+                    let info = try? writer.info(folders: Layout.probeFolders, name: name)
+                    let finder = NoFollowWriter.isFinderFile(
+                        name, regular: info?.isRegularFile ?? false,
+                        ownedByUser: info?.ownedByUser ?? false)
+                    if !finder && foreign == nil { foreign = name }
                     continue
                 }
                 // What a probe leaves in its folder is `claude`'s, not the tool's.
                 _ = folder(Layout.probeFolders + [name], files: false)
             }
-            if foreign {
+            if let foreign {
                 found.append(
-                    Messages.doctorHoldsForeignEntry(NoFollowWriter.place(Layout.probeFolders)))
+                    Messages.doctorHoldsForeignEntry(
+                        NoFollowWriter.place(Layout.probeFolders), foreign))
             }
         }
         _ = folder(Layout.logsFolders)
@@ -74,22 +99,32 @@ public enum DoctorChecks {
 
     /// What `doctor` says about each entry in `engines/codex` under a label that no Codex folder
     /// account of `config` uses, such as the folder `remove` leaves when it cannot start Codex to
-    /// sign the account out. Only the names are listed and each entry judged by `lstat`: nothing
-    /// in one is opened, read, checked or deleted, since it may hold a Codex sign-in.
+    /// sign the account out, and about each entry in `accounts` under a label that no account
+    /// has, which `remove` leaves on purpose and a label changed by hand leaves too. Only the
+    /// names are listed and each entry judged by `lstat`: nothing in one is opened, read, checked
+    /// or deleted, since it may hold a sign-in or chats.
     public static func foldersWithoutAccount(context: ToolContext, config: Config) -> [String] {
         let writer = NoFollowWriter.forDoctor(root: context.dataRoot)
-        let parent = CodexFolder.parentFolders
-        let used = CodexFolder.labels(in: config)
-        let names = (try? writer.listNames(folders: parent)) ?? []
-        return names.filter { ConfigValidator.isValidLabel($0) && !used.contains($0) }.compactMap {
-            label in
-            let place = NoFollowWriter.place(parent + [label])
-            switch try? writer.folderEntry(parent: parent, name: label) {
-            case .missing?: return nil
-            case .folder?: return Messages.doctorFolderWithoutAccount(place)
-            default: return Messages.doctorEntryWithoutAccount(place)
-            }
+        func unused(_ parent: [String], _ used: Set<String>, folder: (String) -> String)
+            -> [String]
+        {
+            let names = (try? writer.listNames(folders: parent)) ?? []
+            return names.filter { ConfigValidator.isValidLabel($0) && !used.contains($0) }
+                .compactMap { label in
+                    let place = NoFollowWriter.place(parent + [label])
+                    switch try? writer.folderEntry(parent: parent, name: label) {
+                    case .missing?: return nil
+                    case .folder?: return folder(place)
+                    default: return Messages.doctorEntryWithoutAccount(place)
+                    }
+                }
         }
+        return unused(
+            CodexFolder.parentFolders, CodexFolder.labels(in: config),
+            folder: Messages.doctorFolderWithoutAccount)
+            + unused(
+                [FolderPaths.accountsFolderName], Set(config.accounts.map(\.label)),
+                folder: Messages.doctorAccountsFolderWithoutAccount)
     }
 
     /// The `doctor` lines for the files the tool writes directly in the folder `path`: the config,
@@ -105,11 +140,14 @@ public enum DoctorChecks {
                 ? [ConfigStore.fileName, HookRecord.fileName].contains(name)
                     || NoFollowWriter.isTemporaryName(name)
                 : Uninstall.OwnNames.isFile(name, in: path)
-            guard own, let problem = writer.fileListProblem(folders: path, name: name) else {
-                return nil
-            }
+            guard own else { return nil }
             let place = ([top] + path + [name]).joined(separator: "/")
-            return Messages.doctorFileProblem(place, problem)
+            if let problem = writer.fileListProblem(folders: path, name: name) {
+                return Messages.doctorFileProblem(place, problem)
+            }
+            return writer.lockFlags(folders: path, name: name).map {
+                Messages.doctorLocked(place, $0, folder: false)
+            }
         }
     }
 
@@ -180,7 +218,7 @@ public enum DoctorChecks {
     public static func describe(age: TimeInterval) -> String {
         let minutes = Int(age / 60)
         if minutes < 1 { return "under a minute" }
-        if minutes < 120 { return "\(minutes) minutes" }
+        if minutes < 120 { return Display.count(minutes, "minute") }
         let hours = minutes / 60
         if hours < 48 { return "\(hours) hours" }
         return "\(hours / 24) days"

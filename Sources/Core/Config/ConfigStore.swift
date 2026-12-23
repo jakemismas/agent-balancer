@@ -20,24 +20,61 @@ public struct ConfigStore: Sendable {
     public func load() throws -> Config? {
         guard let data = try reader.read(folders: [], name: Self.fileName) else { return nil }
         guard let object = try? BoundedJSON.object(data) as? [String: Any] else {
-            throw ToolError("config.json is not valid JSON.")
+            throw ToolError(
+                "~/.agent-balancer/config.json is not valid JSON. Fix the file. \(Messages.configBackupAdvice)"
+            )
         }
         guard let version = object["schemaVersion"] as? Int else {
             throw ToolError("config.json has no schemaVersion.")
         }
         guard version == Config.currentSchema else {
+            if version > Config.currentSchema {
+                throw ToolError(
+                    "config.json has schemaVersion \(version), and this tool reads \(Config.currentSchema). Update agent-balancer. \(Messages.configBackupAdvice)"
+                )
+            }
             throw ToolError(
-                "Config schemaVersion \(version) is not supported. This version reads version \(Config.currentSchema)."
+                "config.json has schemaVersion \(version), and this tool reads \(Config.currentSchema). Set schemaVersion to \(Config.currentSchema). \(Messages.configBackupAdvice)"
+            )
+        }
+        // A missing list would read as no accounts, and `init` would then set the tool up again.
+        guard object["accounts"] != nil else {
+            throw ToolError(
+                "config.json has no accounts list. Check the spelling of \"accounts\". \(Messages.configBackupAdvice)"
             )
         }
         let config: Config
         do {
             config = try BoundedJSON.decode(Config.self, from: data, using: Self.decoder())
         } catch {
-            throw ToolError("config.json has a missing or wrong-typed field.")
+            throw ToolError(Self.fieldMessage(error))
         }
-        try ConfigValidator.validate(config)
+        do {
+            try ConfigValidator.validate(config)
+        } catch let error as ToolError {
+            // The validator names the key; the file is the place to look.
+            throw ToolError("config.json: " + error.message, code: error.code)
+        }
         return config
+    }
+
+    /// Names the field of a decoding error by its path, and never a value. A path stops at
+    /// `tasks`, whose next names are typed by the person.
+    static func fieldMessage(_ error: Error) -> String {
+        let plain = "config.json has a missing or wrong-typed field."
+        guard let decoding = error as? DecodingError else { return plain }
+        var path: [CodingKey]
+        switch decoding {
+        case .keyNotFound(let key, let context): path = context.codingPath + [key]
+        case .typeMismatch(_, let context), .valueNotFound(_, let context),
+            .dataCorrupted(let context):
+            path = context.codingPath
+        @unknown default: return plain
+        }
+        guard let first = path.first, Self.topKeys.contains(first.stringValue) else { return plain }
+        if first.stringValue == "tasks" { path = [first] }
+        let names = path.map { $0.intValue.map(String.init) ?? $0.stringValue }
+        return "config.json: `\(names.joined(separator: "."))` is missing or has the wrong type."
     }
 
     public func loadRequired() throws -> Config {
@@ -72,7 +109,8 @@ public struct ConfigStore: Sendable {
     ]
     private static let accountKeys: Set<String> = [
         "label", "kind", "role", "email", "expectedPlanTier", "accountKey", "reserve", "endsAt",
-        "endingSoon", "fable", "tokenCreatedAt", "noLimit", "freePersonal", "modelGroup",
+        "endingSoon", "fable", "tokenCreatedAt", "noLimit", "detectNoLimit", "freePersonal",
+        "modelGroup",
     ]
     private static let probeKeys: Set<String> = ["safeMode", "timeoutSeconds", "passProxyEnv"]
     private static let refreshKeys: Set<String> = ["backgroundMinutes"]

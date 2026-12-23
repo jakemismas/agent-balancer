@@ -27,7 +27,19 @@ public struct CodexProvider: Provider {
     }
 
     public func parse(_ output: RunOutput, for account: Account, now: Date) -> ReadOutcome {
-        CodexContract.read(output, now: now)
+        let outcome = CodexContract.read(output, now: now)
+        // A program that ends with an error before it answers gets its exit status and a step. Its
+        // own output is never repeated.
+        if case .unavailable(.vendorChanged(field: "initialize")) = outcome, !output.timedOut,
+            output.status != 0
+        {
+            return .unavailable(
+                .vendorChanged(
+                    field:
+                        "initialize (codex ended with exit status \(output.status) before it answered; run `codex` in your own terminal to see why)"
+                ))
+        }
+        return outcome
     }
 
     public func health(from outcome: ReadOutcome) -> SignInHealth {

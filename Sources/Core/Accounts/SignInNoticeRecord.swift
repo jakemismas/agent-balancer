@@ -67,10 +67,17 @@ public struct SignInNoticeRecord: Sendable {
     }
 
     /// Records that a notice was given for `end` on `label`, and drops entries of labels the
-    /// registry no longer holds. The caller holds the pick lock.
-    public func record(label: String, end: Date, keeping labels: Set<String>) throws {
+    /// registry no longer holds. It keeps the later of that and the stored end, unless `end` is
+    /// the notice key of the sign-in the account has now: a person who signed in again with a
+    /// sign-in that ends sooner has an older end stored, and this one replaces it. The caller
+    /// holds the pick lock.
+    public func record(
+        label: String, end: Date, keeping labels: Set<String>, current: Date? = nil
+    ) throws {
         try update { notified in
-            notified[label] = Self.whole(end)
+            let isCurrent = current.map { Self.whole($0) == Self.whole(end) } ?? false
+            notified[label] =
+                isCurrent ? Self.whole(end) : max(notified[label] ?? .distantPast, Self.whole(end))
             for key in Array(notified.keys) where !labels.contains(key) { notified[key] = nil }
         }
     }
@@ -102,26 +109,34 @@ extension SignInNoticeRecord {
     }
 
     /// `signin-noted`: records `end`, the instant the notice was given for, as the label's noticed
-    /// end and rebuilds the status, and returns it to the second. The record holds exactly the
-    /// given instant, not the row's current end, so a sign-in made after the notice is not
-    /// marked. It starts no process and reads no credential. Throws a plain text for a label no
-    /// account holds.
+    /// end and rebuilds the status. The record keeps the later of the stored end and `end`, never
+    /// the row's current end, so a sign-in made after the notice is not marked and an older end
+    /// never lowers a newer one. The one exception is an `end` that is the notice key of the
+    /// sign-in the account has now, which replaces a later end stored for an earlier sign-in. The
+    /// return value is `end` to the second, even when the record keeps a later one. It starts no
+    /// process and reads no credential. Throws a plain text for a label no account holds.
     public static func markNoticed(context: ToolContext, label: String, endsAt end: Date) throws
         -> Date
     {
         let config = try ConfigStore(context: context).loadRequired()
         guard config.account(label) != nil else {
-            throw ToolError("No account is labelled '\(Display.safe(label))'.")
+            throw ToolError(Messages.noAccountLabelled(label))
         }
         let lock = try TokenAccounts.takeLock(context)
         defer { lock.release() }
         // The registry is read again under the lock, so a label removed meanwhile gets no entry.
         let held = try ConfigStore(context: context).loadRequired()
         guard held.account(label) != nil else {
-            throw ToolError("No account is labelled '\(Display.safe(label))'.")
+            throw ToolError(Messages.noAccountLabelled(label))
+        }
+        var current: Date?
+        if case .loaded(let snapshot) = StatusReader(context: context).load() {
+            current = snapshot.accounts.first { $0.label == label }?.signIn?.noticeKey
         }
         try SignInNoticeRecord(context: context).record(
-            label: label, end: end, keeping: Set(held.accounts.map(\.label)))
+            label: label, end: end, keeping: Set(held.accounts.map(\.label)), current: current)
+        // The rebuild can wait long for the history lock, and a launch waits for this one.
+        lock.release()
         StatusBuilder.rebuildQuietly(context: context)
         return whole(end)
     }

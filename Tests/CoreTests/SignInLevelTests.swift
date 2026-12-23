@@ -162,4 +162,37 @@ import Testing
                 now: Self.earliest.addingTimeInterval(-60 * Self.day)))
         #expect(SignIn.warningText(fine, now: now) == nil)
     }
+
+    /// West of UTC, 00:00 UTC of the day Claude Code prints is still the day before.
+    @Test func theFirstEndShowsTheDayClaudePrintsAndEveryOtherEndItsLocalDay() throws {
+        try LocalTime.$taskZone.withValue(TimeZone(identifier: "America/Los_Angeles")) {
+            let parse = { (t: String) in ISO8601DateFormatter().date(from: t) }
+            let json = try #require(parse("2027-01-19T18:00:00Z"))
+            let line = "Sign-in ends: between 2027-01-16 and 2027-01-19 (2027-01-19T18:00:00Z)\n"
+            let first = try #require(AuthStatusReader.parseSignInEnds(line, loginExpiresAt: json))
+            let now = try #require(parse("2027-01-10T18:00:00Z"))
+            func panelDay(_ s: SignInStatus) throws -> String {
+                let row = SignInFixtures.account(
+                    level: s.level, endsAt: ISO8601DateFormatter().string(from: s.endsAt ?? now),
+                    source: try #require(s.endsSource))
+                return ManageBuilder.expires(SignInFixtures.status([row]).accounts[0]).value
+            }
+            let text = try #require(status(Kind.folder, text: first, json: json, now: now))
+            #expect(SignIn.warningText(text, now: now) == "Login expires Jan 16.")
+            #expect(try panelDay(text) == "Jan 16, 2027")
+            // The end an account's JSON or its token's age gives is an instant, shown in local time.
+            let plain = try #require(status(Kind.folder, json: first, now: now))
+            #expect(SignIn.warningText(plain, now: now) == "Login expires Jan 15.")
+            #expect(try panelDay(plain) == "Jan 15, 2027")
+            let token = try #require(status(Kind.token, token: first, now: now))
+            #expect(SignIn.warningText(token, now: now) == "Login expires Jan 15.")
+            #expect(try panelDay(token) == "Jan 15, 2027, estimated")
+            // The later end stays an instant too.
+            let ended = try #require(
+                status(
+                    Kind.folder, text: first, json: json.addingTimeInterval(-15 * 3_600), now: json)
+            )
+            #expect(SignIn.warningText(ended, now: json) == "Login ended Jan 18.")
+        }
+    }
 }

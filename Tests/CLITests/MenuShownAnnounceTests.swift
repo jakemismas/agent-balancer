@@ -77,6 +77,10 @@ import Testing
             menu.contains(
                 ".environment(\\.menuIsShown) { [weak self] in self?.isOpen ?? false }"))
         let panel = try AppSurfaceTests.source("PanelView.swift")
-        #expect(panel.contains("if menuIsShown(), let text = RefreshMotion.announcement"))
+        #expect(panel.contains("if menuIsShown(),"))
+        #expect(
+            panel.contains("let text = RefreshMotion.announcement(from: old, to: new, kept:"))
+        let model = try AppSurfaceTests.source("AppModel.swift")
+        #expect(model.contains("refreshKept: model.controller.refreshKeptFailure"))
     }
 }

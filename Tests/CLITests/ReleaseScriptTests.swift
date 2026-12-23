@@ -55,8 +55,8 @@ import Testing
     }
 
     /// The release this tree builds and the one before it. A new version changes both.
-    static let release = "1.5.0"
-    static let previous = "1.4.0"
+    static let release = "1.6.0"
+    static let previous = "1.5.0"
 
     @Test func theVersionIsThisRelease() throws {
         #expect(Version.current == Self.release)
@@ -175,9 +175,12 @@ import Testing
         "1.4.0": Pin(
             bytes: 15864,
             sha256: "17df92a18c40ab70a06afad02f0e1090b1653d2b5f30020f166abc0d519c43e1"),
+        "1.5.0": Pin(
+            bytes: 15723,
+            sha256: "be6c121d52efed6585b9a5ea915302bcb54db67489c4c03a79ea4424ec7dfdfd"),
     ]
 
-    /// What a pin step prints when it read no notes.
+    /// The SHA-256 of empty input, which a pipe into `shasum` prints when it read no notes.
     static let emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
     static func numbers(_ version: String) -> [Int]? {
@@ -329,6 +332,14 @@ import Testing
         let entry190 = "## 1.9.0\n\n- Nine.\n"
         let entry1100 = "## 1.10.0\n\n- Ten.\n"
         let pin190 = try Self.pin("1.9.0", in: Self.log(entry190))
+        // Made here from no bytes, so a wrong constant in the rule fails the case that uses it.
+        let noBytesSHA256 = try Self.sha256(Data())
+        // The same length as the pinned line, so only the SHA-256 tells it from the pin.
+        let sameLength = Self.log(
+            Self.entry110,
+            Self.entry100.replacingOccurrences(
+                of: "- First.", with: "- Frist."))
+        #expect(sameLength.utf8.count == shipped.utf8.count)
         let cases: [(String, String, [String: Pin], [String])] = [
             (
                 Self.log(Self.entry110, Self.entry100 + "- Late.\n"), "1.1.0", pins,
@@ -352,7 +363,7 @@ import Testing
                 ["the pin of 1.1.0 is not a SHA-256"]
             ),
             (
-                shipped, "1.1.0", with("1.1.0", Pin(bytes: pin110.bytes, sha256: Self.emptySHA256)),
+                shipped, "1.1.0", with("1.1.0", Pin(bytes: pin110.bytes, sha256: noBytesSHA256)),
                 ["the pin of 1.1.0 holds no notes"]
             ),
             (
@@ -360,6 +371,7 @@ import Testing
                 ["the pin of 1.1.0 holds no notes"]
             ),
             (shipped, "1.1.0", with("v1.0.0", pins["1.0.0"]), ["the pin v1.0.0 is not a version"]),
+            (sameLength, "1.1.0", pins, ["## 1.0.0 differs from its pin"]),
             (Self.log(Self.entry110), "1.1.0", pins, ["## 1.0.0 is gone"]),
             (
                 Self.log(Self.entry110, Self.entry100, "## 1.0.0\n\n- Late.\n"), "1.1.0", pins,
@@ -588,6 +600,21 @@ import Testing
         #expect(steps.contains("`banned-strings: list absent, skipped`"))
     }
 
+    /// The guide holds the step that ARCHITECTURE.md promises for each release, and says what the
+    /// final run does with the last candidate.
+    @Test func theGuideChecksTheNameListsAndTheFinalRunAgainstItsCandidate() throws {
+        let guide = ReadmeTests.flat(try Self.releasingGuide())
+        for phrase in [
+            "Check the name lists against the installed `claude`, by a byte search and never a run of it",
+            "`Sources/Core/Env/ProtectedEnv.swift`",
+            "stops when the last release candidate tag `v<version>-rcN` on origin is at another commit than the one it builds, or when no candidate tag exists",
+        ] {
+            #expect(guide.contains(phrase), "\(phrase)")
+        }
+        let architecture = try ContractAndArchitectureTextTests.prose("docs/ARCHITECTURE.md")
+        #expect(architecture.contains("so each release checks the names again by a byte search"))
+    }
+
     // MARK: README and release page against the packaging
 
     static let files = [
@@ -663,6 +690,11 @@ import Testing
                 readme, "AgentBalancerBar.zip --repo", "AgentBalancerBar.zip --rep0",
                 "AgentBalancerBar.zip --repo"),
             drift(readme, install, "brew install jakemismas/tap/other", install),
+            drift(
+                guide, "unchanged and in order", "as they are",
+                "docs/RELEASING.md lacks: unchanged and in order"),
+            drift(
+                guide, "shippedNotes", "the list of pins", "docs/RELEASING.md lacks: shippedNotes"),
             drift(readme, install, "brew install someone/tap/agent-balancer", install),
             drift(readme, attest, "AgentBalancerBar.zip --repo someone/agent-balancer", attest),
             drift(readme, "`AgentBalancerBar.app`", "`Other.app`", "`AgentBalancerBar.app`"),
@@ -681,6 +713,9 @@ import Testing
             drift(workflow, "--target \"$SHA\"", "--verify-tag --target \"$SHA\"", "--verify-tag"),
             drift(workflow, publish, publish + "        if: false\n", "if: false"),
             drift(workflow, publish, pushStep + publish, "git push"),
+            drift(
+                workflow, "          if [ \"$rc_commit\" != \"$SHA\" ]; then\n",
+                "          if false; then\n", "the release candidate check line"),
             drift(workflow, notes, notes + lsRemote, "ls-remote"),
             drift(workflow, notes, notes + revParse, "v$VERSION"),
             drift(workflow, notes, notes + reuse, "tag_commit"),
@@ -691,6 +726,17 @@ import Testing
             drift(
                 workflow, publishCheck, publishCheck + "x",
                 "lacks, before gh release create, " + tagLine),
+            drift(
+                workflow, "check \"$VERSION\" \"$PRERELEASE\"",
+                "check \"$PRERELEASE\" \"$VERSION\"",
+                "must keep its commands"),
+            drift(
+                workflow,
+                "          PRERELEASE: ${{ inputs.prerelease }}\n          SHA: ${{ github.sha }}\n"
+                    + "        run: |\n          # A tag",
+                "          SHA: ${{ github.sha }}\n        run: |\n          # A tag",
+                "lacks the line: PRERELEASE: ${{ inputs.prerelease }}"),
+            drift(workflow, " --version \"$VERSION\"", "", "must keep its commands"),
             drift(
                 workflow, "if: github.ref == 'refs/heads/main'", "if: true",
                 "if: github.ref == 'refs/heads/main'"),
@@ -856,6 +902,145 @@ import Testing
             URL(fileURLWithPath: "/bin/bash"), ["-c", harness, "check", dir.path],
             env: ["PATH": "/usr/bin:/bin", "PRINTED": printed])
         #expect((out.status == 0) == passes, "\(printed)")
+    }
+
+    // MARK: The archives and programs the packaging script makes
+
+    /// A program with debug symbols whose object file sits under a folder named `Users`, as a
+    /// local build leaves it, at `dir/prog`.
+    static func programWithBuilderPath(in dir: URL) throws -> URL {
+        let home = dir.appendingPathComponent("Users/builder")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try "int main(void) { return 0; }\n".write(
+            to: home.appendingPathComponent("main.c"), atomically: true, encoding: .utf8)
+        let cc = URL(fileURLWithPath: "/usr/bin/cc")
+        let object = home.appendingPathComponent("main.o")
+        let compiled = try Support.run(
+            cc, ["-g", "-c", home.appendingPathComponent("main.c").path, "-o", object.path],
+            env: ["PATH": "/usr/bin:/bin"])
+        #expect(compiled.status == 0)
+        let program = dir.appendingPathComponent("prog")
+        let linked = try Support.run(
+            cc, [object.path, "-o", program.path], env: ["PATH": "/usr/bin:/bin"])
+        #expect(linked.status == 0)
+        return program
+    }
+
+    /// The lines of `nm -a` of `program` that name a user folder.
+    static func builderPathLines(_ program: URL) throws -> Int {
+        let nm = try Support.run(
+            URL(fileURLWithPath: "/usr/bin/nm"), ["-a", program.path],
+            env: ["PATH": "/usr/bin:/bin"])
+        return String(decoding: nm.stdout, as: UTF8.self).split(separator: "\n").filter {
+            $0.contains("/Users/")
+        }.count
+    }
+
+    /// The archives hold no AppleDouble file and no owner of the builder, and the zip unpacks
+    /// with plain `unzip` into an app that still verifies.
+    @Test func theArchivesTheScriptMakesHoldNoAppleDoubleFileAndNoPrivateOwner() throws {
+        let fm = FileManager.default
+        let dir = try Support.makeTempDir()
+        defer { try? fm.removeItem(at: dir) }
+        let stage = dir.appendingPathComponent("stage")
+        let folder = stage.appendingPathComponent("agent-balancer-1.0.0-arm64/bin")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let tool = folder.appendingPathComponent("agent-balancer")
+        try "tool\n".write(to: tool, atomically: true, encoding: .utf8)
+        let app = dir.appendingPathComponent("AgentBalancerBar.app/Contents")
+        try fm.createDirectory(at: app, withIntermediateDirectories: true)
+        let plist = app.appendingPathComponent("Info.plist")
+        try "plist\n".write(to: plist, atomically: true, encoding: .utf8)
+        for file in [tool, plist] {
+            let marked = try Support.run(
+                URL(fileURLWithPath: "/usr/bin/xattr"), ["-w", "com.example.mark", "1", file.path],
+                env: ["PATH": "/usr/bin:/bin"])
+            #expect(marked.status == 0)
+        }
+        let lines = try Self.packagingText()
+        let tar = try #require(lines.first { $0.contains("tar ") && $0.contains("-czf") })
+        let ditto = try #require(lines.first { $0.hasPrefix("ditto -c -k") })
+        let out = dir.appendingPathComponent("out")
+        try fm.createDirectory(at: out, withIntermediateDirectories: true)
+        let harness = [
+            "set -euo pipefail",
+            #"STAGE="$1/stage" OUT="$1/out" CLI_NAME=agent-balancer-1.0.0-arm64"#,
+            #"CLI_ARCHIVE="$CLI_NAME.tar.gz" APP="$1/AgentBalancerBar.app" APP_ZIP=App.zip"#, tar,
+            ditto,
+        ].joined(separator: "\n")
+        let made = try Support.run(
+            URL(fileURLWithPath: "/bin/bash"), ["-c", harness, "make", dir.path],
+            env: ["PATH": "/usr/bin:/bin"])
+        #expect(made.status == 0, "\(String(decoding: made.stderr, as: UTF8.self))")
+        // The system tar hides AppleDouble entries from a listing, so Python reads the archive.
+        let listing = try Support.run(
+            URL(fileURLWithPath: "/usr/bin/python3"),
+            [
+                "-I", "-c",
+                "import sys, tarfile\nfor m in tarfile.open(sys.argv[1]): print(m.name, m.uname, m.gname)",
+                out.appendingPathComponent("agent-balancer-1.0.0-arm64.tar.gz").path,
+            ], env: ["PATH": "/usr/bin:/bin"])
+        let rows = String(decoding: listing.stdout, as: UTF8.self).split(separator: "\n")
+        #expect(rows.count == 3, "\(rows)")
+        for row in rows {
+            let words = row.split(separator: " ")
+            #expect(words.count == 3 && words[1] == "root" && words[2] == "wheel", "\(row)")
+            #expect(!words[0].split(separator: "/").contains { $0.hasPrefix("._") }, "\(row)")
+        }
+        let zip = try Support.run(
+            URL(fileURLWithPath: "/usr/bin/unzip"),
+            ["-Z1", out.appendingPathComponent("App.zip").path], env: ["PATH": "/usr/bin:/bin"])
+        let names = String(decoding: zip.stdout, as: UTF8.self).split(separator: "\n")
+        #expect(names.count == 3, "\(names)")
+        #expect(!names.contains { $0.split(separator: "/").contains { $0.hasPrefix("._") } })
+    }
+
+    /// The packaged tool and the app lose their debug symbols, which hold the builder's folder,
+    /// and are signed again after it: a signature that is stripped over fails to start.
+    @Test func aProgramThePackagingStripsHoldsNoBuilderPathAndStillStarts() throws {
+        let fm = FileManager.default
+        let dir = try Support.makeTempDir()
+        defer { try? fm.removeItem(at: dir) }
+        let program = try Self.programWithBuilderPath(in: dir)
+        #expect(try Self.builderPathLines(program) > 0)
+        let lines = try Self.packagingText()
+        let strip = try #require(lines.first { $0.hasPrefix("strip -S") })
+        let sign = try #require(
+            lines.first { $0.hasPrefix("codesign --force") && $0.contains("agent-balancer") })
+        let harness = [
+            "set -euo pipefail",
+            #"STAGE="$1" CLI_NAME=cli; mkdir -p "$STAGE/$CLI_NAME/bin""#,
+            #"cp "$2" "$STAGE/$CLI_NAME/bin/agent-balancer""#, strip, sign,
+        ].joined(separator: "\n")
+        let stage = dir.appendingPathComponent("stage")
+        let made = try Support.run(
+            URL(fileURLWithPath: "/bin/bash"), ["-c", harness, "make", stage.path, program.path],
+            env: ["PATH": "/usr/bin:/bin"])
+        #expect(made.status == 0, "\(String(decoding: made.stderr, as: UTF8.self))")
+        let stripped = stage.appendingPathComponent("cli/bin/agent-balancer")
+        #expect(try Self.builderPathLines(stripped) == 0)
+        let verify = try Support.run(
+            URL(fileURLWithPath: "/usr/bin/codesign"), ["--verify", "--strict", stripped.path],
+            env: ["PATH": "/usr/bin:/bin"])
+        #expect(verify.status == 0)
+        #expect(try Support.run(stripped, [], env: ["PATH": "/usr/bin:/bin"]).status == 0)
+    }
+
+    @Test func theAppBuildStripsItsProgramBeforeItSignsTheBundle() throws {
+        let text = try String(contentsOf: Self.script("build-app.sh"), encoding: .utf8)
+            .components(separatedBy: "\n")
+        let strip = try #require(text.firstIndex { $0.hasPrefix("strip -S") })
+        let sign = try #require(text.firstIndex { $0.hasPrefix("codesign --force") })
+        #expect(strip < sign)
+    }
+
+    @Test func theFormulaTheScriptWritesIsNoTemplateAndHoldsNoPlaceholder() throws {
+        let made = try Self.dryRun(.none)
+        defer { try? FileManager.default.removeItem(at: made.root) }
+        let formula = try String(
+            contentsOf: made.out.appendingPathComponent("agent-balancer.rb"), encoding: .utf8)
+        #expect(!formula.contains("Template"), "\(formula.prefix(200))")
+        #expect(formula.range(of: #"@[A-Z0-9.]*@"#, options: .regularExpression) == nil)
     }
 
     // MARK: The app build script's version
@@ -1164,6 +1349,693 @@ import Testing
         }
     }
 
+    // MARK: The release workflow's SHA lines, inputs and tag check
+
+    static let releaseFile = "FAIL release: .github/workflows/release.yml"
+    static let shaLine = "          SHA: ${{ github.sha }}\n"
+
+    /// One change to the release workflow that a copy of it with that change used to pass.
+    enum WorkflowBreak: String, CaseIterable, Sendable {
+        case requireNoSHA, requireRefName, inputsNoSHA, inputsRefName, publishNoSHA, publishRefName
+        case draft, secondCreateStep, secondCreateInPublish
+        case inputsIf, inputsContinue, inputsAfterPackage, inputsWrapped
+        case swappedArguments, noPrereleaseEnv, noPrereleaseFlag
+        case packageWithoutVersion, packageEnvVersion
+        case noTagListAfterCreate, originMessageNamesNoTag
+
+        var refusal: String {
+            func lacks(_ step: String, _ line: String) -> String {
+                "FAIL release: the \(step) step of .github/workflows/release.yml lacks the line: \(line)"
+            }
+            func keeps(_ step: String) -> String {
+                "FAIL release: the \(step) step of .github/workflows/release.yml must keep its commands, whole and in order"
+            }
+            let sha = "SHA: ${{ github.sha }}"
+            switch self {
+            case .requireNoSHA, .requireRefName: return lacks("Require a commit on main", sha)
+            case .inputsNoSHA, .inputsRefName: return lacks("Check the inputs", sha)
+            case .publishNoSHA, .publishRefName: return lacks("Publish", sha)
+            case .draft:
+                return "FAIL release: .github/workflows/release.yml passes --draft on line "
+            case .secondCreateStep, .secondCreateInPublish:
+                return
+                    "FAIL release: .github/workflows/release.yml runs gh release create more than once, on line "
+            case .inputsIf, .inputsContinue:
+                return
+                    "FAIL release: the Check the inputs step of .github/workflows/release.yml has an if:, continue-on-error: or shell: key"
+            case .inputsAfterPackage:
+                return
+                    "FAIL release: the Check the inputs step of .github/workflows/release.yml must come before the Package step"
+            case .inputsWrapped, .swappedArguments: return keeps("Check the inputs")
+            case .noPrereleaseEnv: return lacks("Publish", "PRERELEASE: ${{ inputs.prerelease }}")
+            case .noPrereleaseFlag: return keeps("Publish")
+            case .packageWithoutVersion: return keeps("Package")
+            case .packageEnvVersion: return lacks("Package", "VERSION: ${{ inputs.version }}")
+            case .noTagListAfterCreate:
+                return
+                    "the Publish step of .github/workflows/release.yml lacks, after gh release create, the tag check line: if ! tag_refs="
+            case .originMessageNamesNoTag:
+                return
+                    "the Check the inputs step of .github/workflows/release.yml lacks the tag check line: echo"
+            }
+        }
+    }
+
+    static func broken(_ workflow: String, by change: WorkflowBreak) throws -> String {
+        // The last step of the file already ends in a line end, which stepText adds again.
+        func whole(_ name: String) throws -> String {
+            let step = try stepText(name, in: workflow)
+            return workflow.contains(step) ? step : String(step.dropLast())
+        }
+        func inStep(_ name: String, _ from: String, _ to: String) throws -> String {
+            let step = try whole(name)
+            #expect(step.components(separatedBy: from).count == 2, "\(name): \(from)")
+            return workflow.replacingOccurrences(
+                of: step, with: step.replacingOccurrences(of: from, with: to))
+        }
+        let ref = "          SHA: ${{ github.ref_name }}\n"
+        let create = "      - name: Publish\n"
+        let again =
+            "      - name: Again\n        run: gh release create \"v$VERSION\" --target \"$SHA\"\n"
+        switch change {
+        case .requireNoSHA: return try inStep("Require a commit on main", shaLine, "")
+        case .requireRefName: return try inStep("Require a commit on main", shaLine, ref)
+        case .inputsNoSHA: return try inStep("Check the inputs", shaLine, "")
+        case .inputsRefName: return try inStep("Check the inputs", shaLine, ref)
+        case .publishNoSHA: return try inStep("Publish", shaLine, "")
+        case .publishRefName: return try inStep("Publish", shaLine, ref)
+        case .draft: return try inStep("Publish", "--target \"$SHA\"", "--draft --target \"$SHA\"")
+        case .secondCreateStep:
+            return workflow.replacingOccurrences(of: create, with: again + create)
+        case .secondCreateInPublish:
+            return try inStep(
+                "Publish", "            build/release/agent-balancer.rb\n",
+                "            build/release/agent-balancer.rb\n          gh release create \"v$VERSION\" --target \"$SHA\"\n"
+            )
+        case .inputsIf:
+            return try inStep(
+                "Check the inputs", "        env:\n", "        if: ${{ false }}\n        env:\n")
+        case .inputsContinue:
+            return try inStep(
+                "Check the inputs", "        env:\n",
+                "        continue-on-error: true\n        env:\n")
+        case .inputsAfterPackage:
+            let step = try stepText("Check the inputs", in: workflow)
+            let next = "      - name: Install the release formula from a local tap\n"
+            return workflow.replacingOccurrences(of: step, with: "")
+                .replacingOccurrences(of: next, with: step + next)
+        case .inputsWrapped:
+            return try inStep(
+                "Check the inputs", "          scripts/release-notes.sh \"$VERSION\" >/dev/null\n",
+                "          if false; then\n          scripts/release-notes.sh \"$VERSION\" >/dev/null\n          fi\n"
+            )
+        case .swappedArguments:
+            return try inStep(
+                "Check the inputs", "check \"$VERSION\" \"$PRERELEASE\"",
+                "check \"$PRERELEASE\" \"$VERSION\"")
+        case .noPrereleaseEnv:
+            return try inStep(
+                "Publish", "          PRERELEASE: ${{ inputs.prerelease }}\n", "")
+        case .noPrereleaseFlag:
+            return try inStep(
+                "Publish", "if [ \"$PRERELEASE\" = \"true\" ]; then flag=(--prerelease); fi",
+                "if [ \"$PRERELEASE\" = \"false\" ]; then flag=(--prerelease); fi")
+        case .packageWithoutVersion:
+            return try inStep("Package", " --version \"$VERSION\"", "")
+        case .packageEnvVersion:
+            return try inStep(
+                "Package", "VERSION: ${{ inputs.version }}", "VERSION: ${{ github.ref_name }}")
+        case .noTagListAfterCreate:
+            let step = try whole("Publish")
+            let cut = try #require(step.range(of: "build/release/agent-balancer.rb\n"))
+            return workflow.replacingOccurrences(
+                of: step, with: String(step[..<cut.upperBound]))
+        case .originMessageNamesNoTag:
+            return try inStep(
+                "Check the inputs", "Could not list the tags on origin for v$VERSION.",
+                "Could not list the tags on origin.")
+        }
+    }
+
+    @Test(arguments: WorkflowBreak.allCases)
+    func aReleaseWorkflowThatCouldPublishOnAnotherCommitOrWithOtherInputsFails(
+        change: WorkflowBreak
+    ) throws {
+        let fm = FileManager.default
+        let root = try Support.makeTempDir()
+        defer { try? fm.removeItem(at: root) }
+        try Self.copy(to: root)
+        let url = root.appendingPathComponent(".github/workflows/release.yml")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let changed = try Self.broken(text, by: change)
+        #expect(changed != text)
+        try changed.write(to: url, atomically: true, encoding: .utf8)
+        let out = try Self.runCheck(in: root)
+        let printed = String(decoding: out.stderr, as: UTF8.self)
+        #expect(out.status == 1, "\(printed)")
+        #expect(printed.contains(change.refusal), "\(change.refusal)\n\(printed)")
+    }
+
+    /// A work folder whose `origin` is a local bare repository. v1.2.3 is annotated on origin at
+    /// the first commit when `tagged` is set; `head` is the second commit, the one a run builds.
+    struct TagOrigin {
+        var work: URL
+        var first: String
+        var head: String
+    }
+
+    static func tagOrigin(tagged: Bool) throws -> TagOrigin {
+        let dir = try Support.makeTempDir()
+        let work = dir.appendingPathComponent("work")
+        let bare = dir.appendingPathComponent("origin.git")
+        let env = [
+            "PATH": "/usr/bin:/bin", "HOME": dir.path, "GIT_AUTHOR_NAME": "Example",
+            "GIT_AUTHOR_EMAIL": "ci@example.com", "GIT_COMMITTER_NAME": "Example",
+            "GIT_COMMITTER_EMAIL": "ci@example.com", "GIT_CONFIG_NOSYSTEM": "1",
+        ]
+        func git(_ args: [String], in folder: URL) throws -> String {
+            let out = try Support.run(
+                URL(fileURLWithPath: "/usr/bin/git"), ["-C", folder.path] + args, env: env)
+            #expect(out.status == 0, "\(args): \(String(decoding: out.stderr, as: UTF8.self))")
+            return String(decoding: out.stdout, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: bare, withIntermediateDirectories: true)
+        _ = try git(["init", "-q", "--bare"], in: bare)
+        _ = try git(["init", "-q"], in: work)
+        _ = try git(["remote", "add", "origin", bare.path], in: work)
+        _ = try git(["commit", "-q", "--allow-empty", "-m", "first"], in: work)
+        let first = try git(["rev-parse", "HEAD"], in: work)
+        _ = try git(["commit", "-q", "--allow-empty", "-m", "second"], in: work)
+        let head = try git(["rev-parse", "HEAD"], in: work)
+        if tagged {
+            _ = try git(["tag", "-a", "-m", "tag", "v1.2.3", first], in: work)
+            _ = try git(["push", "-q", "origin", "v1.2.3"], in: work)
+        }
+        return TagOrigin(work: work, first: first, head: head)
+    }
+
+    /// The `which`th tag check of the step `name`, as run by the workflow: nine lines from its
+    /// `if ! tag_refs=` line to the `fi` of its last test, run in bash with `-e`.
+    static func runTagCheck(
+        step name: String, which: Int, origin: TagOrigin, sha: String, origins: String? = nil
+    ) throws -> Support.Output {
+        let lines = try stepScript(name, in: workflow("release.yml"))
+        let starts = lines.indices.filter { lines[$0].hasPrefix("if ! tag_refs=") }
+        let start = try #require(starts.indices.contains(which) ? starts[which] : nil, "\(name)")
+        let block = Array(lines[start..<(start + 9)])
+        #expect(block.last == "fi", "\(block)")
+        if let origins {
+            _ = try Support.run(
+                URL(fileURLWithPath: "/usr/bin/git"),
+                ["-C", origin.work.path, "remote", "set-url", "origin", origins],
+                env: ["PATH": "/usr/bin:/bin", "HOME": origin.work.path])
+        }
+        return try Support.run(
+            URL(fileURLWithPath: "/bin/bash"),
+            [
+                "-e", "-c", "cd \"$1\" || exit 9\n" + block.joined(separator: "\n"), "bash",
+                origin.work.path,
+            ],
+            env: [
+                "PATH": "/usr/bin:/bin", "HOME": origin.work.path, "VERSION": "1.2.3",
+                "SHA": sha,
+            ])
+    }
+
+    static func stderrText(_ out: Support.Output) -> String {
+        String(decoding: out.stderr, as: UTF8.self)
+    }
+
+    /// The tag check of the Check the inputs step and the one before the create in the Publish
+    /// step stop a run when the tag exists on origin at another commit, and pass otherwise.
+    @Test(arguments: [("Check the inputs", 0), ("Publish", 0)])
+    func theTagCheckBeforeTheCreateRefusesATagAtAnotherCommit(step: String, which: Int) throws {
+        let tagged = try Self.tagOrigin(tagged: true)
+        defer { try? FileManager.default.removeItem(at: tagged.work.deletingLastPathComponent()) }
+        let refused = try Self.runTagCheck(
+            step: step, which: which, origin: tagged, sha: tagged.head)
+        #expect(refused.status == 1, "\(Self.stderrText(refused))")
+        #expect(
+            Self.stderrText(refused)
+                == "Tag v1.2.3 already exists on origin at \(tagged.first), not at \(tagged.head), the commit this run builds.\n"
+        )
+        let same = try Self.runTagCheck(
+            step: step, which: which, origin: tagged, sha: tagged.first)
+        #expect(same.status == 0, "\(Self.stderrText(same))")
+        let free = try Self.tagOrigin(tagged: false)
+        defer { try? FileManager.default.removeItem(at: free.work.deletingLastPathComponent()) }
+        let none = try Self.runTagCheck(step: step, which: which, origin: free, sha: free.head)
+        #expect(none.status == 0, "\(Self.stderrText(none))")
+        let gone = try Self.runTagCheck(
+            step: step, which: which, origin: free, sha: free.head,
+            origins: free.work.appendingPathComponent("nowhere").path)
+        #expect(gone.status == 1)
+        #expect(Self.stderrText(gone).contains("Could not list the tags on origin for v1.2.3.\n"))
+    }
+
+    /// After the create, the Publish step lists the tags again and fails, naming the tag, unless
+    /// v<version> is on origin at the commit the run built.
+    @Test func theTagCheckAfterTheCreateNamesATagThatNamesAnotherCommit() throws {
+        let tagged = try Self.tagOrigin(tagged: true)
+        defer { try? FileManager.default.removeItem(at: tagged.work.deletingLastPathComponent()) }
+        let other = try Self.runTagCheck(
+            step: "Publish", which: 1, origin: tagged, sha: tagged.head)
+        #expect(other.status == 1, "\(Self.stderrText(other))")
+        #expect(
+            Self.stderrText(other).contains(
+                "tag v1.2.3 is on origin at '\(tagged.first)', not at \(tagged.head)"))
+        let mine = try Self.runTagCheck(
+            step: "Publish", which: 1, origin: tagged, sha: tagged.first)
+        #expect(mine.status == 0, "\(Self.stderrText(mine))")
+        let free = try Self.tagOrigin(tagged: false)
+        defer { try? FileManager.default.removeItem(at: free.work.deletingLastPathComponent()) }
+        let missing = try Self.runTagCheck(
+            step: "Publish", which: 1, origin: free, sha: free.head)
+        #expect(missing.status == 1)
+        #expect(Self.stderrText(missing).contains("tag v1.2.3 is on origin at ''"))
+        let gone = try Self.runTagCheck(
+            step: "Publish", which: 1, origin: free, sha: free.head,
+            origins: free.work.appendingPathComponent("nowhere").path)
+        #expect(gone.status == 1)
+        #expect(Self.stderrText(gone).contains("Could not list the tags on origin for v1.2.3.\n"))
+    }
+
+    @Test func theReadmeSaysTheAppIsNotNotarizedInItsInstallStep() throws {
+        let readme = try String(
+            contentsOf: Support.root.appendingPathComponent("README.md"), encoding: .utf8)
+        let step = try ReadmeTests.section("Quick start", of: readme)
+        #expect(ReadmeTests.flat(step).contains("The app is not notarized"))
+    }
+
+    // MARK: What a dry run printed and made
+
+    /// One change to the files that a dry run made, or to the lines it printed.
+    enum MadeChange: String, CaseIterable, Sendable {
+        case none, zipRenamedEverywhere, zipNamePrintedOnly, appRenamed, archiveRenamed
+        case sumsRenamed, formulaRenamed, noSkill, wrongFolder, looseFile
+        case sumsWrongHash, sumsLacksTheZip, formulaURL, formulaVersion, formulaSha, formulaHomepage
+        case appleDoubleInArchive, appleDoubleInZip, archiveOwner, builderPathInProgram
+        case formulaHeaderSaysTemplate
+
+        var refusal: String? {
+            let version = "1.2.3"
+            switch self {
+            case .none: return nil
+            case .zipRenamedEverywhere:
+                return "the dry run printed Bar.zip, which the README quick start does not name"
+            case .zipNamePrintedOnly: return "the dry run printed Bar.zip, which is not in "
+            case .appRenamed:
+                return "the zip holds Other.app, which the README quick start does not name"
+            case .archiveRenamed:
+                return
+                    "the dry run printed agent-balancer-1.2.3-arm.tar.gz, which docs/RELEASING.md does not name as agent-balancer-<version>-arm.tar.gz"
+            case .sumsRenamed:
+                return "the dry run printed CHECKSUMS, which docs/RELEASING.md does not name"
+            case .formulaRenamed:
+                return "the dry run printed other.rb, which docs/RELEASING.md does not name"
+            case .noSkill:
+                return
+                    "the archive agent-balancer-\(version)-arm64.tar.gz lacks agent-balancer-\(version)-arm64/skill/agent-balancer/SKILL.md"
+            case .wrongFolder, .looseFile:
+                return
+                    "the archive agent-balancer-\(version)-arm64.tar.gz holds an entry outside the folder agent-balancer-\(version)-arm64: "
+            case .sumsWrongHash: return "SHA256SUMS does not hold the line: "
+            case .sumsLacksTheZip: return "SHA256SUMS must hold exactly two lines"
+            case .formulaURL: return "the formula's url is "
+            case .formulaVersion: return "the formula's version is "
+            case .formulaSha: return "the formula's sha256 is "
+            case .formulaHomepage: return "the formula's homepage is "
+            case .appleDoubleInArchive:
+                return
+                    "the archive agent-balancer-\(version)-arm64.tar.gz holds the AppleDouble file "
+            case .appleDoubleInZip:
+                return "the zip AgentBalancerBar.zip holds the AppleDouble file "
+            case .archiveOwner:
+                return
+                    "the archive agent-balancer-\(version)-arm64.tar.gz holds entries owned by someone other than root:wheel"
+            case .builderPathInProgram:
+                return
+                    "the program agent-balancer in agent-balancer-\(version)-arm64.tar.gz names a user folder of the builder"
+            case .formulaHeaderSaysTemplate:
+                return "the formula agent-balancer.rb says it is a template"
+            }
+        }
+    }
+
+    /// Makes the files that `package-release.sh --dry-run` makes, with fake contents, in a new
+    /// folder, and the lines the script prints for them, by running the script's own closing lines.
+    /// Returns the copy of the checked files, the folder and the file of printed lines.
+    static func dryRun(_ change: MadeChange) throws -> (root: URL, out: URL, printed: URL) {
+        let root = try Support.makeTempDir()
+        try copy(to: root)
+        let out = root.appendingPathComponent("made")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let version = "1.2.3"
+        var zip = "AgentBalancerBar.zip"
+        var app = "AgentBalancerBar.app"
+        var arch = "arm64"
+        var folder: String?
+        var loose = false
+        var noSkill = false
+        var tarOwner = "--uid 0 --gid 0 --uname root --gname wheel"
+        var archiveDouble = false
+        var zipDouble = false
+        var program = ""
+        switch change {
+        case .archiveOwner: tarOwner = ""
+        case .appleDoubleInArchive: archiveDouble = true
+        case .appleDoubleInZip: zipDouble = true
+        case .builderPathInProgram:
+            program = try programWithBuilderPath(in: out.deletingLastPathComponent()).path
+        case .zipRenamedEverywhere: zip = "Bar.zip"
+        case .appRenamed: app = "Other.app"
+        case .archiveRenamed: arch = "arm"
+        case .noSkill: noSkill = true
+        case .wrongFolder: folder = "tool-\(version)"
+        case .looseFile: loose = true
+        default: break
+        }
+        let cli = "agent-balancer-\(version)-\(arch)"
+        let archive = "\(cli).tar.gz"
+        let build = [
+            "set -euo pipefail",
+            "out=\"$1\"; stage=\"$(mktemp -d)\"; dir=\"$stage/$2\"",
+            "mkdir -p \"$dir/bin\" \"$dir/skill/agent-balancer\" \"$stage/zip/$5/Contents\"",
+            "if [ -n \"$8\" ]; then cp \"$8\" \"$dir/bin/agent-balancer\"; else echo tool > \"$dir/bin/agent-balancer\"; fi",
+            archiveDouble ? "xattr -w com.example.mark 1 \"$dir/bin/agent-balancer\"" : "true",
+            noSkill ? "true" : "echo skill > \"$dir/skill/agent-balancer/SKILL.md\"",
+            loose ? "echo x > \"$stage/loose.txt\"" : "true",
+            "\(archiveDouble ? "" : "COPYFILE_DISABLE=1 ")tar \(archiveDouble ? "" : "--no-xattrs ")$7 -czf \"$out/$3\" -C \"$stage\""
+                + " $(ls \"$stage\" | /usr/bin/grep -v '^zip$')",
+            "echo plist > \"$stage/zip/$5/Contents/Info.plist\"",
+            zipDouble ? "echo x > \"$stage/zip/$5/Contents/._Info.plist\"" : "true",
+            "(cd \"$stage/zip\" && ditto -c -k --keepParent --norsrc --noextattr \"$5\" \"$out/$4\")",
+            "(cd \"$out\" && shasum -a 256 \"$3\" \"$4\" > SHA256SUMS)",
+            "sha=\"$(awk -v f=\"$3\" '$2 == f { print $1 }' \"$out/SHA256SUMS\")\"",
+            "sed -e 's|@OWNER@|example|g' -e \"s|@URL@|file://$out/$3|g\" -e 's|@VERSION@|1.2.3|g'"
+                + " -e \"s|@SHA256@|$sha|g\" \"$6\" > \"$out/agent-balancer.rb\"",
+            "rm -rf \"$stage\"",
+        ].joined(separator: "\n")
+        let made = try Support.run(
+            URL(fileURLWithPath: "/bin/bash"),
+            [
+                "-c", build, "make", out.path, folder ?? cli, archive, zip, app,
+                root.appendingPathComponent("packaging/agent-balancer.rb").path, tarOwner, program,
+            ], env: ["PATH": "/usr/bin:/bin"])
+        #expect(made.status == 0, "\(String(decoding: made.stderr, as: UTF8.self))")
+        let lines = try packagingText()
+        let first = try #require(
+            lines.firstIndex { $0.hasPrefix("echo \"package-release: $VERSION\"") })
+        let harness =
+            [
+                #"OUT="$1" VERSION="$2" BASE_URL="file://$1" DRY=1 CLI_ARCHIVE="$3" APP_ZIP="$4""#,
+                #"SHA="$(awk -v f="$CLI_ARCHIVE" '$2 == f { print $1 }' "$OUT/SHA256SUMS")""#,
+            ] + lines[first...]
+        let run = try Support.run(
+            URL(fileURLWithPath: "/bin/bash"),
+            ["-c", harness.joined(separator: "\n"), "print", out.path, version, archive, zip],
+            env: ["PATH": "/usr/bin:/bin"])
+        #expect(run.status == 0, "\(String(decoding: run.stderr, as: UTF8.self))")
+        var printed = String(decoding: run.stdout, as: UTF8.self)
+        let fm = FileManager.default
+        func edit(_ name: String, _ change: (String) -> String) throws {
+            let url = out.appendingPathComponent(name)
+            try change(String(contentsOf: url, encoding: .utf8))
+                .write(to: url, atomically: true, encoding: .utf8)
+        }
+        func rename(_ old: String, _ new: String) throws {
+            try fm.moveItem(
+                at: out.appendingPathComponent(old), to: out.appendingPathComponent(new))
+            printed = printed.replacingOccurrences(of: old, with: new)
+        }
+        switch change {
+        case .zipNamePrintedOnly:
+            printed = printed.replacingOccurrences(of: zip, with: "Bar.zip")
+        case .sumsRenamed: try rename("SHA256SUMS", "CHECKSUMS")
+        case .formulaRenamed: try rename("agent-balancer.rb", "other.rb")
+        case .sumsWrongHash:
+            try edit("SHA256SUMS") {
+                $0.hasPrefix("0") ? "1" + $0.dropFirst() : "0" + $0.dropFirst()
+            }
+        case .sumsLacksTheZip:
+            try edit("SHA256SUMS") { String($0.split(separator: "\n")[0]) + "\n" }
+        case .formulaURL:
+            try edit("agent-balancer.rb") {
+                $0.replacingOccurrences(of: ".tar.gz\"", with: ".tgz\"")
+            }
+        case .formulaVersion:
+            try edit("agent-balancer.rb") {
+                $0.replacingOccurrences(of: "version \"1.2.3\"", with: "version \"1.2.4\"")
+            }
+        case .formulaSha:
+            try edit("agent-balancer.rb") {
+                $0.replacingOccurrences(
+                    of: "sha256 \"", with: "sha256 \"0000")
+            }
+        case .formulaHomepage:
+            try edit("agent-balancer.rb") {
+                $0.replacingOccurrences(of: "github.com/example/", with: "github.com/someone/")
+            }
+        case .formulaHeaderSaysTemplate:
+            try edit("agent-balancer.rb") { "# Template for the tap formula.\n" + $0 }
+        default: break
+        }
+        let file = root.appendingPathComponent("dry-run.txt")
+        try printed.write(to: file, atomically: true, encoding: .utf8)
+        return (root, out, file)
+    }
+
+    /// The check on what a dry run printed and made fails for each change, with a message that
+    /// names it, and passes on files that agree with the README, the guide and the workflow.
+    @Test(arguments: MadeChange.allCases)
+    func aDryRunWhoseNamesOrFilesDriftFailsTheMadeCheck(change: MadeChange) throws {
+        let made = try Self.dryRun(change)
+        defer { try? FileManager.default.removeItem(at: made.root) }
+        let out = try Support.run(
+            made.root.appendingPathComponent("scripts/check-release.sh"),
+            ["--made", made.printed.path, made.out.path, "--owner", "example", made.root.path],
+            env: ["PATH": "/usr/bin:/bin"])
+        let printed = String(decoding: out.stderr, as: UTF8.self)
+        guard let refusal = change.refusal else {
+            #expect(out.status == 0, "\(printed)")
+            #expect(String(decoding: out.stdout, as: UTF8.self) == "check-release: ok\n")
+            return
+        }
+        #expect(out.status == 1, "\(printed)")
+        #expect(printed.contains("FAIL release: " + refusal), "\(refusal)\n\(printed)")
+    }
+
+    @Test func theCIJobRunsTheMadeCheckOnTheLinesTheDryRunPrinted() throws {
+        let ci = try Self.workflow("ci.yml")
+        let package = try Self.stepScript("Package the release files", in: ci)
+        #expect(
+            package == [
+                "scripts/package-release.sh --dry-run > \"$RUNNER_TEMP/dry-run.txt\" || {",
+                "  cat \"$RUNNER_TEMP/dry-run.txt\"",
+                "  exit 1",
+                "}",
+                "cat \"$RUNNER_TEMP/dry-run.txt\"",
+            ])
+        let check = try Self.stepText("Check the files the dry run made", in: ci)
+        #expect(
+            check.hasSuffix(
+                "        env:\n          OWNER: ${{ github.repository_owner }}\n"
+                    + "        run: scripts/check-release.sh --made \"$RUNNER_TEMP/dry-run.txt\""
+                    + " build/release --owner \"$OWNER\"\n"), "\(check)")
+        let names = Self.stepNames(ci)
+        let at = try #require(names.firstIndex(of: "Package the release files"))
+        #expect(names[at + 1] == "Check the files the dry run made")
+    }
+
+    // MARK: The pinned gitleaks and the resolved dependency
+
+    static func scriptText(_ name: String) throws -> String {
+        try String(contentsOf: script(name), encoding: .utf8)
+    }
+
+    /// Every `swift build` and `swift test` of the check, app build and packaging scripts forces
+    /// the resolved versions, so a missing or stale Package.resolved fails the run.
+    @Test(arguments: ["check.sh", "build-app.sh", "package-release.sh"])
+    func everySwiftBuildAndTestForcesTheResolvedVersions(name: String) throws {
+        let lines = try Self.scriptText(name).split(separator: "\n").map(String.init)
+        let swift = lines.filter {
+            !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#")
+                && $0.range(of: #"swift (build|test)\b"#, options: .regularExpression) != nil
+        }
+        #expect(!swift.isEmpty, "\(name)")
+        for line in swift {
+            #expect(line.contains("--force-resolved-versions"), "\(name): \(line)")
+        }
+    }
+
+    @Test func theCheckPrintsTheVersionOfTheGitleaksItRuns() throws {
+        let text = try Self.scriptText("check.sh")
+        let secrets = try #require(text.range(of: "step \"secrets\"")).upperBound
+        #expect(text[secrets...].contains("gitleaks version"))
+    }
+
+    @Test(arguments: ["ci.yml", "release.yml"])
+    func theWorkflowsInstallGitleaksFromThePinnedScript(file: String) throws {
+        let text = try Self.workflow(file)
+        #expect(!text.contains("brew install gitleaks"), "\(file)")
+        let step = try Self.stepText("Install gitleaks", in: text)
+        #expect(
+            step == "      - name: Install gitleaks\n        run: scripts/install-gitleaks.sh\n\n"
+                || step
+                    == "      - name: Install gitleaks\n        run: scripts/install-gitleaks.sh\n",
+            "\(step)")
+        for word in ["env:", "if:", "continue-on-error", "secrets", "shell:"] {
+            #expect(!step.contains(word), "\(file): \(word)")
+        }
+    }
+
+    /// The install script run in a new folder with its two values set, a fake `curl` that copies
+    /// `fixture` to the path named by --output, and the log of the url it was asked for.
+    struct GitleaksRun {
+        var status: Int32
+        var stderr: String
+        var urls: String
+        var path: String
+        var tool: Bool
+    }
+
+    static func installGitleaks(
+        version: String, sha: String?, tarballOf tool: String = "#!/bin/sh\necho 8.99.0\n"
+    ) throws -> GitleaksRun {
+        let fm = FileManager.default
+        let dir = try Support.makeTempDir()
+        defer { try? fm.removeItem(at: dir) }
+        let bin = dir.appendingPathComponent("bin")
+        let temp = dir.appendingPathComponent("temp")
+        let stage = dir.appendingPathComponent("stage")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try fm.createDirectory(at: temp, withIntermediateDirectories: true)
+        try fm.createDirectory(at: stage, withIntermediateDirectories: true)
+        let gitleaks = stage.appendingPathComponent("gitleaks")
+        try tool.write(to: gitleaks, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gitleaks.path)
+        let tarball = dir.appendingPathComponent("fixture.tar.gz")
+        let made = try Support.run(
+            URL(fileURLWithPath: "/usr/bin/tar"),
+            ["-czf", tarball.path, "-C", stage.path, "gitleaks"], env: ["PATH": "/usr/bin:/bin"])
+        #expect(made.status == 0)
+        let real = try shasum(of: tarball)
+        let log = dir.appendingPathComponent("curl.log")
+        let curl = bin.appendingPathComponent("curl")
+        try [
+            "#!/bin/sh", "while [ $# -gt 0 ]; do",
+            "  case \"$1\" in --output) out=\"$2\"; shift ;; http*) echo \"$1\" >> \"\(log.path)\" ;; esac",
+            "  shift", "done", "cp \"\(tarball.path)\" \"$out\"",
+        ].joined(separator: "\n").write(to: curl, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: curl.path)
+        let source = try scriptText("install-gitleaks.sh")
+        let copy = dir.appendingPathComponent("install-gitleaks.sh")
+        try Self.settingGitleaksValues(of: source, version: version, sha: sha ?? real)
+            .write(to: copy, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: copy.path)
+        let pathFile = dir.appendingPathComponent("github-path")
+        let out = try Support.run(
+            copy, [],
+            env: [
+                "PATH": "\(bin.path):/usr/bin:/bin", "RUNNER_TEMP": temp.path,
+                "GITHUB_PATH": pathFile.path, "HOME": dir.path,
+            ])
+        return GitleaksRun(
+            status: out.status, stderr: String(decoding: out.stderr, as: UTF8.self),
+            urls: (try? String(contentsOf: log, encoding: .utf8)) ?? "",
+            path: ((try? String(contentsOf: pathFile, encoding: .utf8)) ?? "")
+                .replacingOccurrences(of: temp.path, with: "<temp>"),
+            tool: fm.isExecutableFile(atPath: temp.appendingPathComponent("gitleaks/gitleaks").path)
+        )
+    }
+
+    static func shasum(of file: URL) throws -> String {
+        let out = try Support.run(
+            URL(fileURLWithPath: "/usr/bin/shasum"), ["-a", "256", file.path],
+            env: ["PATH": "/usr/bin:/bin"])
+        return String(decoding: out.stdout, as: UTF8.self).split(separator: " ").map(String.init)[0]
+    }
+
+    /// The script with its two pinned values set to the given ones, each on its own line as in the
+    /// file.
+    static func settingGitleaksValues(of source: String, version: String, sha: String) throws
+        -> String
+    {
+        var text = source
+        for (name, value) in [("GITLEAKS_VERSION", version), ("GITLEAKS_SHA256", sha)] {
+            let lines = text.components(separatedBy: "\n").filter { $0.hasPrefix("\(name)=\"") }
+            try #require(lines.count == 1, "\(name) is set on one line")
+            text = text.replacingOccurrences(of: lines[0], with: "\(name)=\"\(value)\"")
+        }
+        return text
+    }
+
+    @Test func theInstallScriptPinsAVersionAndAChecksumOfTheRightShape() throws {
+        let source = try Self.scriptText("install-gitleaks.sh")
+        func value(_ name: String) -> String {
+            let line = source.components(separatedBy: "\n").first { $0.hasPrefix("\(name)=\"") }
+            return (line ?? "").dropFirst(name.count + 2).dropLast().description
+        }
+        let version = value("GITLEAKS_VERSION")
+        let sha = value("GITLEAKS_SHA256")
+        #expect(
+            version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil,
+            "the version is \(version)")
+        #expect(
+            sha.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil,
+            "the checksum is \(sha)")
+    }
+
+    @Test func theInstallScriptRefusesEmptyValuesBeforeItDownloadsAnything() throws {
+        let source = try Self.settingGitleaksValues(
+            of: try Self.scriptText("install-gitleaks.sh"), version: "", sha: "")
+        let fm = FileManager.default
+        let dir = try Support.makeTempDir()
+        defer { try? fm.removeItem(at: dir) }
+        let copy = dir.appendingPathComponent("install-gitleaks.sh")
+        try source.write(to: copy, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: copy.path)
+        let out = try Support.run(
+            copy, [], env: ["PATH": "/usr/bin:/bin", "RUNNER_TEMP": dir.path])
+        let printed = String(decoding: out.stderr, as: UTF8.self)
+        #expect(out.status == 1, "\(printed)")
+        #expect(
+            printed.contains(
+                "install-gitleaks: GITLEAKS_VERSION and GITLEAKS_SHA256 must both be set in scripts/install-gitleaks.sh"
+            ), "\(printed)")
+        #expect(!fm.fileExists(atPath: dir.appendingPathComponent("gitleaks").path))
+    }
+
+    @Test func theInstallScriptInstallsTheArchiveWhoseChecksumMatches() throws {
+        let run = try Self.installGitleaks(version: "8.99.0", sha: nil)
+        #expect(run.status == 0, "\(run.stderr)")
+        #expect(
+            run.urls
+                == "https://github.com/gitleaks/gitleaks/releases/download/v8.99.0/gitleaks_8.99.0_darwin_arm64.tar.gz\n"
+        )
+        #expect(run.tool)
+        #expect(run.path == "<temp>/gitleaks\n")
+    }
+
+    @Test func theInstallScriptStopsOnAChecksumThatDoesNotMatch() throws {
+        let run = try Self.installGitleaks(
+            version: "8.99.0", sha: String(repeating: "0", count: 64))
+        #expect(run.status == 1, "\(run.stderr)")
+        #expect(
+            run.stderr.contains("install-gitleaks: the checksum of the download does not match"))
+        #expect(!run.tool)
+        #expect(run.path.isEmpty)
+    }
+
+    @Test func theInstallScriptStopsWhenTheToolReportsAnotherVersion() throws {
+        let run = try Self.installGitleaks(version: "8.98.0", sha: nil)
+        #expect(run.status == 1, "\(run.stderr)")
+        #expect(run.stderr.contains("install-gitleaks: the tool reports 8.99.0, not 8.98.0"))
+        #expect(run.path.isEmpty)
+    }
+
     /// What one run of the install step's script did: its exit status, its errors, each call
     /// the fake `brew` received and the formula it wrote into the tap.
     struct SmokeRun {
@@ -1393,14 +2265,14 @@ import Testing
         "jobs:\n  check:\n    concurrency:\n      group: \(ciGroup)\n"
         + "      cancel-in-progress: \(ciCancel)\n"
     static let ciCheckJobGroup =
-        "    timeout-minutes: 60\n    concurrency:\n      group: ci-check\n"
+        "    timeout-minutes: 90\n    concurrency:\n      group: ci-check\n"
         + "      cancel-in-progress: false\n"
     static let ciLastLine = "        run: brew uninstall local/ab/agent-balancer\n"
     static let ciLastLineAndAThirdJob =
         ciLastLine + "\n  lint:\n      runs-on: macos-26\n      concurrency: lint\n"
         + "      steps:\n        - run: true\n"
     static let lacksCheckLimit =
-        "must give its check job the line timeout-minutes: 60, unquoted with no comment"
+        "must give its check job the line timeout-minutes: 90, unquoted with no comment"
     static let lacksInstallLimit =
         "must give its install job a line timeout-minutes: N, N from 1 to 359,"
         + " unquoted with no comment"
@@ -1419,30 +2291,30 @@ import Testing
     }
 
     @Test(arguments: [
-        ("    timeout-minutes: 60\n", "", ReleaseScriptTests.lacksCheckLimit),
+        ("    timeout-minutes: 90\n", "", ReleaseScriptTests.lacksCheckLimit),
         (
-            "    timeout-minutes: 60\n", "    timeout-minutes: 59\n",
+            "    timeout-minutes: 90\n", "    timeout-minutes: 89\n",
             ReleaseScriptTests.lacksCheckLimit
         ),
         (
-            "    timeout-minutes: 60\n", "    timeout-minutes: 61\n",
+            "    timeout-minutes: 90\n", "    timeout-minutes: 91\n",
             ReleaseScriptTests.lacksCheckLimit
         ),
         (
-            "    timeout-minutes: 60\n", "    timeout-minutes: 0\n",
+            "    timeout-minutes: 90\n", "    timeout-minutes: 0\n",
             ReleaseScriptTests.lacksCheckLimit
         ),
         (
-            "    timeout-minutes: 60\n", "    timeout-minutes: 360\n",
+            "    timeout-minutes: 90\n", "    timeout-minutes: 360\n",
             ReleaseScriptTests.lacksCheckLimit
         ),
         (
-            "    timeout-minutes: 60\n", "    timeout-minutes: \"60\"\n",
+            "    timeout-minutes: 90\n", "    timeout-minutes: \"90\"\n",
             ReleaseScriptTests.lacksCheckLimit
         ),
         (
-            "    timeout-minutes: 60\n    steps:\n",
-            "    steps:\n      - name: Limit\n        timeout-minutes: 60\n        run: true\n",
+            "    timeout-minutes: 90\n    steps:\n",
+            "    steps:\n      - name: Limit\n        timeout-minutes: 90\n        run: true\n",
             ReleaseScriptTests.lacksCheckLimit
         ),
         ("    timeout-minutes: 30\n", "", ReleaseScriptTests.lacksInstallLimit),
@@ -1490,7 +2362,7 @@ import Testing
             ReleaseScriptTests.lacksCancel
         ),
         (
-            "    timeout-minutes: 60\n", ReleaseScriptTests.ciCheckJobGroup,
+            "    timeout-minutes: 90\n", ReleaseScriptTests.ciCheckJobGroup,
             "must not set concurrency in its check job"
         ),
         (
@@ -1502,6 +2374,50 @@ import Testing
             "must not set concurrency in its lint job"
         ),
         ("name: ci\n", "name: checks\n", "must have the top-level line name: ci"),
+        (
+            "    timeout-minutes: 30\n",
+            "    timeout-minutes: 30\n    \"concurrency\": ci-install\n",
+            "must not set concurrency in its install job"
+        ),
+        (
+            "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    'concurrency': ci-install\n",
+            "must not set concurrency in its install job"
+        ),
+        (
+            "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    concurrency : ci-install\n",
+            "must not set concurrency in its install job"
+        ),
+        (
+            "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    concurrency:\t ci-install\n",
+            "must not set concurrency in its install job"
+        ),
+        (
+            "    timeout-minutes: 30\n",
+            "    timeout-minutes: 30\n    ? concurrency\n    : ci-install\n",
+            "must not set concurrency in its install job"
+        ),
+        (
+            "  install:\n    runs-on: macos-26\n    timeout-minutes: 30\n",
+            "  install: {runs-on: macos-26, timeout-minutes: 30, concurrency: ci-install}\n",
+            "must not write its install job in flow style or with an anchor"
+        ),
+        (
+            "  install:\n    runs-on: macos-26\n    timeout-minutes: 30\n",
+            "  install: &install\n    runs-on: macos-26\n    timeout-minutes: 30\n",
+            "must not write its install job in flow style or with an anchor"
+        ),
+        (
+            "  cancel-in-progress: \(ReleaseScriptTests.ciCancel)\n",
+            "  cancel-in-progress: \(ReleaseScriptTests.ciCancel)\n  queue: max\n",
+            "must not hold a concurrency key other than group and cancel-in-progress: queue"
+        ),
+        (
+            ReleaseScriptTests.ciLastLine,
+            ReleaseScriptTests.ciLastLine
+                + "\n  extra:\n    runs-on: macos-26\n    steps:\n      - run: true\n",
+            "must give its extra job a line timeout-minutes: N, N from 1 to 359,"
+                + " unquoted with no comment"
+        ),
     ])
     func aCIWithoutItsLimitsOrConcurrencyFails(from: String, to: String, names: String) throws {
         let fm = FileManager.default
@@ -1524,6 +2440,10 @@ import Testing
         ("lint.yml", "name: ci\n", true), ("lint.yaml", "name: CI\n", true),
         ("lint.yml", "name: \"ci\"\n", true), ("lint.yml", "name: 'Ci' # same group\n", true),
         ("lint.yml", "name: lint\n", false), ("lint.yml", "name: ci-lint\n", false),
+        ("lint.yml", "\"name\": ci\n", true), ("lint.yml", "'name': \"CI\"\n", true),
+        ("lint.yml", "name : ci\n", true), ("lint.yml", "name:\tci\n", true),
+        ("lint.yml", "? name\n: ci\n", true), ("lint.yaml", "name : 'Ci' # same group\n", true),
+        ("lint.yml", "name: \"lint\"\n", false),
     ])
     func aSecondWorkflowNamedCIIsRefused(file: String, nameLine: String, refused: Bool) throws {
         let fm = FileManager.default
@@ -1540,5 +2460,89 @@ import Testing
         let refusal = "FAIL release: .github/workflows/\(file) must not be named ci"
         #expect(out.status == (refused ? 1 : 0), "\(printed)")
         #expect(printed.contains(refusal) == refused, "\(printed)")
+    }
+
+    /// A workflow written as one flow mapping hides its name from a text read, so it is refused.
+    @Test func aWorkflowWrittenAsOneFlowMappingIsRefused() throws {
+        let fm = FileManager.default
+        let root = try Support.makeTempDir()
+        defer { try? fm.removeItem(at: root) }
+        try Self.copy(to: root)
+        let flow = root.appendingPathComponent(".github/workflows/lint.yml")
+        try "{name: ci, on: push, jobs: {}}\n".write(to: flow, atomically: true, encoding: .utf8)
+        let out = try Self.runCheck(in: root)
+        let printed = String(decoding: out.stderr, as: UTF8.self)
+        #expect(out.status == 1, "\(printed)")
+        #expect(
+            printed.contains(
+                "FAIL release: .github/workflows/lint.yml must not be written as one flow mapping"),
+            "\(printed)")
+    }
+
+    /// A folder that cannot be listed, a file that cannot be read and a read of the jobs that
+    /// fails each stop the check with a message that names what it could not read.
+    @Test(arguments: [
+        ("folder", "cannot list .github/workflows"),
+        ("file", "cannot read .github/workflows/ci.yml"),
+        ("jobs", "could not read the jobs of .github/workflows/ci.yml"),
+    ])
+    func aWorkflowThatCannotBeReadFailsAndNamesIt(what: String, names: String) throws {
+        let fm = FileManager.default
+        let root = try Support.makeTempDir()
+        let fake = try Support.makeTempDir()
+        let workflows = root.appendingPathComponent(".github/workflows")
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: workflows.path)
+            try? fm.setAttributes(
+                [.posixPermissions: 0o644],
+                ofItemAtPath: workflows.appendingPathComponent("ci.yml").path)
+            try? fm.removeItem(at: root)
+            try? fm.removeItem(at: fake)
+        }
+        try Self.copy(to: root)
+        var path = "/usr/bin:/bin"
+        switch what {
+        case "folder":
+            try fm.setAttributes([.posixPermissions: 0o311], ofItemAtPath: workflows.path)
+        case "file":
+            try fm.setAttributes(
+                [.posixPermissions: 0o000],
+                ofItemAtPath: workflows.appendingPathComponent("ci.yml").path)
+        default:
+            // The read of a job's settings is the one awk call that names its key.
+            let awk = fake.appendingPathComponent("awk")
+            try "#!/bin/sh\ncase \"$*\" in *key=*) exit 2 ;; esac\nexec /usr/bin/awk \"$@\"\n"
+                .write(to: awk, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: awk.path)
+            path = "\(fake.path):/usr/bin:/bin"
+        }
+        let out = try Support.run(
+            root.appendingPathComponent("scripts/check-release.sh"), [root.path],
+            env: ["PATH": path])
+        let printed = String(decoding: out.stderr, as: UTF8.self)
+        #expect(out.status == 1, "\(printed)")
+        #expect(printed.contains("FAIL release: \(names)"), "\(printed)")
+        #expect(!String(decoding: out.stdout, as: UTF8.self).contains("ok"))
+    }
+
+    /// The checks of secrets, pinned actions and write permissions read a .yaml workflow too.
+    @Test(arguments: [
+        ("jobs:\n  s:\n    env:\n      T: ${{ secrets.TOKEN }}\n", "references a secret"),
+        ("steps:\n  - uses: actions/checkout@v4\n", "has an action not pinned"),
+        ("permissions:\n  contents: write\n", "grants write permissions on line"),
+    ])
+    func aYamlWorkflowIsReadByTheSecretPinAndWriteChecks(text: String, names: String) throws {
+        let fm = FileManager.default
+        let root = try Support.makeTempDir()
+        defer { try? fm.removeItem(at: root) }
+        try Self.copy(to: root)
+        try ("name: extra\n" + text).write(
+            to: root.appendingPathComponent(".github/workflows/extra.yaml"), atomically: true,
+            encoding: .utf8)
+        let out = try Self.runCheck(in: root)
+        let printed = String(decoding: out.stderr, as: UTF8.self)
+        #expect(out.status == 1, "\(printed)")
+        #expect(
+            printed.contains("FAIL release: .github/workflows/extra.yaml \(names)"), "\(printed)")
     }
 }

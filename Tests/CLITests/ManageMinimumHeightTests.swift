@@ -1,9 +1,9 @@
 import AppKit
-import Core
 import SwiftUI
 import Testing
 
 @testable import AgentBalancerBar
+@testable import Core
 
 /// The Manage accounts content hosted at the window's own minimum size: the footer, with the
 /// failure of the last change, and the off line stay inside it. The settings strip that used to
@@ -68,10 +68,11 @@ import Testing
     @Test func aThreeLineFailureAndTheOffLineStayInside() throws {
         let three = try Self.height(bar: Self.failed(Self.shortWords))
         let off = try Self.height(
-            bar: Self.failed(Self.shortWords),
-            offReason: "Management is off: this app was started from a chat.")
+            bar: Self.failed(Self.shortWords), offReason: ManageViewModel.chatShellOffReason)
         #expect(off > three, "\(three) \(off)")
         #expect(off + 4 <= Self.minimum.height, "\(off)")
+        // The text the app shows for a chat shell is the one measured, with its way out.
+        #expect(ManageViewModel.chatShellOffReason.hasSuffix("open it again from Applications."))
         let two = try Self.height(bar: Self.failed(String(Self.shortWords.prefix(120))))
         #expect(three - two >= 10, "\(two) \(three)")
     }
@@ -103,6 +104,30 @@ import Testing
         #expect(!footer.contains("lineLimit(3)") && !footer.contains(".lineLimit(2)"))
     }
 
+    /// The text a remove that stopped after deleting the token file ends with, about 600
+    /// characters, wraps to as many lines as it needs at the minimum width and stays inside it.
+    @Test func aRemoveStopOfSixHundredCharactersIsDrawnWholeInsideTheMinimum() throws {
+        let stop =
+            TokenAccounts.stoppedText(
+                label: "pool-a", tokenFile: true, account: true, once: "the lease file can be saved"
+            )
+            + " "
+            + TokenAccounts.leasesNotDroppedText(
+                label: "pool-a", tokenFile: true, account: true, leaseMinutes: 10)
+            + " " + OwnList.each
+        #expect((550...750).contains(stop.count), "\(stop.count)")
+        func bar(_ text: String) -> ManageBar {
+            ManageBar(
+                command: "agent-balancer remove pool-a", ok: false, text: text, at: RenderScenes.now
+            )
+        }
+        let three = try Self.height(bar: bar(Self.shortWords))
+        let whole = try Self.height(bar: bar(stop))
+        // Two lines or more past the three that a line limit would allow, and still inside.
+        #expect(whole - three >= 20, "\(three) \(whole)")
+        #expect(whole <= Self.minimum.height, "\(whole)")
+    }
+
     /// The window keeps the size it had with the settings strip: the body has that room now.
     @Test func theWindowTakesItsMinimumFromThatSize() throws {
         let window = ColorSchemeTests.folded(
@@ -113,5 +138,19 @@ import Testing
         #expect(Self.minimum == CGSize(width: 648, height: 485))
         let content = try AppSurfaceTests.source("Manage/ManageContent.swift")
         #expect(!content.contains("settingsStrip") && !content.contains("Toggle("))
+    }
+
+    /// A long refusal that names every live session takes nine lines; the list and the details
+    /// give way, so the window's smallest size still holds the whole footer.
+    @Test func theSmallestWindowHoldsALongStop() throws {
+        let text = String(
+            repeating: "Close the chat on spare-account and wait for it to end. ", count: 16)
+        #expect(text.count >= 880)
+        let bar = ManageBar(
+            command: "agent-balancer remove lab", ok: false, text: text, at: RenderScenes.now)
+        let host = try Self.hosted(bar: bar)
+        let fit = NSHostingController(rootView: host.rootView).sizeThatFits(
+            in: CGSize(width: Self.minimum.width, height: Self.minimum.height))
+        #expect(fit.height <= Self.minimum.height, "\(fit.height)")
     }
 }

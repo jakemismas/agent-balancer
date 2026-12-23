@@ -128,10 +128,12 @@ final class TipEscape {
 
     var isWatching: Bool { monitor != nil }
 
-    func start(close: @escaping @MainActor () -> Void) {
+    func start(
+        from opener: NSWindow? = NSApp?.keyWindow, close: @escaping @MainActor () -> Void
+    ) {
         stop()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard Self.closes(event) else { return event }
+            guard Self.closes(event, in: event.window, openedFrom: opener) else { return event }
             MainActor.assumeIsolated { close() }
             return nil
         }
@@ -142,9 +144,24 @@ final class TipEscape {
         monitor = nil
     }
 
-    /// Escape closes the popover and goes no further; every other key goes on.
-    nonisolated static func closes(_ event: NSEvent) -> Bool {
-        event.type == .keyDown && event.keyCode == 53
+    /// A plain Escape typed in the popover's own window closes the popover and goes no further;
+    /// every other key goes on.
+    nonisolated static func closes(
+        _ event: NSEvent, in window: NSWindow? = nil, openedFrom opener: NSWindow? = nil
+    ) -> Bool {
+        // Command, Option and Control make another shortcut; Shift and Caps Lock do not.
+        guard event.type == .keyDown, event.keyCode == 53,
+            event.modifierFlags.isDisjoint(with: [.command, .option, .control])
+        else { return false }
+        // The window's own Escape stays with it, but a sheet and its window share one popover.
+        // With no key window at the opening, any window's Escape closes the popover.
+        guard let opener else { return true }
+        guard let window else { return false }
+        // The monitor runs on the main thread; the window properties are main-actor only.
+        return MainActor.assumeIsolated {
+            window === opener || window.sheetParent === opener || opener.sheetParent === window
+                || window.parent === opener
+        }
     }
 }
 
@@ -161,15 +178,16 @@ struct TipButton: View {
         } label: {
             Text("?")
                 .font(.ui(9, .bold))
-                .foregroundStyle(palette.text2)
+                .foregroundStyle(palette.text1)
                 .frame(width: 14, height: 14)
-                .overlay(Circle().stroke(palette.text2, lineWidth: 1))
+                .overlay(Circle().stroke(palette.text1, lineWidth: 1))
                 .contentShape(Circle())
                 .contentShape(.focusEffect, Circle())
         }
         .buttonStyle(.plain)
         .focusEffectDisabled(false)
         .help(text)
+        .takesFirstClick(help: text) { shown.toggle() }
         .accessibilityLabel("More info")
         .accessibilityHint(text)
     }

@@ -36,13 +36,43 @@ extension ManageDetailTests {
           "endsSource": "auth-text", "level": "warning", "command": "claude auth login" },
         """# + allWarnings + ", " + readings
 
+    @Test @MainActor func aLimitWhoseTimeHasPassedReadsAsLastRead() throws {
+        for (window, words) in [
+            ("weekly", "Weekly, reset Mon 12:43 PM, not read since"),
+            ("fiveHour", "5 hours, reset 12:43 PM, not read since"),
+        ] {
+            let panel = try Self.panel(
+                #""label": "lab", "role": "main", "kind": "folder", "state": "limited", "#
+                    + #""limited": { "window": "\#(window)", "until": "2026-11-09T20:43:00Z" }"#)
+            #expect(panel.limited.value == words, "\(window)")
+        }
+    }
+
+    /// A row that shows a red problem never reads "None" for its warning level.
+    @Test @MainActor func aRowWithAProblemAndNoSignInLevelReadsItsStateInRed() throws {
+        let wrong = try Self.panel(
+            #""label": "lab", "role": "pool", "kind": "folder", "state": "error", "#
+                + #""signInCheck": "other_account", "#
+                + #""error": { "code": "wrong_account", "text": "Folder is logged in as another account." }"#
+        )
+        #expect(wrong.problem != nil)
+        #expect(wrong.warning.value == "Signed in as another account")
+        #expect(wrong.warningLevel == .error)
+        // No problem and no level: still "None".
+        let fine = try Self.panel(
+            #""label": "lab", "role": "pool", "kind": "token", "state": "ok", "#
+                + #""weekly": { "usedPercent": 1, "resetsAt": "2026-11-16T17:00:00Z", "source": "probe" }"#
+        )
+        #expect(fine.problem == nil && fine.warning.value == "None" && fine.warningLevel == nil)
+    }
+
     @Test @MainActor func everyFieldTheStatusGivesShowsInWords() throws {
         let panel = try Self.panel(Self.everyField)
         #expect(
             panel.reserve?.spoken
-                == "Reserve, Launches allowed: line 63.3%, margin 5 points, 4 days to the weekly reset"
+                == "Reserve, Weekly use under the line: line 63.3%, margin 5 points, 4 days to the weekly reset"
         )
-        #expect(panel.limited.spoken == "Limited, Weekly, until Mon 9:00 AM")
+        #expect(panel.limited.spoken == "Limited, Weekly, until Nov 16")
         #expect(
             panel.inUse.spoken == "In use, 2 sessions: build-worker-1 (1a2b3c4d), review (5e6f7a8b)"
         )
@@ -122,22 +152,22 @@ extension ManageDetailTests {
                     SharingDraft(label: "lab", on: on), accounts: [account])
                 switch words {
                 case "Not known":
-                    #expect(sheet.closeFirst == uncounted && sheet.sessions.isEmpty, "\(use)")
-                case "None": #expect(sheet.closeFirst == nil && sheet.sessions.isEmpty, "\(use)")
+                    #expect(sheet.listTitle == uncounted && sheet.list.isEmpty, "\(use)")
+                case "None": #expect(sheet.listTitle == nil && sheet.list.isEmpty, "\(use)")
                 default:
                     let count = try #require(words.split(separator: " ").first)
                     let which = count == "1" ? "this session" : "these \(count) sessions"
                     #expect(
-                        sheet.closeFirst?.hasPrefix("Close \(which) first, ") == true, "\(use)")
+                        sheet.listTitle?.hasPrefix("Close \(which) first, ") == true, "\(use)")
                     let lead = words.prefix { $0 != ":" }
-                    let list = sheet.sessions.joined(separator: ", ")
+                    let list = sheet.list.joined(separator: ", ")
                     #expect(words == lead + (list.isEmpty ? "" : ": " + list), "\(use)")
                 }
             }
         }
         // An account the status no longer lists has no count either.
         let gone = ManageBuilder.sharingSheet(SharingDraft(label: "lab", on: true), accounts: [])
-        #expect(gone.closeFirst == uncounted && gone.sessions.isEmpty)
+        #expect(gone.listTitle == uncounted && gone.list.isEmpty)
     }
 
     static let limits: [(String, String)] = [
@@ -145,7 +175,7 @@ extension ManageDetailTests {
         (#", "state": "limited""#, "Yes, until not known"),
         (
             #", "state": "limited", "limited": { "window": "weekly", "until": "2026-11-16T17:00:00Z" }"#,
-            "Weekly, until Mon 9:00 AM"
+            "Weekly, until Nov 16"
         ),
         (
             #", "state": "limited", "limited": { "window": "fiveHour", "until": "2026-11-10T01:00:00Z" }"#,
@@ -158,25 +188,82 @@ extension ManageDetailTests {
         (#", "state": "limited", "limited": { "window": "weekly" }"#, "Weekly, until not known"),
         (
             #", "state": "limited", "limited": { "until": "2026-11-16T17:00:00Z" }"#,
-            "Yes, until Mon 9:00 AM"
+            "Yes, until Nov 16"
         ),
         (
             #", "state": "limited", "limited": { "window": "monthly", "until": "2026-11-16T17:00:00Z" }"#,
-            "Monthly, until Mon 9:00 AM"
+            "Monthly, until Nov 16"
         ),
     ]
+
+    /// A row in error hides the `limited` object, so its Limited row judges the row's own use.
+    @Test @MainActor func anErrorRowWhoseOwnUseIsAtTheLimitStillSaysLimited() throws {
+        let error =
+            #""label": "lab", "role": "pool", "kind": "folder", "state": "error", "error": { "code": "check_failed", "text": "Check failed." }"#
+        func limited(_ more: String, base: String? = nil) throws -> String {
+            try Self.panel((base ?? error) + more).limited.value
+        }
+        let ahead = "2026-11-16T17:00:00Z"
+        let passed = "2026-11-01T17:00:00Z"
+        #expect(
+            try limited(#", "weekly": { "usedPercent": 97, "resetsAt": "\#(ahead)" }"#)
+                == "Weekly, until Nov 16")
+        #expect(
+            try limited(#", "fiveHour": { "usedPercent": 97, "resetsAt": "2026-11-10T01:00:00Z" }"#)
+                == "5 hours, until 5:00 PM")
+        // Below the limit, past its reset or with no reset to count, nothing holds it.
+        #expect(
+            try limited(#", "weekly": { "usedPercent": 40, "resetsAt": "\#(ahead)" }"#) == "No")
+        #expect(
+            try limited(#", "weekly": { "usedPercent": 97, "resetsAt": "\#(passed)" }"#) == "No")
+        #expect(try limited(#", "weekly": { "usedPercent": 97 }"#) == "No")
+        // An ended account has no limit to show.
+        #expect(
+            try limited(
+                #", "weekly": { "usedPercent": 97, "resetsAt": "\#(ahead)" }"#,
+                base: #""label": "lab", "role": "pool", "kind": "folder", "state": "ended""#)
+                == "No")
+    }
+
+    /// `launchAllowed` is the weekly line's answer alone, and a pick refuses a main account for other
+    /// reasons too, so the words speak of the line and never promise a launch.
+    @Test @MainActor func theReserveRowSpeaksOfTheLineAndNeverPromisesALaunch() throws {
+        let use =
+            #""weekly": { "usedPercent": 30, "resetsAt": "2026-11-16T17:00:00Z", "source": "probe" }, "#
+        let five =
+            #""fiveHour": { "usedPercent": 91, "resetsAt": "2026-11-10T01:00:00Z", "source": "probe" }, "#
+        let reserve =
+            #""reserve": { "linePercent": 50, "marginPercent": 5, "launchAllowed": true, "daysLeft": 4 }"#
+        for state in [#""state": "ok""#, #""state": "limited""#, #""state": "error""#] {
+            for fiveHour in ["", five] {
+                let panel = try Self.panel(
+                    #""label": "lab", "role": "main", "kind": "login", "# + state + ", " + use
+                        + fiveHour + reserve)
+                let value = try #require(panel.reserve?.value)
+                #expect(!value.contains("Launches allowed"), "\(state) \(value)")
+                #expect(value.hasPrefix("Weekly use under the line"), "\(state) \(value)")
+            }
+        }
+        let held = try Self.panel(
+            #""label": "lab", "role": "main", "kind": "login", "state": "ok", "reserve": { "launchAllowed": false }"#
+        )
+        #expect(held.reserve?.value == "Weekly use not under the line by the margin, held for you")
+    }
 
     static let reserves: [(String, String)] = [
         ("", "Not known"),
         (
             #", "reserve": { "linePercent": 90, "marginPercent": 1, "launchAllowed": false, "daysLeft": 1 }"#,
-            "Held for you: line 90%, margin 1 point, 1 day to the weekly reset"
+            "Weekly use not under the line by the margin, held for you: line 90%, margin 1 point, 1 day to the weekly reset"
         ),
         (
             #", "reserve": { "linePercent": 56.7, "marginPercent": 5, "launchAllowed": true, "daysLeft": 4.5 }"#,
-            "Launches allowed: line 56.7%, margin 5 points, 4.5 days to the weekly reset"
+            "Weekly use under the line: line 56.7%, margin 5 points, 4.5 days to the weekly reset"
         ),
-        (#", "reserve": { "launchAllowed": false }"#, "Held for you"),
+        (
+            #", "reserve": { "launchAllowed": false }"#,
+            "Weekly use not under the line by the margin, held for you"
+        ),
         (
             #", "reserve": { "linePercent": 50, "daysLeft": -0.2 }"#,
             "Line 50%, 0 days to the weekly reset"
@@ -344,7 +431,7 @@ extension ManageDetailTests {
         // Nor the sheet that names the same sessions.
         let sheet = ManageBuilder.sharingSheet(
             SharingDraft(label: "lab", on: true), accounts: [try Self.account(fields)])
-        #expect(sheet.sessions == ["[redacted] (1a2b3c4d)"])
+        #expect(sheet.list == ["[redacted] (1a2b3c4d)"])
     }
 
     // MARK: The display-safe pass on other window names

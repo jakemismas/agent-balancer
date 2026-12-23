@@ -5,12 +5,40 @@ public enum QueryInput {
     /// A time as ISO 8601 text, or a span back from now such as `30m`, `24h` or `7d`.
     public static func time(_ text: String, now: Date) throws -> Date {
         let bad = ToolError("--since needs a time like 2026-11-09T21:10:00Z, or a span like 24h.")
-        if let date = SnapshotDates.parse(text) { return date }
+        if looksLikeTime(text) {
+            guard let date = SnapshotDates.parse(text) else { throw bad }
+            return date
+        }
         guard let unit = text.last, "mhd".contains(unit), let amount = Int(text.dropLast()),
             amount >= 0, amount <= 100_000
         else { throw bad }
         let seconds: Double = unit == "m" ? 60 : unit == "h" ? 3_600 : 86_400
         return now.addingTimeInterval(-Double(amount) * seconds)
+    }
+
+    /// Whether the whole text is a time that exists: no text after it, a real calendar day and
+    /// an offset of at most 14:00. Stored files keep the lenient `SnapshotDates.parse`.
+    private static func looksLikeTime(_ text: String) -> Bool {
+        let pattern =
+            #"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-](\d{2}):?(\d{2}))$"#
+        guard let match = text.wholeMatch(of: try! Regex(pattern)) else { return false }
+        func number(_ index: Int) -> Int? {
+            match.output[index].substring.flatMap { Int($0) }
+        }
+        guard let year = number(1), let month = number(2), let day = number(3),
+            let hour = number(4), let minute = number(5), let second = number(6)
+        else { return false }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let parts = DateComponents(year: year, month: month, day: day)
+        guard let first = calendar.date(from: parts),
+            calendar.dateComponents([.year, .month, .day], from: first) == parts,
+            hour <= 23, minute <= 59, second <= 59
+        else { return false }
+        if let hours = number(9), let minutes = number(10) {
+            return minutes <= 59 && hours * 60 + minutes <= 14 * 60
+        }
+        return true
     }
 
     public static func label(_ text: String?) throws -> String? {

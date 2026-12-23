@@ -18,7 +18,7 @@ import Testing
             loggedIn: true, email: account.email, planTier: "max_20x",
             loginExpiresAt: Date().addingTimeInterval(30 * 86_400), configDirectory: folder.path)
         let check = AuthObservation(
-            FolderKind.evaluate(status, account: account, folder: folder, now: Date()))
+            FolderKind.evaluate(status, account: account, folder: folder, now: Date()), now: Date())
         return (t, context, check)
     }
 
@@ -131,7 +131,7 @@ import Testing
             loggedIn: true, email: account.email, planTier: "pro", loginExpiresAt: nil,
             configDirectory: folder.path)
         let check = AuthObservation(
-            FolderKind.evaluate(status, account: account, folder: folder, now: Date()))
+            FolderKind.evaluate(status, account: account, folder: folder, now: Date()), now: Date())
         return (t, context, check)
     }
 
@@ -177,5 +177,57 @@ import Testing
                 #expect(got.error == nil)
             }
         }
+    }
+    @Test func aCheckThatPlacedTheAccountEndsAProbesWrongAccountOnlyForTheSameEmail() throws {
+        let wrong = ProbeObservation(error: Issue(.wrongAccount, .error, "Another account."))
+        for emailChanges in [false, true] {
+            let (t, context, check) = try home()
+            defer { withExtendedLifetime(t) {} }
+            let before = try row(context, StatusObservations(probe: ["spare": wrong]))
+            #expect(before.error?.code == "wrong_account")
+            if emailChanges { try setEmail(context, "new@example.com") }
+            let got = try row(context, StatusObservations(auth: ["spare": check]))
+            #expect(got.error?.code == (emailChanges ? "wrong_account" : nil))
+        }
+    }
+
+    // MARK: A check has a time
+
+    /// The check a pick made before a sign-in, read as signed out.
+    func signedOutCheck(_ check: AuthObservation, at time: Date) -> AuthObservation {
+        var old = AuthObservation(
+            error: Issue(.loginRejected, .error, "Login rejected."), planTier: nil,
+            loginExpiresAt: nil, signedIn: false, emailDigest: check.emailDigest)
+        old.checkedAt = time
+        return old
+    }
+
+    @Test func aCheckThatBeganBeforeANewerOneIsSkipped() throws {
+        let (t, context, check) = try home()
+        defer { withExtendedLifetime(t) {} }
+        var signedIn = check
+        signedIn.newSignIn = true
+        signedIn.checkedAt = Date().addingTimeInterval(-5)
+        let older = signedOutCheck(check, at: Date().addingTimeInterval(-20))
+        _ = try row(context, StatusObservations(auth: ["spare": signedIn]))
+        // The pick that made the older check writes it after the sign-in was recorded.
+        let got = try row(context, StatusObservations(auth: ["spare": older]))
+        #expect(got.error == nil && got.signInCheck == "signed_in" && got.planTier == "max_20x")
+        // A check that began after the sign-in still shows a real sign-out.
+        let newer = signedOutCheck(check, at: Date())
+        #expect(try row(context, StatusObservations(auth: ["spare": newer])).error != nil)
+    }
+
+    @Test func aStoredCheckTimeFarAheadOfNowCountsAsNone() throws {
+        let (t, context, check) = try home()
+        defer { withExtendedLifetime(t) {} }
+        var future = check
+        future.checkedAt = Date().addingTimeInterval(3_600)
+        _ = try row(context, StatusObservations(auth: ["spare": future]))
+        // The clock was set back, so the stored time says nothing about what is older.
+        let got = try row(
+            context,
+            StatusObservations(auth: ["spare": signedOutCheck(check, at: Date())]))
+        #expect(got.error?.code == "login_rejected")
     }
 }

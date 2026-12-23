@@ -15,11 +15,13 @@ if [ -z "$VERSION" ]; then
   exit 1
 fi
 
-swift build -c release --product AgentBalancerBar
-BIN="$(swift build -c release --product AgentBalancerBar --show-bin-path)/AgentBalancerBar"
+swift build -c release --force-resolved-versions --product AgentBalancerBar
+BIN="$(swift build -c release --force-resolved-versions --product AgentBalancerBar --show-bin-path)/AgentBalancerBar"
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp -f "$BIN" "$APP/Contents/MacOS/AgentBalancerBar"
+# Debug symbols name the builder's folders. The signature below covers the stripped program.
+strip -S "$APP/Contents/MacOS/AgentBalancerBar"
 
 # The shipped app holds no README capture code: only scripts/capture-readme.sh builds it, with a
 # compile-time flag. Checked before the binary first runs, from its strings read into a file

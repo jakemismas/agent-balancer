@@ -135,7 +135,9 @@ import Testing
         #expect(roll.contains("shown: menuIsShown())"))
         #expect(
             roll.contains(".contentTransition(ChangeMotion.valueTransition(style, value: value))"))
-        #expect(roll.contains(".animation(ChangeMotion.valueAnimation(style), value: text)"))
+        #expect(
+            roll.contains(
+                ".animation(ChangeMotion.valueAnimation(style), value: key ?? AnyHashable(text))"))
         for (name, text) in [("Meter.swift", meter), ("ChangeMotion.swift", motion)] {
             let code = NoScreenTests.code(text)
             for word in [".id(", "Announcement", "announce", "UserDefaults", "AppStorage"] {

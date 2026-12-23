@@ -65,10 +65,13 @@ import Testing
         }
         // Only an Antigravity row, whose engine reports per model group, has these two.
         let groupFields: Set<String> = ["modelGroup", "modelGroups"]
-        #expect(Set(fields).subtracting(groupFields) == Set(encoded.keys))
+        // A row that is not limited does not write `limited`.
+        let optionalFields = groupFields.union(["limited"])
+        #expect(Set(fields).subtracting(optionalFields) == Set(encoded.keys))
         var grouped = row
         grouped.modelGroup = "g"
         grouped.modelGroups = [EngineGroupStatus(name: "g", windows: [])]
+        grouped.limited = EngineLimitedStatus(window: "weekly", resetsAt: nil)
         let groupedKeys = try #require(
             try JSONSerialization.jsonObject(with: JSONEncoder().encode(grouped))
                 as? [String: Any]

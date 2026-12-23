@@ -15,7 +15,7 @@ import Testing
         defer { cli.cleanup() }
         let out = try cli.run(["--version"])
         #expect(out.status == 0)
-        #expect(String(decoding: out.stdout, as: UTF8.self) == "\(Version.current)\ninterface 4\n")
+        #expect(String(decoding: out.stdout, as: UTF8.self) == "\(Version.current)\ninterface 5\n")
         #expect(out.stderr.isEmpty)
         let runner = CLIRunner(
             context: ToolContext(home: cli.home, ambient: [:]), candidates: [cli.exe],
@@ -24,6 +24,34 @@ import Testing
             runner.checkTool()
                 == ToolVersion(release: Version.current, interface: ToolInterface.current))
         #expect(runner.olderTool(at: cli.exe) == nil)
+    }
+
+    /// A token typed where a label or a value belongs is never printed back by the parser's own
+    /// messages, and the exit stays 64. The failure texts name the form by its number only.
+    @Test func aTokenInTheWrongPlaceIsNeverEchoedByAParserMessage() throws {
+        let cli = try CLIHome(installFake: false)
+        defer { cli.cleanup() }
+        let body = String(repeating: "q", count: 80)
+        let token = "sk-" + "ant-" + "oat01-" + body
+        let forms: [[String]] = [
+            ["pick", "--json", token], ["status", "--json", token], ["status", "--" + token],
+            ["trust", "ensure", "main", token], ["mcp", token],
+            ["events", "--json", "--after", token],
+        ]
+        for (number, args) in forms.enumerated() {
+            let out = try cli.run(args)
+            let shown = String(decoding: out.stdout + out.stderr, as: UTF8.self)
+            #expect(out.status == 64, "form \(number)")
+            #expect(!shown.contains(body), "form \(number)")
+            #expect(!shown.contains("oat01"), "form \(number)")
+            #expect(shown.hasPrefix("Error: "), "form \(number)")
+            #expect(shown.contains("Usage: agent-balancer"), "form \(number)")
+            #expect(out.status == 64 && out.stdout.isEmpty, "form \(number)")
+        }
+        // The usage line is still the command's own.
+        let stray = try cli.run(["pick", "zzz"])
+        #expect(
+            String(decoding: stray.stderr, as: UTF8.self).contains("Usage: agent-balancer pick"))
     }
 
     /// Every call shape the app runs, against this build in a home with one account: each gets an
@@ -44,9 +72,14 @@ import Testing
             .setEnds(label: "lab", date: nil), .setEnds(label: "lab", date: day),
             .setEndingSoon(label: "lab", on: true), .setEndingSoon(label: "lab", on: false),
             .login(label: "lab"), .loginBrowser(label: "lab"),
-            .setNoFiveHourLimit(label: "lab"), .setMain(label: "lab"), .setShowFable(true),
+            .setMain(label: "lab"), .setShowFable(true),
             .setShowFable(false), .shareSessions(label: "lab", on: true),
-            .shareSessions(label: "lab", on: false),
+            .shareSessions(label: "lab", on: false), .checkSettings,
+            .shareSettings(label: "lab", digest: nil),
+            .shareSettings(label: "lab", digest: String(repeating: "ab", count: 32)),
+            .acceptHooks(digest: nil),
+            .acceptHooks(digest: String(repeating: "ab", count: 32)),
+            .acceptPlan(label: "lab", plan: "max_5x"),
         ]
         // Every command of the window is asked here.
         let window = try String(
@@ -54,7 +87,7 @@ import Testing
                 "Sources/Core/ViewModels/ManageCommand.swift"), encoding: .utf8)
         let shapes = Set(
             try #require(AppSurfaceTests.block(after: "public enum ManageCommand", in: window))
-                .matches(of: /case (\w+)\(/).map { String($0.output.1) })
+                .matches(of: /case (\w+)[(\n]/).map { String($0.output.1) })
         #expect(shapes == Set(commands.map { String("\($0)".prefix { $0 != "(" }) }))
         let menu: [[String]] = [
             ["status", "--cached"], ["refresh"], ["signin-check"],
@@ -76,12 +109,18 @@ import Testing
             }
         }
         // Only the two sign-ins refuse, since `lab` signs in with `claude` itself, sharing, which no
-        // person and no app asks for here, and `refresh`, whose probe the fake `claude` here is
-        // given no reading for.
+        // person and no app asks for here, the forms of `link` that only a person or the app with
+        // a list can apply (`lab` is no folder account, and no list was shown), the plan, which `lab`
+        // has no record of, and `refresh`,
+        // whose probe the fake `claude` here is given no reading for.
+        let digest = String(repeating: "ab", count: 32)
         #expect(
             failed == [
                 "login lab", "login lab --browser", "share-sessions lab on",
-                "share-sessions lab off", "refresh",
+                "share-sessions lab off", "link --accept-source-change",
+                "link lab --repair --dry-run", "link lab --repair --plan-digest \(digest)",
+                "link --accept-source-change --all --plan-digest \(digest)",
+                "config set lab plan max_5x", "refresh",
             ])
         #expect(
             runner.version(at: cli.exe)
@@ -131,16 +170,18 @@ import Testing
         let contract = try ContractAndArchitectureTextTests.prose("docs/CONTRACT.md")
         #expect(
             contract.contains(
-                "prints two lines: the release, such as `1.3.0`, then `interface \(ToolInterface.current)`."
+                "prints two lines: the release, such as `1.6.0`, then `interface \(ToolInterface.current)`."
             ))
         #expect(
             contract.contains(
                 "Interface 2 adds `signin-check`, `signin-noted` and `config set menu.showFable`."))
         #expect(contract.contains("before each command it runs"))
-        let older = ToolMismatch(tool: ToolVersion(release: "1.3.0", interface: nil))
-        // The examples name 1.3.0 for the app, so only their wording is held to the code's.
+        let older = ToolMismatch(tool: ToolVersion(release: "1.4.0", interface: 3))
+        // The examples name shipped releases, so only their wording is held to the code's.
         let detail = try #require(older.detail)
-            .replacingOccurrences(of: "app \(Version.current) (", with: "app 1.3.0 (")
+            .replacingOccurrences(
+                of: "app \(Version.current) (interface \(ToolInterface.current))",
+                with: "app 1.5.0 (interface 4)")
         #expect(contract.contains("\"\(older.lead)\", then `\(older.command)` with a Copy button"))
         #expect(contract.contains("such as \"\(detail)\""))
         #expect(contract.contains("the app shows \"\(older.text)\" instead of that text"))
@@ -155,6 +196,23 @@ import Testing
             }
         }
         let architecture = try ContractAndArchitectureTextTests.prose("docs/ARCHITECTURE.md")
+        // Each release that an example pairs with an interface printed that interface.
+        let printed = ["1.4.0": "3", "1.5.0": "4", "1.6.0": "5"]
+        for (doc, text) in [("docs/CONTRACT.md", contract), ("docs/ARCHITECTURE.md", architecture)]
+        {
+            let pairs =
+                text.matches(of: /(\d+\.\d+\.\d+) \(interface (\d+)\)/).map {
+                    (String($0.output.1), String($0.output.2))
+                }
+                + text.matches(of: /`(\d+\.\d+\.\d+)`, then `interface (\d+)`/).map {
+                    (String($0.output.1), String($0.output.2))
+                }
+            #expect(pairs.count >= 2, "\(doc)")
+            for (release, interface) in pairs {
+                #expect(
+                    printed[release] == interface, "\(doc): \(release) (interface \(interface))")
+            }
+        }
         #expect(architecture.contains("fails with one line, \"\(older.text)\""))
         #expect(
             architecture.contains("such as \"\(detail)\", left out when the tool named no release"))
@@ -325,7 +383,7 @@ import Testing
         if let tool = mismatch.tool {
             #expect(
                 ViewTree.texts(in: body).last
-                    == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 4).",
+                    == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 5).",
                 "\(place)")
         }
         let chips = ViewTree.all(CopyChip.self, in: body)
@@ -377,7 +435,7 @@ import Testing
 
     // MARK: A current tool that did not accept a command
 
-    static let rejection = ToolRejection(tool: ToolVersion(release: "1.4.0", interface: 4))
+    static let rejection = ToolRejection(tool: ToolVersion(release: "1.4.0", interface: 5))
     static let rejections = [
         rejection, ToolRejection(tool: ToolVersion(release: "1.3.0", interface: 2)),
         ToolRejection(tool: nil),
@@ -399,7 +457,7 @@ import Testing
         if let tool = rejection.tool {
             #expect(
                 texts.last
-                    == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 4).",
+                    == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 5).",
                 "\(place)")
         }
         for text in texts {
@@ -515,7 +573,7 @@ import Testing
             NoScreenTests.code(try AppSurfaceTests.source("Manage/ManageWindow.swift")))
         for passed in [
             "notice: model.notice, setup: model.setup, bar: model.bar,", "actions: actions )",
-            "private var actions: ManageActions { ManageActions( copy: copy,",
+            "var actions: ManageActions { ManageActions( copy: copy,",
         ] {
             #expect(window.contains(passed), "\(passed)")
         }
@@ -620,7 +678,7 @@ import Testing
     @MainActor @Test func theWindowShowsTheViewModelsRejection() async throws {
         try Self.expectWindowWiringInTheCode()
         try Self.expectRejectionPlacesInTheCode()
-        let tool = try FakeCLI(version: "1.4.0\ninterface 4", body: Self.usageBody)
+        let tool = try FakeCLI(version: "1.4.0\ninterface 5", body: Self.usageBody)
         defer { tool.cleanup() }
         let model = ManageViewModel(context: tool.context, runner: tool.runner)
         await model.setShowFable(true)

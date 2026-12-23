@@ -273,6 +273,112 @@ extension FolderAccountsTests {
         return text
     }
 
+    // MARK: The rules link, an extra that never fails the link
+
+    /// A default folder with a `rules` folder, for a home that is already linked.
+    func addDefaultRules(_ t: TestHome) throws -> URL {
+        let rules = t.home.appendingPathComponent(".claude/rules")
+        try FileManager.default.createDirectory(at: rules, withIntermediateDirectories: true)
+        return rules
+    }
+
+    private func chmodAccess(_ entry: String, _ path: String) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/chmod")
+        process.arguments = entry.isEmpty ? ["-N", path] : ["+a", entry, path]
+        try process.run()
+        process.waitUntilExit()
+    }
+
+    @Test func aRulesLinkWhoseSourceCannotBeCheckedIsNeverDroppedByRepair() throws {
+        let (t, context) = try setUp()
+        defer { withExtendedLifetime(t) {} }
+        let rules = try addDefaultRules(t)
+        _ = try link(context)
+        let hooks = HookRecord(context: context)
+        let listed = try #require(hooks.linkState(for: "spare").rules)
+        #expect(try destination(context, "rules") == listed.target)
+        // An access list that denies readattr hides the folder from `lstat`.
+        try chmodAccess(NSUserName() + " deny readattr", rules.path)
+        defer { try? chmodAccess("", rules.path) }
+        var status = stat()
+        try #require(lstat(rules.path, &status) != 0)
+        let built = try plan(context, repair: true)
+        #expect(built.rules?.action != .drop)
+        #expect(built.rules?.sourceUnchecked == true)
+        _ = try Linker.apply(context: context, plan: built)
+        #expect(hooks.linkState(for: "spare").rules == listed)
+        #expect(try destination(context, "rules") == listed.target)
+        // A source that is gone for good is still dropped.
+        try chmodAccess("", rules.path)
+        try FileManager.default.removeItem(at: rules)
+        _ = try Linker.apply(context: context, plan: try plan(context, repair: true))
+        #expect(hooks.linkState(for: "spare").rules == nil)
+        #expect(try destination(context, "rules") == nil)
+    }
+
+    @Test func aRulesLinkWhoseSourceCannotBeUsedIsNeverDroppedByRepair() throws {
+        let (t, context) = try setUp()
+        defer { withExtendedLifetime(t) {} }
+        let rules = try addDefaultRules(t)
+        _ = try link(context)
+        let hooks = HookRecord(context: context)
+        let listed = try #require(hooks.linkState(for: "spare").rules)
+        // A file in place of the folder, and a link that goes nowhere, are there but unusable.
+        for make in [
+            {
+                try FileManager.default.removeItem(at: rules)
+                try Data().write(to: rules)
+            },
+            {
+                try FileManager.default.removeItem(at: rules)
+                try FileManager.default.createSymbolicLink(
+                    atPath: rules.path, withDestinationPath: rules.path + "-nowhere")
+            },
+        ] {
+            try make()
+            let built = try plan(context, repair: true)
+            #expect(built.rules?.action == .skipMissing)
+            #expect(built.rules?.sourceUnusable == true)
+            _ = try Linker.apply(context: context, plan: built)
+            #expect(hooks.linkState(for: "spare").rules == listed)
+            #expect(try destination(context, "rules") == listed.target)
+        }
+    }
+
+    @Test func theRulesLinkIsListedBeforeItIsMadeAndAFailureToListItFailsNothing() throws {
+        let (t, context) = try setUp()
+        defer { withExtendedLifetime(t) {} }
+        _ = try link(context)
+        _ = try addDefaultRules(t)
+        let built = try plan(context)
+        #expect(built.rules?.action == .create)
+        // The second write of the list is the rules entry, since the first one saves the items.
+        let real = try #require(realpath(context.dataRoot.path, nil))
+        defer { free(real) }
+        let root = String(cString: real)
+        let writes = RulesWriteCount()
+        NoFollowWriter.writeCall.seam.set("links.json") { fd, bytes, count in
+            var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
+            let named = path.withUnsafeMutableBytes { fcntl(fd, F_GETPATH, $0.baseAddress!) == 0 }
+            guard named, String(decoding: path.prefix { $0 != 0 }, as: UTF8.self).hasPrefix(root)
+            else {
+                return Darwin.write(fd, bytes, count)
+            }
+            if writes.next() >= 2 {
+                errno = ENOSPC
+                return -1
+            }
+            return Darwin.write(fd, bytes, count)
+        }
+        defer { NoFollowWriter.writeCall.seam.set("links.json", nil) }
+        let applied = try Linker.apply(context: context, plan: built)
+        #expect(applied.created == 0)
+        // No link stands that no list names.
+        #expect(try destination(context, "rules") == nil)
+        #expect(HookRecord(context: context).linkState(for: "spare").rules == nil)
+    }
+
     // MARK: On and off
 
     @Test func sharingSetsTheRealFolderAsideAndOffPutsItBack() throws {
@@ -365,7 +471,7 @@ extension FolderAccountsTests {
         } catch let error as ToolError {
             #expect(
                 error.message
-                    == "Could not write links.json. Run `agent-balancer share-sessions spare on` again to finish."
+                    == "Refused `~/.agent-balancer/links.json`: it has the `uchg` flag set, so the tool cannot replace or delete it. Run `chflags nouchg ~/.agent-balancer/links.json` in Terminal. Run `agent-balancer share-sessions spare on` again to finish."
             )
         }
         #expect(chflags(list, 0) == 0)
@@ -410,6 +516,28 @@ extension FolderAccountsTests {
         #expect(looked == ["sessions", Self.aside])
     }
 
+    /// `uninstall` puts the folder set aside back where the link is gone too, and a session that
+    /// may run on the account stops it there as well.
+    @Test func aLiveSessionStopsUninstallWhereTheLinkIsGoneAndAFolderGoesBack() throws {
+        let (t, context) = try setUp()
+        defer { withExtendedLifetime(t) {} }
+        try defaultSessions(context)
+        try ownSessions(context)
+        _ = try on(context)
+        try FileManager.default.removeItem(
+            at: accountFolder(context).appendingPathComponent("sessions"))
+        let link = SessionsLink(context: context)
+        let chat = LiveSession(id: "0f8fad5b-d9cb", folderLabel: "spare")
+        #expect(throws: ToolError.self) {
+            try link.requireNoneLive(SessionsSnapshot(clean: true, live: [chat]))
+        }
+        try link.requireNoneLive(SessionsSnapshot(clean: true, live: []))
+        // With nothing to put back, a gone link needs no look.
+        try FileManager.default.removeItem(
+            at: accountFolder(context).appendingPathComponent(Self.aside))
+        try link.requireNoneLive(SessionsSnapshot(clean: true, live: [chat]))
+    }
+
     // MARK: What stops it
 
     /// Each is a `links.json` that names no sessions link because it cannot be read, while the
@@ -445,7 +573,7 @@ extension FolderAccountsTests {
     }
 
     static let linkStays =
-        " Also end the chats of each account that shares its sessions, then delete the `sessions` link in its folder, because the tool no longer knows that link. If an earlier folder is kept beside it as `sessions-before-sharing`, rename that folder to `sessions`."
+        " Also end the chats of each account that shares its sessions, then delete the `sessions` link in its folder, because the tool no longer knows that link. If earlier folders are kept beside it as `sessions-before-sharing`, `sessions-before-sharing-2` and so on, rename the one with the highest number, which is the newest, to `sessions`."
 
     @Test func sharingNeedsAFolderOfTheDefaultFoldersOwn() throws {
         let (t, context) = try setUp()
@@ -488,7 +616,10 @@ extension FolderAccountsTests {
         // never says that such an account does not share.
         try fm.removeItem(at: path)
         try fm.createSymbolicLink(atPath: path.path, withDestinationPath: real(source))
-        #expect(try refusal(context) { try on(context) } == text)
+        #expect(
+            try refusal(context) { try on(context) }
+                == "`~/.agent-balancer/accounts/spare/.claude/sessions` is a link that links.json does not list, so the tool left it. The chats of 'spare' share the sessions it leads to. Delete the link yourself, then try again. Nothing was changed."
+        )
         #expect(try off(context) == .unlisted)
         #expect(try destination(context, "sessions") == real(source))
 
@@ -544,9 +675,9 @@ extension FolderAccountsTests {
         let one = SessionsSnapshot(clean: true, live: elsewhere + [chat])
         let two = SessionsSnapshot(clean: true, live: [chat, job] + elsewhere)
         let single =
-            "'spare' has a live session: chat 0f8fad5b. End it, then try again. Nothing was changed."
+            "'spare' has a live session: chat 0f8fad5b. End it, then try again. If you know of no such chat, a usage check may be running. Try again in a moment. Nothing was changed."
         let both =
-            "'spare' has 2 live sessions: chat 0f8fad5b, background session 7c9e6679. End them, then try again. Nothing was changed."
+            "'spare' has 2 live sessions: chat 0f8fad5b, background session 7c9e6679. End them, then try again. If you know of no such chat, a usage check may be running. Try again in a moment. Nothing was changed."
         let unclean =
             "Some session records cannot be read, so the tool cannot tell which sessions are live. Run `agent-balancer doctor` in Terminal. Nothing was changed."
         #expect(try refusal(context) { try link.turnOn("spare") { one } } == single)
@@ -569,11 +700,15 @@ extension FolderAccountsTests {
         let own = LiveSession(id: "0f8fad5b-d9cb", folderLabel: "spare")
         let none = LiveSession(id: "11111111-1", background: true)
         let other = LiveSession(id: "22222222-2", folderLabel: "other")
-        func text(_ items: String) -> String {
-            "The tool cannot show that these sessions run on another account than 'spare': \(items). Accounts that share sessions are listed together. End them, then try again. Nothing was changed."
+        func text(_ items: String, chat: Bool = true) -> String {
+            "The tool cannot show that these sessions run on another account than 'spare': \(items). Accounts that share sessions are listed together. End them, then try again."
+                + (chat
+                    ? " If you know of no such chat, a usage check may be running. Try again in a moment."
+                    : "") + " Nothing was changed."
         }
         #expect(
-            Messages.sessionsLive("spare", [none]) == text("background session 11111111"))
+            Messages.sessionsLive("spare", [none])
+                == text("background session 11111111", chat: false))
         #expect(Messages.sessionsLive("spare", [other]) == text("chat 22222222"))
         #expect(
             Messages.sessionsLive("spare", [own, none])
@@ -639,7 +774,7 @@ extension FolderAccountsTests {
         #expect(listed == [false, false, true])
         #expect(
             text
-                == "'spare' has a live session: chat 0f8fad5b. End it, then try again. Nothing was changed."
+                == "'spare' has a live session: chat 0f8fad5b. End it, then try again. If you know of no such chat, a usage check may be running. Try again in a moment. Nothing was changed."
         )
         #expect(try mark(context) == "own" && link.state("spare") == .off)
     }
@@ -673,7 +808,7 @@ extension FolderAccountsTests {
         }
         #expect(
             text
-                == "'spare' has a live session: \(jobId == nil ? "chat" : "background session") work-1. End it, then try again. Nothing was changed."
+                == "'spare' has a live session: \(jobId == nil ? "chat" : "background session") work-1. End it, then try again.\(jobId == nil ? " If you know of no such chat, a usage check may be running. Try again in a moment." : "") Nothing was changed."
         )
         #expect(asked == late, "one that runs from the start stops it before a person is asked")
         #expect(waitsFor(context) == [] && waitsFor(context, "other") == ["work-1"])
@@ -1022,5 +1157,17 @@ extension FolderAccountsTests {
             Messages.sessionsUnplaced(live)
                 == "sessions: the tool cannot tell which account these live sessions run on, so they count for the default folder: chat cccccccc, background session dddddddd"
         )
+    }
+}
+
+private final class RulesWriteCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func next() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        count += 1
+        return count
     }
 }

@@ -33,7 +33,7 @@ public enum WindowName {
     /// The windows a plan may lack, which an account's `noLimit` may name.
     public static let mayHaveNoLimit: Set<String> = [fiveHour]
     /// The start of every weekly window's name: the weekly window, the Fable meter and others.
-    public static let weeklyPrefix = "seven_day"
+    public static let weeklyPrefix = sevenDay
     /// How long the `five_hour` window is.
     public static let fiveHourLength: TimeInterval = 5 * 3600
     /// How long a window whose name starts with `weeklyPrefix` is.
@@ -150,6 +150,17 @@ public struct FableReading: Codable, Equatable, Sendable {
     }
 }
 
+/// How the last Fable probe of an account ended, kept in its reading (`Reading.fableCheck`).
+public enum FableCheck {
+    /// The probe gave a reply. It may have named no Fable window.
+    public static let worked = "worked"
+    /// The probe failed for a reason that says nothing about the plan, such as no network.
+    public static let failed = "failed"
+    /// The probe failed because the plan gives Fable only with usage credits, or the plan was
+    /// refused.
+    public static let refused = "refused"
+}
+
 /// `state/readings/<label>.json`: the last reading of one account.
 public struct Reading: Codable, Equatable, Sendable {
     public static let currentSchema = 1
@@ -163,6 +174,12 @@ public struct Reading: Codable, Equatable, Sendable {
     public var fable: FableReading?
     /// When the last Fable probe was tried, whether or not it gave a reading. Nil makes one due.
     public var fableProbedAt: Date?
+    /// How the last Fable probe ended (`FableCheck`); nil when none ran, or when an older tool
+    /// wrote the reading.
+    public var fableCheck: String? = nil
+    /// When the last plain probe that ran failed. A reading stored after it supersedes it. Nil in
+    /// a reading an older tool wrote.
+    public var plainFailedAt: Date? = nil
     /// For a token account, the stamp of the token file the probe that fed this reading ran with
     /// (`TokenPaths.Facts.stamp`), so the reading shows which token worked; nil when not known.
     public var tokenStamp: String? = nil

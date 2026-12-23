@@ -64,7 +64,8 @@ import Testing
               "settings": { "showFable": \(showFable) },
               "next": { "all": { "label": "pool-g", "reason": "r" }, "fable": { "label": null, "reason": "r" } },
               "accounts": [
-                { "label": "pool-g", "email": "pat@example.com", "role": "pool", "kind": "folder",
+                { "label": "pool-g", "email": "pat@example.com", "role": "\(hint ? "main" : "pool")",
+                  "kind": "folder",
                   "state": "ok", \(ends) \(sign) \(suggestion) \(fable ?? "")
                   "weekly": { "usedPercent": 71.0, "resetsAt": "2026-12-13T13:43:00Z", "source": "probe" },
                   "readingsAge": 60 } ] }

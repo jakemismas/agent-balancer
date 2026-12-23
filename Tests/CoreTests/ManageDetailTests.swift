@@ -78,13 +78,13 @@ import Testing
     static let usage: [(name: String, value: String, reset: String?, spoken: String)] = [
         ("5 hours", "18% used", "Resets 5:00 PM", "5 hours, 18 percent used, resets 5 PM"),
         (
-            "Weekly all models", "42% used", "Resets Mon 9:00 AM",
-            "Weekly all models, 42 percent used, resets Monday 9 AM"
+            "Weekly all models", "42% used", "Resets Nov 16",
+            "Weekly all models, 42 percent used, resets November 16"
         ),
-        ("Fable", "7.5% used", "Resets Mon 9:00 AM", "Fable, 7.5 percent used, resets Monday 9 AM"),
+        ("Fable", "7.5% used", "Resets Nov 16", "Fable, 7.5 percent used, resets November 16"),
         (
-            "Weekly opus", "96% used", "Resets Mon 9:00 AM",
-            "Weekly opus, 96 percent used, near limit, resets Monday 9 AM"
+            "Weekly opus", "96% used", "Resets Nov 16",
+            "Weekly opus, 96 percent used, near limit, resets November 16"
         ),
     ]
 
@@ -245,8 +245,8 @@ import Testing
             #""label": "lab", "role": "pool", "kind": "token", "state": "ok", "#
                 + #""weekly": { "usedPercent": 42, "resetsAt": "2026-11-16T17:00:00Z", "source": "probe" }"#
         )
-        #expect(panel.usage[1].spoken == "Weekly all models, 42 percent used, resets Monday 9 AM")
-        #expect(panel.usage[1].reset == "Resets Mon 9:00 AM")
+        #expect(panel.usage[1].spoken == "Weekly all models, 42 percent used, resets November 16")
+        #expect(panel.usage[1].reset == "Resets Nov 16")
     }
 
     /// Every window the status holds shows, after the menu's three, once, in the status's order,
@@ -354,6 +354,22 @@ import Testing
         let tomorrow = try Self.panel(fields("2026-11-10T17:00:00Z"))
         #expect(tomorrow.usage[0].reset == "Resets Tue 9:00 AM")
         #expect(tomorrow.usage[0].spoken == "5 hours, 5 percent used, resets Tuesday 9 AM")
+    }
+
+    /// A reset that has passed with no newer reading is said in the past, with the day when it is
+    /// not today.
+    @Test @MainActor func aPassedResetReadsAsPast() throws {
+        let fields = { (five: String, weekly: String) in
+            #""label": "lab", "role": "pool", "kind": "token", "state": "ok", "#
+                + #""fiveHour": { "usedPercent": 5, "resetsAt": "\#(five)", "source": "probe" }, "#
+                + #""weekly": { "usedPercent": 42, "resetsAt": "\#(weekly)", "source": "probe" }"#
+        }
+        let panel = try Self.panel(fields("2026-11-09T20:43:00Z", "2026-11-08T20:00:00Z"))
+        #expect(panel.usage[0].reset == "Reset at 12:43 PM")
+        #expect(panel.usage[0].spoken == "5 hours, 5 percent used, reset at 12:43 PM")
+        #expect(panel.usage[1].reset == "Reset at Sun 12:00 PM")
+        #expect(
+            panel.usage[1].spoken == "Weekly all models, 42 percent used, reset at Sunday 12 PM")
     }
 
     // MARK: Last checked

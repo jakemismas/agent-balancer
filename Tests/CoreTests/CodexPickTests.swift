@@ -47,8 +47,8 @@ import Testing
         Failure(name: "limited, the week is used", reason: "Limited until") {
             try $0.read("cx", weekly: 96, version: version)
         },
-        Failure(name: "stale", reason: "stale reading") {
-            try $0.read("cx", version: version, age: 16 * 60)
+        Failure(name: "older than its engine allows", reason: "76 minutes old") {
+            try $0.read("cx", version: version, age: 76 * 60)
         },
         Failure(name: "past a reset", reason: "window reset") {
             try $0.read("cx", weeklyReset: -60, version: version)
@@ -74,6 +74,38 @@ import Testing
         #expect(line.engine == Engine.codex && !line.eligible)
         #expect(line.reason.contains(failure.reason), "\(failure): \(line.reason)")
         #expect(w.leaseLabels().isEmpty && w.launchFileCount() == 0)
+    }
+
+    @Test func aReadingOlderThanItsRefreshIntervalIsStillPickedUntilTheHourlyReadIsLate() throws {
+        let w = try world()
+        for minutes in [16.0, 20, 59, 74] {
+            try w.read("cx", version: Self.version, age: minutes * 60)
+            let result = try w.service.pick(PickRequest(dryRun: true, engine: Engine.codex))
+            #expect(result.label == "cx", "\(minutes) minutes: \(result.candidates)")
+        }
+    }
+
+    @Test func aTooOldReadingNamesItsAgeAndTheRefreshCommandNotAFailedRefresh() throws {
+        let w = try world()
+        try w.read("cx", version: Self.version, age: 80 * 60)
+        let result = try w.service.pick(PickRequest(dryRun: true, engine: Engine.codex))
+        let reason = try #require(result.candidates.first).reason
+        #expect(result.label == nil)
+        #expect(reason.contains("80 minutes old") && reason.contains("agent-balancer refresh"))
+        #expect(!reason.contains("refresh failed"))
+    }
+
+    @Test func theLimitIsTheTablesReadAgePlusThePickersAge() throws {
+        var w = try world()
+        let now = w.now
+        w.service.clock = { now }
+        try w.read("cx", version: Self.version, age: 74 * 60 + 59)
+        #expect(try w.service.pick(PickRequest(dryRun: true, engine: Engine.codex)).label == "cx")
+        try w.read("cx", version: Self.version, age: 75 * 60)
+        #expect(try w.service.pick(PickRequest(dryRun: true, engine: Engine.codex)).label == nil)
+        let spec = try #require(EngineTable.spec(for: Engine.codex))
+        #expect(spec.pickAgeMinutes(readingMaxMinutes: 15) == 75)
+        #expect(spec.pickAgeMinutes(readingMaxMinutes: 30) == 90)
     }
 
     @Test func theControlReadingGivesTheCodexRecipe() throws {

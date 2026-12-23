@@ -75,6 +75,20 @@ import Testing
         return try #require(Double(found.output.1))
     }
 
+    /// The primary label color that a tip mark's question mark and ring take, as the appearance
+    /// resolves it.
+    static func tipInk(_ mode: String) throws -> RGBA {
+        let appearance = try #require(NSAppearance(named: mode == "dark" ? .darkAqua : .aqua))
+        var resolved: NSColor?
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = NSColor.labelColor.usingColorSpace(.sRGB)
+        }
+        let c = try #require(resolved)
+        return RGBA(
+            r: Double(c.redComponent), g: Double(c.greenComponent), b: Double(c.blueComponent),
+            a: Double(c.alphaComponent))
+    }
+
     /// Every pair of colors the app draws one on another, with its floor: 4.5 for text and 3 for
     /// bars, marks and rings. A status's words take the system's label colors beside its mark.
     static func pairs(_ t: [String: RGBA], _ mode: String) throws -> [Pair] {
@@ -113,6 +127,15 @@ import Testing
                     rule: "ends badge triangle", tokens: ["warn", "endsBg"], on: surface.name,
                     foreground: try get("warn"), background: try get("endsBg").over(s), floor: 3))
         }
+        // The add sheet's tip marks draw the palette's primary ink on the window background.
+        // `headroom` applies to the window sample as to every other surface.
+        if let window = try allSurfaces(mode).first(where: { $0.name == "window" }) {
+            out.append(
+                Pair(
+                    rule: "tip mark", tokens: ["text1"], on: window.name,
+                    foreground: try tipInk(mode).over(window.color), background: window.color,
+                    floor: 4.5))
+        }
         let fill = try get("accentFill")
         let onFill: [(String, String, RGBA, Double)] = [
             ("text on the accent fill and the hover", "onAccent", try get("onAccent"), 4.5),
@@ -148,8 +171,8 @@ import Testing
         for (name, floor) in [("warn", 3.0), ("crit", 3.0), ("good", 4.5)] {
             out.append(
                 Pair(
-                    rule: "mark in a triangle or a done step", tokens: ["triangleMark", name],
-                    on: name, foreground: try get("triangleMark"), background: try get(name),
+                    rule: "mark in a triangle or a done step", tokens: ["markInk", name],
+                    on: name, foreground: try get("markInk"), background: try get(name),
                     floor: floor))
         }
         return out
@@ -172,10 +195,22 @@ import Testing
         }
     }
 
+    /// The tip mark's ink is the palette's text1, which is the system's primary label: the color
+    /// the tip mark pair above resolves.
+    @Test func theTipMarkInkIsThePrimaryLabelTheTipPairHolds() throws {
+        let palette = ColorSchemeTests.folded(try AppSurfaceTests.source("Palette.swift"))
+        #expect(palette.contains("var text1: Color { .primary }"))
+        let meter = try AppSurfaceTests.source("Meter.swift")
+        let button = ColorSchemeTests.folded(
+            try #require(AppSurfaceTests.block(after: "struct TipButton: View", in: meter)))
+        #expect(button.contains(".foregroundStyle(palette.text1)"))
+        #expect(button.contains(".stroke(palette.text1, lineWidth: 1)"))
+    }
+
     @Test func everyTokenThatDrawsIsHeldByAPair() throws {
         let held =
             ["accent", "accentFill", "onAccent", "onAccentSoft", "track", "warn", "crit", "good"]
-            + ["triangleMark", "selectedRing", "badgeMainBg", "badgeMainInk", "endsBg"]
+            + ["markInk", "selectedRing", "badgeMainBg", "badgeMainInk", "endsBg"]
         for mode in ["light", "dark"] {
             let named = Set(
                 try Self.pairs(try ColorSchemeTests.palette(mode), mode).flatMap(\.tokens))
@@ -209,8 +244,8 @@ import Testing
             ("dark", "crit", { Self.move($0, to: black, 0.55) }),
             ("light", "good", { Self.move($0, to: white, 0.45) }),
             ("dark", "good", { Self.move($0, to: black, 0.50) }),
-            ("light", "triangleMark", { Self.move($0, to: black, 0.60) }),
-            ("dark", "triangleMark", { Self.move($0, to: white, 0.70) }),
+            ("light", "markInk", { Self.move($0, to: black, 0.60) }),
+            ("dark", "markInk", { Self.move($0, to: white, 0.70) }),
             ("light", "selectedRing", { Self.move($0, to: black, 0.45) }),
             ("dark", "selectedRing", { Self.move($0, to: white, 0.50) }),
             ("light", "badgeMainInk", { Self.move($0, to: white, 0.50) }),
@@ -305,6 +340,14 @@ import Testing
     /// background the buttons sit on.
     static let removeMeasured: [String: Double] = ["light": 3.91, "dark": 4.04]
 
+    /// The same ratio in dark by the system red that draws it: macOS 14's red (255,69,58) gives
+    /// 4.07 on the window and macOS 27.2's (255,66,69) gives 4.04. A system with another red has
+    /// no measurement, and the test below says so. Light draws the app's own red, so its ratio is
+    /// the one above on every macOS.
+    static let removeMeasuredByDarkRed: [(red: RGBA, ratio: Double)] = [
+        (RGBA(hex: 0xFF453A), 4.07), (RGBA(hex: 0xFF4245), 4.04),
+    ]
+
     @Test func onlyTheRemoveTextIsExemptFromTheTextFloorAndItHoldsItsMeasuredRatio() throws {
         #expect(Self.belowTextFloor == ["Remove button text"])
         for mode in ["light", "dark"] {
@@ -318,12 +361,14 @@ import Testing
                 try Self.allSurfaces(mode).first { $0.name == "window" }, "\(mode) no window")
             let red = try DangerButtonInkTests.removeRed(mode)
             let ratio = RGBA.contrast(red, window.color)
-            let measured = try #require(Self.removeMeasured[mode])
-            // The system red moves a little between macOS versions, so the exact pin holds only where it was measured.
-            let bound =
-                ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27
-                ? measured - 0.005 : 3.0
-            #expect(ratio >= bound, "\(mode) Remove red on the window: \(ratio)")
+            let measured =
+                mode == "dark"
+                ? try #require(
+                    Self.removeMeasuredByDarkRed.first { $0.red.isNear(red) }?.ratio,
+                    "the system's dark red \(red) has no measurement: measure it and add it")
+                : try #require(Self.removeMeasured[mode])
+            // A hair under the measurement, for rounding, on every system and not only on 27.
+            #expect(ratio >= measured - 0.005, "\(mode) Remove red on the window: \(ratio)")
             #expect(ratio >= 3, "\(mode) Remove on the window: \(ratio)")
         }
     }
@@ -371,7 +416,42 @@ import Testing
             }
             let ink = scheme == .dark ? RGBA(hex: 0xFFFFFF) : RGBA(hex: 0x000000)
             let text = picture.strongest(ink)
-            #expect(text > 0.3 && text <= 0.7, "\(mode) stale text drawn at \(text)")
+            #expect(text > 0.3 && text <= 0.8, "\(mode) stale text drawn at \(text)")
+        }
+    }
+
+    /// The dim a stale row draws its text at, read from the row's source.
+    static func staleDim() throws -> Double {
+        let row = try AppSurfaceTests.source("RowView.swift")
+        let found = try #require(row.firstMatch(of: /model\.dimmed \? ([0-9.]+) : 1/))
+        return try #require(Double(found.output.1))
+    }
+
+    /// The warnings of a stale row (Last read, Login expires) draw in the secondary label color at
+    /// the stale dim. That text holds 3:1 on the panel in both looks, and still draws fainter than
+    /// the same text of a fresh row.
+    @MainActor @Test func aStaleRowsWarningTextHolds3To1InBothLooks() throws {
+        let dim = try Self.staleDim()
+        #expect(dim < 0.95, "a stale row must still look different from a fresh one")
+        for (mode, scheme, panel) in [
+            ("light", ColorScheme.light, RGBA(hex: 0xF3F4F6)),
+            ("dark", ColorScheme.dark, RGBA(hex: 0x2B2D2C)),
+        ] {
+            let ink = scheme == .dark ? RGBA(hex: 0xFFFFFF) : RGBA(hex: 0x000000)
+            func drawn(_ opacity: Double) throws -> Double {
+                let text = Text("Last read 6 h ago.").font(.ui(10.5))
+                    .foregroundStyle(Palette.of(scheme).text2).opacity(opacity).padding(8)
+                    .environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: text)
+                renderer.scale = 2
+                return try PNGPixels(try #require(renderer.cgImage)).strongest(ink)
+            }
+            let stale = try drawn(dim)
+            let fresh = try drawn(1)
+            let seen = RGBA(r: ink.r, g: ink.g, b: ink.b, a: stale).over(panel)
+            let ratio = RGBA.contrast(seen, panel)
+            #expect(ratio >= 3, "\(mode) stale warning text is \(ratio) to 1")
+            #expect(stale < fresh, "\(mode) stale text is not fainter than fresh text")
         }
     }
 
@@ -496,9 +576,9 @@ import Testing
         return top
     }
 
-    /// The Next launch header and every row under it, the no-room line and the detail at the
-    /// trailing edge too, draw in the primary label color, never the secondary one, in both
-    /// appearances. The primary color draws its ink at about 85 percent, the secondary at 50.
+    /// The Next launch header and every row under it, the no-room line too, draw in the primary
+    /// label color, never the secondary one, in both appearances. The primary color draws its ink
+    /// at about 85 percent, the secondary at 50.
     @MainActor @Test func theNextLaunchHeaderAndEveryRowDrawInThePrimaryLabelColor() throws {
         let models = [
             NextModel.picks(all: "personal", fable: "lab"), .picks(all: nil, fable: nil),
@@ -516,19 +596,154 @@ import Testing
                 let row = 2 * Int(MenuMetrics.row)
                 try #require(picture.height == row * (model.rows.count + 1), "\(mode) \(model)")
                 let leading = 0..<(picture.width / 2)
-                let trailing = (picture.width / 2)..<picture.width
                 let header = Self.strongest(ink, in: picture, rows: 0..<row, columns: leading)
                 #expect(header >= 0.75, "\(mode) Next launch drawn at \(header)")
                 for (index, next) in model.rows.enumerated() {
                     let band = (row * (index + 1))..<(row * (index + 2))
-                    let title = Self.strongest(ink, in: picture, rows: band, columns: leading)
-                    #expect(title >= 0.75, "\(mode) \(next.title) drawn at \(title)")
-                    guard !next.detail.isEmpty else { continue }
-                    let detail = Self.strongest(ink, in: picture, rows: band, columns: trailing)
-                    #expect(detail >= 0.75, "\(mode) \(next.detail) drawn at \(detail)")
+                    let whole = 0..<picture.width
+                    let seen = Self.strongest(ink, in: picture, rows: band, columns: whole)
+                    #expect(seen >= 0.75, "\(mode) \(next) drawn at \(seen)")
                 }
             }
         }
+    }
+
+    /// The widest run of empty columns between two inked columns of a band, in points.
+    static func widestGap(in picture: PNGPixels, rows: Range<Int>) -> Double {
+        var last: Int?
+        var widest = 0
+        for x in 0..<picture.width {
+            guard rows.contains(where: { picture.color(x, $0).a > 0.25 }) else { continue }
+            if let last { widest = max(widest, x - last - 1) }
+            last = x
+        }
+        return Double(widest) / 2
+    }
+
+    /// A Next launch row reads the model, then the account beside it: the only gap in a row that
+    /// has an account is the one between the two, between 6 and 12 points, and it does not grow
+    /// with the width of the menu.
+    @MainActor @Test func theNextLaunchAccountStandsBesideTheModel() throws {
+        let models = [
+            NextModel.picks(all: "personal", fable: "lab"), .picks(all: "lab", fable: "lab"),
+            .picks(all: "personal", fable: nil),
+        ]
+        for (mode, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
+            for width in [MenuMetrics.width - 28, MenuMetrics.width + 120] {
+                for model in models {
+                    let view = NextSection(model: model, palette: Palette.of(scheme))
+                        .frame(width: width).environment(\.colorScheme, scheme)
+                    let renderer = ImageRenderer(content: view)
+                    renderer.scale = 2
+                    let picture = try PNGPixels(try #require(renderer.cgImage))
+                    let row = 2 * Int(MenuMetrics.row)
+                    for index in model.rows.indices {
+                        let band = (row * (index + 1))..<(row * (index + 2))
+                        let gap = Self.widestGap(in: picture, rows: band)
+                        #expect(gap < 12, "\(mode) \(width) row \(index) gap \(gap) points")
+                        let lone = model.rows[index].model.isEmpty
+                        #expect(lone || gap >= 5, "\(mode) \(width) row \(index) gap \(gap)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// A long account is cut at its end and never pushes into the model: the model's columns draw
+    /// the same beside a short account and beside one far too long for the row.
+    @MainActor @Test func aLongAccountIsCutAndTheModelIsNot() throws {
+        func picture(_ account: String) throws -> PNGPixels {
+            let view = NextSection(
+                model: NextModel(rows: [NextRow(model: "All models and Fable", account: account)]),
+                palette: Palette.of(.light)
+            )
+            .frame(width: MenuMetrics.width - 28).environment(\.colorScheme, .light)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            return try PNGPixels(try #require(renderer.cgImage))
+        }
+        let short = try picture("lab")
+        let long = try picture(String(repeating: "workstation", count: 8))
+        let row = 2 * Int(MenuMetrics.row)
+        let band = row..<(2 * row)
+        var modelEnd = 0
+        var seenGap = false
+        for x in 0..<short.width {
+            let inked = band.contains { short.color(x, $0).a > 0.25 }
+            if inked && !seenGap { modelEnd = x }
+            if !inked && modelEnd > 0 && x - modelEnd > 12 { seenGap = true }
+        }
+        try #require(modelEnd > 100)
+        for x in 0...modelEnd {
+            for y in band {
+                #expect(
+                    short.color(x, y).description == long.color(x, y).description,
+                    "model differs at \(x), \(y)")
+            }
+        }
+        var edge = 0
+        for x in 0..<long.width where band.contains(where: { long.color(x, $0).a > 0.25 }) {
+            edge = x
+        }
+        #expect(edge < long.width, "the account runs past the row")
+        #expect(edge > long.width - 40, "the long account is cut at the end of the row")
+    }
+
+    /// A name of 40 characters is cut at its end at the width of the menu: the model and the
+    /// word before the name draw the same as beside a short name, and the row stays inside.
+    @MainActor @Test func aLongNameIsCutAndNeitherTheModelNorTheWordIs() throws {
+        func picture(_ account: String) throws -> PNGPixels {
+            let view = NextSection(
+                model: NextModel(rows: [NextRow(model: "All models and Fable", account: account)]),
+                palette: Palette.of(.light)
+            )
+            .frame(width: MenuMetrics.width - 28).environment(\.colorScheme, .light)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            return try PNGPixels(try #require(renderer.cgImage))
+        }
+        let short = try picture("lab")
+        let long = try picture(String(repeating: "w", count: 40))
+        let row = 2 * Int(MenuMetrics.row)
+        let band = row..<(2 * row)
+        // The model ends at the first gap wider than 12 pixels; the word is the ink after it up to
+        // the next gap wider than 4 pixels.
+        let inks = (0..<short.width).filter { x in band.contains { short.color(x, $0).a > 0.25 } }
+        let modelStop = try #require(zip(inks, inks.dropFirst()).first { $1 - $0 > 12 }).0
+        let afterModel = inks.filter { $0 > modelStop }
+        let wordStop = try #require(zip(afterModel, afterModel.dropFirst()).first { $1 - $0 > 4 }).0
+        try #require(modelStop > 100 && wordStop - afterModel[0] > 40)
+        let wordEnd = wordStop + 1
+        for x in 0..<wordEnd {
+            for y in band {
+                #expect(
+                    short.color(x, y).description == long.color(x, y).description,
+                    "model or word differs at \(x), \(y)")
+            }
+        }
+        var edge = 0
+        for x in 0..<long.width where band.contains(where: { long.color(x, $0).a > 0.25 }) {
+            edge = x
+        }
+        #expect(edge > long.width - 40, "the long name is cut at the end of the row")
+    }
+
+    /// The account is set in the semibold of the account names below, the model comes first in the
+    /// source and so in the spoken order, and one element speaks the whole row. A hosted test
+    /// cannot read SwiftUI's accessibility tree, so this pins the source.
+    @Test func theNextLaunchRowSpeaksTheModelThenTheSemiboldAccount() throws {
+        let panel = try AppSurfaceTests.source("PanelView.swift")
+        let section = try #require(
+            AppSurfaceTests.block(after: "struct NextSection: View", in: panel))
+        let model = try #require(section.range(of: "Text(row.model)"))
+        let account = try #require(section.range(of: "NextModel.accountPrefix"))
+        #expect(model.lowerBound < account.lowerBound)
+        #expect(!section.contains("\"Account:"))
+        #expect(section.contains(".accessibilityLabel(row.spoken)"))
+        #expect(section.contains(".semibold"))
+        #expect(section.contains(".accessibilityElement(children: .combine)"))
+        #expect(!section.contains("accessibilityHidden"))
+        #expect(!section.contains("Spacer(minLength: 0)\n                    Text(row.account"))
     }
 
     /// The lines of the call that starts at `marker` and of the modifiers chained under it.

@@ -75,7 +75,7 @@ struct PickCommand: ParsableCommand {
         }
         if let engine = result.engine { print("engine: \(Display.safe(engine))") }
         if let program = result.program { print("program: \(Display.safe(program))") }
-        print("reason: \(Display.safe(result.reason, limit: 800))")
+        print("reason: \(Display.safe(result.reason, limit: Picker.reasonLimit))")
         // Both strings print as the JSON holds them, so a caller may copy either form.
         if let prefix = result.launchPrefix, let args = result.launchArgs {
             print("launch prefix: \(prefix)")
@@ -88,7 +88,7 @@ struct PickCommand: ParsableCommand {
         for candidate in result.candidates {
             let mark = candidate.eligible ? "eligible" : "skipped"
             print(
-                "  \(Display.safe(candidate.label)): \(mark), \(Display.safe(candidate.reason, limit: 300))"
+                "  \(Display.safe(candidate.label)): \(mark), \(Display.safe(candidate.reason, limit: Shared.issueLimit))"
             )
         }
     }

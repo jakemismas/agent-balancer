@@ -45,7 +45,7 @@ import Testing
         let built = StatusBuilder.build(
             config: Config(accounts: [account(kind)]), readings: [:], previous: previous,
             observations: observations, sessions: .empty, tokens: tokens,
-            launchExists: { _ in true }, now: now)
+            launchExists: { _ in true }, now: now, settingsFile: statusFileShown)
         return (built.document.accounts[0], built)
     }
 
@@ -106,7 +106,7 @@ import Testing
         let again = StatusBuilder.build(
             config: Config(accounts: [account(Kind.login)]), readings: [:], previous: back,
             observations: StatusObservations(), sessions: .empty, tokens: [:],
-            launchExists: { _ in true }, now: now)
+            launchExists: { _ in true }, now: now, settingsFile: statusFileShown)
         #expect(again.document.accounts[0].signIn?.endsSource == "auth-text")
         #expect(again.document.accounts[0].signIn?.endsAt == entry.signInEndsFirst)
     }
@@ -127,7 +127,7 @@ import Testing
             StatusBuilder.build(
                 config: Config(accounts: [account(Kind.login)]), readings: [:], previous: back,
                 observations: StatusObservations(), sessions: .empty, tokens: [:],
-                launchExists: { _ in true }, now: now
+                launchExists: { _ in true }, now: now, settingsFile: statusFileShown
             ).document.accounts[0].signIn)
         #expect(sign.endsSource == "auth-json" && sign.latestEndsAt == nil)
     }
@@ -159,7 +159,7 @@ import Testing
             observations: observations, sessions: .empty,
             tokens: kind == Kind.token
                 ? ["acct": TokenInfo(usable: true, modified: now.addingTimeInterval(-5 * Self.day))]
-                : [:], launchExists: { _ in true }, now: now)
+                : [:], launchExists: { _ in true }, now: now, settingsFile: statusFileShown)
         let sign = try #require(built.document.accounts[0].signIn)
         #expect(sign.level == "error" && sign.command != nil)
     }
@@ -169,13 +169,13 @@ import Testing
             StatusBuilder.build(
                 config: Config(accounts: [account(Kind.login)]), readings: [:],
                 previous: CurrentFile(), observations: StatusObservations(), sessions: .empty,
-                tokens: [:], launchExists: { _ in true }, now: now
+                tokens: [:], launchExists: { _ in true }, now: now, settingsFile: statusFileShown
             ).document.accounts[0].signIn == nil)
         let token = StatusBuilder.build(
             config: Config(accounts: [account(Kind.token)]), readings: [:],
             previous: CurrentFile(), observations: StatusObservations(), sessions: .empty,
             tokens: ["acct": TokenInfo(usable: false, modified: now)], launchExists: { _ in true },
-            now: now)
+            now: now, settingsFile: statusFileShown)
         #expect(token.document.accounts[0].signIn == nil)
     }
 
@@ -220,7 +220,7 @@ import Testing
         let bare = StatusBuilder.build(
             config: Config(accounts: [account(Kind.login)]), readings: [:],
             previous: CurrentFile(), observations: StatusObservations(), sessions: .empty,
-            tokens: [:], launchExists: { _ in true }, now: now
+            tokens: [:], launchExists: { _ in true }, now: now, settingsFile: statusFileShown
         ).document.accounts[0]
         let bareObject = try #require(
             JSONSerialization.jsonObject(with: StatusDocument.encoder().encode(bare))

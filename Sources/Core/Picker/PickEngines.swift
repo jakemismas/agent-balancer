@@ -13,6 +13,8 @@ struct OtherEvaluation: Sendable {
     var candidates: [String: [CandidateResult]] = [:]
     /// The engines of the scope that are off, so no account of theirs was judged.
     var off: [String] = []
+    /// The engines of `off` that the person switched off, whose account may still stand.
+    var switchedOff: [String] = []
 }
 
 extension PickService {
@@ -36,8 +38,15 @@ extension PickService {
         if let task = request.task {
             guard let list = config.tasks[task] else {
                 throw ToolError(
-                    "No task is named '\(Display.safe(task, limit: 64))'. Set one with `agent-balancer config set task.<name> claude,codex`."
+                    "No task is named '\(Display.typed(task, limit: 64))'. Set one with `agent-balancer config set task.<name> claude,codex`."
                 )
+            }
+            // A task that lists only an engine that is off keeps it, so the pick can say why.
+            if list.isEmpty,
+                let listed = (try? ConfigStore(context: context).loadRequired())?
+                    .tasks[task], listed.allSatisfy({ $0 == Engine.antigravity })
+            {
+                return EngineScope(order: listed)
             }
             return EngineScope(order: list)
         }
@@ -57,6 +66,12 @@ extension PickService {
         var out = OtherEvaluation()
         let counts = LeaseStore.counts(leases)
         for engine in scope.order where engine != Engine.claude {
+            // A task may still list an engine that the person switched off.
+            if engine == Engine.antigravity, !config.antigravity.enabled {
+                out.off.append(engine)
+                out.switchedOff.append(engine)
+                continue
+            }
             guard let spec = registry.spec(for: engine) else { continue }
             let accounts = config.accounts.filter { $0.resolvedEngine == engine }
             guard !accounts.isEmpty else {
@@ -110,7 +125,7 @@ extension PickService {
             }
             return nil
         } catch let error as ToolError {
-            return Display.safe(error.message, limit: 300)
+            return Display.safe(error.message, limit: 600)
         } catch {
             return "\(spec.program.rawValue) could not be checked"
         }
@@ -130,13 +145,18 @@ extension PickService {
         let config = try ConfigStore(context: context).loadRequired().active
         let leaseStore = LeaseStore(context: context)
         let leases = try leaseStore.current(now: now, leaseMinutes: config.picker.leaseMinutes)
+        let store = ReadingStore(context: context)
+        // The same rule as a pick that also judges Claude: one account left has nothing to spread to.
+        let judged = config.accounts.filter { scope.order.contains($0.resolvedEngine) }
+        let countsLeases = !Self.leavesOneAccount(request, of: judged.map(\.label))
         let others = otherEvaluation(
-            scope: scope, config: config, store: ReadingStore(context: context),
-            request: request, leases: leases, now: now)
+            scope: scope, config: config, store: store, request: request,
+            leases: countsLeases ? leaseStore.counted(leases) { try? store.load(label: $0) } : [],
+            now: now)
         var none = PickDecision(chosen: nil, reason: "", candidates: [])
         var refusedClaude = ""
         if let claudeRefusal {
-            let why = Display.safe(Scrubber.scrubText(claudeRefusal), limit: 300)
+            let why = Display.safe(Scrubber.scrubText(claudeRefusal), limit: 600)
             none.candidates = config.claudeOnly.accounts.map {
                 CandidateResult(
                     label: $0.label, eligible: false, reason: why, engine: Engine.claude)
@@ -249,20 +269,27 @@ extension PickService {
         }
         if result.label == nil {
             var detail = claudeNote.map { [$0] } ?? []
-            detail += others.off.map { "Engine \($0) is off: no account was added." }
+            detail += others.off.map {
+                others.switchedOff.contains($0)
+                    ? "Engine \($0) is off: turn it on with `agent-balancer config set antigravity.enabled true`."
+                    : "Engine \($0) is off: no account was added."
+            }
             detail += scope.order.filter { $0 != Engine.claude }.flatMap { engine in
                 (others.candidates[engine] ?? []).map {
                     "\(Display.safe($0.label)): \($0.reason)"
                 }
             }
-            let tail = detail.joined(separator: " ")
+            let tail = Picker.sentences(detail)
+            // No other engine refused an account for its use, so the failed check says it all.
+            let head =
+                claude.unchecked && others.candidates.values.allSatisfy(\.isEmpty)
+                ? Picker.noneChecked : "No account has room."
             if result.reason.isEmpty {
-                result.reason =
-                    tail.isEmpty ? "No account is configured." : "No account has room. " + tail
+                result.reason = tail.isEmpty ? Picker.noAccountConfigured : head + " " + tail
             } else if !tail.isEmpty {
-                result.reason += " " + tail
+                result.reason += (result.reason.hasSuffix(".") ? " " : ". ") + tail
             }
-            result.reason = Display.safe(result.reason, limit: 800)
+            result.reason = Display.safe(result.reason, limit: Picker.reasonLimit)
         }
     }
 }

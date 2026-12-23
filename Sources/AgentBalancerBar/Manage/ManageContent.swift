@@ -40,6 +40,8 @@ struct ManageContent: View {
     var setup: SetupChecklist? = nil
     let bar: ManageBar?
     let offReason: String?
+    /// The moment the bar's day is judged against; the scenes fix it for their pictures.
+    var now = Date()
     let canAdd: Bool
     var removeEnabled: Bool
     /// True when the menu's fix opened the window on the selected account.
@@ -65,7 +67,7 @@ struct ManageContent: View {
             }
             // The details scroll in the window, so their length never sets its size; the render
             // tool draws them whole.
-            .frame(minHeight: 346, idealHeight: flat ? nil : 346)
+            .frame(minHeight: flat ? 346 : 250, idealHeight: flat ? nil : 346)
             MenuSeparator()
             footer
         }
@@ -76,6 +78,7 @@ struct ManageContent: View {
         HStack(spacing: 8) {
             StatusMark(kind: .error, palette: palette)
             Text(reason).font(.ui(11.5)).foregroundStyle(palette.text1)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
@@ -209,12 +212,12 @@ struct ManageContent: View {
 
     /// The bar read as one sentence: the command and its result or error text. A rejection's
     /// lines follow it and are read on their own.
-    nonisolated static func barSpoken(_ bar: ManageBar?) -> String {
+    nonisolated static func barSpoken(_ bar: ManageBar?, now: Date = Date()) -> String {
         guard let bar else { return "No change yet." }
         let cmd = bar.command.isEmpty ? "" : " " + bar.command + "."
         let said = bar.rejection == nil ? ": \(bar.text)" : "."
         return
-            "Last change at \(ManageFooter.time(bar.at)).\(cmd) \(bar.ok ? "Done" : "Failed")\(said)"
+            "Last change at \(ManageFooter.time(bar.at, now: now)).\(cmd) \(bar.ok ? "Done" : "Failed")\(said)"
     }
 
     private var footer: some View {
@@ -227,7 +230,7 @@ struct ManageContent: View {
                         } else {
                             StatusMark(kind: .error, palette: palette, spoken: false)
                         }
-                        Text("Last change, \(ManageFooter.time(bar.at)):").font(.ui(11))
+                        Text("Last change, \(ManageFooter.time(bar.at, now: now)):").font(.ui(11))
                             .foregroundStyle(palette.text2)
                         if !bar.command.isEmpty {
                             Text(bar.command).font(.ui(11, mono: true))
@@ -249,7 +252,7 @@ struct ManageContent: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Self.barSpoken(bar))
+            .accessibilityLabel(Self.barSpoken(bar, now: now))
             // Outside the sentence above, so VoiceOver reaches its Copy button.
             if let bar, !bar.ok, let rejection = bar.rejection {
                 ToolRejectionLines(rejection: rejection, palette: palette, copy: actions.copy)
@@ -262,8 +265,12 @@ struct ManageContent: View {
 }
 
 enum ManageFooter {
-    static func time(_ date: Date) -> String {
-        TimeFormat.clock(date, in: LocalTime.zone)
+    /// The time alone for a change of today, else the day too, as "Last checked" does.
+    static func time(_ date: Date, now: Date = Date()) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = LocalTime.zone
+        let pattern = calendar.isDate(date, inSameDayAs: now) ? "h:mm a" : "MMM d, h:mm a"
+        return TimeFormat.string(date, pattern, in: LocalTime.zone)
     }
 }
 
@@ -282,12 +289,14 @@ struct AccountListRow: View {
                         Circle().stroke(selected ? palette.selectedRing : .clear, lineWidth: 1.5)
                             .padding(-1.5))
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(row.label).font(.ui(13, .semibold))
+                    HStack(spacing: 8) {
+                        Text(row.label).font(.ui(13, .semibold))
+                        Spacer(minLength: 0)
+                        if row.isMain { SmallBadge(text: "main", main: true, selected: selected) }
+                    }
                     Text(row.subtitle).font(.ui(10.5))
                         .foregroundStyle(selected ? palette.onAccentSoft : palette.text2)
                 }
-                Spacer(minLength: 0)
-                if row.isMain { SmallBadge(text: "main", main: true, selected: selected) }
             }
             .foregroundStyle(selected ? palette.onAccent : palette.text1)
             .padding(.horizontal, 8).padding(.vertical, 6)
@@ -430,8 +439,22 @@ struct ManagePanelView: View {
             detailRow(panel.account.email) {
                 if let tip = panel.emailTip { TipMark(text: tip, palette: palette) }
             }
-            detailRow(panel.account.plan)
+            detailRow(panel.account.plan) {
+                if let enabled = panel.acceptPlan { acceptPlanButton(enabled: enabled) }
+            }
         }
+    }
+
+    private func acceptPlanButton(enabled: Bool) -> some View {
+        ChromeButton(
+            title: ConfirmSheet.planButton, small: true, enabled: enabled,
+            accessibility: "\(ConfirmSheet.planButton) for \(panel.label)", outlined: true,
+            action: actions.openPlan
+        )
+        .fixedSize()
+        .help(ManageTips.acceptPlan).accessibilityHint(ManageTips.acceptPlan)
+        // The row keeps the height of a text row, so the group's rhythm holds.
+        .padding(.vertical, -2)
     }
 
     /// The line over the Terminal command that takes a main account's role off.
@@ -472,13 +495,17 @@ struct ManagePanelView: View {
     @ViewBuilder private var problemBox: some View {
         if let problem = panel.problem {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .top, spacing: 6) {
+                // The mark takes the first column so title, text and steps start at one x.
+                HStack(alignment: .top, spacing: 8) {
                     StatusMark(kind: .error, palette: palette).padding(.top, 2)
-                    Text(problem.title).font(.ui(11.5, .semibold)).foregroundStyle(palette.text1)
-                }
-                if !problem.text.isEmpty {
-                    Text(problem.text).font(.ui(11.5)).foregroundStyle(palette.text1)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(problem.title).font(.ui(11.5, .semibold))
+                            .foregroundStyle(palette.text1)
+                        if !problem.text.isEmpty {
+                            Text(problem.text).font(.ui(11.5)).foregroundStyle(palette.text1)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
                 StepsView(steps: problem.steps, palette: palette, copy: actions.copy)
             }
@@ -486,25 +513,16 @@ struct ManagePanelView: View {
         }
     }
 
-    /// The advice to set no-limit for five hours, under the setting's value: a pool account gets
-    /// the button that sets it, any other the sentence the CLI prints and the command to copy.
+    /// The advice to set no-limit for five hours, under the setting's value: the sentence the CLI
+    /// prints and the command to copy. Only a main account gets it, since the tool decides it for
+    /// a pool account.
     @ViewBuilder private var fiveHourBox: some View {
         if let hint = panel.fiveHour {
             VStack(alignment: .leading, spacing: 4) {
-                Text(panel.setNoFiveHourLimit == nil ? hint.text : hint.buttonText)
+                Text(hint.text)
                     .font(.ui(11.5)).foregroundStyle(palette.text1)
                     .fixedSize(horizontal: false, vertical: true)
-                if let enabled = panel.setNoFiveHourLimit {
-                    let tip = ManageTips.noFiveHourLimit(label: panel.label)
-                    ChromeButton(
-                        title: "Set no 5-hour limit", small: true, enabled: enabled,
-                        accessibility: "Set no 5-hour limit for \(panel.label)", outlined: true,
-                        action: actions.setNoFiveHourLimit
-                    )
-                    .help(tip).accessibilityHint(tip)
-                } else {
-                    CommandField(command: hint.command, fill: true, copy: actions.copy)
-                }
+                CommandField(command: hint.command, fill: true, copy: actions.copy)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, valueInset)
@@ -542,13 +560,15 @@ struct ManagePanelView: View {
     private var signIn: some View {
         VStack(alignment: .leading, spacing: ManageMetrics.rowGap) {
             HStack(spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: ManageMetrics.nameGap) {
                     rowName("State")
-                    Circle().fill(panel.signedIn ? palette.good : palette.crit).frame(
-                        width: 8, height: 8)
-                    // Wrapped whole, so a long state is never cut at the window's smallest width.
-                    Text(panel.signInText).font(.ui(13))
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Circle().fill(panel.signedIn ? palette.good : palette.crit).frame(
+                            width: 8, height: 8)
+                        // Wrapped whole, so a long state is never cut at the window's smallest width.
+                        Text(panel.signInText).font(.ui(13))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(DetailRow(name: "State", value: panel.signInText).spoken)
@@ -636,8 +656,16 @@ struct ManagePanelView: View {
                     ).spoken)
                 if let tip = panel.sharedTip { TipMark(text: tip, palette: palette) }
             }
-            if let command = panel.linkCommand {
-                CommandField(command: command, copy: actions.copy).padding(.leading, valueInset)
+            if let title = panel.linkButton {
+                let tip = panel.sharedTip ?? ""
+                ChromeButton(
+                    title: title, small: true, enabled: panel.linkButtonEnabled,
+                    accessibility: "\(title) for \(panel.label)", outlined: true,
+                    action: { actions.openLink() }
+                )
+                .fixedSize()
+                .help(tip).accessibilityHint(tip)
+                .padding(.leading, valueInset)
             }
         }
     }
@@ -651,7 +679,7 @@ struct ManagePanelView: View {
     }
 
     private func sharingButton(on: Bool, enabled: Bool) -> some View {
-        let title = SharingSheet.button(on: on)
+        let title = ConfirmSheet.button(on: on)
         let tip = on ? ManageTips.shareSessions : ManageTips.stopSharing
         return ChromeButton(
             title: title, small: true, enabled: enabled,
@@ -723,6 +751,11 @@ struct ManagePanelView: View {
                     iso: shownDate, enabled: panel.canChangeEnds, changed: actions.stepEndDate,
                     ended: actions.finishEndDate)
             }
+            if let note = panel.endDateNote {
+                Text(note).font(.ui(11)).foregroundStyle(palette.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 24)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Ends")
@@ -730,7 +763,7 @@ struct ManagePanelView: View {
 
     /// The account's own date when it has one, else the date the "On" choice will use.
     private var shownDate: Binding<String> {
-        Binding(get: { isoDate }, set: { endsDate = $0 })
+        Binding(get: { isoDate }, set: { _ in })
     }
 
     private var isDate: Bool {
@@ -838,34 +871,29 @@ struct UsagePageButton: View {
     let openPage: (String) -> Void
     @Environment(\.colorScheme) private var scheme
 
-    /// What VoiceOver hears for the button: the title and the account it sits on.
-    var spoken: String { "\(Self.title) for \(label)" }
-
     var body: some View {
         HStack(spacing: 6) {
             ChromeButton(
-                title: Self.title, small: true, accessibility: spoken, outlined: true,
-                action: { openPage(label) })
+                title: Self.title, small: true, outlined: true, action: { openPage(label) }
+            )
+            .accessibilityHint(Self.tip)
             TipMark(text: Self.tip, palette: Palette.of(scheme))
         }
         .fixedSize()
     }
 }
 
-/// The date of the "On" end choice. The real window uses the system date picker, which takes
-/// today or later; the render tool draws the same text in a field because it cannot draw the
-/// picker. The picker reports each date it passes through to `changed`, and `ended` once the
-/// edit is over: it lost focus or went away. A date typed before today, such as a part year,
-/// the picker raises to its minimum; `changed` then gets no date, and the field shows its date
-/// again.
+/// The date of the "On" end choice. The real window uses the system's date field with arrows,
+/// which opens no calendar; the render tool draws the same text in a field because it cannot draw
+/// the field. The field reports each date it passes through to `changed`, and `ended` once the
+/// edit is over: it lost focus or went away. It has no earliest day, so a date typed in field
+/// order can pass through a day before today; the view model saves only a day that is today or
+/// later.
 struct EndDateField: View {
     @Binding var iso: String
     let enabled: Bool
     let changed: (String) -> Void
     var ended: () -> Void = {}
-    @FocusState private var editing: Bool
-    /// Counts the raised dates refused, so the field draws its own date again.
-    @State private var refused = 0
     @Environment(\.flatMaterials) private var flat
     @Environment(\.colorScheme) private var scheme
     @Environment(\.timeZone) private var timeZone
@@ -875,17 +903,26 @@ struct EndDateField: View {
             let palette = Palette.of(scheme)
             FieldBox { Text(longText).foregroundStyle(palette.text2) }
         } else {
-            let _ = refused
             let days = EndDateDays(timeZone: timeZone)
-            DatePicker(
-                "End date", selection: dateBinding(days), in: days.minimum(now: Date())...,
-                displayedComponents: .date
+            EndDatePicker(
+                date: days.noon(iso) ?? days.noon(of: Date()), enabled: enabled,
+                stepped: step(days), ended: ended
             )
-            .labelsHidden().datePickerStyle(.compact).disabled(!enabled)
             .accessibilityLabel("End date")
-            .focused($editing)
-            .onChange(of: editing) { _, now in if !now { ended() } }
             .onDisappear { ended() }
+        }
+    }
+
+    private func step(_ days: EndDateDays) -> (Date?) -> Void {
+        { date in
+            // A date with a part left empty is no date: the view model drops the edit.
+            guard let date else {
+                changed("")
+                return
+            }
+            let text = days.iso(date)
+            iso = text
+            changed(text)
         }
     }
 
@@ -896,29 +933,209 @@ struct EndDateField: View {
         let month = months.shortMonthSymbols[parts.month - 1]
         return "\(month) \(parts.day), \(parts.year)"
     }
+}
 
-    private func dateBinding(_ days: EndDateDays) -> Binding<Date> {
-        Binding(
-            get: { days.noon(iso) ?? days.noon(of: Date()) },
-            set: {
-                guard !days.isRaised($0, now: Date()) else {
-                    refused += 1
-                    changed("")
+/// The system's date field with arrows and no calendar, which SwiftUI's picker cannot give: each
+/// of its styles with a text field opens one. Zone, calendar and locale come from the
+/// environment and are set only when they differ, and the date only for another day, because a
+/// date set while someone types drops the digits still open.
+struct EndDatePicker: NSViewRepresentable {
+    let date: Date
+    let enabled: Bool
+    let stepped: (Date?) -> Void
+    let ended: () -> Void
+
+    func makeNSView(context: Context) -> EndDateNSPicker {
+        let picker = EndDateNSPicker()
+        picker.datePickerStyle = .textFieldAndStepper
+        picker.datePickerElements = .yearMonthDay
+        picker.presentsCalendarOverlay = false
+        picker.setAccessibilityLabel("End date")
+        picker.target = picker
+        picker.action = #selector(EndDateNSPicker.stepped(_:))
+        apply(to: picker, context: context)
+        picker.dateValue = date
+        return picker
+    }
+
+    func updateNSView(_ picker: EndDateNSPicker, context: Context) {
+        apply(to: picker, context: context)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: EndDateNSPicker, context: Context)
+        -> CGSize?
+    {
+        nsView.fittingSize
+    }
+
+    private func apply(to picker: EndDateNSPicker, context: Context) {
+        let environment = context.environment
+        picker.onStep = stepped
+        picker.onEnd = ended
+        // Turning the field off while it has focus hands on the digits still open, which the
+        // view model must hear before the stored date replaces them.
+        if picker.isEnabled != enabled { picker.isEnabled = enabled }
+        // Compared with what was set last, not with what the field reports back, which differs
+        // in small ways and would be set again on every draw, dropping the digits still open.
+        if picker.zone != environment.timeZone {
+            picker.zone = environment.timeZone
+            picker.timeZone = environment.timeZone
+        }
+        if picker.shownCalendar != environment.calendar {
+            picker.shownCalendar = environment.calendar
+            picker.calendar = environment.calendar
+        }
+        if picker.shownLocale != environment.locale {
+            picker.shownLocale = environment.locale
+            picker.locale = environment.locale
+        }
+        let days = EndDateDays(timeZone: environment.timeZone)
+        if days.iso(picker.dateValue) != days.iso(date) { picker.dateValue = date }
+    }
+}
+
+/// The date field's view. It reports a step to its owner and the end of the edit from
+/// `resignFirstResponder`, after AppKit has handed on the digits still open. A step is nil while
+/// a part of the date is empty, because the field would fill the part back in from its own date.
+final class EndDateNSPicker: NSDatePicker {
+    var onStep: (Date?) -> Void = { _ in }
+    var onEnd: () -> Void = {}
+    var zone: TimeZone?
+    var shownCalendar: Calendar?
+    var shownLocale: Locale?
+    private var parts = EmptiedParts()
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { parts = EmptiedParts() }
+        return became
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        parts.clicked()
+        super.mouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let days = EndDateDays(timeZone: zone ?? .current)
+        parts.key(event, shown: days.dayParts(dateValue), locale: shownLocale ?? .current)
+        super.keyDown(with: event)
+    }
+
+    /// A step of the arrows or a part completed. A step with no focus takes the focus first, so
+    /// every way of ending the edit reaches the end that saves it.
+    @objc func stepped(_ sender: Any?) {
+        if isEnabled, let window, window.firstResponder !== self {
+            window.makeFirstResponder(self)
+        }
+        onStep(parts.hasEmpty ? nil : dateValue)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned {
+            // The hand-on above may have reported the date the field filled in; an empty part
+            // takes that back.
+            if parts.hasEmpty { onStep(nil) }
+            parts = EmptiedParts()
+            onEnd()
+        }
+        return resigned
+    }
+}
+
+/// Which parts of the field hold no digit, read from the keys that reach it: the field hands on
+/// nothing for an emptied part and fills it back in from its own date when focus leaves, so only
+/// the keys tell. Delete drops one digit, a digit typed or an arrow step fills the part, and Tab,
+/// the separator and the side arrows move to the next part or the one before. A click on the
+/// field leaves the open part unknown, so keys that follow are not counted until focus comes
+/// back.
+struct EmptiedParts {
+    private enum Part { case year, month, day }
+
+    /// The digits open in each part, in field order, or nil for the digits the field shows.
+    private var open: [Int?] = [nil, nil, nil]
+    private var active: Int? = 0
+
+    var hasEmpty: Bool { open.contains { $0 == 0 } }
+
+    mutating func clicked() { active = nil }
+
+    mutating func key(_ event: NSEvent, shown: (year: Int, month: Int, day: Int), locale: Locale) {
+        let order = Self.order(locale)
+        let padded = Self.padded(locale)
+        switch event.keyCode {
+        case 48:
+            move(event.modifierFlags.contains(.shift) ? -1 : 1)
+        case 123: move(-1)
+        case 124: move(1)
+        case 125, 126:
+            if let active { open[active] = nil }
+        case 51:
+            guard let active else { return }
+            let width = Self.width(order[active], shown: shown, padded: padded)
+            open[active] = max((open[active] ?? width) - 1, 0)
+        default:
+            let text = event.characters ?? ""
+            if text.contains(where: { "/-.".contains($0) }) {
+                move(1)
+            } else if text.contains(where: \.isASCII) && text.allSatisfy(\.isNumber) {
+                guard let active else {
+                    // The part that takes the digit is unknown, so no part counts as empty.
+                    open = [nil, nil, nil]
                     return
                 }
-                let text = days.iso($0)
-                iso = text
-                changed(text)
-            })
+                let cap = order[active] == .year ? 4 : 2
+                let held = open[active] ?? 0
+                open[active] = held == 0 || held >= cap ? 1 : held + 1
+            }
+        }
+    }
+
+    private mutating func move(_ step: Int) {
+        guard let active else { return }
+        self.active = min(max(active + step, 0), 2)
+    }
+
+    private static func width(_ part: Part, shown: (year: Int, month: Int, day: Int), padded: Bool)
+        -> Int
+    {
+        switch part {
+        case .year: return 4
+        case .month: return padded || shown.month >= 10 ? 2 : 1
+        case .day: return padded || shown.day >= 10 ? 2 : 1
+        }
+    }
+
+    /// The order of the parts in the field, from the locale's own year, month and day format.
+    private static func order(_ locale: Locale) -> [Part] {
+        let pattern =
+            DateFormatter.dateFormat(fromTemplate: "yMd", options: 0, locale: locale) ?? ""
+        let found = pattern.compactMap { letter -> Part? in
+            switch letter {
+            case "y", "u": return .year
+            case "M", "L": return .month
+            case "d": return .day
+            default: return nil
+            }
+        }
+        var order: [Part] = []
+        for part in found where !order.contains(part) { order.append(part) }
+        return order.count == 3 ? order : [.month, .day, .year]
+    }
+
+    /// True when the locale writes the month and the day with two digits.
+    private static func padded(_ locale: Locale) -> Bool {
+        let pattern =
+            DateFormatter.dateFormat(fromTemplate: "yMd", options: 0, locale: locale) ?? ""
+        return pattern.contains("MM") || pattern.contains("dd")
     }
 }
 
 /// The end date field's days. The stored date is a Gregorian `YYYY-MM-DD`, so the field reads and
 /// writes it in the Gregorian calendar in the picker's own time zone, whatever calendar the
 /// picker shows; a day starts at the same moment in each. Its dates sit at noon, built from the
-/// day's parts, so every day has one even where a clock change skips midnight. The picker's
-/// earliest moment is the start of today, and the only date it lands on there by itself is one it
-/// raised from before today; one typed or picked keeps its noon.
+/// day's parts, so every day has one even where a clock change skips midnight.
 struct EndDateDays {
     let calendar: Calendar
 
@@ -941,6 +1158,12 @@ struct EndDateDays {
         return date
     }
 
+    /// The year, month and day of `date` in this calendar.
+    func dayParts(_ date: Date) -> (year: Int, month: Int, day: Int) {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return (parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
     func noon(of moment: Date) -> Date {
         var parts = calendar.dateComponents([.year, .month, .day], from: moment)
         parts.hour = 12
@@ -952,12 +1175,4 @@ struct EndDateDays {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
-    /// The picker's earliest moment, the start of today.
-    func minimum(now: Date) -> Date { calendar.startOfDay(for: now) }
-
-    /// A date the picker raised to its minimum: the start of a day no later than today. A
-    /// minimum left from before midnight counts too.
-    func isRaised(_ date: Date, now: Date) -> Bool {
-        date == calendar.startOfDay(for: date) && date <= minimum(now: now)
-    }
 }

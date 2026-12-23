@@ -35,6 +35,30 @@ extension ManageViewModelTests {
         #expect(other.bar?.text == "Error check_failed: a line on standard error.")
     }
 
+    @Test @MainActor func aBrowserSignInThatEndsUnfinishedDoesNotBlameTheLoginOrSendYouToTerminal()
+        async throws
+    {
+        let fake = try Fake()
+        // The tool's text for a folder that is still signed out after claude ended with an error.
+        let unfinished = try Self.tool(
+            """
+            echo "Error login_rejected: Login rejected. Run \\`agent-balancer login fol-out\\` in Terminal." >&2
+            exit 1
+            """)
+        defer { try? FileManager.default.removeItem(at: unfinished.home) }
+        let vm = ManageViewModel(
+            context: fake.context,
+            runner: CLIRunner(context: fake.context, candidates: [unfinished.exe]),
+            clock: { Self.now })
+        #expect(await vm.run(.loginBrowser(label: "fol-out")) == false)
+        let text = try #require(vm.bar?.text)
+        #expect(
+            text
+                == "The sign-in did not finish. If you did not cancel it, check your internet connection. Then press Sign in again."
+        )
+        #expect(!text.contains("Login rejected") && !text.contains("Terminal"))
+    }
+
     @Test @MainActor func aBrowserSignInThatTimesOutSaysSoWhateverItPrintedFirst() async throws {
         let fake = try Fake()
         // Like the real tool it answers its version at once; only the sign-in hangs.

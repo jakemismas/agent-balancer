@@ -27,11 +27,28 @@ public struct LinkPlan: Sendable {
         public var action: Action
         /// What `lstat` shows at the destination now, in words.
         public var destination: String
+        /// Whether the account's list holds a link for this item.
+        public var listed = false
+        /// Whether `lstat` could not check the source, as when an access list hides it. Only the
+        /// rules item sets it, and such a link is left as it is.
+        public var sourceUnchecked = false
+
+        /// Whether the item is the rules link and the account keeps its own `rules`, so none is made.
+        public var keptOwnRules: Bool {
+            action == .skipMissing && target != nil && !sourceUnchecked
+        }
+
+        /// Whether the source is there and cannot be used, as a file where a folder belongs, or a
+        /// link that goes nowhere. Only the rules item sets it, and such a link is left as it is.
+        public var sourceUnusable = false
     }
 
     public var label: String
     public var folder: URL
     public var items: [Item]
+    /// The link to the default folder's personal rules, an extra that no check rests on. Nil when
+    /// the default folder has none and the account has no link of its own for it.
+    public var rules: Item?
     /// The record of this account the plan was built from. `apply` writes only while it still holds.
     public var state: HookRecord.LinkState
     /// The default folder's settings verdict when the plan was built. `apply` goes ahead only
@@ -45,9 +62,27 @@ public struct LinkPlan: Sendable {
         }
     }
 
-    /// True when applying would change the folder or the manifest.
+    /// Items the list names whose source is gone. Only `--repair` takes them out of the list.
+    public var skippedListed: [String] {
+        items.filter { $0.listed && $0.action == .skipMissing }.map(\.name)
+    }
+
+    /// How many items `apply` counts as skipped: no source, or an own `rules` kept.
+    public var skippedCount: Int {
+        items.filter { $0.action == .skipMissing }.count + (rules?.keptOwnRules == true ? 1 : 0)
+    }
+
+    /// True when applying would change the folder or the manifest. A link that stands right and
+    /// that the list does not name counts: applying lists it, and `verify` keeps the account out
+    /// of every pick until then.
     public var changesAnything: Bool {
-        items.contains { $0.action != .present && $0.action != .skipMissing }
+        (items + (rules.map { [$0] } ?? [])).contains { item in
+            switch item.action {
+            case .present: return !item.listed && item.target != nil
+            case .skipMissing: return false
+            default: return true
+            }
+        }
     }
 }
 
@@ -59,7 +94,7 @@ public enum Linker {
         throws -> LinkPlan
     {
         guard ConfigValidator.isValidLabel(label), let account = config.account(label) else {
-            throw ToolError("No account is labelled '\(Display.safe(label, limit: 32))'.")
+            throw ToolError(Messages.noAccountLabelled(label))
         }
         guard account.kind == Kind.folder else {
             throw ToolError("'\(Display.safe(label, limit: 32))' is not a folder account.")
@@ -80,6 +115,10 @@ public enum Linker {
         let recorded = state.entries
         let folders = FolderPaths.folders(label: label)
         let again = "agent-balancer link\(repair ? " --repair" : "") \(label)"
+        // One cause for every item: a default folder that cannot be searched hides all of them.
+        if repair, access(source.path, X_OK) != 0, errno == EACCES {
+            throw ToolError(Messages.defaultFolderNotSearched(context.display(source)))
+        }
 
         var items: [LinkPlan.Item] = []
         for shared in SharedItems.all {
@@ -93,7 +132,14 @@ public enum Linker {
 
             var sourceStatus = stat()
             let sourceExists = lstat(sourceURL.path, &sourceStatus) == 0
+            // Only a missing item is gone; an access list that denies `readattr` hides one.
+            let lookError = errno
+            let sourceUnchecked = !sourceExists && lookError != ENOENT && lookError != ENOTDIR
             var resolvedTarget: String?
+            if sourceUnchecked {
+                item.action = .conflict(
+                    Messages.uncheckedItem(shared.name, context.display(sourceURL)))
+            }
             if sourceExists {
                 item.sourceIsLink = (sourceStatus.st_mode & S_IFMT) == S_IFLNK
                 let resolution = Self.resolve(sourceURL, isFolder: shared.isFolder)
@@ -106,6 +152,7 @@ public enum Linker {
                 }
             }
             item.target = resolvedTarget
+            item.listed = entry != nil
 
             // The destination as it is now.
             var destinationNote = "absent"
@@ -132,7 +179,9 @@ public enum Linker {
                 continue
             }
             if !sourceExists {
-                if repair, recordedIntact {
+                // Under repair the list stops naming an item whose source is gone, its link
+                // standing or not.
+                if repair, entry != nil {
                     item.action = .drop
                 } else {
                     item.action = .skipMissing
@@ -155,7 +204,60 @@ public enum Linker {
             items.append(item)
         }
         return LinkPlan(
-            label: label, folder: folder, items: items, state: state, verdict: verdict)
+            label: label, folder: folder, items: items,
+            rules: try rulesItem(
+                context: context, source: source, writer: writer, folders: folders,
+                recorded: state.rules, repair: repair),
+            state: state, verdict: verdict)
+    }
+
+    /// The extra link to the default folder's `rules` folder. It never refuses: a `rules` of the
+    /// account's own, or a source that cannot be used, is left alone, since the account works
+    /// without it.
+    private static func rulesItem(
+        context: ToolContext, source: URL, writer: NoFollowWriter, folders: [String],
+        recorded: LinkEntry?, repair: Bool
+    ) throws -> LinkPlan.Item? {
+        let name = SharedItems.rulesName
+        let sourceURL = source.appendingPathComponent(name)
+        var item = LinkPlan.Item(
+            name: name, isFolder: true, target: nil, sourceIsLink: false, action: .skipMissing,
+            destination: "absent")
+        var status = stat()
+        let exists = lstat(sourceURL.path, &status) == 0
+        // Only a missing source is gone; an access list that denies `readattr` hides one.
+        let lookError = errno
+        item.sourceUnchecked = !exists && lookError != ENOENT && lookError != ENOTDIR
+        if exists {
+            item.sourceIsLink = (status.st_mode & S_IFMT) == S_IFLNK
+            item.target = Self.resolve(sourceURL, isFolder: true).target
+            item.sourceUnusable = item.target == nil
+        }
+        item.listed = recorded != nil
+        let intact =
+            try item.target.map { try writer.hasLink(folders: folders, name: name, target: $0) }
+            ?? false
+        let recordedIntact =
+            try recorded.map { try writer.hasLink(folders: folders, name: name, target: $0.target) }
+            ?? false
+        if let info = try writer.info(folders: folders, name: name) {
+            item.destination =
+                intact || recordedIntact
+                ? "a link made by this tool"
+                : (info.isRegularFile ? "a file that is not a link" : "a folder of its own")
+        }
+        if item.target == nil {
+            // Nothing to show unless a link is listed. It is dropped only under repair.
+            guard recorded != nil else { return nil }
+            if repair && !item.sourceUnchecked && !item.sourceUnusable { item.action = .drop }
+        } else if intact {
+            item.action = .present
+        } else if item.destination == "absent" {
+            item.action = .create
+        } else if recordedIntact {
+            item.action = .replace
+        }
+        return item
     }
 
     /// Refuses an account whose folder is missing or that the folder checks refuse, with its fix.
@@ -204,16 +306,23 @@ public enum Linker {
     /// since it was built (the typed approval was for that plan), or whose settings verdict
     /// fails now or differs from the one the plan was built with. The links lock is held from
     /// those checks to the save. If a link fails part way, the ones made so far are recorded and
-    /// the folder is not marked linked.
-    public static func apply(context: ToolContext, plan: LinkPlan) throws -> Applied {
-        guard plan.conflicts.isEmpty else {
-            throw ToolError("Refused: " + plan.conflicts.joined(separator: " "))
+    /// the folder is not marked linked. With `replanning`, the plan is worked out again under the
+    /// lock and that one is applied, and `replanning` throws when it is not the plan that was
+    /// approved. Then no record state is compared, since the new plan holds it.
+    public static func apply(
+        context: ToolContext, plan shown: LinkPlan, replanning: (() throws -> LinkPlan)? = nil
+    ) throws -> Applied {
+        guard shown.conflicts.isEmpty else {
+            throw ToolError("Refused: " + shown.conflicts.joined(separator: " "))
         }
         let writer = NoFollowWriter(root: context.dataRoot)
         let hooks = HookRecord(context: context)
-        let folders = FolderPaths.folders(label: plan.label)
-        let before = plan.state.entries
-        return try hooks.changeLinks(label: plan.label, expecting: plan.state) { save in
+        let folders = FolderPaths.folders(label: shown.label)
+        return try hooks.changeLinks(
+            label: shown.label, expecting: replanning == nil ? shown.state : nil
+        ) { save in
+            let plan = try replanning?() ?? shown
+            let before = plan.state.entries
             let verdict = hooks.seenVerdict()
             guard verdict.issue == nil, verdict == plan.verdict else {
                 throw ToolError(
@@ -277,7 +386,59 @@ public enum Linker {
                 throw error
             }
             try save(entries, true)
+            applyRules(plan, hooks: hooks, writer: writer, folders: folders, into: &result)
             return result
+        }
+    }
+
+    /// Makes, replaces or drops the rules link of a plan. The list is written before a link is
+    /// made, so a stop between leaves no link that no list names, and nothing here fails the
+    /// command: a link that cannot be made or listed leaves the account as it is.
+    private static func applyRules(
+        _ plan: LinkPlan, hooks: HookRecord, writer: NoFollowWriter, folders: [String],
+        into result: inout Applied
+    ) {
+        guard let item = plan.rules else { return }
+        let old = plan.state.rules
+        let path = plan.folder.appendingPathComponent(item.name).path
+        func list(_ entry: LinkEntry?) -> Bool {
+            (try? hooks.saveRulesLinkHeld(label: plan.label, entry: entry)) != nil
+        }
+        func make(_ target: String) -> Bool {
+            let entry = LinkEntry(path: path, target: target)
+            guard list(entry) else { return false }
+            guard (try? writer.makeLink(folders: folders, name: item.name, target: target)) != nil
+            else {
+                _ = list(nil)
+                return false
+            }
+            return true
+        }
+        switch item.action {
+        case .present:
+            result.present += 1
+            if let target = item.target, old != LinkEntry(path: path, target: target) {
+                _ = list(LinkEntry(path: path, target: target))
+            }
+        case .create:
+            guard let target = item.target, make(target) else { return }
+            result.created += 1
+        case .replace:
+            guard let target = item.target, let old else { return }
+            _ = hooks.removeLink(old)
+            guard make(target) else {
+                _ = list(nil)
+                return
+            }
+            result.replaced += 1
+        case .drop:
+            guard list(nil) else { return }
+            if let old { _ = hooks.removeLink(old) }
+            result.dropped += 1
+        case .skipMissing:
+            if item.keptOwnRules { result.skipped += 1 }
+        case .conflict:
+            break
         }
     }
 
@@ -306,10 +467,17 @@ public enum Linker {
                 _ = try link.takeOutHeld(label)
                 if inPlace { removed += 1 } else { kept += 1 }
             }
-            for entry in expecting.entries {
+            for entry in expecting.entries + (expecting.rules.map { [$0] } ?? []) {
                 if hooks.removeLink(entry) { removed += 1 } else { kept += 1 }
             }
-            try save([], false)
+            do {
+                try hooks.saveRulesLinkHeld(label: label, entry: nil)
+                try save([], false)
+            } catch {
+                guard removed > 0 else { throw error }
+                // The order stays: a live session stops the sessions link first, so the links are gone here.
+                throw ToolError.adding(Messages.linksGoneRunAgain(label), to: error)
+            }
             return (removed, kept)
         }
     }

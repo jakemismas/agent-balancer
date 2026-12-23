@@ -1,5 +1,215 @@
 # Changelog
 
+## 1.6.0
+
+- Manage accounts sets up a folder account with no Terminal. The Add sheet opens on Folder and asks
+  for the email. Share settings, and Repair on the account's panel, list what the tool will do and
+  change nothing until you press yes. A list that changed in between changes nothing, and the app
+  says so. Sign in runs in the app too. `init` and a token account's sign-in still run in Terminal.
+- When you change a hook in your default settings, the banner in the menu has a Review hooks button.
+  It lists the hooks added and removed and records them only on your yes. With a setting that
+  switches hooks off, or a settings file that the tool cannot read, there is no button and the
+  banner names the cause. Share settings and Review hooks refuse when a program that the tool
+  recognizes started the app. They cannot stop one that works around the check on purpose.
+- The menu app can apply a link plan after your yes in Manage accounts. A dry run of `link <label>`,
+  `link <label> --repair` and `link --accept-source-change` that has something to apply ends with
+  `Plan digest:` and 64 hex digits, and the new option `--plan-digest` applies that plan and no
+  other. The tool counts a digest only when the menu app started it and no Claude Code, Codex or
+  Antigravity program is above it. A terminal still asks for the typed answer, and `--yes` still
+  fails.
+- The end date in Manage accounts is a date field with arrows and no calendar. One click on the
+  close button or Command-W saves the date and closes the window. Typing today, or stepping the
+  field to it, saves today. A day before today, such as a part-typed year, saves nothing, and the
+  window says "Pick today or a later day." An end date edit ends safely. An emptied part saves
+  nothing and the field shows the stored date again. Quitting the app while you type saves the date
+  first, waiting at most 10 seconds. An edit that waited for a running command saves the date you
+  left the field on. The known issues of 1.3.0 about picking today and about Escape in the calendar
+  are gone with the calendar.
+- The Next launch section reads the model, then `Account:` and the name, for example `All models
+  Account: personal`. A long name is cut at its end. It also names an account whose 5-hour, weekly
+  or Fable window has just reset, where it left the account out for up to an hour or a day. The next
+  Fable account, in `status` too, no longer skips an account for an old Fable reading, because a
+  Fable pick reads it again first.
+- A limit of a Claude Code account whose end has passed reads "reset Mon 12:43 PM, not read since"
+  where it said "until" and a time, in the menu, in Manage accounts and in `status`. From 15 minutes
+  on, the title of a menu with only Claude Code accounts names the age of the oldest reading.
+  `status --line` ends with the hours since the save once the status is more than two hours old.
+- Manage accounts takes a changed plan. The Plan row shows both plans, for example "max_20x, now
+  max_5x", with an Accept new plan button that runs `config set <label> plan <plan>` only after you
+  confirm, and the sign-in check that follows ends inside the 120 seconds that the app allows. After
+  a check that read no plan, `config set <label> plan none` forgets the recorded plan.
+- New: `agent-balancer run <label> --report-limit [-- <program arguments>]` reads the account's
+  usage once when the program ends and prints one line on standard error: `limit: hit <label>
+  <window> resets <time> (program exit <status>)`, `limit: none ...` or `limit: unknown ...:
+  <reason>`. The exit status is 75 when a limit is hit, otherwise the program's own.
+- Commands that accept something now refuse when a Claude Code, Codex or Antigravity program runs
+  them: `config set`, `config set-main`, `config clear-main`, `remove`, `link`, `unlink`, `login`,
+  `logout`, `init` and `uninstall`. Before, only the chat's own variable stopped them, so a program
+  that did not pass it on could change an account's role or limits, or remove an account. Your own
+  terminal still works.
+- The tool's interface number is now 5. `config set <label> plan <plan>` and the `--dry-run` and
+  `--plan-digest` forms of `link` need it, so a 1.6.0 app with an older tool shows its update notice
+  for these calls. Upgrade the tool and the app together.
+- Several commands now exit 1 where they exited 0. `refresh` exits 1 when its sign-in check fails or
+  the service refuses the sign-in, as with `login_rejected`, but not for a changed plan, which waits
+  in the row for you. For an account with no recorded email it exits 1 only when it also tries to
+  read the usage. `doctor` exits 1 for a token account with no saved token or a rejected one.
+  `pick --exclude` refuses a label that no account holds. `history` and `events` refuse one only
+  when nothing is stored under it, and `--since` refuses a loose time such as February 30.
+- A Codex account is no longer left out of a pick for 45 minutes of each hour. A stored Codex
+  reading serves a pick for 75 minutes with the default settings, where it served 15, and is read
+  again as soon as one of its windows has reset. After you update Codex into the tested version
+  window, a plain `refresh` reads the account again. `events` lists the limits that a Codex run
+  wrote.
+- A launch counts against its account until the account is read again, not only for 10 minutes.
+  Before, a second burst of workers 10 to 15 minutes after the first could go to an account that was
+  already full.
+- A pick no longer runs out its time on one bad check. A sign-in check that hangs costs only its own
+  account, and a pick waits at most 10 seconds for each sign-in check before the usage checks, and
+  at most 10 seconds for all of them once it holds the lock. A pick stays within 90 seconds, so keep
+  a command timeout of 90 seconds or more. A Mac that sleeps during a pick no longer ends it with
+  "no account has room".
+- A refused pick says why. When every check failed, the answer is "No account could be checked." and
+  not "No account has room." A refusal for a full 5-hour window names the open picks and says to try
+  again in a few minutes only when they cause it, and a long refusal keeps every account up to 2000
+  characters. A script that compares a whole pick text must match its start.
+- Fable launches pick the right account. A failed daily Fable check asks again after 10 minutes, not
+  a day later. So when the week alone resets and that check fails, a full Fable limit reads as free
+  for about 10 minutes, not for a day. To stop the daily check, set `fable.probe` to false in
+  `config.json`. `refresh --force` still does not read the Fable meter sooner than its daily check,
+  because each reading costs money.
+- `link` now also links your personal `rules` folder when the default folder has one, and its dry
+  run lists it. `verify` and `doctor` warn when a linked folder account lacks it, and the account
+  stays in every pick. Run `agent-balancer link <label>` to add it. `link --repair` keeps the
+  `rules` link when the `rules` item of the default folder exists but cannot be used, and drops it
+  only when the source is gone. The guide now says that MCP servers do not carry over to a folder
+  account.
+- `refresh` reads no usage in a folder account whose settings are not linked or whose links are
+  broken, and the trust copy takes no trust from one, because Claude Code would run there with its
+  own defaults and a start can delete chats older than 30 days. `refresh` still checks the sign-in
+  there, keeps the stored numbers and says that the settings are not shared. A broken shared link on
+  two folder accounts shows on the row of each.
+- A settings file that Claude Code reads differently from the tool stops every pick. This covers a
+  comma before a closing brace or bracket and a second `hooks`, `env`, `disableAllHooks` or
+  `apiKeyHelper` key. The banner names the file and says to fix it and run `agent-balancer doctor`.
+  A `settings.json` that is a link to nothing, or a folder, gets a text of its own cause, and so
+  does a `hooks` key that is not an object of event lists, in `run`, `verify` and the menu banner
+  too.
+- While the default settings carry an API key or key helper, the status names no next account and
+  `verify` exits 1 with `key_in_settings`. A banner points to `agent-balancer doctor`, unless
+  another fault of the same settings needs the banner. Before, every launch skipped all accounts
+  while the menu showed healthy rows.
+- A failed check no longer blames your sign-in. A renewal held by another Claude Code process, a
+  proxy answer and a full disk show as "Check failed" with a fixed sentence, and a plan that has
+  ended names the plan and points to the billing page. An old failed check no longer undoes a newer
+  one.
+- A sign-in check that runs out of time while Claude Code renews the sign-in no longer signs the
+  account out. A browser sign-in that ends with an error says "The sign-in did not finish" and
+  suggests the internet connection, where it said "Login rejected". A signed-out main account shows
+  `claude auth login`, not a bare `claude`. A sign-in notice for an end that came sooner than the
+  one you were told of is recorded, so the app does not post it again at each start.
+- A weekly reset that Claude moves to another day shows the new day when a pick reads it. A late
+  reply for a window that has already reset no longer fills the new window.
+- Folder accounts keep working after you move your default `settings.json`, `CLAUDE.md` or a skills
+  folder into a dotfiles folder and link it back. A linked folder account whose folder you moved is
+  named as missing in `status`, `pick` and `run`. After a move to a Mac whose home folder has
+  another name, `link --repair`, `unlink`, `remove` and `uninstall` find the old links.
+- The menu no longer looks normal while the tool cannot work. An unreadable `config.json` shows a
+  banner with a red mark and the first line of the error. While no account is listed, a missing
+  `agent-balancer` shows the install steps of the guide behind one Copy button. With accounts
+  listed, a banner names the places where the app looked. A status file from a newer tool says to
+  update the app.
+- The menu app checks at least once a minute whether a refresh is due. A failed refresh is tried
+  again 5 and 10 minutes later, so rows no longer say "Check failed" for up to an hour. Refresh
+  starts no second refresh, also while a click on an engine's refresh button runs. The red line of a
+  failed engine click ends when a later click on that engine works, and the failure of a full
+  refresh stays until a full refresh clears it.
+- An account in error shows its own error in its panel, and a row whose use is at the limit says
+  Limited. A Remove sheet, a Share sessions question or a review closes when another program removes
+  the account, and the bar says so. For an account with a problem, the Warning level row of its
+  details names its state behind a red mark, where it said None. The reserve row says whether weekly
+  use is under the line, or not under it by the margin and held for you.
+- Manage accounts shows a command that it asks you to run whole: it wraps to the next line. A long
+  refusal fits the smallest window, and the list above it scrolls. A refused Share settings or
+  review shows the refused items. The menu row of an account with no 5-hour use reported no longer
+  has a Copy button that named nothing. On a main account that showed no 5-hour window in 7 days of
+  readings, its help tag says since when, and to set the limit in Manage accounts.
+- Keyboard and mouse work as you expect. Command-comma opens App Settings while Manage accounts is
+  in front. Manage accounts no longer opens with the end date field active, so an arrow key cannot
+  change a date. Escape closes a help popover only with no Command, Option or Control held. A help
+  mark, the gear or Open at login acts on the first click while another app is in front.
+- VoiceOver says "Set up agent-balancer" when a refresh ends before setup, says "3 steps shown for
+  <label>" on Show steps, and reads the usage page button as "Open usage page". A reset of another
+  engine reads as past. The tip mark reads at 4.5 to 1 in both looks.
+- `add` and `config set <label> email` refuse an email that another account already has, ignoring
+  case, or one with white space or a hidden character. `add --kind folder` over the folder of a
+  removed account looks first and says that the earlier chats are used again. `login --paste` asks
+  for at least 100 characters.
+- `remove` stops when a renamed account's launch file may hold a token that the tool knows, and a
+  sign-in that waited while its account was removed no longer saves a token into the new account. A
+  Codex or Antigravity read that still waits for its turn when an uninstall takes the data folder
+  away no longer makes the folder again. When `uninstall` keeps launch files, its last line says to
+  run it again before you delete the app and run `brew uninstall`.
+- `run` keeps your own file mask in a session. Ctrl-C reaches a `run` session whose input is a pipe
+  or a file, once, and no process of the session is left. A script of your own named `claude` in
+  `~/.local/bin` that asks for a pick no longer makes the tool start itself without end.
+- A `config.json` that you edit by hand no longer stops every command when a key is missing from the
+  `probe` or `refresh` section, or the margin from a reserve. The missing key takes its default. A
+  mistyped key still stops the command, and so does a missing one that has no default, such as an
+  account's label or the points of a reserve. The text names its path and never its value. `config
+  show` lists every saved setting, most of them with their default.
+- A file of the tool that has the Locked box (`chflags uchg`) set no longer ends a pick or a save
+  with no cause. The text names the file and the command that clears the flag, and `doctor` names
+  each such file before a pick fails. A `.DS_Store` file in the probe folder no longer stops every
+  usage check.
+- Codex accounts get plainer answers. `config set-main` and `config set <label> email` refuse an
+  account of another engine. A Codex account that is signed out shows `signed_out` only while a
+  reading would still count, and one whose reading is too old or whose folder cannot be used shows
+  why in `status`. `doctor` says to update Codex when it is older than the tested versions. A Codex
+  account at or past the limit setting shows as limited in `status`, with its window and reset time.
+- Error texts name the cause and the fix. A sign-in check whose answer is not JSON and an
+  unknown-option refusal use fixed words and never repeat the program's own output. A failed usage
+  check repeats at most a short result word or an HTTP status number from it. A token pasted into
+  the wrong place of a command line is not printed back. A write that a folder refuses names the
+  folder and `chmod 700`, and a full disk is named. `verify` names the cause when
+  the default settings file cannot be searched, is over 1 MiB or cannot be opened, with `chmod -N`,
+  `chmod u+x` or `chflags nouchg` where they apply. A `claude` program or a `.local/bin` folder that
+  group can write gets `chmod go-w <path>`. A missing `claude` or `codex` shows its install step
+  once and whole, an unknown label points to `agent-balancer status`, and a wrong-account text names
+  one command. `signin-check` shows the later sign-in end on your own day, `link` names the real
+  cause when the default folder's settings file cannot be used, and a `config.json` that is not
+  valid JSON no longer promises a backup. `unlink` on a full disk says that the links are already
+  removed and that the same command finishes the job, and it rebuilds the status. A log file that
+  exists and refuses a write is named, not its folder. A folder account that is not linked says
+  which command to run in the `run` error and the pick row. A `claude` that you own and that lost
+  its execute bit names `chmod u+x`, and `link --repair` gives one cure when the default folder
+  cannot be searched.
+- The docs say what the tool does. `docs/ARCHITECTURE.md` lists places where a Claude-only fact
+  stays in generic code, and sentences of the architecture page and of code comments that
+  overstated, such as `chmod -h -N` for a list entry that may be a link, are corrected. `add --kind
+  login` says that a login account comes from `agent-balancer init`. The README says that the app is
+  not notarized.
+- You need no step before you return to 1.5.0. It does not know the `rules` link of a folder account
+  and goes on working with the account, also when the link leads nowhere; only its own `unlink`
+  leaves that link behind, which does no harm. The test of the upgrade found that 1.5.0 reads the
+  files that 1.6.0 wrote, and that its `uninstall` keeps launch files younger than 10 minutes, as it
+  says. The one exception is an event log that still holds a Codex limit line that 1.5.0 wrote
+  itself, with the window named seven_day or five_hour: 1.5.0 moves that log aside and starts a new
+  one, and nothing is lost. Going back ignores the stored fields that 1.5.0 does not know, so the
+  next Fable pick may pay for one more Fable check. The guide says where an older event log sits
+  after the return.
+- A pool account whose plan has no 5-hour limit ranks by its weekly reset with no command typed. The
+  tool decides it each time from the stored readings: at least 12 full readings over at least 3 days
+  with no 5-hour window, while the week's use rose by 10 points or more. The first reading with a
+  window, a new sign-in, another account key or a changed plan ends it at once, and the stored
+  window of an account that had one goes only while another account still shows one at its last
+  check. The command `agent-balancer config set <label> no-limit none` says the plan has the limit
+  and the tool never guesses, `agent-balancer config set <label> no-limit auto` hands the decision
+  back, and `agent-balancer config set <label> no-limit five_hour` still sets it. The main account
+  keeps its guard. The menu says No 5-hour limit with a help tag, Manage accounts says Detected,
+  `status` prints a line, and `agent-balancer status --json` has a noLimitDetected list. A pool
+  account no longer gets the advice or the Set no 5-hour limit button.
+
 ## 1.5.0
 
 - Chats on different accounts can now list each other and exchange messages. `agent-balancer

@@ -8,10 +8,12 @@ import Testing
 final class EndableCommand: @unchecked Sendable {
     private let process = Process()
 
-    init(_ cli: CLIHome, _ args: [String]) throws {
+    init(_ cli: CLIHome, _ args: [String], env extra: [String: String] = [:]) throws {
         process.executableURL = cli.exe
         process.arguments = args
-        process.environment = ["HOME": cli.home.path, "PATH": "/usr/bin:/bin"]
+        process.environment = ["HOME": cli.home.path, "PATH": "/usr/bin:/bin"].merging(extra) {
+            _, new in new
+        }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -179,7 +181,9 @@ extension TokenAccountsCLITests {
         #expect(lab.eligible == false && lab.reason == "login rejected")
         let run = try cli.run(["run", "lab", "--print-command"])
         #expect(run.status == 1)
-        #expect(String(decoding: run.stderr, as: UTF8.self).contains(Messages.probeLoginRejected))
+        #expect(
+            String(decoding: run.stderr, as: UTF8.self).contains(
+                Messages.folderLoginRejected("lab")))
         #expect(try tokenProbeRuns(cli, "lab") == probes)
     }
 
@@ -214,7 +218,7 @@ extension TokenAccountsCLITests {
         #expect(try labFableTried(cli) == nil)
     }
 
-    @Test(arguments: ["events record", "history lock"])
+    @Test(arguments: ["events record", "history lock", "history lock held"])
     func aRefreshsLastRebuildRecordsAResultItsOwnRebuildDidNotSave(broken: String) throws {
         let cli = try setUp()
         defer { cli.cleanup() }
@@ -227,13 +231,27 @@ extension TokenAccountsCLITests {
         defer { try? cli.fake("go-lab", "") }
         try cli.fake("hold-spare-a", "")
         defer { try? cli.fake("go-spare-a", "") }
-        let refresh = try EndableCommand(cli, ["refresh"])
+        // A held lock makes the rebuild give up after a short wait, and a log line says so.
+        let held = broken == "history lock held"
+        let refresh = try EndableCommand(
+            cli, ["refresh"], env: held ? ["AGENT_BALANCER_TEST_STATUS_LOCK_SECONDS": "1"] : [:])
         try #require(heldProbe(cli, "lab"))
         try #require(heldProbe(cli, "spare-a"))
         // lab's probe ends while the rebuild that records it cannot save it.
-        let failure = broken == "events record" ? "events step failed" : "status rebuild failed"
+        let failure =
+            held
+            ? "status rebuild skipped"
+            : broken == "events record" ? "events step failed" : "status rebuild failed"
         let failures = logLines(cli, holding: failure)
-        let undo = try breakTheRecord(cli, broken)
+        let undo: () throws -> Void
+        if held {
+            let lock = try #require(
+                try NoFollowWriter(root: cli.dataRoot).acquireLock(
+                    folders: Layout.locksFolders, name: StatusBuilder.lockName, wait: 30))
+            undo = { lock.release() }
+        } else {
+            undo = try breakTheRecord(cli, broken)
+        }
         try cli.fake("go-lab", "")
         try #require(pollUntil { logLines(cli, holding: failure) > failures })
         try undo()
@@ -245,6 +263,49 @@ extension TokenAccountsCLITests {
         let probes = try tokenProbeRuns(cli, "lab")
         let lab = try labInPick(cli, ["--caller", "launcher", "--exclude", "spare-a"])
         #expect(lab.eligible == false && lab.reason == "login rejected")
+        #expect(try cli.run(["run", "lab", "--print-command"]).status == 1)
+        #expect(try tokenProbeRuns(cli, "lab") == probes)
+    }
+
+    @Test func aRefreshsLastRebuildRecordsAFableRejectionWhoseOwnRebuildFailedAfterThePlainStep()
+        throws
+    {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try labAndASpare(cli)
+        #expect(try cli.run(["refresh", "--label", "main"]).status == 0)
+        // lab's last probe failed, so its row keeps check_failed until a probe of it works.
+        try cli.fake("probe-for-lab.jsonl", try probeAnswer(cli, "no_event.jsonl"))
+        #expect(try cli.run(["refresh", "--label", "lab", "--force"]).status == 1)
+        #expect(try recordedEntry(cli, "lab")?.probeError?.code == "check_failed")
+        // The plain probe works and its result is recorded; the Fable probe is held, then
+        // rejected, and spare-a's probe is held to the end so the refresh outlasts the break.
+        try cli.fake("probe-for-lab.jsonl", try probeText(cli, week: 380_000, five: 7_000))
+        try fableAnswers(cli, "fable.jsonl", capPercentOfWeekly: 100)
+        for label in ["lab", "spare-a"] { try ageReading(cli, label) }
+        try cli.fake("hold-lab-\(ProbeForm.fableModel)", "")
+        defer { try? cli.fake("go-lab-\(ProbeForm.fableModel)", "") }
+        try cli.fake("hold-spare-a", "")
+        defer { try? cli.fake("go-spare-a", "") }
+        let refresh = try EndableCommand(cli, ["refresh"])
+        try #require(fakeMarked(cli, "held-lab-\(ProbeForm.fableModel)"))
+        try #require(heldProbe(cli, "spare-a"))
+        try #require(
+            try pollUntil { try recordedEntry(cli, "lab").map { $0.probeError == nil } == true })
+        // The fake reads its answer once the hold ends, so the Fable probe gets the rejection.
+        try cli.fake("probe-for-lab.jsonl", try probeAnswer(cli, "auth_error.jsonl"))
+        // The Fable result's own rebuild saves nothing.
+        let failures = logLines(cli, holding: "events step failed")
+        let undo = try breakTheRecord(cli, "events record")
+        try cli.fake("go-lab-\(ProbeForm.fableModel)", "")
+        try #require(pollUntil { logLines(cli, holding: "events step failed") > failures })
+        try undo()
+        #expect(try recordedEntry(cli, "lab")?.probeError == nil)
+        // The refresh's last rebuild records the rejection, though the plain step was recorded.
+        try cli.fake("go-spare-a", "")
+        #expect(refresh.wait() == 1)
+        #expect(try recordedEntry(cli, "lab")?.probeError?.code == "login_rejected")
+        let probes = try tokenProbeRuns(cli, "lab")
         #expect(try cli.run(["run", "lab", "--print-command"]).status == 1)
         #expect(try tokenProbeRuns(cli, "lab") == probes)
     }

@@ -73,6 +73,23 @@ extension FolderAccountsCLITests {
         #expect(cli.fakeRecord("args.log").contains("auth login"))
     }
 
+    /// `claude auth login` that ends with an error of its own, over a folder that stays signed
+    /// out, is not a rejection, and the window must not send the person to the same command.
+    @Test func aBrowserSignInThatFailsOverASignedOutFolderSaysItDidNotFinish() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        try cli.fake("auth.json", try authJSON(cli, loggedIn: false))
+        try cli.fake("auth-login.exit", "1")
+        let out = try cli.run(["login", "spare", "--browser"])
+        let shown = String(decoding: out.stdout, as: UTF8.self)
+        #expect(out.status == 1)
+        #expect(shown.contains("Error check_failed: " + Messages.signInDidNotFinish))
+        #expect(!shown.contains("Login rejected") && !shown.contains("in Terminal"))
+        // The folder is signed out, so the row goes on recording that.
+        #expect(errorCode(try statusRow(cli)) == "login_rejected")
+    }
+
     @Test func aSignInFromTerminalOfAFolderThatReadsSignedOutEndsTheProbesRejection() throws {
         let cli = try setUp()
         defer { cli.cleanup() }

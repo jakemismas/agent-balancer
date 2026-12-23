@@ -52,9 +52,12 @@ public enum Paths {
 
 /// Folder and file names under the data folder (docs/ARCHITECTURE.md section 13).
 ///
-/// Lock order: `pick.lock`, then `probe-<label>.lock`; `history.lock`, then `token-records.lock`.
+/// Lock order: `pick.lock`, then `probe-<label>.lock`, then `history.lock` for the note of a refused
+/// reply (a wait of at most 2 seconds); `history.lock`, then `token-records.lock`.
 /// Take locks in this order everywhere so two commands never wait on each other. A trust lock is
-/// taken while no other lock is held, and none is taken under it.
+/// taken while no other lock is held, and none is taken under it. A command that must answer
+/// within a time limit waits long for a probe lock with no lock held and only briefly under the
+/// pick lock.
 public enum Layout {
     public static let readingsFolders = ["state", "readings"]
     public static let locksFolders = ["locks"]

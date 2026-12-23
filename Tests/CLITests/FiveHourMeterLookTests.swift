@@ -141,19 +141,19 @@ import Testing
     }
 
     /// The line of words in the code, so it holds on every system: the words where the meter would
-    /// be, then, with the advice, a Copy button for its command, with the date the advice counts
-    /// from as the line's help tag and the button's hint.
+    /// be, with the date the advice counts from and where to set it as the line's help tag.
     static func expectWordsInTheCode() throws {
         let row = ColorSchemeTests.folded(try AppSurfaceTests.source("RowView.swift"))
         #expect(
             row.contains(
-                "if let note = m.noFiveHour { fiveHourNote(note) } ForEach(m.ordered, id: \\.name)")
+                "if let note = m.noFiveHour { fiveHourNote(note, help: m.noFiveHourHelp) } ForEach(m.ordered, id: \\.name)"
+            )
         )
         let line = try #require(
             AppSurfaceTests.block(after: "private func fiveHourNote(", in: row))
         #expect(
             line
-                == #"{ HStack(spacing: 8) { Text(note).font(.ui(11)).foregroundStyle(palette.text2).opacity(dim) Spacer(minLength: 0) if let hint = model.fiveHourHint { CopyChip(text: hint.command, what: "command", copy: copy, outlined: true) .accessibilityHint(hint.rowText) } } .help(model.fiveHourHint?.rowText ?? "") }"#
+                == #"{ HStack(spacing: 8) { Text(note).font(.ui(11)).foregroundStyle(palette.text2).opacity(dim) Spacer(minLength: 0) } .help(help ?? model.fiveHourHint?.rowHelp ?? "") }"#
         )
     }
 
@@ -202,43 +202,36 @@ import Testing
         }
     }
 
-    /// With the advice, the one line of words ends with a Copy button for exactly the advised
-    /// command, and the help tag and the button's hint keep the date the advice counts from. The
-    /// model and the code prove it on every system; the built line is read on macOS 27 and later.
+    /// With the advice, the one line of words has no Copy button, and its help tag keeps the date
+    /// the advice counts from and says where to set it. The model and the code prove it on every
+    /// system; the built line is read on macOS 27 and later.
     @MainActor @Test(.localZone("America/Los_Angeles"))
-    func theAdviceAddsACopyButtonToTheWordsAndNoSecondLine() throws {
+    func theAdviceAddsOnlyAHelpTagToTheWordsAndNoButton() throws {
         try Self.expectWordsInTheCode()
-        final class Copied { var made: [String] = [] }
-        let copied = Copied()
         let advised = SignInRowLookTests.account(level: nil, suggestion: true, warning: false)
         let plain = SignInRowLookTests.account(level: nil, suggestion: false, warning: false)
         let since = "No 5-hour limit seen since Nov 20"
+        let help = since + ". If the plan has none, set that in Manage accounts."
         let command = "agent-balancer config set lab no-limit five_hour"
         let given = try [advised, plain].map {
             try #require(try Self.models(Self.status([$0])).first).fiveHourHint
         }
         #expect(given[0]?.rowText == since && given[0]?.command == command && given[1] == nil)
+        #expect(given[0]?.rowHelp == help)
         let grown =
             SignInRowLookTests.height(try SignInRowLookTests.row(advised))
             - SignInRowLookTests.height(try SignInRowLookTests.row(plain))
         #expect(grown <= 8, "\(grown)")
         // Below macOS 27 the tree readers cannot follow a help tag or a hint.
         guard #available(macOS 27, *) else { return }
-        let body = try Self.body(advised) { copied.made.append($0) }
+        let body = try Self.body(advised)
         // The date is the help tag's text, never a line of its own.
         #expect(
-            ViewTree.texts(in: body).filter { $0.contains("5-hour") && $0 != since }
+            ViewTree.texts(in: body).filter { $0.contains("5-hour") && $0 != help }
                 == ["No 5-hour use reported"])
-        let chips = ViewTree.all(CopyChip.self, in: body)
-        try #require(chips.count == 1)
-        chips[0].copy(chips[0].text)
-        #expect(copied.made == [command])
+        #expect(ViewTree.all(CopyChip.self, in: body).isEmpty)
         #expect(ViewTree.all(CopyChip.self, in: try Self.body(plain)).isEmpty)
-        #expect(TipMarkTests.helpTags(in: body).contains([since]))
-        let hint = try #require(TipMarkTests.entryKey(Color.clear.accessibilityHint("x")))
-        #expect(
-            TipMarkTests.accessibility(in: body).filter { $0.key == hint }.flatMap(\.texts)
-                .contains(since))
+        #expect(TipMarkTests.helpTags(in: body).contains([help]))
     }
 
     /// The words take the meter's line, so only the Fable meter makes the row taller.

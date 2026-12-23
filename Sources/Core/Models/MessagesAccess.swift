@@ -11,14 +11,16 @@ extension Messages {
     }
 
     /// The last sentence of a text for an entry `lstat` cannot check, which may be a link:
-    /// `chmod -h -N` opens the entry, and plain `chmod -N` acts on what a link points to, so no
-    /// command is named for an entry whose own list also denies its owner `read`.
+    /// `chmod -h -N` opens the entry, so it fails when the entry's mode denies its owner `read`,
+    /// which `chmod -h 600` or `chmod -h 700` clears, and when its own access list does. Plain
+    /// `chmod -N` acts on what a link points to, so it is named only for an entry that `readlink`
+    /// shows is no link.
     public static let ownListBlocksOne =
-        "If `chmod -h -N` says Permission denied, its own access list keeps you out too, and it may be a link, so no command named here clears that list."
+        "If `chmod -h -N` says Permission denied, a mode that denies you read is cleared by `chmod -h 600` (file) or `chmod -h 700` (folder), a list by plain `chmod -N` if `readlink` prints nothing; else move it aside."
 
     /// The same for a text that names a count or a list of entries, any of which may be one.
     public static let ownListBlocksEach =
-        "Where `chmod -h -N` says Permission denied, that entry's own access list keeps you out too, and it may be a link, so no command named here clears that list."
+        "Where `chmod -h -N` says Permission denied, a mode that denies you read is cleared by `chmod -h 600` (file) or `chmod -h 700` (folder), a list by plain `chmod -N` where `readlink` prints nothing; else move it aside."
 
     static func ownListBlocks(one: Bool) -> String { one ? ownListBlocksOne : ownListBlocksEach }
 
@@ -29,12 +31,32 @@ extension Messages {
         "Run `chflags nouchg,nouappnd \(place)` first if it is locked, then " + rest
     }
 
+    /// The skip reason of a folder account whose shared links are not made: what `run` and a pick
+    /// row say, with the command that makes them.
+    public static func notLinkedReason(_ label: String) -> String {
+        "not linked. Run `agent-balancer link \(Display.safe(label, limit: 32))` in Terminal."
+    }
+
     /// What every command that would start `claude`, and the menu app's lookup of the command
     /// line tool, says when the access list of the binary's real target, the file that the path
     /// at `shown` resolves to, lets another user or group change it or cannot be read. `fix` is
     /// the sentence that clears that list.
     public static func programSharedByAccessList(_ shown: String, fix: String) -> String {
         "Refused \(shown): its real target's access list lets another user or group change it, or cannot be read. \(fix)"
+    }
+
+    /// What every command that would start `claude` says when the binary at `shown` is not an
+    /// executable owned by the user or root, or can be written by group or others. `fix` is the
+    /// sentence that takes that write off, when one is known to.
+    public static func programRefused(_ shown: String, fix: String?) -> String {
+        "Refused \(shown): it must be an executable owned by you or root and not writable by group or others."
+            + (fix.map { " " + $0 } ?? "")
+    }
+
+    /// The same for `~/.local/bin` when the folder is the one refused.
+    public static func programFolderRefused(_ shown: String, fix: String?) -> String {
+        "Refused \(shown): its folder must be owned by you or root and not writable by group or others."
+            + (fix.map { " " + $0 } ?? "")
     }
 
     /// The same for `~/.local/bin` when the binary sits there.
@@ -119,8 +141,8 @@ extension Messages {
     }
 
     /// What a probe says about its folder when it holds something the tool did not make there.
-    static func holdsForeignEntry(_ place: String) -> String {
-        "Refused `\(place)`: it holds something that is not a probe folder. Move what the tool did not make out of it."
+    static func holdsForeignEntry(_ place: String, _ entry: String) -> String {
+        "Refused `\(place)`: it holds `\(Display.safe(entry, limit: 48))`, which is not a probe folder. Move what the tool did not make out of it."
     }
 
     /// What a check before a write says about a name the tool writes that is not a regular file
@@ -184,12 +206,42 @@ extension Messages {
             "Refused \(subject): it has the \(names) \(noun) set, so the tool cannot \(action). Run `\(command) \(clear) \(path)` in Terminal.\(also)"
     }
 
+    /// What `doctor` says about a file or folder of the tool's that only a flag locks, so that
+    /// every save over or in it fails, with the `chflags` that clears it.
+    public static func doctorLocked(
+        _ place: String, _ flags: NoFollowWriter.FileFlags, folder: Bool
+    ) -> String {
+        flagged(
+            "`\(place)`", place, flags,
+            folder ? "make and delete what it writes in it" : "replace or delete it")
+    }
+
     /// What a check before a write says about a folder of the tool's whose new files and
     /// folders take an inherited access list entry that keeps the tool from reading, writing or
     /// checking them, as one that denies the user `read`, `write` or `readsecurity` does.
     /// `chmod -N` on the folder drops the inheritable entry.
     public static func folderGivesClosedFiles(_ place: String) -> String {
         "Refused `\(place)`: what the tool makes in it takes an access list that keeps the tool from reading, writing or checking it. Run `chmod -N \(place)` in Terminal."
+    }
+
+    /// What a write or a check says when the volume has no room left for what the tool makes.
+    public static let diskFull =
+        "The disk that holds `~/.agent-balancer` is full. Free some space, then run the command again."
+
+    /// What `unlink` adds when the record of the links could not be saved after the links were
+    /// taken out: the same command finishes it.
+    static func linksGoneRunAgain(_ label: String) -> String {
+        "The links of '\(Display.safe(label, limit: 32))' are already removed, only the record of them stays. Run `agent-balancer unlink \(label)` again to finish."
+    }
+
+    /// What a lock says when the volume refuses file locks altogether, as a network volume
+    /// mounted without them does.
+    public static let locksNotSupported =
+        "The volume that holds `~/.agent-balancer` does not support file locks, which the tool needs."
+
+    /// What a check says when another command's cleanup deleted its check file twice in a row.
+    public static func checkFileVanished(_ place: String) -> String {
+        "Another command's cleanup deleted the file this check made in `\(place)`. Run the command again."
     }
 
     /// What a check before a read says about a file of the tool's that the reader cannot open,

@@ -144,6 +144,20 @@ import Testing
         #expect(base.refusal(t) == nil)
     }
 
+    @Test func aFolderTheEventsOnlyOpenCannotReachWhileTheHomeOpensNamesNoCommand() throws {
+        let t = try TestHome()
+        defer { base.clear(t) }
+        let folder = try install(t)
+        try base.add("user:\(base.me) deny read,readattr", folder)
+        // The folder cannot be told from the home folder, so no chmod is named for it.
+        #expect(
+            base.refusal(t)
+                == "Refused ~/.local/bin/claude: it cannot be checked, because you cannot read the attributes of `\(place)`. Reading its list needs that right too, so `ls -led \(place)` fails, and `chmod -a` cannot remove one entry: it fails, and empties the list when you own it. Whether it is your home folder cannot be checked, and clearing the whole list would also drop the entry macOS keeps on a home folder."
+        )
+        #expect(try base.chmodRun(["-N", folder.path]) == 0)
+        #expect(base.refusal(t) == nil)
+    }
+
     @Test func aRealTargetInAFolderOfRootsThatOthersCanWriteNamesNoCommand() throws {
         // Such a folder, like `/tmp`, is shared on purpose, so no `chmod` of it is named.
         var st = stat()
@@ -295,6 +309,84 @@ import Testing
         // One shared on purpose, like `/tmp`, and another user's get none.
         #expect(t.runner.modeFix(folder(sticky: true)) == nil)
         #expect(t.runner.modeFix(folder(root: false)) == nil)
+    }
+
+    @Test func aFolderOfYoursGetsChmodGoWAfterTheChflagsItNeedsAndNoneForASystemFlag() throws {
+        let t = try TestHome()
+        let place = "/scratch/folder"
+        func folder(yours: Bool = true, flags: UInt32 = 0) -> FileFacts {
+            FileFacts(
+                realPath: place, ownerIsUserOrRoot: yours, ownerIsUser: yours,
+                writableByOthers: true, listLetsOthersChange: false,
+                flags: NoFollowWriter.FileFlags(flags), isRegularFile: false, isExecutable: true,
+                isSticky: false)
+        }
+        #expect(t.runner.modeFix(folder()) == run("chmod go-w \(place)"))
+        #expect(
+            t.runner.modeFix(folder(flags: UInt32(UF_IMMUTABLE)))
+                == "Run `chflags nouchg \(place)`, then `chmod go-w \(place)` in Terminal.")
+        #expect(
+            t.runner.modeFix(folder(flags: UInt32(UF_IMMUTABLE | UF_APPEND)))
+                == "Run `chflags nouchg,nouappnd \(place)`, then `chmod go-w \(place)` in Terminal."
+        )
+        #expect(
+            t.runner.modeFix(folder(flags: UInt32(SF_IMMUTABLE)))
+                == "A system flag keeps that mode from being changed, and only an administrator can clear that flag."
+        )
+        #expect(t.runner.modeFix(folder(yours: false)) == nil)
+    }
+
+    /// A runner whose look at the real target's folder is `look`, given that folder's real path.
+    func runner(_ t: TestHome, folder: URL, look: @escaping @Sendable (String) -> FileFacts.Lookup)
+        -> ClaudeRunner
+    {
+        let real = String(cString: realpath(folder.path, nil))
+        return ClaudeRunner(
+            context: t.context, candidates: nil,
+            lookAtFolder: { $0.path == real ? look(real) : FileFacts.look($0) })
+    }
+
+    @Test func aRealTargetsFolderAnotherUserOwnsAtMode0755RefusesTheBinary() throws {
+        let t = try TestHome()
+        defer { base.clear(t) }
+        let folder = try install(t)
+        let runner = runner(t, folder: folder) { real in
+            .found(
+                FileFacts(
+                    realPath: real, ownerIsUserOrRoot: false, ownerIsUser: false,
+                    writableByOthers: false, listLetsOthersChange: false, flags: nil,
+                    isRegularFile: false, isExecutable: true, isSticky: false))
+        }
+        #expect(base.refusal(runner) == modeText(place, fix: nil))
+    }
+
+    @Test func aRealTargetsFolderThatIsGoneBetweenTheTwoLooksRefusesTheBinary() throws {
+        let t = try TestHome()
+        defer { base.clear(t) }
+        let folder = try install(t)
+        let runner = runner(t, folder: folder) { _ in .missing }
+        #expect(
+            base.refusal(runner)
+                == "Refused ~/.local/bin/claude: its real target's folder `\(place)` cannot be checked."
+        )
+    }
+
+    @Test func aLinkedBinFolderStandsInForHomebrewsWhateverTheTemporaryFolderIs() throws {
+        let t = try TestHome()
+        defer { base.clear(t) }
+        try t.installFake()
+        let brew = t.home.appendingPathComponent("brew/bin")
+        try FileManager.default.createDirectory(at: brew, withIntermediateDirectories: true)
+        let real = brew.appendingPathComponent("claude")
+        try FileManager.default.moveItem(at: t.fakePath, to: real)
+        // The candidate's folder is a link the test makes, so its real path differs from its text.
+        let door = t.home.appendingPathComponent("door")
+        try FileManager.default.createSymbolicLink(at: door, withDestinationURL: brew)
+        let runner = ClaudeRunner(
+            context: t.context, candidates: [door.appendingPathComponent("claude")])
+        #expect(chmod(brew.path, 0o775) == 0)
+        try base.add("everyone allow add_file,delete_child", brew)
+        #expect(base.refusal(runner) == nil)
     }
 
     @Test @MainActor func theMenuCardAndTheManageWindowShowTheRefusalAndItsFix() throws {

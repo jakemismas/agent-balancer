@@ -205,6 +205,7 @@ extension LaunchFiles {
     /// What `clearForUninstall` did, summed over every label.
     struct WipeCount: Equatable {
         var deleted = 0
+        /// Files kept, as tombstones or, for a label with no token file, as a pick wrote them.
         var tombstoned = 0
         /// Entries the tool did not make, left alone: a name in the launch folder that is not a
         /// label, and anything among a label's launch files.
@@ -329,7 +330,7 @@ extension LaunchFiles {
                 throw ToolError(notClearedText)
             }
             total.deleted += one.deleted
-            total.tombstoned += one.tombstoned
+            total.tombstoned += one.tombstoned + one.keptAsWritten
             total.skipped += try strayCount(context: context, label: name)
         }
         return total
@@ -354,7 +355,9 @@ extension LaunchFiles {
     /// name that `lstat` cannot check, such as in a label's folder the user cannot search.
     static func tokenHolderCount(context: ToolContext) throws -> Int {
         try labels(context: context).reduce(uncheckedFileCount(context: context)) {
-            $0 + (try filesHoldingAToken(context: context, label: $1))
+            $0
+                + (try filesHoldingAToken(
+                    context: context, label: $1, picksOfATokenFreeLabelHoldNone: true))
         }
     }
 

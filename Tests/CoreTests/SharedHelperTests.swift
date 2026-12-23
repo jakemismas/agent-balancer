@@ -82,9 +82,19 @@ import Testing
         #expect(WindowName.allModelsTitle == "All models")
         #expect(WindowName.fableTitle == "Fable")
         #expect(
-            NextModel.picks(all: "a", fable: nil).rows.map(\.detail) == ["All models", "Fable"])
+            NextModel.picks(all: "a", fable: nil).rows.map(\.model) == ["All models", "Fable"])
         #expect(
-            NextModel.picks(all: "a", fable: "a").rows.map(\.detail) == ["All models and Fable"])
+            NextModel.picks(all: "a", fable: "a").rows.map(\.model) == ["All models and Fable"])
+    }
+
+    @Test func theNextLaunchRowSpeaksTheModelThenTheAccountPrefixThenTheName() {
+        #expect(NextModel.accountPrefix == "Account:")
+        let rows = NextModel.picks(all: "a", fable: nil).rows
+        #expect(rows.map(\.spoken) == ["All models Account: a", "Fable No account has room"])
+        #expect(
+            NextModel.picks(all: "a", fable: "a").rows.map(\.spoken)
+                == ["All models and Fable Account: a"])
+        #expect(NextModel.picks(all: nil, fable: nil).rows.map(\.spoken) == ["No account has room"])
     }
 
     @Test func theFiveHourTitleIsOneConstantForTheMenuAndManage() {

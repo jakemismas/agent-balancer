@@ -34,4 +34,30 @@ extension ManageViewModelTests {
         await Self.waitUntil(seconds: 1) { Self.commands(fake).count > 2 || vm.busy }
         #expect(Self.commands(fake).count == 2 && !vm.busy)
     }
+
+    /// The save that waited is for the edit that ended, not for what the field holds when the
+    /// command is done: a later edit stays in the field and saves at its own end.
+    @Test @MainActor func aSaveThatWaitedSavesTheEditThatEndedAndKeepsALaterOne() async throws {
+        let fake = try Fake()
+        let vm = Self.model(fake, timeout: MainActorWait.ceiling)
+        vm.selection = "tok-ok"
+        fake.hold()
+        let running = Task { await vm.run(.setEndingSoon(label: "tok-ok", on: true)) }
+        await Self.waitUntil { vm.busy }
+        vm.stepEndDate(label: "tok-ok", to: "2027-01-25")
+        await vm.finishEndDate()
+        vm.stepEndDate(label: "tok-ok", to: "2027-02-01")
+        fake.release()
+        _ = await running.value
+        await Self.waitUntil { Self.commands(fake).count > 1 && !vm.busy }
+        #expect(
+            Self.commands(fake) == [
+                "config set tok-ok ending-soon true", "config set tok-ok ends 2027-01-25",
+            ])
+        #expect(vm.endDateEdit == EndDateEdit(label: "tok-ok", date: "2027-02-01"))
+        // The later edit saves at its own end.
+        await vm.finishEndDate()
+        #expect(Self.commands(fake).last == "config set tok-ok ends 2027-02-01")
+        #expect(vm.endDateEdit == nil)
+    }
 }

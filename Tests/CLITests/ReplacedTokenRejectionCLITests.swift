@@ -205,6 +205,108 @@ extension TokenAccountsCLITests {
         #expect(try cli.run(["run", "lab", "--print-command"]).status == 1)
     }
 
+    @Test(arguments: ["damaged", "newer schema"])
+    func statusJsonNamesARejectionsFileItCannotReadWithItsFix(file: String) throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try addLab(cli)
+        try loginLab(cli)
+        let target = cli.dataRoot.appendingPathComponent("state/" + StatusBuilder.rejectionsName)
+        let text = file == "damaged" ? "not a record\n" : "{\"schemaVersion\":2,\"tokens\":{}}\n"
+        try? FileManager.default.removeItem(at: target)
+        try #require(
+            FileManager.default.createFile(
+                atPath: target.path, contents: Data(text.utf8),
+                attributes: [.posixPermissions: 0o600]))
+        for args in [["status", "--json"], ["status", "--cached", "--json"]] {
+            let out = try cli.run(args)
+            #expect(out.status == 0, "\(args)")
+            let banner = try #require(try object(out)["banner"] as? [String: Any], "\(args)")
+            #expect(banner["text"] as? String == Messages.tokenRejectionsUnreadable, "\(args)")
+        }
+        // The fix says to repeat the refresh, and what a newer version's file costs.
+        #expect(
+            Messages.tokenRejectionsUnreadable.contains("and again until it checks every account"))
+        #expect(Messages.tokenRejectionsUnreadable.contains("drops that version's records"))
+        // A readable file leaves the banner empty again.
+        try FileManager.default.removeItem(at: target)
+        #expect(try object(cli.run(["status", "--json"]))["banner"] is NSNull)
+    }
+
+    @Test func aRejectionOnlyTheDurableFileKeepsShowsOnTheRowAsLoginRejected() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try addLab(cli)
+        try loginLab(cli)
+        try ageReading(cli, "lab")
+        #expect(try cli.run(["status", "--cached", "--json"]).status == 0)
+        try cli.fake("probe-for-lab.jsonl", try probeAnswer(cli, "auth_error.jsonl"))
+        #expect(try cli.run(["refresh", "--label", "lab", "--force"]).status == 1)
+        // With `state/current.json` gone the durable file alone holds the rejection, and `pick`
+        // keeps the token out; the row says so too.
+        try FileManager.default.removeItem(
+            at: cli.dataRoot.appendingPathComponent("state/" + StatusBuilder.currentName))
+        // The rebuild writes what the cached reads show.
+        #expect(try cli.run(["status", "--json"]).status == 0)
+        let shown = try row(cli, "lab")
+        let code = (shown["error"] as? [String: Any])?["code"] as? String
+        #expect(code == "login_rejected", "\(shown["error"] ?? "nil")")
+        #expect(shown["state"] as? String == "error")
+        #expect(try labInPick(cli, ["--caller", "launcher"]).reason == "login rejected")
+    }
+
+    /// The row shows the kept rejection, so Next launch must not name the account that `pick`
+    /// leaves out for it, whether a record keeps it or the record file cannot be read. No real
+    /// token account is used: the fake `claude` and a made-up token only.
+    @Test(arguments: ["a record", "an unreadable file"])
+    func theNextLaunchNamesNoTokenAccountThatAKeptRejectionKeepsOut(kept: String) throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try addLab(cli)
+        try loginLab(cli)
+        try ageReading(cli, "lab")
+        #expect(try cli.run(["status", "--cached", "--json"]).status == 0)
+        try cli.fake("probe-for-lab.jsonl", try probeAnswer(cli, "auth_error.jsonl"))
+        #expect(try cli.run(["refresh", "--label", "lab", "--force"]).status == 1)
+        let state = cli.dataRoot.appendingPathComponent("state")
+        try FileManager.default.removeItem(
+            at: state.appendingPathComponent(StatusBuilder.currentName))
+        if kept == "an unreadable file" {
+            let target = state.appendingPathComponent(StatusBuilder.rejectionsName)
+            try FileManager.default.removeItem(at: target)
+            try #require(
+                FileManager.default.createFile(
+                    atPath: target.path, contents: Data("not a record\n".utf8),
+                    attributes: [.posixPermissions: 0o600]))
+        }
+        for args in [["status", "--json"], ["status", "--cached", "--json"]] {
+            let shown = try object(cli.run(args))
+            let next = try #require(shown["next"] as? [String: Any], "\(args)")
+            for model in ["all", "fable"] {
+                let choice = try #require(next[model] as? [String: Any], "\(args)")
+                #expect(choice["label"] as? String != "lab", "\(kept) \(args) \(model): \(choice)")
+            }
+        }
+        #expect(try labInPick(cli, ["--caller", "launcher"]).reason == "login rejected")
+    }
+
+    @Test func aDamagedTokenRecordsLockRefusesTheStatusWithItsPlaceAndItsFix() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try addLab(cli)
+        try loginLab(cli)
+        let lock = cli.dataRoot.appendingPathComponent("locks/" + StatusBuilder.recordsLockName)
+        try? FileManager.default.removeItem(at: lock)
+        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
+        for args in [["status", "--json"], ["status"]] {
+            let out = try cli.run(args)
+            #expect(out.status == 1, "\(args)")
+            let said = String(decoding: out.stderr, as: UTF8.self)
+            #expect(said.contains("`~/.agent-balancer/locks/token-records.lock`"), "\(said)")
+            #expect(said.contains("Move it out of the way."), "\(said)")
+        }
+    }
+
     @Test func aTokenFileMovedAwayAndBackEndsNoLaterRejection() throws {
         let cli = try setUp()
         defer { cli.cleanup() }

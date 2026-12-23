@@ -30,6 +30,17 @@ import Testing
         #expect(RefreshMotion.pulseDim > 0.2 && RefreshMotion.pulseDim < 1)
     }
 
+    /// One engine's click that worked while the full refresh's failure stays shown says "Updated".
+    @Test func anEngineClickThatWorkedAnnouncesUpdatedNotAFailure() {
+        let failed = RefreshState.failed("x")
+        let rejected = RefreshState.rejected(ToolRejection(tool: nil))
+        #expect(RefreshMotion.announcement(from: .running, to: failed, kept: true) == "Updated")
+        #expect(RefreshMotion.announcement(from: .running, to: rejected, kept: true) == "Updated")
+        #expect(
+            RefreshMotion.announcement(from: .running, to: failed, kept: false) == "Refresh failed")
+        #expect(RefreshMotion.announcement(from: .idle, to: .running, kept: true) == "Refreshing")
+    }
+
     @Test func aRefreshAnnouncesItsStartAndItsEnd() {
         let failed = RefreshState.failed("x")
         #expect(RefreshMotion.announcement(from: .idle, to: .running) == "Refreshing")

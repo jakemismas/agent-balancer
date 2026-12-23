@@ -1,19 +1,11 @@
 import Foundation
 
 extension TokenAccounts {
-    /// How many temporary files the writer left in `tokens/` and the launch folders when a write
-    /// stopped before its rename. Each may hold a token until the next remove, replace or upkeep
-    /// deletes it. Names only; nothing is opened.
-    public static func writerLeftovers(context: ToolContext) -> Int {
-        TokenStore.writerLeftoverCount(context: context)
-            + LaunchFiles.writerLeftoverCount(context: context)
-    }
-
-    /// How many of the temporary files `writerLeftovers` counts hold at least one byte, so may
-    /// hold a token, and can be deleted, for `doctor`'s warning that `refresh` deletes them. An
-    /// empty one, such as one the check before a `login` sign-in could not delete, holds none; one
-    /// `lstat` cannot size counts. One a delete would fail on is named by `stuckTemporaries`
-    /// instead. Nothing is opened.
+    /// How many of the temporary files the writer left in `tokens/` and the launch folders hold at
+    /// least one byte, so may hold a token, and can be deleted, for `doctor`'s warning that
+    /// `refresh` deletes them. An empty one, such as one the check before a `login` sign-in could
+    /// not delete, holds none; one `lstat` cannot size counts. One a delete would fail on is named
+    /// by `stuckTemporaries` instead. Nothing is opened.
     public static func writerLeftoversWithData(context: ToolContext) -> Int {
         let writer = NoFollowWriter(root: context.dataRoot)
         let labels = ((try? writer.listNames(folders: [LaunchFiles.folder])) ?? []).filter(
@@ -42,15 +34,25 @@ extension TokenAccounts {
     static func temporariesKept(context: ToolContext) -> [String] {
         let writer = NoFollowWriter(root: context.dataRoot)
         var texts = stuckTemporaries(context: context)
+        // A name `lstat` cannot check may hold a token and no delete is promised for it, so it
+        // is named as stuck, as `doctor` names it.
+        func unchecked(_ folder: [String], _ place: String) {
+            let names = writer.uncheckedNames(folders: folder, of: NoFollowWriter.isTemporaryName)
+            if !names.isEmpty {
+                texts.append(Messages.temporariesStuck(place: place, names: names))
+            }
+        }
         let tokens = deletableWithData(writer, TokenPaths.folders)
         if !tokens.isEmpty {
             texts.append(Messages.temporariesKept(place: TokenStore.typedFolder, names: tokens))
         }
+        unchecked(TokenPaths.folders, TokenStore.typedFolder)
         for label in LaunchFiles.labels(context: context) {
-            let names = deletableWithData(writer, LaunchFiles.folders(label: label))
-            if names.isEmpty { continue }
+            let folder = LaunchFiles.folders(label: label)
             let place = LaunchFiles.typedFolder(label: label)
-            texts.append(Messages.temporariesKept(place: place, names: names))
+            let names = deletableWithData(writer, folder)
+            if !names.isEmpty { texts.append(Messages.temporariesKept(place: place, names: names)) }
+            unchecked(folder, place)
         }
         return texts
     }
@@ -124,11 +126,20 @@ extension TokenAccounts {
         } catch {
             return true
         }
-        if try TokenPaths.facts(context: context, label: label).exists { return true }
+        // A link or another entry there is not the tool's to delete, so it is no leftover.
+        let facts = try TokenPaths.facts(context: context, label: label)
+        if facts.exists && facts.isRegularFile && facts.ownedByUser { return true }
         if try LaunchFiles.hasLeftovers(context: context, label: label) { return true }
         let leases = try LeaseStore(context: context).current(now: Date(), leaseMinutes: 525_600)
         if leases.contains(where: { $0.label == label }) { return true }
         return (try? ReadingStore(context: context).load(label: label)) != nil
+    }
+
+    /// Whether a stored reading or a lease of its own is still there for `label`.
+    public static func holdsReadingOrLease(context: ToolContext, label: String) -> Bool {
+        if (try? ReadingStore(context: context).load(label: label)) != nil { return true }
+        let leases = (try? LeaseStore(context: context).current(now: Date(), leaseMinutes: 525_600))
+        return (leases ?? []).contains { $0.label == label }
     }
 
     /// The labels that have a token file but no account in `config`, such as after a `remove`

@@ -11,6 +11,8 @@ struct PanelActions {
     var manage: (String?) -> Void = { _ in }
     /// Opens the Manage accounts window, or brings it to the front when it is open.
     var openManage: () -> Void = {}
+    /// Opens the Manage accounts window, then lists the changed hooks and asks.
+    var reviewHooks: () -> Void = {}
     /// Opens the Manage accounts window, then its Add sheet.
     var addAccount: () -> Void = {}
 }
@@ -97,6 +99,8 @@ extension View {
 struct PanelView: View {
     let screen: MenuScreen
     let refreshState: RefreshState
+    /// True when `refreshState` is an older failure that one engine's click left in place.
+    var refreshKept = false
     let actions: PanelActions
     var stepsOpen: Set<String> = []
     /// The visible height (no menu bar, no Dock) of the screen the panel opens on, given its window
@@ -167,8 +171,11 @@ struct PanelView: View {
             case .accounts(let a):
                 if let banner = a.banner {
                     MenuSeparator()
-                    BannerView(model: banner, palette: palette, copy: actions.copy)
-                        .menuSection(pad: MenuMetrics.textSectionPad)
+                    BannerView(
+                        model: banner, palette: palette, copy: actions.copy,
+                        review: { reviewHooks() }
+                    )
+                    .menuSection(pad: MenuMetrics.textSectionPad)
                 }
                 if let setup = a.setup {
                     MenuSeparator()
@@ -189,7 +196,7 @@ struct PanelView: View {
                             ForEach(a.rows) { row in
                                 RowView(
                                     model: row, palette: palette, copy: actions.copy,
-                                    stepsOpen: stepsOpen.contains(row.label),
+                                    stepsOpen: stepsOpen.contains(row.label), say: announce,
                                     manage: { openManage($0) })
                             }
                         }
@@ -236,7 +243,7 @@ struct PanelView: View {
                 ForEach(section.rows) { row in
                     RowView(
                         model: row, palette: palette, copy: actions.copy,
-                        stepsOpen: stepsOpen.contains(row.label),
+                        stepsOpen: stepsOpen.contains(row.label), say: announce,
                         manage: { openManage($0) })
                 }
             }
@@ -250,6 +257,13 @@ struct PanelView: View {
         actions.manage(label)
         closeMenu()
         actions.openManage()
+    }
+
+    /// Opens Manage accounts on the list of changed hooks, and closes the menu as it goes.
+    private func reviewHooks() {
+        actions.manage(nil)
+        closeMenu()
+        actions.reviewHooks()
     }
 
     /// Opens Manage accounts with its Add sheet, and closes the menu as it goes.
@@ -308,11 +322,13 @@ struct PanelView: View {
             }
         }
         .onChange(of: refreshState) { old, new in
-            // A menu that is not on screen stays silent, and so does a failure the checklist hides.
-            if menuIsShown(), let text = RefreshMotion.announcement(from: old, to: new),
-                SetupChecklist.shownRefresh(new, checklist: screen.checklist) == new
+            // A menu that is not on screen stays silent. A failure the checklist hides says the
+            // checklist's title, so a refresh that began aloud does not end in silence.
+            if menuIsShown(),
+                let text = RefreshMotion.announcement(from: old, to: new, kept: refreshKept)
             {
-                announce(text)
+                let hidden = SetupChecklist.shownRefresh(new, checklist: screen.checklist) != new
+                announce(hidden ? SetupChecklist.title : text)
             }
         }
     }
@@ -370,8 +386,9 @@ struct ActionRow: View {
 }
 
 /// The Next launch section as system menus lay out theirs: the header, then one row per pick with
-/// the account's label and what it is next for at the trailing edge, on the background itself.
-/// Every row, the no-room line too, takes the primary label color, as the header does.
+/// the model and, right beside it, the word Account: and the account, on the background itself.
+/// Every row, the no-room line too, takes the primary label color, as the header does. The model
+/// and the word are never cut; a long account is cut at its end.
 struct NextSection: View {
     let model: NextModel
     let palette: Palette
@@ -380,18 +397,32 @@ struct NextSection: View {
         VStack(alignment: .leading, spacing: 0) {
             SectionHeader(title: "Next launch")
             ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
-                HStack(spacing: 8) {
-                    Text(row.title).font(.ui(MenuMetrics.rowSize)).foregroundStyle(palette.text1)
-                        .lineLimit(1).truncationMode(.tail)
+                HStack(spacing: 7) {
+                    if !row.model.isEmpty {
+                        Text(row.model).font(.ui(MenuMetrics.rowSize))
+                            .foregroundStyle(palette.text1)
+                            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    }
+                    nextAccount(row)
+                        .foregroundStyle(palette.text1).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 0)
-                    Text(row.detail).font(.ui(MenuMetrics.rowSize)).foregroundStyle(palette.text1)
-                        .lineLimit(1)
                 }
                 .frame(height: MenuMetrics.row)
                 .accessibilityElement(children: .combine)
+                .accessibilityLabel(row.spoken)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The word before the name in regular weight, then the name in semibold, as one text so a
+    /// long name is cut at its end and nothing else.
+    private func nextAccount(_ row: NextRow) -> Text {
+        guard let account = row.account else {
+            return Text(NextModel.noRoom).font(.ui(MenuMetrics.rowSize, .regular))
+        }
+        return Text("\(NextModel.accountPrefix) ").font(.ui(MenuMetrics.rowSize, .regular))
+            + Text(account).font(.ui(MenuMetrics.rowSize, .semibold))
     }
 }
 
@@ -447,6 +478,7 @@ struct BannerView: View {
     let model: BannerModel
     let palette: Palette
     let copy: (String) -> Void
+    var review: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -462,6 +494,14 @@ struct BannerView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     CopyChip(text: command, what: "command", copy: copy, outlined: true)
+                }
+                .padding(.leading, 19)
+            }
+            if model.reviewsHooks {
+                HStack {
+                    ChromeButton(
+                        title: "Review hooks", small: true, outlined: true, action: review)
+                    Spacer(minLength: 0)
                 }
                 .padding(.leading, 19)
             }

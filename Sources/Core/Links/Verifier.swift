@@ -58,6 +58,12 @@ public enum Verifier {
         guard hooks.isLinked(label) else {
             return FolderFacts(verdict: .notLinked, sharesSettings: false)
         }
+        // A moved account folder takes its links along, so `link --repair` cannot help.
+        if FolderPaths.state(context: context, label: label) == .missing {
+            return FolderFacts(
+                verdict: .refused(FolderPaths.missingText(label)),
+                sharesSettings: hooks.sharesSettings(label))
+        }
         let entries = hooks.entries(for: label)
         let shares = hooks.sharesSettings(label)
         for entry in entries {
@@ -74,6 +80,12 @@ public enum Verifier {
             }
             var st = stat()
             guard stat(entry.target, &st) == 0 else {
+                // A default folder that cannot be searched hides the target; no repair helps.
+                if errno == EACCES {
+                    return FolderFacts(
+                        verdict: .refused(hooks.defaultFolderNotSearchedText()),
+                        sharesSettings: shares)
+                }
                 return FolderFacts(
                     verdict: .broken("the target of \(name) is missing"), sharesSettings: shares)
             }
@@ -95,6 +107,36 @@ public enum Verifier {
                 sharesSettings: shares)
         }
         return FolderFacts(verdict: .ok, sharesSettings: shares)
+    }
+
+    /// The text about the default folder's personal rules when a linked folder account has no
+    /// `rules` of its own or has a link to them that its list does not name, or nil. It is no
+    /// failure and keeps nothing out of a pick: the account works, only without those rules. A
+    /// folder the checks refuse gives none.
+    public static func rulesWarning(context: ToolContext, label: String) -> String? {
+        let hooks = HookRecord(context: context)
+        guard hooks.isLinked(label), hooks.defaultHasRules,
+            FolderPaths.refusalIfAny(context: context, label: label) == nil
+        else { return nil }
+        let writer = NoFollowWriter(root: context.dataRoot)
+        let folders = FolderPaths.folders(label: label)
+        let own: OwnFileInfo?
+        do {
+            own = try writer.checkedInfo(folders: folders, name: SharedItems.rulesName)
+        } catch {
+            // An entry that cannot be checked is said nothing about.
+            return nil
+        }
+        guard own == nil else {
+            // A link into the default folder that no list names stays behind at `unlink`.
+            guard hooks.rulesEntry(for: label) == nil,
+                let target = hooks.defaultRulesTarget,
+                (try? writer.hasLink(folders: folders, name: SharedItems.rulesName, target: target))
+                    == true
+            else { return nil }
+            return Messages.rulesLinkNotListed(label)
+        }
+        return Messages.rulesNotShared(label)
     }
 
     /// The warning about a sessions link that is not in place, or nil. It is no failure: the
@@ -152,9 +194,12 @@ public enum Verifier {
         case .notLinked:
             found.append(
                 Failure(
-                    code: .notLinked, reason: "not linked", text: Messages.notLinked(account.label))
+                    code: .notLinked, reason: Messages.notLinkedReason(account.label),
+                    text: Messages.notLinked(account.label))
             )
         case .broken(let detail):
+            // A repair cannot fix a settings file that cannot be seen, so only its own text is given.
+            if facts.sharesSettings, HookRecord.isPathProblem(text: settingsIssue) { break }
             found.append(
                 Failure(
                     code: .settingsChanged, reason: "link broken",

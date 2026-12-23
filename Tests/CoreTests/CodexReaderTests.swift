@@ -14,10 +14,10 @@ import Testing
         var config: Config
         let store: ReadingStore
 
-        init(fake: Bool = true, ambient: [String: String] = [:]) throws {
+        init(fake: Bool = true, ambient: [String: String] = [:], label: String = "cx") throws {
             home = try TestHome()
             context = home.context(ambient: ambient)
-            var account = Account(label: "cx", kind: Kind.login, role: Role.pool)
+            var account = Account(label: label, kind: Kind.login, role: Role.pool)
             account.engine = Engine.codex
             self.account = account
             config = Config(accounts: [account])
@@ -105,6 +105,64 @@ import Testing
         }
         #expect(w.startsOfTheProgram() == 1)
         _ = w.refresh(force: true)
+        #expect(w.startsOfTheProgram() == 2)
+    }
+
+    @Test func aVersionRunThatPrintsNothingIsNoMoveOfAnUntestedVersion() throws {
+        let w = try World()
+        try w.stage(version: "codex-cli 0.176.0")
+        _ = w.refresh()
+        #expect(try Self.stored(w)?.vendorVersion == "0.176.0")
+        // The version run answers with no number, as one that timed out or did not start does.
+        try w.stage(version: "no number")
+        let again = w.refresh(force: false)
+        guard case .fresh = again.status else {
+            Issue.record("not fresh: \(again.line)")
+            return
+        }
+        #expect(w.startsOfTheProgram() == 1)
+        // A version that moved still reads again.
+        try w.stage(version: "codex-cli 0.176.1")
+        guard case .read = w.refresh(force: false).status else {
+            Issue.record("a moved version was not read again")
+            return
+        }
+    }
+
+    @Test func aReadingWhoseResetHasPassedIsNotFresh() throws {
+        let w = try World()
+        let start = Date()
+        let at = Int(start.timeIntervalSince1970)
+        let nearEnd = [
+            CodexReplies.window(96, minutes: 300, reset: at + 120),
+            CodexReplies.window(34, minutes: 10080, reset: at + 400_000),
+        ]
+        try w.stage(limits: CodexReplies.limits(nearEnd))
+        let first = w.reader { start }.refresh(account: w.account, force: false)
+        guard case .read = first.status else {
+            Issue.record("not read: \(first.line)")
+            return
+        }
+        try w.stage(
+            limits: CodexReplies.limits(
+                [
+                    CodexReplies.window(12, minutes: 300, reset: at + 18_000),
+                    CodexReplies.window(34, minutes: 10080, reset: at + 400_000),
+                ]))
+        // Before the reset the stored reading is still fresh.
+        let before = w.reader { start.addingTimeInterval(60) }
+            .refresh(account: w.account, force: false)
+        guard case .fresh = before.status else {
+            Issue.record("not fresh: \(before.line)")
+            return
+        }
+        let after = w.reader { start.addingTimeInterval(180) }
+            .refresh(account: w.account, force: false)
+        guard case .read(let reading) = after.status else {
+            Issue.record("not read: \(after.line)")
+            return
+        }
+        #expect(reading.fiveHour?.usedPercent == 12)
         #expect(w.startsOfTheProgram() == 2)
     }
 
@@ -505,5 +563,118 @@ import Testing
         #expect(Date().timeIntervalSince(start) < 1)
         #expect(w.startsOfTheProgram() == starts)
         #expect(try Self.stored(w) == stored)
+    }
+
+    /// An uninstall in the middle of a read removes the data folder before the read takes its
+    /// lock. The lock then makes no folder, and no program starts.
+    @Test func aReadWhoseDataFolderWentBeforeItsLockMakesNoFolderAndStartsNoProgram() throws {
+        let w = try World()
+        let root = w.context.dataRoot
+        let removed = Box<Bool>()
+        let result = w.reader {
+            if removed.value == nil {
+                removed.value = true
+                try? FileManager.default.removeItem(at: root)
+            }
+            return Date()
+        }.refresh(account: w.account, force: true)
+        #expect(removed.value == true)
+        #expect(result.status == .unavailable(.timeout, note: nil))
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+        #expect(w.startsOfTheProgram() == 0)
+    }
+
+    /// A full disk is the cause when the reading cannot be written, not a reply that did not match.
+    @Test func aReadingThatCannotBeWrittenOnAFullDiskSaysSo() throws {
+        // Its own label, so a stand-in for this file reaches no other test.
+        let w = try World(label: "cxfull")
+        NoFollowWriter.writeCall.seam.set("cxfull.json") { _, _, _ in
+            errno = ENOSPC
+            return -1
+        }
+        defer { NoFollowWriter.writeCall.seam.set("cxfull.json", nil) }
+        let line = w.refresh().line
+        #expect(line.contains(Messages.diskFull), "\(line)")
+        #expect(!line.contains("did not match"), "\(line)")
+    }
+
+    /// The status row of the Codex account `w`, as the status document shows it.
+    static func statusRow(_ w: World, now: Date = Date()) throws -> EngineAccountStatus {
+        let document = try #require(try StatusBuilder.rebuild(context: w.context, now: now))
+        return try #require(document.engines?[Engine.codex]?.accounts.first)
+    }
+
+    /// A signed-out account shows the reason and the sign-in step, not "no reading", until a good
+    /// read clears it. The code kept holds no number and no text of the program's answer.
+    @Test func aSignedOutReadLeavesItsReasonForTheStatusUntilTheNextGoodRead() throws {
+        let w = try World(label: "cxout")
+        _ = w.refresh()
+        try w.stage(account: "{\"account\":null,\"userId\":null,\"requiresOpenaiAuth\":true}")
+        let out = w.refresh()
+        guard case .unavailable(.signedOut, _) = out.status else {
+            Issue.record("not signed out: \(out.line)")
+            return
+        }
+        let row = try Self.statusRow(w)
+        #expect(row.signIn == "signed_out")
+        #expect(
+            row.unavailable == EngineUnavailable(code: "signed_out", command: "codex login"),
+            "\(String(describing: row.unavailable))")
+        #expect(row.windows.isEmpty)
+        #expect(try Self.stored(w) == nil)
+        let kept = try String(
+            contentsOf: w.context.dataRoot.appendingPathComponent("state/readings/cxout.json"),
+            encoding: .utf8)
+        #expect(!kept.contains(CodexReplies.accountId) && !kept.contains("requiresOpenaiAuth"))
+        // Another kind of failure shows no stale reason, and a good read clears it.
+        try w.stage()
+        _ = w.refresh()
+        let back = try Self.statusRow(w)
+        #expect(back.signIn == "ok" && back.unavailable == nil, "\(back)")
+    }
+
+    /// The kept note carries the time of its check and counts only while a reading would count.
+    @Test func aSignedOutNoteCountsOnlyWhileAReadingWould() throws {
+        let w = try World(label: "cxage")
+        try w.stage(account: "{\"account\":null,\"userId\":null,\"requiresOpenaiAuth\":true}")
+        let at = Date()
+        _ = w.reader { at }.refresh(account: w.account, force: true)
+        let path = w.context.dataRoot.appendingPathComponent("state/readings/cxage.json")
+        let kept = try String(contentsOf: path, encoding: .utf8)
+        #expect(kept.contains("\"at\""), "\(kept)")
+        let maxAge =
+            Double(
+                EngineTable.codex.pickAgeMinutes(
+                    readingMaxMinutes: w.config.picker.maxReadingAgeMinutes)) * 60
+        let young = try Self.statusRow(w, now: at.addingTimeInterval(maxAge - 60))
+        #expect(young.signIn == "signed_out" && young.unavailable?.code == "signed_out")
+        let old = try Self.statusRow(w, now: at.addingTimeInterval(maxAge + 60))
+        #expect(old.signIn == "unknown", "\(old)")
+        #expect(old.unavailable?.code == "no_reading", "\(String(describing: old.unavailable))")
+        // A note dated ahead of the clock counts as no reading does.
+        let ahead = try Self.statusRow(w, now: at.addingTimeInterval(-300))
+        #expect(ahead.signIn == "unknown", "\(ahead)")
+    }
+
+    /// A note with no time, such as one from before the time was kept, reads as unknown.
+    @Test func aSignedOutNoteWithNoTimeReadsAsUnknown() throws {
+        let w = try World(label: "cxbare")
+        _ = w.refresh()
+        let path = w.context.dataRoot.appendingPathComponent("state/readings/cxbare.json")
+        try Data("{\"unavailable\":\"signed_out\"}\n".utf8).write(to: path)
+        let row = try Self.statusRow(w)
+        #expect(row.signIn == "unknown", "\(row)")
+        #expect(row.unavailable?.code == "no_reading", "\(String(describing: row.unavailable))")
+    }
+
+    @Test func aReadThatFailsForAnotherReasonShowsNoSignOutReason() throws {
+        let w = try World(label: "cxslow")
+        _ = w.refresh()
+        try w.stage(account: "{\"account\":null,\"userId\":null,\"requiresOpenaiAuth\":true}")
+        _ = w.refresh()
+        try w.stage(version: "codex-cli 9.9.9")
+        _ = w.refresh()
+        let row = try Self.statusRow(w)
+        #expect(row.unavailable?.code != "signed_out", "\(String(describing: row.unavailable))")
     }
 }

@@ -337,7 +337,8 @@ extension SignInChangeReadingCLITests {
         let answer = try SignInState.pick(cli)
         #expect(
             SignInState.reason(answer, "primary")
-                == "Only 2.0% of the week is left, and 5% is needed.")
+                == "Only 2.0% of the week is left, and 5% is needed (use 88.0% plus 5 points for 1 open pick). Open picks count; try again in a few minutes."
+        )
         // That pick ran the launch file upkeep, and the file whose lease is open stays.
         #expect(FileManager.default.fileExists(atPath: file.path))
     }
@@ -451,7 +452,8 @@ extension FolderAccountsCLITests {
         try store.save(Reading(readAt: at, windows: windows), label: "main")
         let launched = try cli.run(["pick", "--json"])
         #expect(try SignInSwitch.answer(launched)["label"] as? String == "main")
-        let line = "Only 2.0% of the week is left, and 5% is needed."
+        let line =
+            "Only 2.0% of the week is left, and 5% is needed (use 88.0% plus 5 points for 1 open pick). Open picks count; try again in a few minutes."
         #expect(SignInState.reason(try SignInState.pick(cli), "main") == line)
 
         // Another account's folder wider than 0700 makes the registry save refuse.

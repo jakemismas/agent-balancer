@@ -105,21 +105,17 @@ extension MenuBuilder {
         _ snapshot: StatusSnapshot, claudeRows: [RowModel], others: [EngineEntry],
         _ inputs: MenuInputs
     ) -> [EngineSectionModel] {
-        let staleAfter = staleAfterSeconds(backgroundMinutes: inputs.backgroundMinutes)
         var out: [EngineSectionModel] = []
         if !claudeRows.isEmpty {
             // The rows match the status's accounts one for one, as `accounts` builds them.
-            let ages = zip(snapshot.accounts, claudeRows).compactMap { account, row -> Int? in
-                guard case .meters = row.body else { return nil }
-                return trueAge(
-                    stored: account.readingsAge, now: inputs.now, generatedAt: snapshot.generatedAt)
-            }
+            let ages = meterAges(snapshot, claudeRows, now: inputs.now)
             out.append(
                 EngineSectionModel(
                     engine: Engine.claude, title: engineTitle(Engine.claude),
                     ageText: ageText(ages.max()), rows: claudeRows))
         }
         for entry in others {
+            let staleAfter = staleAfterSeconds(entry.engine, snapshot: snapshot, inputs)
             var rows: [RowModel] = []
             var ages: [Int] = []
             for account in entry.accounts {
@@ -139,8 +135,30 @@ extension MenuBuilder {
         return out
     }
 
+    /// The ages of the readings behind the rows that draw meters. The rows match the status's
+    /// accounts one for one, as `accounts` builds them.
+    static func meterAges(_ snapshot: StatusSnapshot, _ rows: [RowModel], now: Date) -> [Int] {
+        zip(snapshot.accounts, rows).compactMap { account, row -> Int? in
+            guard case .meters = row.body else { return nil }
+            return trueAge(stored: account.readingsAge, now: now, generatedAt: snapshot.generatedAt)
+        }
+    }
+
     static func ageText(_ seconds: Int?) -> String? {
         seconds.map { "Read " + MenuFormat.ago(seconds: $0) }
+    }
+
+    /// Seconds after which a row of another engine is stale: the age a pick of that engine refuses
+    /// (`EngineSpec.pickAgeMinutes`), so a row never looks fresh that a pick leaves out. An engine
+    /// the table does not know keeps the refresh-interval bound.
+    static func staleAfterSeconds(_ engine: String, snapshot: StatusSnapshot, _ inputs: MenuInputs)
+        -> Double
+    {
+        guard let spec = EngineTable.spec(for: engine) else {
+            return staleAfterSeconds(backgroundMinutes: inputs.backgroundMinutes)
+        }
+        let minutes = spec.pickAgeMinutes(readingMaxMinutes: snapshot.maxReadingAgeMinutes)
+        return Double(minutes) * 60
     }
 
     /// How old an account's reading of another engine is, from the newest read time of its
@@ -197,7 +215,8 @@ extension MenuBuilder {
         limitedAt: Double
     ) -> MetersModel {
         let label = shownLabel(a.label)
-        let resetWords = weekly.resetsAt.map { ", resets " + MenuFormat.when($0) } ?? ""
+        let resetWords =
+            weekly.resetsAt.map { ", " + MenuFormat.resetClause($0, now: now, short: false) } ?? ""
         let week = MeterModel(
             name: weeklyTitle, kind: .solid(clamp(used) / 100),
             tone: tone(used, limitedAt: limitedAt),
@@ -208,7 +227,8 @@ extension MenuBuilder {
         var fiveReset: Date?
         if let five = a.window(WindowName.fiveHour), let fu = five.usedPercent {
             fiveReset = five.resetsAt
-            let words = five.resetsAt.map { ", resets " + MenuFormat.resetWhen($0, now: now) } ?? ""
+            let words =
+                five.resetsAt.map { ", " + MenuFormat.resetClause($0, now: now, short: true) } ?? ""
             fiveHour = MeterModel(
                 name: WindowName.fiveHourTitle, kind: .solid(clamp(fu) / 100),
                 tone: tone(fu, limitedAt: limitedAt),
@@ -219,7 +239,8 @@ extension MenuBuilder {
         return MetersModel(
             fiveHour: fiveHour, all: week, fable: nil,
             resetText: resetText(
-                five: fiveReset, weekly: weekly.resetsAt, now: now, weeklyTitle: weeklyTitle))
+                five: fiveReset, weekly: weekly.resetsAt, now: now, weeklyTitle: weeklyTitle),
+            resetMoments: [fiveReset, weekly.resetsAt])
     }
 
     /// Why an account cannot be read, in the menu's words, with the steps and the command the
@@ -274,9 +295,11 @@ extension MenuBuilder {
     static func expiringLines(
         _ snapshot: StatusSnapshot, others: [EngineEntry], _ inputs: MenuInputs
     ) -> [String] {
-        let staleAfter = staleAfterSeconds(backgroundMinutes: inputs.backgroundMinutes)
         var found: [(resetsAt: Date, order: Int, text: String)] = []
-        func consider(_ engine: String, _ label: String, _ window: (Double?, Date?), age: Int?) {
+        func consider(
+            _ engine: String, _ label: String, _ window: (Double?, Date?), age: Int?,
+            staleAfter: Double
+        ) {
             guard let used = window.0, let resetsAt = window.1 else { return }
             // A reading of unknown age may be stale, so it does not count.
             guard let age, Double(age) <= staleAfter else { return }
@@ -296,14 +319,17 @@ extension MenuBuilder {
             consider(
                 claude, a.label, (a.weekly?.usedPercent, a.weekly?.resetsAt),
                 age: trueAge(
-                    stored: a.readingsAge, now: inputs.now, generatedAt: snapshot.generatedAt))
+                    stored: a.readingsAge, now: inputs.now, generatedAt: snapshot.generatedAt),
+                staleAfter: staleAfterSeconds(backgroundMinutes: inputs.backgroundMinutes))
         }
         for entry in others {
+            let staleAfter = staleAfterSeconds(entry.engine, snapshot: snapshot, inputs)
             for a in entry.accounts where a.unavailable == nil && a.allowed != false {
                 let weekly = a.window(WindowName.sevenDay)
                 consider(
                     entry.title, a.label, (weekly?.usedPercent, weekly?.resetsAt),
-                    age: engineAge(a, now: inputs.now, generatedAt: snapshot.generatedAt))
+                    age: engineAge(a, now: inputs.now, generatedAt: snapshot.generatedAt),
+                    staleAfter: staleAfter)
             }
         }
         // The reset time alone orders them, then the place in the menu, so no percent decides.

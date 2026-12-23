@@ -18,7 +18,8 @@ enum Transitions {
         var now: Date
         /// What the link manifest says about a folder account. Nil for every other kind.
         var folder: FolderFacts? = nil
-        /// The `settings_changed` text when hooks are off, which takes the place of the others.
+        /// The `settings_changed` text when hooks are off or the file cannot be read, which takes the
+        /// place of the others.
         var hooksOffText: String? = nil
     }
 
@@ -48,6 +49,12 @@ enum Transitions {
         Display.safe(Scrubber.scrubText(text), limit: 600)
     }
 
+    /// The hooks-off text, bounded and not scrubbed: it names only sound names of capitals, digits
+    /// and underscores, which the scrubber would hide when a long one looks like a token.
+    static func cleanHooksOff(_ text: String) -> String {
+        Display.safe(text, limit: 1200)
+    }
+
     /// Codes from a sign-in check or a probe that say the expected sign-in is gone, not
     /// confirmed, or another account's.
     static let signInDoubted: Set<String> = [
@@ -66,6 +73,9 @@ enum Transitions {
         return doubted ? nil : entry.planTier
     }
 
+    /// How far ahead of now a stored time may be before it counts as none.
+    static let clockSlack: TimeInterval = 60
+
     /// The entry with this run's observations folded in. The state fields are not touched.
     /// `storedReadAt` is the time of the account's stored reading as this rebuild read it.
     /// `newToken` says `probe` is the first probe of a token the command saved, folded under the
@@ -76,6 +86,8 @@ enum Transitions {
         probe: ProbeObservation?, duplicate: DuplicateCheck = .notRun, storedReadAt: Date? = nil,
         newToken: Bool = false, token: TokenSeen = TokenSeen(), now: Date
     ) -> CurrentEntry {
+        var auth = auth
+        var probe = probe
         var entry =
             previous
             ?? CurrentEntry(
@@ -83,8 +95,40 @@ enum Transitions {
                 endedByPlan: false)
         entry.accountKey = account.accountKey
         let digest = account.emailDigest
+        // A time ahead of now is a clock set back, and says nothing about what is older.
+        if let last = entry.authCheckedAt, last > now.addingTimeInterval(Self.clockSlack) {
+            entry.authCheckedAt = nil
+        }
+        for stored in [\CurrentEntry.probeErrorAt, \CurrentEntry.newSignInAt] {
+            if let at = entry[keyPath: stored], at > now.addingTimeInterval(Self.clockSlack) {
+                entry[keyPath: stored] = nil
+            }
+        }
+        // A check that began before one already folded in is older news, as when a pick writes
+        // its check after the sign-in that came while its probes ran.
+        if let at = auth?.checkedAt, let last = entry.authCheckedAt, at < last {
+            // What an older check of a new sign-in saw still ends a rejection older than it.
+            if let old = auth, old.newSignIn, old.seen == .signedIn,
+                (old.emailDigest ?? digest) == digest,
+                entry.probeError?.code == StateCode.loginRejected.rawValue,
+                (entry.probeErrorAt ?? .distantPast) <= at
+            {
+                entry.probeError = nil
+                entry.newSignInAt = max(entry.newSignInAt ?? at, at)
+            }
+            auth = nil
+        }
+        // A failed probe that began before the reading stored since says nothing new, but a rejection
+        // keeps its own rule. A stored time ahead of now is a clock set back, so it proves nothing.
+        if let failed = probe?.failedAt, let error = probe?.error, error.code != .loginRejected,
+            let stored = storedReadAt, stored > failed,
+            stored <= now.addingTimeInterval(Self.clockSlack)
+        {
+            probe = nil
+        }
         // A check made for the email the account had before counts for nothing now.
         if let auth, (auth.emailDigest ?? digest) == digest {
+            if let at = auth.checkedAt { entry.authCheckedAt = at }
             entry.authError = auth.error.map {
                 IssueRecord(Issue($0.code, $0.severity, clean($0.text)))
             }
@@ -102,8 +146,20 @@ enum Transitions {
             if placed {
                 entry.loginExpiresAt = auth.loginExpiresAt
                 entry.signInEndsFirst = auth.signInEndsFirst
+                // A probe that began after the check saw what the check could not, so it stays.
+                let probeIsNewer =
+                    entry.probeErrorAt.map { at in auth.checkedAt.map { at > $0 } ?? false }
+                    ?? false
                 // A check that saw only the old sign-in leaves a probe's rejection standing.
-                if auth.newSignIn, entry.probeError?.code == StateCode.loginRejected.rawValue {
+                if auth.newSignIn, entry.probeError?.code == StateCode.loginRejected.rawValue,
+                    !probeIsNewer
+                {
+                    entry.probeError = nil
+                }
+                if auth.newSignIn, let at = auth.checkedAt { entry.newSignInAt = at }
+                // A check that finds the expected account in its folder says the opposite of a
+                // probe's `wrong_account`, and it counts only for the email it was made for.
+                if entry.probeError?.code == StateCode.wrongAccount.rawValue, !probeIsNewer {
                     entry.probeError = nil
                 }
                 if account.endingSoon == true, let expected = account.expectedPlanTier,
@@ -120,6 +176,18 @@ enum Transitions {
         {
             entry.probeError = nil
         }
+        // A probe that began before the check that placed the expected account, or before a new
+        // sign-in, saw what is gone, and a late write must not bring it back.
+        if let failed = probe?.failedAt, let error = probe?.error {
+            let placedLater =
+                entry.signInCheck == SignInSeen.signedIn.rawValue
+                && (entry.authCheckedAt.map { failed < $0 } ?? false)
+            if error.code == .wrongAccount && placedLater
+                || error.code == .loginRejected && (entry.newSignInAt.map { failed < $0 } ?? false)
+            {
+                probe = nil
+            }
+        }
         let standing = entry.probeError?.code == StateCode.loginRejected.rawValue
         if let probe {
             // A probe that fails for another reason says nothing new about the sign-in, and one
@@ -135,6 +203,12 @@ enum Transitions {
                 entry.probeError = probe.error.map {
                     IssueRecord(Issue($0.code, $0.severity, clean($0.text)))
                 }
+                entry.probeErrorAt = probe.error == nil ? nil : probe.failedAt
+            } else if probe.error?.code == .loginRejected, let at = probe.failedAt,
+                at > (entry.probeErrorAt ?? .distantPast)
+            {
+                // The rejection that stands is the newer probe's, so a check is judged by its time.
+                entry.probeErrorAt = at
             }
             if probe.error?.code == .loginRejected {
                 // Its probe came before this rebuild, so it was for this token or an earlier one.
@@ -157,6 +231,7 @@ enum Transitions {
         if entry.probeError?.code != StateCode.loginRejected.rawValue {
             entry.rejectedTokenStamp = nil
         }
+        if entry.probeError == nil { entry.probeErrorAt = nil }
         // A check counts only for the email it was made for, so a changed email, by any means,
         // leaves no tier, expiry, `signed_in` or plan drop until a check of the new one.
         if entry.emailDigest != digest {
@@ -218,13 +293,20 @@ enum Transitions {
         let ending = account.endingSoon == true
 
         var errors: [Issue] = []
-        func add(_ code: StateCode, _ text: String) {
-            errors.append(Issue(code, .error, clean(text)))
+        func add(_ code: StateCode, _ text: String, hooksOff: Bool = false) {
+            errors.append(Issue(code, .error, hooksOff ? cleanHooksOff(text) : clean(text)))
         }
         for record in [entry.authError, entry.probeError].compactMap({ $0 }) {
             guard let code = StateCode(rawValue: record.code) else { continue }
-            if code == .planChanged && ending { continue }
-            if code == .loginRejected && ending {
+            if code == .planChanged {
+                // A check that began before a person accepted the plan stores its error late.
+                // With no plan recorded there is nothing to differ from.
+                let accepted =
+                    account.expectedPlanTier == nil || account.expectedPlanTier == entry.planTier
+                if !ending && !accepted {
+                    add(code, PlanChange.text(seen: entry.planTier, for: account))
+                }
+            } else if code == .loginRejected && ending {
                 add(code, Messages.loginRejectedEnding)
             } else {
                 add(code, record.text)
@@ -234,7 +316,14 @@ enum Transitions {
         if account.kind == Kind.folder, let facts = input.folder {
             switch facts.verdict {
             case .notLinked: add(.notLinked, Messages.notLinked(account.label))
-            case .broken, .olderTarget: add(.settingsChanged, Messages.linkBroken(account.label))
+            case .broken, .olderTarget:
+                // A repair cannot fix a settings file that cannot be seen, so its own text stands.
+                let unseen = HookRecord.isPathProblem(kind: input.settings.issue)
+                if unseen, facts.sharesSettings, let text = input.hooksOffText {
+                    add(.settingsChanged, text, hooksOff: true)
+                } else {
+                    add(.settingsChanged, Messages.linkBroken(account.label))
+                }
             case .unresolved(let name):
                 add(.settingsChanged, Messages.unresolvedItem(account.label, name))
             case .refused(let text), .unchecked(let text): add(.checkFailed, text)
@@ -246,22 +335,22 @@ enum Transitions {
                         .settingsChanged,
                         input.hooksOffText
                             ?? (missingRecord
-                                ? Messages.hookRecordMissingAll : Messages.settingsChangedAll))
+                                ? Messages.hookRecordMissingAll : Messages.settingsChangedAll),
+                        hooksOff: input.hooksOffText != nil)
                 }
             }
         } else if input.settings.issue != nil {
             add(
                 .settingsChanged,
                 input.hooksOffText
-                    ?? (missingRecord ? Messages.hookRecordMissing : Messages.settingsChanged))
+                    ?? (missingRecord ? Messages.hookRecordMissing : Messages.settingsChanged),
+                hooksOff: input.hooksOffText != nil)
         }
         if account.kind == Kind.token && !input.tokenUsable {
             add(.tokenMissing, input.tokenBlocked ?? Messages.tokenMissing(account.label))
         }
         if let other = input.duplicateOf {
-            add(
-                .duplicateLogin,
-                "Logged in as the same account as \(other). Log one folder into its own account.")
+            add(.duplicateLogin, Messages.duplicateEmail(account.label, other: other))
         }
         let order = errorOrder
         errors.sort {
@@ -290,10 +379,20 @@ enum Transitions {
         let ended = entry.authError?.code == StateCode.loginRejected.rawValue
         let rejected = entry.probeError?.code == StateCode.loginRejected.rawValue
         func signIn(_ ended: Bool, _ rejected: Bool) -> SignInStatus? {
-            SignIn.status(
-                kind: account.kind, label: account.label, tokenEnds: tokenEnds,
-                textEnds: entry.signInEndsFirst, loginExpiresAt: entry.loginExpiresAt,
-                ended: ended, rejected: rejected, now: now)
+            guard
+                var status = SignIn.status(
+                    kind: account.kind, label: account.label, tokenEnds: tokenEnds,
+                    textEnds: entry.signInEndsFirst, loginExpiresAt: entry.loginExpiresAt,
+                    ended: ended, rejected: rejected, now: now)
+            else { return nil }
+            // An account that ends before its sign-in does has nothing to renew.
+            if !ended, !rejected, let accountEnd = Picker.endsAtEnd(account.endsAt),
+                let ends = status.endsAt, accountEnd <= ends
+            {
+                status.level = SignInLevel.ok.rawValue
+                status.command = nil
+            }
+            return status
         }
         // The warning follows the dates only: an ended or rejected sign-in already shows its own
         // error on the row.
@@ -314,7 +413,8 @@ enum Transitions {
         }
 
         if let fable = input.reading?.fable, fable.source == ReadingSource.probe,
-            let used = fable.usedPercent, used >= limitedAt
+            let used = fable.usedPercent, used >= limitedAt,
+            fable.resetsAt.map({ $0 > now }) ?? true
         {
             warnings.append(
                 Issue(

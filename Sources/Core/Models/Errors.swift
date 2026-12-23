@@ -25,6 +25,9 @@ public enum StateCode: String, Codable, Sendable, CaseIterable {
     /// A folder account's sessions link is gone or changed. A warning only: no event, and the
     /// account stays in every pick.
     case sessionsLinkBroken = "sessions_link_broken"
+    /// The default folder has a `rules` folder and a linked folder account has none. A warning
+    /// only: no event, and the account stays in every pick.
+    case rulesNotShared = "rules_not_shared"
 }
 
 public enum Severity: String, Sendable {
@@ -74,7 +77,7 @@ public struct ToolError: Error, LocalizedError, Equatable, Sendable {
 public enum Messages {
     /// A consent command asked for a typed answer where no person can type one.
     public static let terminalRequired =
-        "Applying needs an interactive terminal. Run this in your own terminal and type the label (or `accept`) when asked. Nothing was changed."
+        "Applying needs an interactive terminal. Run this command in your own terminal and type or paste what it asks for: the label (or `accept`), the word `uninstall` or the token. Nothing was changed."
     public static let chatShellRefusal =
         "Run this in your own terminal, outside a Claude Code session."
     /// What `add` and a read of Antigravity say while it is off: the one command that turns it on.
@@ -106,7 +109,7 @@ public enum Messages {
     public static func hooksOff(_ cause: HooksOff, file: String) -> String {
         let flag = "`\(CallerSettings.hooksKey)`"
         let names = cause.envNames
-        let shown = names.prefix(3).map { "`\(Display.safe($0, limit: 64))`" }
+        let shown = names.prefix(3).map { "`\(ProtectedEnv.displayName($0))`" }
         let list =
             names.count > 3
             ? shown.joined(separator: ", ") + ", and \(names.count - 3) more" : serialList(shown)
@@ -148,11 +151,11 @@ public enum Messages {
     public static let notSetUp = "Setup has not run. Run `agent-balancer init`."
 
     public static func notLinked(_ label: String) -> String {
-        "Settings not shared. Run `agent-balancer link \(Display.safe(label, limit: 32))` in Terminal."
+        "Settings not shared. Press Share settings in Manage accounts, or run `agent-balancer link \(Display.safe(label, limit: 32))` in Terminal."
     }
 
     public static func linkBroken(_ label: String) -> String {
-        "A shared link is broken. Run `agent-balancer link --repair \(Display.safe(label, limit: 32))` in Terminal. If repair refuses, fix the item it names, in the default folder or in the account folder, then run it again."
+        "A shared link is broken. Press Repair in Manage accounts, or run `agent-balancer link --repair \(Display.safe(label, limit: 32))` in Terminal. If repair refuses, fix the item it names, in the default folder or in the account folder, then run it again."
     }
 
     /// The account still works; only the chats of other accounts are out of its sight.
@@ -180,11 +183,12 @@ public enum Messages {
     }
 
     /// What a check says when `lstat` cannot check a listed link's default folder item, as when
-    /// its access list denies `readattr`. It may be a link, so `-h` keeps each command on the
-    /// item itself. `link --repair` is not named: `link` would read the item as gone and drop
-    /// its link.
+    /// its access list denies `readattr`. It may be a link, so the commands that carry `-h` keep
+    /// to the item itself; plain `chmod -N` has no `-h` and acts on what a link points to, so the
+    /// text names it only where `readlink` shows no link. `link --repair` is not named: `link`
+    /// would read the item as gone and drop its link.
     public static func uncheckedItem(_ name: String, _ place: String) -> String {
-        "The default folder's \(name) cannot be checked, so the tool cannot tell where it resolves. Run `chmod -h -N \(place)` in Terminal. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. \(ownListBlocksOne)"
+        "The default folder's \(name) cannot be checked, so the tool cannot tell where it resolves. Its access list may deny you `readattr`, a folder above it may deny you search, or the disk may fail to read it; only the first is cleared by a command named here. Run `chmod -h -N \(place)` in Terminal. \(ownListBlocksOne)"
     }
 
     public static let oneAccountPerFolder =
@@ -203,10 +207,31 @@ public enum Messages {
         "The expected email of '\(Display.safe(label, limit: 32))' cannot be passed to claude safely. Fix it with `agent-balancer config set`."
     }
 
-    /// The `plan_changed` text; the plan names stay in the registry and the status fields.
-    public static let planChanged = "Plan differs from the expected tier."
-    /// The `wrong_account` text, and the one step that fixes it.
-    public static let wrongAccount = "Folder is logged in as another account."
+    /// The `plan_changed` text with no fix, for an account whose plan change ends it.
+    /// `PlanChange.text` picks among the three. The plan names stay in the registry and the status
+    /// fields.
+    public static let planDiffers = "Plan differs from the expected tier."
+    /// The text while a person can accept the plan. A pick shows 200 characters of it.
+    public static let planChanged =
+        planDiffers
+        + " If the new plan is right, run in your own terminal, outside a chat: `agent-balancer config show --emails`, then `agent-balancer config set <label> plan <plan>`."
+    /// The text for a check that read no plan, which leaves none to accept.
+    public static let planNotRead =
+        planDiffers
+        + " The last check read no plan. If the account still has its plan, run in your own terminal, outside a chat: `agent-balancer config set <label> plan none`."
+    /// The first sentence of the `wrong_account` text, for a command that has just failed and
+    /// names its own next step.
+    public static let wrongAccountHead = "Folder is logged in as another account."
+    /// The `wrong_account` text and its next step. A folder account names the one command that its
+    /// menu and window steps copy, which says itself whether the folder may be signed in again or
+    /// must be signed out first.
+    public static func wrongAccount(_ label: String, kind: String) -> String {
+        let step =
+            kind == Kind.login
+            ? "Run `claude auth login` in Terminal and sign in as the expected account."
+            : "Run `agent-balancer login \(Display.safe(label, limit: 32)) --browser` in Terminal; it says what to do next."
+        return "\(wrongAccountHead) \(step)"
+    }
     /// A sign-in that reports no email cannot be matched to the account's expected email.
     public static let signInEmailMissing =
         "Check failed: the sign-in reported no email, so it could not be confirmed as this account."
@@ -217,7 +242,7 @@ public enum Messages {
         "Sign the expected account back in to this folder. Do not relabel the folder."
     /// The same step for a login account, the default folder's own sign-in.
     public static let signExpectedBackInLogin =
-        "Run claude and sign the expected account back in."
+        "Run the command below and sign the expected account back in."
 
     /// `uninstall` with a data folder that is a link, which it never follows.
     public static let uninstallDataFolderIsALink = uninstallFolderIsALink(
@@ -266,11 +291,11 @@ public enum Messages {
     /// another user or group in, or one that cannot be opened or searched, is a real folder whose
     /// mode `lstat` read, never a link, so its commands take no `-h`, `chmod -N` clears its
     /// access list without opening it, and a lock or an append-only flag, which keeps `chmod`
-    /// from changing it, is cleared first. An entry `lstat` cannot check may be a link, so `-h`
-    /// keeps each command on the entry itself; `chmod -h -N` opens the entry, so no command is
-    /// named for one whose access list also denies its owner `read`, since plain `chmod -N` acts
-    /// on what a link points to, and `-N` goes first because `chmod -h 700` fails while `lstat`
-    /// does.
+    /// from changing it, is cleared first. An entry `lstat` cannot check may be a link, so the
+    /// commands that carry `-h` keep to the entry itself; plain `chmod -N` has no `-h` and acts on
+    /// what a link points to. `chmod -h -N` opens the entry, so it fails where the entry's mode or
+    /// its own access list denies its owner `read` (`ownListBlocksOne` names the fix for each),
+    /// and `-N` goes first because `chmod -h 700` fails while `lstat` does.
     public static func uninstallFolderRefused(
         _ subject: String, _ place: String, _ problem: NoFollowWriter.FolderProblem
     ) -> String {
@@ -508,7 +533,7 @@ public enum Messages {
     static let trustFolderGone = "This folder no longer exists. Run this in a project folder."
 
     public static let notCarriedOver =
-        "MCP servers and plugins do not carry over to a folder account. Add them in that folder."
+        "MCP servers do not carry over to a folder account: add them in that folder. Your accounts share one settings file, so turning a plugin on or off in one account does it for all. Claude's notes, saved workflows, output styles and key bindings stay with each account, unless you linked them yourself. `link` shares your rules folder. What every chat must know belongs in CLAUDE.md, which is shared."
 
     /// The `token_missing` text for a token file that is absent, not private by its kind, owner or
     /// mode, or does not parse (docs/ARCHITECTURE.md section 9).
@@ -525,7 +550,7 @@ public enum Messages {
     /// The `login_rejected` text of an account that is ending: a rejected sign-in may also be the
     /// plan's end.
     public static let loginRejectedEnding =
-        "Login rejected, or the plan has ended. Sign in again in Terminal; if it will not sign in, the plan has ended."
+        "Login rejected. Sign in again in Terminal; if it will not sign in, the plan has ended."
 
     /// The `login_rejected` text of a folder account's sign-in check.
     public static func folderLoginRejected(_ label: String) -> String {
@@ -534,7 +559,7 @@ public enum Messages {
 
     /// The `login_rejected` text of the default login's sign-in check.
     public static let loginAccountRejected =
-        "Login rejected. Run `claude` and sign in again, then run `agent-balancer refresh`."
+        "Login rejected. Run `claude auth login` and sign in again, then run `agent-balancer refresh`."
 
     /// The durable token rejections, as a person types the path.
     public static let tokenRejectionsPlace = "~/.agent-balancer/state/token-rejections.json"
@@ -544,7 +569,7 @@ public enum Messages {
     /// never its content. The refresh goes first, so `state/current.json` holds each rejection it
     /// finds before the file goes.
     public static let tokenRejectionsUnreadable =
-        "`\(tokenRejectionsPlace)` cannot be read, so `pick` and `run` keep every token account out. Run `agent-balancer refresh --force` in Terminal to check every account again, then move it out of `~/.agent-balancer`."
+        "`\(tokenRejectionsPlace)` cannot be read, so `pick` and `run` keep every token account out. Run `agent-balancer refresh --force` in Terminal, and again until it checks every account, then move it out of `~/.agent-balancer`. If a newer version of the tool wrote it, moving it out drops that version's records."
 
     /// `status` exits 1 with this when another command held the history lock past the wait.
     public static let statusBusy =

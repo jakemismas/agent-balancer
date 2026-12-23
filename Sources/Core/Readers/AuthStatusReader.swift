@@ -85,7 +85,8 @@ public enum AuthStatusReader {
     /// Runs `claude auth status` for a folder (nil is the default folder). Exit 1 with JSON reads
     /// as logged out, not as a failed check.
     public static func read(
-        runner: ClaudeRunner, configDir: URL? = nil, timeout: TimeInterval = 60
+        runner: ClaudeRunner, configDir: URL? = nil, timeout: TimeInterval = 60,
+        user: Env.UserRecord? = Env.userRecord()
     ) -> AuthReadResult {
         let output: RunOutput
         // A shared deadline can allow less than `timeout`; the text then names no number.
@@ -110,10 +111,13 @@ public enum AuthStatusReader {
             return .failed(
                 Issue(
                     .checkFailed, .error,
-                    "Check failed: auth status gave output that is not JSON (exit \(output.status))."
-                ))
+                    Messages.authStatusNotJSON(exit: output.status)))
         }
         if output.status != 0 { status.loggedIn = false }
+        // Without a user name Claude Code calls a signed-in account signed out; do not guess one.
+        if !status.loggedIn, user == nil, (runner.context.ambient["USER"] ?? "").isEmpty {
+            return .failed(Issue(.checkFailed, .error, Messages.signedOutWithNoUserName))
+        }
         if status.loggedIn, status.loginExpiresAt != nil {
             status.signInEndsFirst = readSignInEnds(
                 runner: runner, configDir: configDir, timeout: timeout,

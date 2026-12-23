@@ -8,7 +8,7 @@
       "endsAt" : null,
       "error" : {
         "code" : "login_rejected",
-        "text" : "Login rejected, or the plan has ended. Sign in again in Terminal; if it will not sign in, the plan has ended."
+        "text" : "Login rejected. Sign in again in Terminal; if it will not sign in, the plan has ended."
       },
       "fable" : {
         "guaranteedLeftPercentOfCap" : 56,
@@ -84,16 +84,17 @@
   "next" : {
     "all" : {
       "label" : null,
-      "reason" : "No account has room. main: Login rejected, or the plan has ended. Sign in again in Terminal; if it will not sign in, the plan has ended."
+      "reason" : "No account has room. main: Login rejected. Sign in again in Terminal; if it will not sign in, the plan has ended."
     },
     "fable" : {
       "label" : null,
-      "reason" : "No account has room. main: Login rejected, or the plan has ended. Sign in again in Terminal; if it will not sign in, the plan has ended."
+      "reason" : "No account has room. main: Login rejected. Sign in again in Terminal; if it will not sign in, the plan has ended."
     }
   },
   "schemaVersion" : 1,
   "settings" : {
     "limitedAtPercent" : 95,
+    "maxReadingAgeMinutes" : 15,
     "showFable" : false
   }
 }

@@ -66,6 +66,27 @@ import Testing
         #expect(!settings.contains(".overlay("))
     }
 
+    /// The main badge of an account whose subtitle wraps to two lines stays beside the name, not
+    /// centered on both lines, and the subtitle keeps the room of the whole row.
+    @Test func theMainBadgeStaysOnTheNameLineOfARowWithATwoLineSubtitle() throws {
+        let row = ManageListRow(
+            label: "main", subtitle: "Sign-in not confirmed. Check it again in Terminal.",
+            signedIn: false, isMain: true, accessibilityLabel: "main")
+        let tokens = try ColorSchemeTests.palette("light")
+        let accent = try ColorSchemeTests.token(tokens, "accent", "light")
+        let view = AccountListRow(row: row, selected: false, select: {})
+            .environment(\.colorScheme, .light).frame(width: 200).padding(4)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        let picture = try PNGPixels(try #require(renderer.cgImage))
+        let name = try #require(
+            picture.box(of: RGBA(hex: 0x000000), from: 0, alpha: 0.8), "no name text")
+        let dot = try #require(picture.box(of: accent, from: 0), "no badge mark")
+        #expect(
+            dot.minY >= name.minY - 2 && dot.maxY <= name.maxY + 2,
+            "badge rows \(dot.minY)-\(dot.maxY) beside name rows \(name.minY)-\(name.maxY)")
+    }
+
     // MARK: The drawn window
 
     /// The window content hosted in a borderless window never ordered in, drawn with the
@@ -322,13 +343,12 @@ import Testing
             #expect(buttons.count == 1, "\(panel.label)")
             guard let usage = buttons.first else { continue }
             #expect(usage.label == panel.label)
-            #expect(usage.spoken == "Open usage page for \(panel.label)")
             let chrome = ViewTree.all(ChromeButton.self, in: usage.body)
             #expect(chrome.count == 1, "\(panel.label)")
             guard let button = chrome.first else { continue }
             #expect(button.title == "Open usage page" && button.small && button.outlined)
             #expect(button.style == .normal && button.enabled)
-            #expect(button.accessibility == "Open usage page for \(panel.label)")
+            #expect(button.accessibility == nil)
             #expect(
                 TipMarkTests.tips(in: usage.body) == [
                     "Opens claude.ai's usage page for the account signed in to your browser."
@@ -870,5 +890,96 @@ extension ManageLookTests {
             }
             #expect(marked == 0, "\(mode) \(name)")
         }
+    }
+
+    // MARK: The off primary button
+
+    /// The button drawn off screen over the window's own background; the label is the pixel that
+    /// differs most from the pixel inside the button's left padding.
+    @Test func theLabelOfAnOffCopperButtonKeepsTwoToOne() throws {
+        for (mode, scheme, window) in [
+            ("light", ColorScheme.light, RGBA(hex: 0xEDEEEE)),
+            ("dark", ColorScheme.dark, RGBA(hex: 0x2B2D2C)),
+        ] {
+            let view = ChromeButton(title: "Create folder", style: .primary, enabled: false) {}
+                .padding(8).background(Color(red: window.r, green: window.g, blue: window.b))
+                .environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let picture = try PNGPixels(try #require(renderer.cgImage))
+            let y = picture.height / 2
+            let ground = picture.color(26, y).over(window)
+            var best = 1.0
+            for row in 0..<picture.height {
+                for x in 24..<(picture.width - 24) {
+                    let seen = RGBA.contrast(picture.color(x, row).over(window), ground)
+                    if seen > best { best = seen }
+                }
+            }
+            #expect(best >= 2, "\(mode): the off label reads \(best) to 1")
+        }
+    }
+
+    // MARK: A command is never cut
+
+    @Test func aCommandTooLongForItsRoomWrapsAndIsNotCut() throws {
+        let command = "agent-balancer config set a-long-label no-limit five_hour"
+        func height(_ width: CGFloat, _ text: String) -> CGFloat {
+            NSHostingView(
+                rootView: CommandField(command: text, fill: true, copy: { _ in })
+                    .frame(width: width)
+            ).fittingSize.height
+        }
+        #expect(height(150, command) > height(150, "agent-balancer status") + 4)
+        #expect(height(150, command) > height(900, command) + 4)
+    }
+
+    // MARK: The Add button says what it does
+
+    @Test func theTokenButtonSaysSignInOnlyWhenTheSheetSignsIn() {
+        #expect(AddSheetContent.submitTitle(token: true, mode: .showCommand) == "Add account")
+        #expect(AddSheetContent.submitTitle(token: true, mode: .run) == "Sign in and add\u{2026}")
+        #expect(AddSheetContent.submitTitle(token: false, mode: .showCommand) == "Create folder")
+    }
+
+    // MARK: The Sign-in group lines up
+
+    /// A hosted test cannot read positions off screen cheaply, so this holds the layout the way
+    /// the other look tests hold theirs: State nests its dot and words like Shared settings, and
+    /// the problem's mark takes a column of its own.
+    @Test func theStateValueAndTheProblemTextStartWhereTheOtherValuesDo() throws {
+        let content = ColorSchemeTests.folded(try Self.code("Manage/ManageContent.swift"))
+        #expect(
+            content.contains(
+                /rowName\([^)]*\) HStack\(alignment: \.firstTextBaseline, spacing: 8\) \{ Circle\(\)\.fill\(panel\.signedIn/
+            ))
+        let box = try #require(
+            AppSurfaceTests.block(after: "var problemBox: some View", in: content))
+        #expect(
+            box.contains(
+                "HStack(alignment: .top, spacing: 8) { StatusMark(kind: .error, palette: palette).padding(.top, 2) VStack"
+            ))
+    }
+
+    // MARK: The last change names its day when it is not today
+
+    @Test func theLastChangeLineNamesTheDayOfAnOlderChange() {
+        let now = RenderScenes.now
+        let bar = ManageBar(
+            command: "agent-balancer config set a ends none", ok: false, text: "Busy.",
+            at: now.addingTimeInterval(-13 * 86_400))
+        let day = ManageFooter.time(bar.at, now: now)
+        #expect(day.contains("Oct 27"), "\(day)")
+        #expect(ManageContent.barSpoken(bar, now: now).contains(day))
+        let today = ManageFooter.time(now.addingTimeInterval(-60), now: now)
+        #expect(!today.contains(","), "\(today)")
+    }
+
+    @Test func theUsagePageButtonIsNamedByItsTitleAndHintedByItsTip() throws {
+        let content = ColorSchemeTests.folded(try Self.code("Manage/ManageContent.swift"))
+        let button = try #require(
+            AppSurfaceTests.block(after: "struct UsagePageButton: View", in: content))
+        #expect(button.contains(".accessibilityHint(Self.tip)"))
+        #expect(!button.contains("spoken"))
     }
 }

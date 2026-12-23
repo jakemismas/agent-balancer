@@ -104,7 +104,7 @@ import Testing
                 "CLAUDE_CODE_DISABLE_PERMISSION_PROMPT_NOTIFY_HOOKS", "CLAUDE_CODE_NEW_HOOKS_X",
                 "CLAUDE_CODE_NEW_NAME_X", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SUBAGENT_MODEL",
             ]
-            + [65, 69].flatMap {
+            + [65, 69, 129].flatMap {
                 [Self.longName($0, worded: true), Self.longName($0, worded: false)]
             }
         for name in names {
@@ -114,7 +114,7 @@ import Testing
             #expect(facts.hooksOff == typed, "\(name)")
         }
         // A name over 64 characters gets the rule a short one gets, in both places.
-        for length in [65, 69] {
+        for length in [65, 69, 129] {
             for worded in [true, false] {
                 let name = Self.longName(length, worded: worded)
                 let facts = try HookRecord.parse(Data("{\"env\":{\"\(name)\":\"1\"}}".utf8))
@@ -145,6 +145,56 @@ import Testing
     @Test func rejectsANonObject() {
         #expect(throws: (any Error).self) { try HookRecord.parse(Data("[1]".utf8)) }
         #expect(throws: (any Error).self) { try HookRecord.parse(Data("nope".utf8)) }
+    }
+
+    /// Claude Code reads the file as JavaScript's `JSON.parse` does, which refuses a comma before a
+    /// closing brace or bracket, so the hooks in such a file are not in effect.
+    @Test func aCommaBeforeAClosingBraceOrBracketIsRefused() {
+        let guardHook = hook("PreToolUse", "Bash", "/bin/guard")
+        for json in [
+            "{\"hooks\":{\(guardHook)},}",
+            "{\"hooks\":{\(guardHook)},\n}",
+            "{\"hooks\":{\(guardHook),}}",
+            "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"x\"},]}]}}",
+            "{\"model\":[\"a\",]}",
+        ] {
+            #expect(throws: (any Error).self, "\(json)") { try HookRecord.parse(Data(json.utf8)) }
+        }
+    }
+
+    /// A hook command can hold `,}` in its own text, and an escaped quote must not end a string.
+    @Test func aCommaAndBraceInsideAStringIsNoTrailingComma() throws {
+        let command = "echo \\\"a,}\\\" ,] \\\\"
+        let json = "{\"hooks\":{\(hook("PreToolUse", "Bash", command))},\"model\":\"x,}\"}"
+        #expect(try HookRecord.parse(Data(json.utf8)).hooks.count == 1)
+    }
+
+    /// Claude Code keeps the last value of a repeated key and the system parser the first.
+    @Test func aRepeatedKeyThatTheCheckReadsIsRefused() {
+        let one = hook("PreToolUse", "Bash", "/bin/guard")
+        let two = hook("PostToolUse", "Bash", "/bin/other")
+        for json in [
+            "{\"hooks\":{\(one)},\"model\":\"x\",\"hooks\":{\(two)}}",
+            "{\"env\":{\"A\":\"1\"},\"env\":{\"ANTHROPIC_BASE_URL\":\"https://example.com\"}}",
+            "{\"disableAllHooks\":false,\"disableAllHooks\":true}",
+            "{\"apiKeyHelper\":\"a\",\"apiKeyHelper\":\"b\"}",
+            "{\"hooks\":{\(one),\(one)}}",
+            "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"A\",\"matcher\":\"B\",\"hooks\":[]}]}}",
+            "{\"hooks\":{\"PreToolUse\":[{\"hooks\":[],\"hooks\":[]}]}}",
+            "{\"env\":{\"A\":\"1\",\"A\":\"2\"}}",
+            "{\"h\\u006foks\":{},\"hooks\":{}}",
+        ] {
+            #expect(throws: (any Error).self, "\(json)") { try HookRecord.parse(Data(json.utf8)) }
+        }
+    }
+
+    @Test func aRepeatedKeyElsewhereStillPasses() throws {
+        let one = hook("PreToolUse", "Bash", "/bin/guard")
+        let json =
+            "{\"model\":\"a\",\"model\":\"b\",\"permissions\":{\"allow\":[],\"allow\":[]},\"hooks\":{\(one)},\"statusLine\":{\"type\":\"a\",\"type\":\"b\"},\"hooksNote\":1,\"hooksNote\":2}"
+        #expect(try HookRecord.parse(Data(json.utf8)).hooks.count == 1)
+        let nested = "{\"permissions\":{\"hooks\":1,\"hooks\":2,\"env\":1,\"env\":2}}"
+        #expect(try HookRecord.parse(Data(nested.utf8)) == .empty)
     }
 
     @Test func noSettingsFileIsAnEmptySetAndInitStyleRecordIsEmpty() throws {
@@ -196,6 +246,106 @@ import Testing
         }
     }
 
+    /// A plain missing file is an empty set; a link to nothing, a link in a circle and a folder
+    /// are refused with their own text, never read as an empty set.
+    @Test func aSettingsPathThatCannotBeSeenIsRefusedAndAMissingFileIsEmpty() throws {
+        let fm = FileManager.default
+        let t = try TestHome()
+        let dir = t.context.defaultClaudeFolder
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("settings.json")
+        let record = HookRecord(context: t.context)
+        #expect(try record.readSettings() == .empty)
+        try fm.createSymbolicLink(
+            atPath: file.path, withDestinationPath: t.context.home.path + "/gone.json")
+        func refusal() -> String? {
+            do { _ = try record.readSettings() } catch { return (error as? ToolError)?.message }
+            return nil
+        }
+        #expect(refusal() == Messages.settingsLinkGoesNowhere)
+        #expect(record.currentState().issue == Messages.settingsLinkGoesNowhere)
+        try fm.removeItem(at: file)
+        try fm.createSymbolicLink(atPath: file.path, withDestinationPath: file.path)
+        #expect(refusal() == Messages.settingsLinkGoesNowhere)
+        try fm.removeItem(at: file)
+        try fm.createDirectory(at: file, withIntermediateDirectories: false)
+        #expect(refusal() == Messages.settingsNotAFile)
+        #expect(record.currentState().issue == Messages.settingsNotAFile)
+    }
+
+    /// The settings memory in `state/current.json` as 1.5.0 decodes it: three names under `issue`.
+    private struct SettingsMemory150: Decodable {
+        var issue: String?
+        var carriesKey: Bool
+    }
+
+    private struct CurrentFile150: Decodable {
+        var schemaVersion: Int
+        var settings: SettingsMemory150?
+    }
+
+    /// A settings problem is saved under the name 1.5.0 knows for it, so a way back shows the
+    /// banner for an unreadable file, while 1.6.0 itself still names the cause.
+    @Test func aSettingsProblemIsSavedUnderTheNamesThatOneFiveKnows() throws {
+        for (link, text) in [
+            (true, Messages.settingsLinkGoesNowhere), (false, Messages.settingsNotAFile),
+        ] {
+            let t = try TestHome()
+            try ConfigStore(context: t.context).save(
+                Config(accounts: [Account(label: "main", kind: Kind.login, role: Role.main)]))
+            let dir = t.context.defaultClaudeFolder
+            let file = dir.appendingPathComponent("settings.json")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            if link {
+                try FileManager.default.createSymbolicLink(
+                    atPath: file.path, withDestinationPath: file.path)
+            } else {
+                try FileManager.default.createDirectory(
+                    at: file, withIntermediateDirectories: false)
+            }
+            let record = HookRecord(context: t.context)
+            let first = try #require(
+                try StatusBuilder.rebuild(
+                    context: t.context,
+                    observations: StatusObservations(settings: record.observation(nil))))
+            #expect(first.banner?.text == text, "\(String(describing: first.banner))")
+            let saved = try Data(
+                contentsOf: t.context.dataRoot.appendingPathComponent("state/current.json"))
+            let old = try JSONDecoder().decode(CurrentFile150.self, from: saved)
+            #expect(old.settings?.issue == "unreadable", "\(String(describing: old.settings))")
+            // A command that reads no settings carries the memory over and keeps the cause.
+            let next = try #require(try StatusBuilder.rebuild(context: t.context))
+            #expect(next.banner?.text == text, "\(String(describing: next.banner))")
+        }
+    }
+
+    /// A valid file whose `hooks` key is a list names that key in the saved verdict and in the
+    /// status, and 1.5.0 reads the same memory as an unreadable file.
+    @Test func aWrongShapeHooksKeyKeepsItsCauseInTheVerdictAndTheStatus() throws {
+        let t = try TestHome()
+        try ConfigStore(context: t.context).save(
+            Config(accounts: [Account(label: "main", kind: Kind.login, role: Role.main)]))
+        let dir = t.context.defaultClaudeFolder
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("{\"hooks\": []}".utf8).write(to: dir.appendingPathComponent("settings.json"))
+        let record = HookRecord(context: t.context)
+        let shown = HookRecord.settingsShown(t.context)
+        #expect(throws: ToolError.self) { try record.readSettings() }
+        #expect(record.seenVerdict().issue == Messages.settingsHooksShape(file: shown))
+        #expect(record.currentState().issue == Messages.settingsHooksShape(file: shown))
+        let first = try #require(
+            try StatusBuilder.rebuild(
+                context: t.context,
+                observations: StatusObservations(settings: record.observation(nil))))
+        #expect(first.banner?.text == Messages.settingsHooksShape(file: shown))
+        let saved = try Data(
+            contentsOf: t.context.dataRoot.appendingPathComponent("state/current.json"))
+        let old = try JSONDecoder().decode(CurrentFile150.self, from: saved)
+        #expect(old.settings?.issue == "unreadable", "\(String(describing: old.settings))")
+        let next = try #require(try StatusBuilder.rebuild(context: t.context))
+        #expect(next.banner?.text == Messages.settingsHooksShape(file: shown))
+    }
+
     @Test func aDamagedRecordIsMissing() throws {
         let t = try TestHome()
         try NoFollowWriter(root: t.context.dataRoot).put(
@@ -213,6 +363,37 @@ import Testing
             contentsOf: t.context.dataRoot.appendingPathComponent("links.json"), encoding: .utf8)
         #expect(!text.contains(command) && !text.contains("run-"))
         #expect(text.contains("commandHash"))
+    }
+
+    @Test func aSaveReturnsTheStateItReplacedAsReadUnderTheLinksLock() throws {
+        let t = try TestHome()
+        let hooks = HookRecord(context: t.context)
+        func entry(_ name: String) -> LinkEntry {
+            LinkEntry(
+                path: t.context.dataRoot.path + "/accounts/a/.claude/\(name)", target: "/t")
+        }
+        try hooks.record(.empty)
+        try hooks.saveLinks(label: "a", entries: [entry("skills")], linked: true)
+        let started = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        let returned = Box<HookRecord.LinkState>()
+        let before = hooks.linkState(for: "a")
+        try hooks.changeLinks(label: "a", expecting: before) { save in
+            // A `remove` that waits for the lock while another command changes the same links.
+            Thread.detachNewThread {
+                started.signal()
+                returned.value = try? hooks.saveLinks(label: "a", entries: [], linked: false)
+                finished.signal()
+            }
+            started.wait()
+            // Waiting longer only lets a read taken before the lock show; it never fails a run.
+            Thread.sleep(forTimeInterval: 0.3)
+            try save([entry("agents")], true)
+        }
+        #expect(finished.wait(timeout: .now() + 60) == .success)
+        #expect(
+            returned.value == HookRecord.LinkState(entries: [entry("agents")], linked: true))
+        #expect(hooks.linkState(for: "a") == .init(entries: [], linked: false))
     }
 
     @Test func aSessionsLinkIsSavedAndClearedForOneAccountAndTheRestStays() throws {
@@ -301,5 +482,51 @@ import Testing
         let entry = HookEntry(
             event: "E\n+ forged", matcher: "m\u{1b}[H", commandHash: "", fingerprint: "ab")
         #expect(!entry.summary.contains("\n") && !entry.summary.contains("\u{1b}"))
+    }
+
+    /// The same command under another matcher must read differently in the list a person approves.
+    private func summary(matcher: String) throws -> String {
+        let json =
+            #"{"hooks":{"PreToolUse":[{"matcher":"\#(matcher)","hooks":[{"type":"command","command":"echo one"}]}]}}"#
+        return try #require(try HookRecord.parse(Data(json.utf8)).hooks.first).summary
+    }
+
+    @Test func aChangedMatcherChangesTheSummary() throws {
+        let long = (1...30).map { "Tool\($0)" }.joined(separator: "|")
+        let pairs = [
+            ("mcp__playwright__browser_navigate_back", "mcp__claude-in-chrome__javascript_tool"),
+            (long, long + "|Bash"), ("", "*"),
+        ]
+        for (one, other) in pairs {
+            #expect(try summary(matcher: one) != summary(matcher: other), "\(one) \(other)")
+        }
+        #expect(try summary(matcher: long + "|Bash").contains("|Bash]"))
+        #expect(
+            try summary(matcher: "mcp__claude-in-chrome__javascript_tool").contains(
+                "javascript_tool]"))
+    }
+
+    @Test func aMatcherStillHidesATokenAnEmailAndAHomePath() throws {
+        let token = "sk-" + "ant-" + "abcdef0123"
+        for secret in [token, "me@example.com", "/Users/someone/bin"] {
+            let shown = try summary(matcher: "Bash|" + secret)
+            #expect(!shown.contains(secret), "\(shown)")
+        }
+    }
+
+    /// An object with many keys is read in one pass: the set of its keys is never copied for each
+    /// key, which took many seconds for a file near the size cap. The margin is wide on purpose.
+    @Test func theShapeCheckOfAnObjectWithManyKeysTakesOnePass() throws {
+        let count = 60_000
+        let names = (0..<count).map { "\"NAME_\($0)\":\"v\"" }
+        let json = "{\"env\":{\(names.joined(separator: ","))}}"
+        let started = Date()
+        try SettingsShape.check(Data(json.utf8))
+        #expect(Date().timeIntervalSince(started) < 2)
+        // The check still finds a key repeated at the far end, and a comma before the brace.
+        let repeated = "{\"env\":{\(names.joined(separator: ",")),\"NAME_7\":\"w\"}}"
+        #expect(throws: SettingsShape.Refusal.self) { try SettingsShape.check(Data(repeated.utf8)) }
+        let trailing = "{\"env\":{\"A\":\"v\",}}"
+        #expect(throws: SettingsShape.Refusal.self) { try SettingsShape.check(Data(trailing.utf8)) }
     }
 }

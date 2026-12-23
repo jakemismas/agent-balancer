@@ -731,6 +731,92 @@ extension ProbeRejectionRecordTests {
         #expect(StatusBuilder.probeFoundSignInRejected(context: t.context, account: lab))
     }
 
+    @Test func theThreeLockWaitsOfARebuildShareOneEnd() throws {
+        let t = try rejectedLab(storing: labReading(secondsAgo: 600))
+        try waitUntilFree(t, [StatusBuilder.lockName, StatusBuilder.recordsLockName])
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        // Another holder keeps the records lock for 0.6 s, so the rebuild's first read of the
+        // records waits that long, and a second holder takes it again once they are read.
+        let first = try #require(
+            try writer.acquireLock(
+                folders: Layout.locksFolders, name: StatusBuilder.recordsLockName, wait: 30))
+        // A thread of its own, so a full test run cannot hold the release back.
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 0.6)
+            first.release()
+        }
+        var held: FileLock?
+        let began = Date()
+        let rebuilt = try StatusBuilder.rebuilt(
+            context: t.context, observations: StatusObservations(), now: Date(), lockWait: 1.0,
+            afterRecordsRead: {
+                held = try? writer.acquireLock(
+                    folders: Layout.locksFolders, name: StatusBuilder.recordsLockName, wait: 30)
+            })
+        let spent = Date().timeIntervalSince(began)
+        held?.release()
+        #expect(held != nil)
+        #expect(rebuilt?.savedState == false)
+        // The save waits for what is left of the one second, not for a full second again.
+        #expect(spent < 1.3, "\(spent)")
+    }
+
+    /// Runs `body` on a thread of its own and reports whether it came back within `seconds`, so a
+    /// wait that never ends fails the test and does not hang the run.
+    static func returns(within seconds: Double, _ body: @escaping @Sendable () -> Void) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            body()
+            done.signal()
+        }
+        return done.wait(timeout: .now() + seconds) == .success
+    }
+
+    @Test func aRebuildWhoseEndHasPassedGivesUpAtOnceWhileAnyOfItsLocksIsHeld() throws {
+        let t = try rejectedLab(storing: labReading(secondsAgo: 600))
+        try waitUntilFree(t, [StatusBuilder.lockName, StatusBuilder.recordsLockName])
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        let context = t.context
+        for lockWait in [0.0, 0.001] {
+            for name in [StatusBuilder.lockName, StatusBuilder.recordsLockName] {
+                let held = try #require(
+                    try writer.acquireLock(folders: Layout.locksFolders, name: name, wait: 30))
+                var answered = 0
+                for _ in 0..<50 {
+                    let ok = Self.returns(within: 5) {
+                        _ = try? StatusBuilder.rebuilt(
+                            context: context, observations: StatusObservations(), now: Date(),
+                            lockWait: lockWait)
+                    }
+                    if !ok { break }
+                    answered += 1
+                }
+                held.release()
+                #expect(answered == 50, "\(name) with \(lockWait): \(answered) of 50 came back")
+            }
+            // The end passes while the rebuild holds the first lock, before its save.
+            var answered = 0
+            for _ in 0..<50 {
+                let ok = Self.returns(within: 5) {
+                    var held: FileLock?
+                    _ = try? StatusBuilder.rebuilt(
+                        context: context, observations: StatusObservations(), now: Date(),
+                        lockWait: lockWait,
+                        afterRecordsRead: {
+                            Thread.sleep(forTimeInterval: 0.01)
+                            held = try? writer.acquireLock(
+                                folders: Layout.locksFolders, name: StatusBuilder.recordsLockName,
+                                wait: 30)
+                        })
+                    held?.release()
+                }
+                if !ok { break }
+                answered += 1
+            }
+            #expect(answered == 50, "the save with \(lockWait): \(answered) of 50 came back")
+        }
+    }
+
     @Test func aRejectionKeptAfterANewerReadingOutlivesARebuildThatSawNoProbeOfIt() throws {
         // With an older rejection of lab in `state/current.json`, and, as a control, with none.
         for older in [true, false] {

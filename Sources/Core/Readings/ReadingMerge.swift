@@ -20,10 +20,11 @@ public enum ReadingMerge {
     /// use or a higher one gives the window its own `readAt`; a lower one changes neither. A
     /// reading of another window replaces the stored one only when the stored window's reset time
     /// has passed and the new reset time is later. A claim that the window reset early is
-    /// discarded, except that a window in `readByPick` keeps its reset time but takes the stored
-    /// use or a higher one, with its `readAt`. The second low reading in a row replaces the window
-    /// (`held`). A stored reset time beyond what the window allows (`ResetBounds`) is not trusted,
-    /// so a later valid reading replaces it.
+    /// discarded, except that a window in `readByPick` takes the stored use or a higher one, with
+    /// its `readAt`, and the reply's reset time when that is still ahead. A reply whose reset time
+    /// had passed changes nothing in a stored window with a later one. The second low reading in a
+    /// row replaces the window (`held`). A stored reset time beyond what the window allows
+    /// (`ResetBounds`) is not trusted, so a later valid reading replaces it.
     public static func window(
         stored: WindowReading?, incoming: WindowReading, now: Date, name: String
     ) -> WindowReading {
@@ -39,11 +40,17 @@ public enum ReadingMerge {
         if storedReset <= now, (incoming.resetsAt ?? .distantFuture) > storedReset {
             return incoming
         }
+        // An ended window's use says nothing about the window after it.
+        if let ended = incoming.resetsAt, ended <= now, ended < storedReset { return stored }
         // A held window never shows a pick less use than the newest reply gives, and a reply with
-        // the same use keeps it fresh.
+        // the same use keeps it fresh. A reset time that is still ahead and comes from a later
+        // reading moves the window's day, because a higher use cannot free a full account.
         if readByPick.contains(name), incoming.usedPercent >= stored.usedPercent {
+            let ahead = incoming.resetsAt.flatMap { $0 > now ? $0 : nil }
+            let moved = incoming.readAt > stored.readAt ? ahead : nil
             return WindowReading(
-                usedPercent: incoming.usedPercent, resetsAt: storedReset, readAt: incoming.readAt)
+                usedPercent: incoming.usedPercent, resetsAt: moved ?? storedReset,
+                readAt: incoming.readAt)
         }
         return held(stored, after: incoming)
     }
@@ -101,6 +108,7 @@ public enum ReadingMerge {
         {
             result.fable = nil
             result.fableProbedAt = nil
+            result.fableCheck = nil
         }
     }
 
@@ -115,6 +123,7 @@ public enum ReadingMerge {
             source: incoming.source, readAt: incoming.readAt,
             windows: stored?.windows ?? [:], fable: stored?.fable,
             fableProbedAt: stored?.fableProbedAt)
+        result.fableCheck = stored?.fableCheck
         // The token the probe ran with, never one the stored reading was made with.
         result.tokenStamp = incoming.tokenStamp
         for (name, window) in incoming.windows {

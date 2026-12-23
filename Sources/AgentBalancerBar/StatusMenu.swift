@@ -36,7 +36,7 @@ enum MenuPlacement {
 
     /// The item's frame on the screen under the pointer: the item itself when the pointer is on
     /// the item's screen, else the same place in that screen's menu bar, counted from the right
-    /// edge, where menu bar items sit.
+    /// edge, where menu bar items sit, and from the bar's lower edge.
     static func anchor(
         item: NSRect, itemScreen: ScreenArea, pointer: NSPoint, screens: [ScreenArea]
     ) -> (rect: NSRect, screen: ScreenArea) {
@@ -44,9 +44,13 @@ enum MenuPlacement {
             hit.frame != itemScreen.frame
         else { return (item, itemScreen) }
         let fromRight = itemScreen.frame.maxX - item.minX
+        // The bars of two screens differ in height, so the item hangs from the lower edge of the
+        // bar that is there. A bar that hides itself has no such edge, so the distance stays.
+        let barBottom = hit.visible.maxY < hit.frame.maxY
         let fromTop = itemScreen.frame.maxY - item.minY
         let moved = NSRect(
-            x: hit.frame.maxX - fromRight, y: hit.frame.maxY - fromTop, width: item.width,
+            x: hit.frame.maxX - fromRight,
+            y: barBottom ? hit.visible.maxY : hit.frame.maxY - fromTop, width: item.width,
             height: item.height)
         return (moved, hit)
     }

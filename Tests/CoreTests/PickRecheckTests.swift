@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 
 @testable import Core
 
@@ -222,7 +223,7 @@ extension PickServiceTests {
         }
         #expect(answer.label == nil)
         let unreadable = HookRecord(context: t.context).currentState().issue
-        #expect(unreadable == "settings.json could not be read or parsed.")
+        #expect(unreadable == Messages.settingsUnreadable(file: "~/.claude/settings.json"))
         #expect(reasons(answer) == ["main": unreadable, "tok": unreadable, "spare": unreadable])
         #expect(launchFiles(t).isEmpty)
         #expect(try openLeases(t).isEmpty)
@@ -331,6 +332,263 @@ extension PickServiceTests {
             #expect(launchFiles(t).count == (refusal == nil ? 1 : 0), "\(refusal ?? "no edit")")
             #expect(try openLeases(t).map(\.label) == (refusal == nil ? ["spare"] : []))
         }
+    }
+
+    static let cutOff = "Check failed: auth status was stopped at the command's time limit."
+
+    /// One sign-in check that hangs ends at its limit, before the probes and under the lock, and
+    /// keeps only its own account out.
+    @Test(arguments: [false, true])
+    func aHangingSignInCheckCostsOnlyItsOwnAccount(locked: Bool) throws {
+        let t = try recheckHome(folders: ["spare", "other"], others: false)
+        defer { try? t.fake("go-auth", "") }
+        let store = ConfigStore(context: t.context)
+        var config = try store.loadRequired()
+        config.picker.deadlineSeconds = 300
+        try store.save(config)
+        if !locked { try t.fake("hold-auth", "") }
+        let answer = try aroundAnEdit(t) {
+            if locked { try t.fake("hold-auth", "") }
+        } call: { base in
+            var service = base
+            service.signInCheckSeconds = 5
+            return try service.pick(PickRequest(dryRun: true))
+        }
+        let held = t.home.appendingPathComponent(".ab-fake/held-auth").path
+        #expect(FileManager.default.fileExists(atPath: held))
+        #expect(answer.label != nil, "\(answer.reason)")
+        #expect(reasons(answer).values.contains(Self.cutOff), "\(reasons(answer))")
+    }
+
+    /// A check the pick stopped waiting for is not ended by the pick: its program may be saving a
+    /// renewed sign-in, so it ends on its own.
+    @Test func aSignInCheckThePickStoppedWaitingForKeepsRunning() throws {
+        let t = try recheckHome(folders: ["spare", "other"], others: true)
+        try t.fake("hang-auth", "600")
+        var service = PickService(context: t.context)
+        service.signInCheckSeconds = 2
+        let answer = try service.pick(PickRequest(dryRun: true))
+        let pids = t.fakeLines("hang-auth.pids").compactMap(Int32.init)
+        defer { for pid in pids { kill(pid, SIGTERM) } }
+        #expect(answer.label == "tok", "\(answer.reason)")
+        #expect(!pids.isEmpty)
+        #expect(reasons(answer).values.contains(Self.cutOff), "\(reasons(answer))")
+        #expect(pids.allSatisfy { kill($0, 0) == 0 })
+    }
+
+    /// Checks that hang run side by side, so several take no longer than one.
+    @Test func hangingSignInChecksRunAtTheSameTime() throws {
+        let t = try recheckHome(folders: ["spare", "other"], others: true)
+        try t.fake("hang-auth", "600")
+        var service = PickService(context: t.context)
+        service.signInCheckSeconds = 300
+        let pick = BackgroundCall { [service] in try service.pick(PickRequest(dryRun: true)) }
+        #expect(waitUntil { t.fakeLines("hang-auth.pids").count == 3 })
+        // One after another, the first would have been ended before the last began.
+        let pids = t.fakeLines("hang-auth.pids").compactMap(Int32.init)
+        #expect(pids.allSatisfy { kill($0, 0) == 0 })
+        for pid in pids { kill(pid, SIGTERM) }
+        let answer = try #require(pick.wait()).get()
+        #expect(answer.label == "tok", "\(answer.reason)")
+    }
+
+    /// With the limits a real pick has, checks that hang before the probes and under the lock cost
+    /// 10 seconds each time and leave their programs running, so the 20 seconds a sign-in may take
+    /// to end never count in a pick, and the whole pick ends well inside the 90 seconds callers wait.
+    @Test func hangingSignInChecksKeepAPickInsideWhatCallersWait() throws {
+        let t = try recheckHome(folders: ["spare", "other"], others: true)
+        try t.fake("hang-auth", "600")
+        defer {
+            for pid in t.fakeLines("hang-auth.pids").compactMap(Int32.init) { kill(pid, SIGTERM) }
+        }
+        let service = PickService(context: t.context)
+        #expect(service.signInCheckSeconds == 10)
+        let began = ContinuousClock.now
+        let answer = try service.pick(PickRequest(dryRun: true))
+        let took = began.duration(to: .now).components.seconds
+        #expect(answer.label == "tok", "\(answer.reason)")
+        // Two waits of 10 seconds and room for the rest: one grace of 20 would show here.
+        #expect(took < 35, "took \(took) seconds")
+        #expect(took < 90)
+    }
+
+    /// All checks under the pick lock share one end, so however many hang, the lock is let go
+    /// before another pick gives up its wait for it.
+    @Test func checksThatHangUnderTheLockLetItGoAtTheirSharedEnd() throws {
+        let folders = (1...Refresher.maxProbesAtOnce).map { "spare-\($0)" }
+        let t = try recheckHome(folders: folders, others: true)
+        // The pick leaves the programs of its stopped checks running.
+        defer {
+            for pid in t.fakeLines("hang-auth.pids").compactMap(Int32.init) { kill(pid, SIGTERM) }
+        }
+        let answer = try aroundAnEdit(t) {
+            try t.fake("hang-auth", "600")
+        } call: { base in
+            var service = base
+            service.signInCheckSeconds = 5
+            return try service.pick(PickRequest(dryRun: true))
+        }
+        #expect(answer.label == "tok", "\(answer.reason)")
+        let found = reasons(answer)
+        for label in ["main"] + folders { #expect(found[label] == Self.cutOff) }
+        // One more account than checks at once: the last had no time left, so none began for it.
+        #expect(t.fakeLines("hang-auth.pids").count <= Refresher.maxProbesAtOnce)
+        // A hold stays below the wait another pick gives up after.
+        let service = PickService(context: t.context)
+        #expect(service.signInCheckSeconds < service.lockWaitSeconds)
+    }
+
+    /// A reading another command stores while the checks under the lock run was made before the
+    /// launch, so the lease is dated after those checks.
+    @Test func aLeaseIsDatedAfterTheChecksUnderTheLock() throws {
+        let t = try recheckHome(folders: ["spare"], others: false)
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let log = t.home.appendingPathComponent(".ab-fake/args.log")
+        let calls: @Sendable () -> Int = {
+            let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            return text.components(separatedBy: "auth status").count - 1
+        }
+        let before = OSAllocatedUnfairLock(initialState: Int.max)
+        let answer = try aroundAnEdit(t) {
+            before.withLock { $0 = calls() }
+        } call: { base in
+            var service = base
+            service.clock = {
+                calls() > before.withLock { $0 } ? start.addingTimeInterval(8) : start
+            }
+            return try service.pick(PickRequest())
+        }
+        #expect(answer.label == "spare", "\(answer.reason)")
+        #expect(answer.pickedAt == start)
+        #expect(try openLeases(t).map(\.at) == [start.addingTimeInterval(8)])
+    }
+
+    /// A reset time that passes while a pick waits for its lock leaves the window empty, so the
+    /// account is read again once the pick has the lock, and judged on that reading. A pick that
+    /// treated the window as empty would pass the wrong account, so it never does.
+    @Test func aResetThatPassesInTheWaitIsReadAgainUnderTheLock() throws {
+        let (t, _) = try setUp([token("pool-a"), token("pool-b")])
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        try t.fakeProbe("ok.jsonl", now: start.addingTimeInterval(20))
+        for label in ["pool-a", "pool-b"] {
+            _ = try t.makeTokenFile(label: label, secret: Canaries.oauth())
+        }
+        // Only pool-a has a reset ahead that the wait passes.
+        try storeAged(t, "pool-a", at: start.addingTimeInterval(-60), reset: 10)
+        try storeAged(t, "pool-b", at: start.addingTimeInterval(-60))
+        let time = OSAllocatedUnfairLock(initialState: start)
+        let answer = try aroundAnEdit(t) {
+            time.withLock { $0 += 20 }
+        } call: { base in
+            var service = base
+            service.clock = { time.withLock { $0 } }
+            return try service.pick(PickRequest(dryRun: true))
+        }
+        #expect(answer.candidates.map(\.eligible) == [true, true], "\(reasons(answer))")
+        #expect(t.fakeLines("models.log").count == 1)
+    }
+
+    /// The read under the lock ends with the sign-in checks there, so a probe that hangs keeps
+    /// the lock for no longer than they would, and an account whose probe failed in this pick is
+    /// not read a second time.
+    @Test(arguments: [false, true])
+    func theReadUnderTheLockEndsAtTheSharedEnd(hangs: Bool) throws {
+        let (t, _) = try setUp([token("pool-a"), token("pool-b")])
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        try t.fakeProbe("ok.jsonl", now: start.addingTimeInterval(20))
+        for label in ["pool-a", "pool-b"] {
+            _ = try t.makeTokenFile(label: label, secret: Canaries.oauth())
+        }
+        try storeAged(t, "pool-a", at: start.addingTimeInterval(-60), reset: 10)
+        try storeAged(t, "pool-b", at: start.addingTimeInterval(-60))
+        if hangs { try t.fake("delay-haiku", "20") }
+        let time = OSAllocatedUnfairLock(initialState: start)
+        let began = ContinuousClock.now
+        let answer = try aroundAnEdit(t) {
+            time.withLock { $0 += 20 }
+        } call: { base in
+            var service = base
+            service.signInCheckSeconds = 2
+            service.clock = { time.withLock { $0 } }
+            return try service.pick(PickRequest(dryRun: true))
+        }
+        #expect(began.duration(to: .now).components.seconds < 12)
+        #expect(answer.label == "pool-b", "\(reasons(answer))")
+        #expect(
+            answer.candidates.map(\.eligible) == [!hangs, true], "\(reasons(answer))")
+    }
+
+    @Test func anAccountWhoseProbeFailedInThePickIsNotReadAgainUnderTheLock() throws {
+        let (t, _) = try setUp([token("pool-a")])
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        try t.fake("probe.exit", "1")
+        try t.fake("probe.jsonl", "")
+        try storeAged(t, "pool-a", at: start.addingTimeInterval(-3_600))
+        let answer = try aroundAnEdit(t) {
+        } call: { base in
+            var service = base
+            service.clock = { start }
+            return try service.pick(PickRequest(dryRun: true))
+        }
+        #expect(answer.label == nil, "\(answer.reason)")
+        #expect(t.fakeLines("models.log").count == 1)
+    }
+
+    /// Readings a few seconds short of the age limit are read again before a pick waits in line, so
+    /// they are not called a failed refresh once it has its turn.
+    @Test func aWaitForTheLockTurnsNoReadingTooOld() throws {
+        let (t, _) = try setUp([token("pool-a"), token("pool-b")])
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        try t.fakeProbe("ok.jsonl", now: start)
+        for label in ["pool-a", "pool-b"] {
+            _ = try t.makeTokenFile(label: label, secret: Canaries.oauth())
+            try storeAged(t, label, at: start.addingTimeInterval(-890))
+        }
+        let time = OSAllocatedUnfairLock(initialState: start)
+        let answer = try aroundAnEdit(t) {
+            time.withLock { $0 += 20 }
+        } call: { base in
+            var service = base
+            service.lockWaitSeconds = 30
+            service.clock = { time.withLock { $0 } }
+            return try service.pick(PickRequest(dryRun: true))
+        }
+        #expect(answer.candidates.map(\.eligible) == [true, true], "\(reasons(answer))")
+    }
+
+    /// Each check gets its own time from its start, or together the time of one, and a pick goes on
+    /// with the answer of a check that starts no program once that time is up; no more run at once
+    /// than a refresh runs probes.
+    @Test func eachSignInCheckHasItsOwnTimeAndNoneOutlivesTheSharedOne() throws {
+        var service = PickService(context: try TestHome().context)
+        let accounts = (0..<20).map { token("pool-\($0)") }
+        let running = OSAllocatedUnfairLock(initialState: (now: 0, most: 0))
+        // The answer of a check that has no time left is told by the end it finds: none is left.
+        let check: @Sendable (Account) -> (label: String, cut: Bool) = { account in
+            let cut = ChildDeadline.allowed(1_000) == 0
+            if !cut {
+                running.withLock {
+                    $0.now += 1
+                    $0.most = max($0.most, $0.now)
+                }
+                usleep(600_000)
+                running.withLock { $0.now -= 1 }
+            }
+            return (account.label, cut)
+        }
+        let own = service.signInChecks(accounts, check)
+        #expect(own.map(\.label) == accounts.map(\.label))
+        #expect(own.allSatisfy { !$0.cut }, "\(own.map(\.cut))")
+        #expect((2...Refresher.maxProbesAtOnce).contains(running.withLock { $0.most }))
+        // Two rounds of 8 fit in the shared time; the last 4 start with 0.3 seconds left.
+        service.signInCheckSeconds = 1.5
+        let shared = service.signInChecks(accounts, together: true, check).map(\.cut)
+        #expect(shared.prefix(16).allSatisfy { !$0 }, "\(shared)")
+        #expect(shared.suffix(4).allSatisfy { $0 }, "\(shared)")
+        // A check that outlasts its own time is answered as cut, and keeps running.
+        service.signInCheckSeconds = 0.2
+        #expect(service.signInChecks(accounts, check).allSatisfy { $0.cut })
     }
 
     @Test func unchangedSettingsGiveTheSameAnswerAndStartNoMoreChildren() throws {

@@ -35,18 +35,76 @@ struct AddCommand: ParsableCommand {
     )
     var kind: String?
 
-    @Option(name: .long, help: "A note for you: the email of the account. It is never checked.")
+    @Option(
+        name: .long,
+        help:
+            "The email of the account: a note for a token account, and the email a folder account must sign in with. Another account cannot have the same one."
+    )
     var email: String?
 
-    @Option(name: .long, help: "The last day of the account, like 2026-12-31.")
+    @Option(name: .long, help: "The last day of the account, as YYYY-MM-DD.")
     var ends: String?
 
     @Flag(
         name: .customLong("ending-soon"),
         help:
-            "Spend this account first, unless it has no 5-hour reading. Use it or --ends, not both."
+            "Spend this account first, once its 5-hour use is known or `no-limit five_hour` is set or detected. Use it or --ends, not both."
     )
     var endingSoon = false
+
+    /// An email has no white space and nothing `Display.safe` would change, and no other account
+    /// has it: the picks skip every account whose email is shared.
+    static func requireUsableEmail(
+        _ email: String, in config: Config, forLabel label: String?, engine: String
+    ) throws {
+        // Another engine's sign-in is its own program's, so no address of it is stored.
+        guard engine == Engine.claude else {
+            throw ToolError(Messages.appliesOnlyToClaude("email"))
+        }
+        guard email.contains("@"), email.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+            Display.safe(email, limit: .max) == email
+        else { throw ToolError("That is not an email address.") }
+        let lower = email.lowercased()
+        if let other = config.accounts.first(where: {
+            $0.label != label && $0.resolvedEngine == Engine.claude
+                && $0.email?.lowercased() == lower
+        }) {
+            throw ToolError(Messages.emailTaken(by: other.label))
+        }
+    }
+
+    /// A folder left by an account that was removed may hold its chats and its sign-in. Another
+    /// email than the one signed in there is refused. Any other answer, a failed check included,
+    /// adds the account and returns the sentence that says the old folder is used again.
+    static func checkEarlierFolder(context: ToolContext, label: String, email: String?) throws
+        -> String?
+    {
+        guard ConfigValidator.isValidLabel(label),
+            (try? ConfigStore(context: context).loadRequired())?.account(label) == nil,
+            FolderPaths.state(context: context, label: label) == .ready,
+            let folder = try? FolderPaths.configDir(context: context, label: label),
+            FolderPaths.mayHoldChats(folder)
+        else { return nil }
+        let safe = Display.safe(label, limit: 32)
+        var st = stat()
+        if lstat(folder.appendingPathComponent("sessions").path, &st) == 0,
+            (st.st_mode & S_IFMT) == S_IFLNK
+        {
+            throw ToolError(
+                "The folder of an earlier account '\(safe)' holds chats and a `sessions` link to shared sessions. Use another label, or delete that link yourself. Nothing was added."
+            )
+        }
+        if case .status(let status) = AuthStatusReader.read(
+            runner: ProviderSeam.make(context: context).runner, configDir: folder, timeout: 10),
+            status.loggedIn, let email, let actual = status.email,
+            email.lowercased() != actual.lowercased()
+        {
+            throw ToolError(
+                "The folder of an earlier account '\(safe)' holds the chats and the sign-in of another account. Use another label. Nothing was added."
+            )
+        }
+        return "An earlier account's folder and its chats are used again for '\(safe)'."
+    }
 
     func run() throws {
         let context = try ToolContext.current()
@@ -71,6 +129,10 @@ struct AddCommand: ParsableCommand {
         }
         let kind = try resolvedKind()
         let codexFolder = engine == Engine.codex && kind == Kind.folder
+        // Before the pick lock, since the check starts `claude`.
+        let earlierFolder =
+            kind == Kind.folder && !codexFolder && engine == Engine.claude
+            ? try Self.checkEarlierFolder(context: context, label: label, email: email) : nil
         var probeLocks: [FileLock] = []
         defer { for lock in probeLocks { lock.release() } }
         var madeFolder = false
@@ -80,11 +142,16 @@ struct AddCommand: ParsableCommand {
         try TokenAccounts.updateConfig(context: context, backup: true) { config in
             guard ConfigValidator.isValidLabel(label) else {
                 throw ToolError(
-                    "Label '\(Display.safe(label))' is not valid. Use 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit."
+                    "Label '\(Display.typed(label))' is not valid. Use 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit."
                 )
             }
             guard config.account(label) == nil else {
-                throw ToolError("Label '\(Display.safe(label))' is already used.")
+                // An end option typed for a label that exists is meant for that account.
+                let end =
+                    ends != nil || endingSoon
+                    ? " To change its end, run `agent-balancer config set \(label) ends <date>` or `agent-balancer config set \(label) ending-soon true`."
+                    : ""
+                throw ToolError("Label '\(Display.typed(label))' is already used.\(end)")
             }
             guard Kind.addable.contains(kind) || engine != Engine.claude else {
                 throw ToolError(
@@ -113,6 +180,10 @@ struct AddCommand: ParsableCommand {
             // A token file left by an earlier account of this label is never taken over, and one
             // the tool cannot check may be such a file; one check decides both.
             if try TokenStore.requireCheckedForAdd(context: context, label: label) {
+                // `remove` cannot clear a link or another entry that is no token file.
+                if TokenStore.holdsNoTokenFileButAnEntry(context: context, label: label) {
+                    throw ToolError(TokenStore.notAFileText(label: label))
+                }
                 throw ToolError(
                     "A token file from an earlier account '\(Display.safe(label))' is still saved. Run `agent-balancer remove \(label)` in Terminal first, then add it again."
                 )
@@ -128,11 +199,11 @@ struct AddCommand: ParsableCommand {
                         FolderPaths.refusalText(context: context, label: label, orRemove: false))
                 }
             }
-            if let email, !email.contains("@") || email.contains(" ") {
-                throw ToolError("That is not an email address.")
+            if let email {
+                try Self.requireUsableEmail(email, in: config, forLabel: nil, engine: engine)
             }
             if let ends, !ConfigValidator.isTodayOrLater(ends) {
-                throw ToolError("ends must be today or a later date, like 2026-12-31.")
+                throw ToolError("ends must be YYYY-MM-DD, today or later.")
             }
             if ends != nil, endingSoon {
                 throw ToolError(
@@ -191,10 +262,17 @@ struct AddCommand: ParsableCommand {
             )
         } else if kind == Kind.folder {
             let dir = try FolderPaths.configDir(context: context, label: label)
+            if let earlierFolder { print(earlierFolder) }
             print("Added '\(Display.safe(label))' as a folder account in the pool.")
             print("Its folder is \(context.display(dir)). Next:")
-            print("  1. agent-balancer link \(label)")
-            print("  2. agent-balancer login \(label)")
+            // With no email its sign-in can never be confirmed, so setting it comes first.
+            var step = 1
+            if email == nil {
+                print("  1. agent-balancer config set \(label) email <address>")
+                step += 1
+            }
+            print("  \(step). agent-balancer link \(label)")
+            print("  \(step + 1). agent-balancer login \(label)")
             print("Note: \(Messages.notCarriedOver)")
             print(Messages.oneAccountPerFolder)
         } else {

@@ -33,6 +33,38 @@ import Testing
         #expect(tile.contains("guard points > 0, points < opticalBelow else { return (17, 26) }"))
     }
 
+    /// A ratio as the other contrast tests print it.
+    static func shown(_ ratio: Double) -> String { String(format: "%.2f", ratio) }
+
+    /// The tile drawn at full size, read where it meets the header glass and where the face meets
+    /// the tile. Each ratio is pinned so a lighter or darker copper in Icons.swift fails here.
+    @Test func theTileAndItsFaceKeepTheirContrastAgainstTheHeaderGlass() throws {
+        try AppSurfaceTests.withRenderRoot { root in
+            let repo = root.appendingPathComponent("repo")
+            let (status, _) = try AppSurfaceTests.renderFlag(
+                ["--render", "build/r"], cwd: repo, home: root.appendingPathComponent("home"))
+            try #require(status == 0)
+            let picture = try PNGPixels(repo.appendingPathComponent("build/r/tile-1024.png"))
+            try #require(picture.width == 1024)
+            // The tile spans 100 to 924 down the middle; the face's upper blocks start at 205.
+            let lowerEdge = picture.color(512, 915)
+            let topEdge = picture.color(512, 105)
+            let aboveFace = picture.color(365, 200)
+            let face = picture.color(365, 250)
+            func glass(_ mode: String) throws -> RGBA {
+                try #require(
+                    try LookContrastTests.allSurfaces(mode).first { $0.name == "panel top" }
+                ).color
+            }
+            let light = RGBA.contrast(lowerEdge, try glass("light"))
+            #expect(light >= 3, "the lower edge on the light header glass: \(Self.shown(light)):1")
+            let dark = RGBA.contrast(topEdge, try glass("dark"))
+            #expect(dark >= 2, "the tile on the dark header glass: \(Self.shown(dark)):1")
+            let inner = RGBA.contrast(face, aboveFace)
+            #expect(inner >= 1.9, "the face on the tile: \(Self.shown(inner)):1")
+        }
+    }
+
     @Test func theEyesAndChevronsReadAtThreeToOneOnTheFaceAtEverySize() throws {
         try AppSurfaceTests.withRenderRoot { root in
             let repo = root.appendingPathComponent("repo")
@@ -51,7 +83,9 @@ import Testing
                 // Each half of the bar's middle row holds one eye.
                 for (from, to) in [(270.0, 512.0), (512.0, 754.0)] {
                     let eye = (Int(from * k)..<Int(to * k)).map { picture.color($0, Int(530 * k)) }
-                    #expect(strongest(eye) >= 3, "\(points) points: an eye at \(strongest(eye)):1")
+                    #expect(
+                        strongest(eye) >= 3,
+                        "\(points) points: an eye at \(Self.shown(strongest(eye))):1")
                 }
                 // A column through each chevron's peak, inside its block of the face.
                 for (x, from, to) in [
@@ -62,7 +96,7 @@ import Testing
                     }
                     #expect(
                         strongest(chevron) >= 3,
-                        "\(points) points: a chevron at \(strongest(chevron)):1")
+                        "\(points) points: a chevron at \(Self.shown(strongest(chevron))):1")
                 }
             }
         }

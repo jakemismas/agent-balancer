@@ -112,3 +112,124 @@ extension TerminalForeground {
         for sig in held { signal(sig, SIG_DFL) }
     }
 }
+
+/// Passes Ctrl-C and Ctrl-\ on to a session that holds no terminal. The session runs in a group of
+/// its own, which the keys never reach, so with input from a pipe or a file they would end the tool
+/// and leave the session running. While the session runs, the tool takes each key and sends it to
+/// the session's group instead, and keeps waiting for the session's status.
+final class SessionKeys: @unchecked Sendable {
+    /// The signals the terminal sends for Ctrl-C and Ctrl-\.
+    static let keys: [Int32] = [SIGINT, SIGQUIT]
+
+    private let sources: [DispatchSourceSignal]
+    private let restored: [Int32]
+
+    private init(sources: [DispatchSourceSignal], restored: [Int32]) {
+        self.sources = sources
+        self.restored = restored
+    }
+
+    /// Starts passing the keys on to the group of the session started as `pid`. Nil when the
+    /// session is in the tool's own group, which gets the keys already, and for a key the tool was
+    /// started ignoring, as under `nohup`, which stays ignored.
+    static func begin(session pid: pid_t) -> SessionKeys? {
+        let group = getpgid(pid)
+        guard pid > 0, group > 0, group != getpgrp() else { return nil }
+        var sources: [DispatchSourceSignal] = []
+        var restored: [Int32] = []
+        for key in keys {
+            var current = sigaction()
+            guard sigaction(key, nil, &current) == 0, current.__sigaction_u.__sa_handler == nil
+            else { continue }
+            // A handler, unlike an ignored signal, goes back to the default in each child.
+            signal(key) { _ in }
+            let source = DispatchSource.makeSignalSource(
+                signal: key, queue: DispatchQueue(label: "agent-balancer.session-keys"))
+            source.setEventHandler { _ = kill(-group, key) }
+            source.resume()
+            sources.append(source)
+            restored.append(key)
+        }
+        return sources.isEmpty ? nil : SessionKeys(sources: sources, restored: restored)
+    }
+
+    /// Stops passing the keys on and puts each back to its default action.
+    func end() {
+        for source in sources { source.cancel() }
+        for key in restored { signal(key, SIG_DFL) }
+    }
+}
+
+/// Passes a stop of the session that holds the terminal on to the shell above the tool, and the
+/// continue back. Ctrl-Z stops the session alone, and the tool, which only waits for the session
+/// to end, would keep the terminal for good. On a stop the tool takes the terminal back and stops
+/// its own group, so a shell that controls jobs gives its prompt back; when the shell continues the
+/// tool in the foreground, the session gets the terminal again and is continued. With no such shell
+/// the tool's group is the shell's own, nobody could continue the session, and the tool continues
+/// it at once.
+final class SessionStops: @unchecked Sendable {
+    private let session: pid_t
+    private let own: pid_t
+    private let controlsJobs: Bool
+    private let lock = NSLock()
+    private var parked = false
+    private var sources: [DispatchSourceSignal] = []
+
+    private init(session: pid_t, own: pid_t, controlsJobs: Bool) {
+        self.session = session
+        self.own = own
+        self.controlsJobs = controlsJobs
+    }
+
+    /// Starts watching the session whose terminal `terminal` holds.
+    static func begin(_ terminal: TerminalForeground) -> SessionStops {
+        let own = terminal.own
+        // A shell that controls jobs puts the tool in a group other than its own.
+        let stops = SessionStops(
+            session: terminal.session, own: own, controlsJobs: getpgid(getppid()) != own)
+        let queue = DispatchQueue(label: "agent-balancer.session-stops")
+        for (sig, handler) in [
+            (SIGCHLD, { stops.childChanged() }), (SIGCONT, { stops.toolContinued() }),
+        ] {
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: queue)
+            source.setEventHandler(handler: handler)
+            source.resume()
+            stops.sources.append(source)
+        }
+        return stops
+    }
+
+    func end() {
+        for source in sources { source.cancel() }
+    }
+
+    /// Looks for a stop of the session. Only stops are asked for, so the end of the session is
+    /// left to the wait that collects its status.
+    private func childChanged() {
+        var info = siginfo_t()
+        guard waitid(P_PID, id_t(session), &info, WSTOPPED | WNOHANG) == 0,
+            info.si_pid == session
+        else { return }
+        guard controlsJobs else {
+            kill(-session, SIGCONT)
+            return
+        }
+        lock.lock()
+        parked = true
+        lock.unlock()
+        _ = TerminalForeground.setForeground(own)
+        kill(-own, SIGTSTP)
+    }
+
+    /// The tool runs again after a stop: the session gets the terminal back when the tool is the
+    /// foreground job, as after `fg`, and is continued either way.
+    private func toolContinued() {
+        lock.lock()
+        let was = parked
+        parked = false
+        lock.unlock()
+        guard was else { return }
+        if tcgetpgrp(STDIN_FILENO) == own { _ = TerminalForeground.setForeground(session) }
+        kill(-session, SIGCONT)
+    }
+}

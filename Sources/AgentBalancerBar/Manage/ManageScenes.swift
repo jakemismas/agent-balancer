@@ -17,18 +17,18 @@ enum ManageScenes {
               "fullLogin": true, "planTier": "max_20x", "state": "ok", "weekly": null },
             { "label": "personal", "email": "personal@example.com", "role": "pool", "kind": "token",
               "fullLogin": false, "state": "ok", "weekly": null,
-              "loginExpiresAt": "2027-10-27T10:00:00Z", "loginExpiresSource": "estimate" },
+              "loginExpiresAt": "2027-10-27T10:00:00Z", "loginExpiresSource": "estimate", "signIn": { "level": "ok", "endsAt": "2027-10-27T10:00:00Z", "endsSource": "token-estimate" } },
             { "label": "lab", "email": "lab@example.com", "role": "pool", "kind": "token",
               "fullLogin": false, "state": "ok", "weekly": null,
-              "loginExpiresAt": "2027-11-09T21:13:00Z", "loginExpiresSource": "estimate" },
+              "loginExpiresAt": "2027-11-09T21:13:00Z", "loginExpiresSource": "estimate", "signIn": { "level": "ok", "endsAt": "2027-11-09T21:13:00Z", "endsSource": "token-estimate" } },
             { "label": "spare-a", "email": "spare-a@example.com", "role": "pool", "kind": "token",
               "fullLogin": false, "endsAt": "2026-11-16", "state": "ok", "weekly": null,
-              "loginExpiresAt": "2027-11-02T10:00:00Z", "loginExpiresSource": "estimate" },
+              "loginExpiresAt": "2027-11-02T10:00:00Z", "loginExpiresSource": "estimate", "signIn": { "level": "ok", "endsAt": "2027-11-02T10:00:00Z", "endsSource": "token-estimate" } },
             { "label": "spare-b", "email": "spare-b@example.com", "role": "pool", "kind": "token",
               "fullLogin": false, "endingSoon": true, "state": "error",
               "stateSince": "2026-11-09T20:40:00Z",
-              "error": { "code": "login_rejected", "text": "Login rejected, or the plan has ended. Sign in again in Terminal; if it will not sign in, the plan has ended." },
-              "loginExpiresAt": "2027-03-02T20:00:00Z", "loginExpiresSource": "estimate",
+              "error": { "code": "login_rejected", "text": "Login rejected. Sign in again in Terminal; if it will not sign in, the plan has ended." },
+              "loginExpiresAt": "2027-03-02T20:00:00Z", "loginExpiresSource": "estimate", "signIn": { "level": "error", "endsAt": "2027-03-02T20:00:00Z", "endsSource": "token-estimate", "command": "agent-balancer login spare-b" },
               "weekly": null } ] }
         """
 
@@ -54,7 +54,8 @@ enum ManageScenes {
               "fullLogin": true, "configDir": "~/.agent-balancer/accounts/spare-b/.claude",
               "linked": true, "endingSoon": true, "signInCheck": "signed_out", "state": "error",
               "stateSince": "2026-11-09T20:40:00Z",
-              "error": { "code": "login_rejected", "text": "Login rejected, or the plan has ended. Sign in again in Terminal; if it will not sign in, the plan has ended." },
+              "error": { "code": "login_rejected", "text": "Login rejected. Sign in again in Terminal; if it will not sign in, the plan has ended." },
+              "signIn": { "level": "error", "command": "agent-balancer login spare-b" },
               "weekly": null } ] }
         """
 
@@ -88,7 +89,8 @@ enum ManageScenes {
             WindowFrame {
                 ManageContent(
                     rows: rows, selection: selected?.label, panel: panel, notice: nil, bar: bar,
-                    offReason: nil, canAdd: true, removeEnabled: panel?.remove?.enabled ?? false,
+                    offReason: nil, now: RenderScenes.now, canAdd: true,
+                    removeEnabled: panel?.remove?.enabled ?? false,
                     endsDate: .constant("2026-11-16"), actions: ManageActions())
             })
     }
@@ -106,7 +108,7 @@ enum ManageScenes {
               "fullLogin": true, "configDir": "~/.agent-balancer/accounts/spare-b/.claude",
               "linked": false, "signInCheck": null, "state": "error",
               "stateSince": "2026-11-09T21:10:00Z",
-              "error": { "code": "not_linked", "text": "Settings not shared. Run `agent-balancer link spare-b` in Terminal." },
+              "error": { "code": "not_linked", "text": "Settings not shared. Press Share settings in Manage accounts, or run `agent-balancer link spare-b` in Terminal." },
               "weekly": null } ] }
         """
 
@@ -132,7 +134,7 @@ enum ManageScenes {
     @MainActor static func removeSheet() -> AnyView {
         var draft = RemoveDraft(
             label: "spare-a",
-            text: "It stops getting workers and its token file is deleted. Its chats stay.")
+            text: "No new chat starts on it, and its token file is deleted. Its chats stay.")
         draft.typed = "spare-a"
         return AnyView(
             RemoveSheetContent(
@@ -153,7 +155,7 @@ enum ManageScenes {
 
     @MainActor static func sharingSheet() -> AnyView {
         AnyView(
-            SharingSheetContent(
+            ConfirmSheetContent(
                 sheet: ManageBuilder.sharingSheet(
                     SharingDraft(label: "spare-a", on: true), accounts: snapshot(sharingFolder)),
                 canConfirm: true
@@ -206,12 +208,16 @@ enum ManageScenes {
         }
         let bar = ManageBar(
             command: "agent-balancer login lab --browser", ok: false,
-            text: "Error wrong_account: Folder is logged in as another account.", at: barTime)
+            text:
+                "Error wrong_account: Folder is logged in as another account. "
+                + "Run `agent-balancer login lab` in Terminal; it says what to do next.",
+            at: barTime)
         return AnyView(
             WindowFrame {
                 ManageContent(
                     rows: rows, selection: "lab", panel: panel, notice: nil, bar: bar,
-                    offReason: nil, canAdd: true, removeEnabled: panel?.remove?.enabled ?? false,
+                    offReason: nil, now: RenderScenes.now, canAdd: true,
+                    removeEnabled: panel?.remove?.enabled ?? false,
                     endsDate: .constant("2026-11-16"), actions: ManageActions())
             })
     }
@@ -229,9 +235,10 @@ enum ManageScenes {
               "weekly": null },
             { "label": "lab", "email": "-lab@example.com", "role": "pool", "kind": "folder",
               "fullLogin": true, "configDir": "~/.agent-balancer/accounts/lab/.claude",
-              "linked": true, "signInCheck": "signed_out", "state": "error",
+              "linked": true, "sessionsShared": true, "signInCheck": "signed_out", "state": "error",
               "stateSince": "2026-11-09T20:40:00Z",
               "error": { "code": "login_rejected", "text": "Login rejected. Run `agent-balancer login lab` in Terminal." },
+              "signIn": { "level": "error", "command": "agent-balancer login lab" },
               "weekly": null } ] }
         """
 

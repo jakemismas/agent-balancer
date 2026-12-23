@@ -41,6 +41,17 @@ if [ "$1" = "-p" ] && [ -z "$trust" ]; then
 fi
 
 if [ -f "$dir/delay" ]; then sleep "$(cat "$dir/delay")"; fi
+# A probe that renews the sign-in: it works on for the staged tenths of a second even after a
+# terminate signal, notes the signal, writes `saved` to renewal.log and then fails.
+if [ "$1" = "-p" ] && [ -z "$trust" ] && [ -f "$dir/renew-probe" ]; then
+  trap 'printf "terminated\n" >> "$dir/renewal.log"' TERM
+  n=0
+  # Read once: a signal that ends a read inside the loop would end the loop too.
+  tenths="$(cat "$dir/renew-probe")"
+  while [ "$n" -lt "$tenths" ]; do sleep 0.1; n=$((n + 1)); done
+  printf 'saved\n' >> "$dir/renewal.log"
+  exit 1
+fi
 if [ -f "$dir/stderr.txt" ]; then cat "$dir/stderr.txt" >&2; fi
 # Noise a test staged for every call but a probe, printed after the call's own answer.
 if [ "$1" != "-p" ] && [ -f "$dir/noise.out" ]; then
@@ -136,7 +147,7 @@ fi
 
 case "$1" in
   --version)
-    if [ -f "$dir/version.txt" ]; then cat "$dir/version.txt"; else echo "2.1.0 (Claude Code)"; fi
+    if [ -f "$dir/version.txt" ]; then cat "$dir/version.txt"; else echo "2.1.341 (Claude Code)"; fi
     exit 0
     ;;
   --help)
@@ -173,9 +184,27 @@ case "$1" in
       printf '%s\n' "$$" >> "$dir/hang-auth.pids"
       exec sleep "$hang"
     fi
+    # A check that renews the sign-in: it works on for the staged tenths of a second even after a
+    # terminate signal, notes the signal, and then writes `saved` to renewal.log.
+    if [ -f "$dir/renew-auth" ]; then
+      trap 'printf "terminated\n" >> "$dir/renewal.log"' TERM
+      n=0
+      # Read once: a signal that ends a read inside the loop would end the loop too.
+      tenths="$(cat "$dir/renew-auth")"
+      while [ "$n" -lt "$tenths" ]; do sleep 0.1; n=$((n + 1)); done
+      printf 'saved\n' >> "$dir/renewal.log"
+    fi
     # The first check after the test staged a hold takes it, says so and waits until the test
     # lets it go, at most five minutes; the rename hands the hold to one check only.
-    if [ -f "$dir/hold-auth" ] && mv "$dir/hold-auth" "$dir/held-auth" 2>/dev/null; then
+    # With a number in the file, that many checks answer first and the next one is held.
+    skip=""
+    if [ -f "$dir/hold-auth" ]; then skip="$(cat "$dir/hold-auth")"; fi
+    if [ -n "$skip" ] && [ "$(grep -c '^auth status' "$dir/args.log")" -le "$skip" ]; then
+      skip="wait"
+    else
+      skip=""
+    fi
+    if [ -z "$skip" ] && [ -f "$dir/hold-auth" ] && mv "$dir/hold-auth" "$dir/held-auth" 2>/dev/null; then
       n=0
       while [ ! -f "$dir/go-auth" ] && [ "$n" -lt 3000 ]; do sleep 0.1; n=$((n + 1)); done
     fi

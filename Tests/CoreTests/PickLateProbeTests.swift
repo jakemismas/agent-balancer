@@ -38,7 +38,10 @@ import Testing
         }
         try ReadingStore(context: context).record(
             fresh, label: pool.label, callsHook: false, fable: config.fable, now: now)
-        return (t, PickService(context: context))
+        var service = PickService(context: context)
+        // A held sign-in check ends when its test lets it go, not at the pick's own limit.
+        service.signInCheckSeconds = 300
+        return (t, service)
     }
 
     /// Sets the pick deadline back to its default, so a pick that is not part of a forced order
@@ -269,6 +272,45 @@ import Testing
         #expect(candidate.reason == "login rejected")
     }
 
+    @Test func aSignedOutCheckAPickMadeBeforeASignInDoesNotUndoItWhenItIsWrittenLate() throws {
+        let folders = FolderAccountsTests()
+        let (t, context) = try folders.setUp()
+        _ = try folders.link(context)
+        let folder = try FolderPaths.configDir(context: context, label: "spare")
+        // The fake reads `spare` as signed out when the pick checks it.
+        try t.fake("auth-folder-spare.json", #"{"loggedIn":false,"authMethod":"none"}"#)
+        var service = PickService(context: context)
+        service.lockWaitSeconds = 300
+        let lock = try #require(
+            try NoFollowWriter(root: context.dataRoot).acquireLock(
+                folders: Layout.locksFolders, name: Layout.pickLockName, wait: 0))
+        var holding = true
+        defer { if holding { lock.release() } }
+        let taken = try #require(pickLockChanged(t))
+        let pick = PickInBackground(service, PickRequest(caller: .launcher))
+        // The pick has checked `spare` and waits at the lock.
+        try #require(waitUntil { cameToItsLock(t, since: taken) })
+        // A check is dated to the second, so the sign-in must fall in a later one.
+        sleep(2)
+        let account = try #require(
+            try ConfigStore(context: context).loadRequired().account("spare"))
+        let status = AuthStatus(
+            loggedIn: true, email: account.email, planTier: "max_20x",
+            loginExpiresAt: Date().addingTimeInterval(30 * 86_400), configDirectory: folder.path)
+        var signedIn = AuthObservation(
+            FolderKind.evaluate(status, account: account, folder: folder, now: Date()), now: Date())
+        signedIn.newSignIn = true
+        StatusBuilder.rebuildQuietly(
+            context: context, observations: StatusObservations(auth: ["spare": signedIn]))
+        lock.release()
+        holding = false
+        _ = try #require(pick.wait()).get()
+        // The pick's own, older, signed-out check did not replace the sign-in.
+        let document = try #require(try StatusBuilder.rebuild(context: context))
+        let row = try #require(document.accounts.first { $0.label == "spare" })
+        #expect(row.error == nil && row.signInCheck == "signed_in")
+    }
+
     @Test func aPicksOwnPlainProbeRejectedAfterItsDeadlineKeepsTheTokenOutAndIsRecorded() throws {
         let (t, base) = try setUp(fableFixture: "fable.jsonl")
         // An hour old, so a pick runs the plain probe; the token's probe is rejected.
@@ -312,9 +354,45 @@ import Testing
         #expect(next.candidates.first?.reason == "login rejected")
         #expect(t.fakeLines("models.log").count == probes)
         _ = try HookRecord(context: t.context).readSettings()
-        #expect(throws: ToolError(Messages.probeLoginRejected, code: .loginRejected)) {
+        #expect(throws: ToolError(Messages.folderLoginRejected(pool.label), code: .loginRejected)) {
             try PickService(context: t.context).prepareRun(label: pool.label, arguments: [])
         }
+    }
+
+    @Test func aPicksOwnPlainProbeThatWorksAfterItsDeadlineIsRecordedAsCheckFailed() throws {
+        let (t, base) = try setUp(fableFixture: "fable.jsonl")
+        // An hour old, so a pick runs the plain probe, which works but comes after the deadline.
+        let store = ReadingStore(context: t.context)
+        var old = try #require(try store.load(label: pool.label))
+        old.readAt = old.readAt.addingTimeInterval(-3600)
+        try store.save(old, label: pool.label)
+        var service = base
+        service.lockWaitSeconds = 300
+        try t.fake("hold-\(pool.label)", "")
+        defer { try? t.fake("go-\(pool.label)", "") }
+        let (lock, taken) = try holdPickLock(t)
+        var holding = true
+        defer { if holding { lock.release() } }
+        let pick = PickInBackground(service, PickRequest(caller: .launcher))
+        try #require(waitUntil { held(t) })
+        try #require(waitUntil { cameToItsLock(t, since: taken) })
+        try t.fake("go-\(pool.label)", "")
+        // A probe's result is heard before the account's probe lock is let go.
+        let probeLock = try #require(
+            try NoFollowWriter(root: t.context.dataRoot).acquireLock(
+                folders: Layout.locksFolders, name: Layout.lockName(pool.label), wait: 300))
+        probeLock.release()
+        lock.release()
+        holding = false
+        _ = try #require(pick.wait()).get()
+        // Only a rejection that comes late is taken from the late results: a probe that works
+        // after the deadline did not answer the pick, so the status holds the check as failed.
+        let data = try #require(
+            try NoFollowReader(root: t.context.dataRoot).read(
+                folders: Layout.stateFolders, name: "current.json"))
+        let entry = try #require(
+            try EventLog.decoder().decode(CurrentFile.self, from: data).accounts[pool.label])
+        #expect(entry.probeError?.code == "check_failed", "\(String(describing: entry.probeError))")
     }
 }
 

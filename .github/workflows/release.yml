@@ -58,7 +58,7 @@ jobs:
           fi
           # gh release create keeps a tag that already exists, whatever commit it names.
           if ! tag_refs="$(git ls-remote --tags origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}")"; then
-            echo "Could not list the tags on origin." >&2
+            echo "Could not list the tags on origin for v$VERSION." >&2
             exit 1
           fi
           tag_commit="$(awk -v ref="refs/tags/v$VERSION" '$2 == ref { tag = $1 } $2 == ref "^{}" { peeled = $1 } END { print (peeled != "" ? peeled : tag) }' <<<"$tag_refs")"
@@ -66,10 +66,26 @@ jobs:
             echo "Tag v$VERSION already exists on origin at $tag_commit, not at $SHA, the commit this run builds." >&2
             exit 1
           fi
+          # A final release is built from the commit that its last release candidate passed the smoke on.
+          if [ "$PRERELEASE" = "false" ]; then
+            if ! rc_refs="$(git ls-remote --tags origin "refs/tags/v$VERSION-rc*")"; then
+              echo "Could not list the tags on origin." >&2
+              exit 1
+            fi
+            rc_commit="$(awk -v prefix="refs/tags/v$VERSION-rc" 'index($2, prefix) == 1 { name = $2; peeled = (name ~ /\^\{\}$/); sub(/\^\{\}$/, "", name); n = substr(name, length(prefix) + 1) + 0; if (peeled || !(n in found)) found[n] = $1; if (n > top) top = n } END { if (top > 0) print found[top] }' <<<"$rc_refs")"
+            if [ -z "$rc_commit" ]; then
+              echo "No release candidate of v$VERSION exists on origin. Publish a prerelease first." >&2
+              exit 1
+            fi
+            if [ "$rc_commit" != "$SHA" ]; then
+              echo "The last release candidate of v$VERSION is at $rc_commit, not at $SHA, the commit this run builds." >&2
+              exit 1
+            fi
+          fi
       - name: Record the toolchain
         run: swift --version
       - name: Install gitleaks
-        run: brew install gitleaks
+        run: scripts/install-gitleaks.sh
       - name: Check
         run: scripts/check.sh
       - name: Package
@@ -129,7 +145,7 @@ jobs:
         run: |
           # A tag made at another commit while the run built stops it here, before it publishes.
           if ! tag_refs="$(git ls-remote --tags origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}")"; then
-            echo "Could not list the tags on origin." >&2
+            echo "Could not list the tags on origin for v$VERSION." >&2
             exit 1
           fi
           tag_commit="$(awk -v ref="refs/tags/v$VERSION" '$2 == ref { tag = $1 } $2 == ref "^{}" { peeled = $1 } END { print (peeled != "" ? peeled : tag) }' <<<"$tag_refs")"
@@ -146,3 +162,13 @@ jobs:
             build/release/agent-balancer-*-arm64.tar.gz \
             build/release/SHA256SUMS \
             build/release/agent-balancer.rb
+          # A tag made at another commit during the upload shows here, after the release exists.
+          if ! tag_refs="$(git ls-remote --tags origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}")"; then
+            echo "Could not list the tags on origin for v$VERSION." >&2
+            exit 1
+          fi
+          tag_commit="$(awk -v ref="refs/tags/v$VERSION" '$2 == ref { tag = $1 } $2 == ref "^{}" { peeled = $1 } END { print (peeled != "" ? peeled : tag) }' <<<"$tag_refs")"
+          if [ "$tag_commit" != "$SHA" ]; then
+            echo "After the release was created, tag v$VERSION is on origin at '$tag_commit', not at $SHA, the commit this run built." >&2
+            exit 1
+          fi

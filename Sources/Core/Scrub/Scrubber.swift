@@ -14,7 +14,14 @@ public enum Scrubber {
             + ")[A-Za-z0-9_-]*")
     private static let uuid = try! NSRegularExpression(
         pattern: "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-    static let userPath = homePathRule(ownName: Env.userDatabaseHome().flatMap(homeName(in:)))
+    static let userPath = homePathRule(
+        ownName: ownHomeName(record: Env.userDatabaseHome(), environment: Env.snapshot()))
+
+    /// The folder name of the user's own home: the user record's, or HOME's when the record names
+    /// no folder under `/Users`.
+    static func ownHomeName(record: String?, environment: [String: String]) -> String? {
+        record.flatMap(homeName(in:)) ?? environment["HOME"].flatMap(homeName(in:))
+    }
 
     /// `/Users/<name>` up to the first slash, whitespace, quote or backslash. For the user's own
     /// home folder the whole name goes first, so a space in it does not cut the redaction short.

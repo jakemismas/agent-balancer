@@ -21,6 +21,7 @@ public enum MCPSetup {
         """
         # Claude Code: run this line in your own terminal.
         claude mcp add --scope user agent-balancer -- \(program) mcp
+        # A folder account keeps its own list: run the line once more for each, with CLAUDE_CONFIG_DIR='<its folder>' in front.
 
         # Codex: add these lines to ~/.codex/config.toml yourself.
         [mcp_servers.agent-balancer]

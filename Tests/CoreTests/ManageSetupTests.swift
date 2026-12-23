@@ -371,6 +371,7 @@ import Testing
         #expect(vm.canAdd && vm.setup == nil)
         vm.openAdd()
         #expect(vm.add != nil)
+        vm.add?.kind = Kind.token
         vm.add?.label = "lab"
         await vm.submitAdd()
         #expect(fake.calls() == ["add lab"])

@@ -34,7 +34,12 @@ public struct CodexRunner: Sendable {
         } catch let error as ToolError
             where error.message.hasPrefix("The codex program was not found")
         {
-            throw ToolError(error.message + " " + Self.installHint, code: error.code)
+            // The generic sentence stays out: the engine's own hint is the one install step.
+            let searchedIn =
+                error.message.components(separatedBy: " Install").first ?? error.message
+            throw ToolError(
+                searchedIn + " " + Self.installHint + " Then run `agent-balancer refresh`.",
+                code: error.code)
         }
     }
 

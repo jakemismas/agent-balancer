@@ -274,6 +274,36 @@ import Testing
         #expect(try destination(context, "CLAUDE.md") == nil)
     }
 
+    @Test func repairKeepsALinkWhoseSourceCannotBeChecked() throws {
+        let (t, context) = try setUp()
+        defer { withExtendedLifetime(t) {} }
+        _ = try link(context)
+        let source = t.home.appendingPathComponent(".claude/CLAUDE.md")
+        let before = try destination(context, "CLAUDE.md")
+        let manifest = HookRecord(context: context).entries(for: "spare")
+        #expect(try chmodTool(["-h", "+a", NSUserName() + " deny readattr", source.path]) == 0)
+        defer { _ = try? chmodTool(["-h", "-N", source.path]) }
+        let config = try ConfigStore(context: context).loadRequired()
+        let plan = try Linker.plan(context: context, config: config, label: "spare", repair: true)
+        #expect(plan.conflicts.contains { $0.contains("cannot be checked") }, "\(plan.conflicts)")
+        #expect(plan.items.allSatisfy { $0.action != .drop })
+        #expect(try destination(context, "CLAUDE.md") == before)
+        #expect(HookRecord(context: context).entries(for: "spare") == manifest)
+    }
+
+    @Test func aSourceNoLinkListsThatCannotBeCheckedIsNotAnOkFolder() throws {
+        let (t, context) = try setUp()
+        defer { withExtendedLifetime(t) {} }
+        let source = t.home.appendingPathComponent(".claude/CLAUDE.md")
+        try FileManager.default.removeItem(at: source)
+        _ = try link(context)
+        try "notes".write(to: source, atomically: true, encoding: .utf8)
+        #expect(try chmodTool(["-h", "+a", NSUserName() + " deny readattr", source.path]) == 0)
+        defer { _ = try? chmodTool(["-h", "-N", source.path]) }
+        let facts = Verifier.linkFacts(context: context, label: "spare")
+        #expect(facts.verdict != .ok, "\(facts.verdict)")
+    }
+
     @Test func unlinkRemovesOnlyTheRecordedLinksAndKeepsAFile() throws {
         let (t, context) = try setUp()
         defer { withExtendedLifetime(t) {} }
@@ -293,6 +323,36 @@ import Testing
         #expect(try destination(context, "settings.json") == nil)
         #expect(!HookRecord(context: context).isLinked("spare"))
         #expect(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test func unlinkOnAFullDiskSaysTheLinksAreGoneAndTheSameCommandFinishesIt() throws {
+        let (t, context) = try setUp()
+        defer { withExtendedLifetime(t) {} }
+        _ = try link(context)
+        let folder = try accountFolder(context)
+        let shown = HookRecord(context: context).linkState(for: "spare")
+        // The record lives in the data folder itself, so a write there fails while the links go.
+        let data = context.dataRoot.path
+        #expect(chmod(data, 0o500) == 0)
+        defer { _ = chmod(data, 0o700) }
+        var said: String?
+        do {
+            _ = try Linker.removeLinks(context: context, label: "spare", expecting: shown)
+        } catch {
+            said = (error as? ToolError)?.message
+        }
+        _ = chmod(data, 0o700)
+        #expect(said?.contains("Could not write links.json.") == true, "\(said ?? "nil")")
+        #expect(said?.contains("already removed") == true, "\(said ?? "nil")")
+        #expect(said?.contains("`agent-balancer unlink spare` again") == true, "\(said ?? "nil")")
+        #expect(
+            !FileManager.default.fileExists(
+                atPath: folder.appendingPathComponent("CLAUDE.md").path))
+        let finished = try Linker.removeLinks(
+            context: context, label: "spare",
+            expecting: HookRecord(context: context).linkState(for: "spare"))
+        #expect(finished.removed == 0)
+        #expect(!HookRecord(context: context).isLinked("spare"))
     }
 
     @Test func aLinksManifestEntryNamingAPathOutsideAnAccountFolderNeverRemovesIt() throws {
@@ -329,6 +389,20 @@ import Testing
 
     // MARK: Verifier
 
+    /// The window has a button for each of these, so the texts name it before the command.
+    @Test func theLinkTextsNameTheWindowsButtonAndThenTheCommand() {
+        let share = ConfirmSheet.linkButton(repair: false)
+        let repair = ConfirmSheet.linkButton(repair: true)
+        #expect(
+            Messages.notLinked("spare")
+                == "Settings not shared. Press \(share) in Manage accounts, or run `agent-balancer link spare` in Terminal."
+        )
+        #expect(
+            Messages.linkBroken("spare").hasPrefix(
+                "A shared link is broken. Press \(repair) in Manage accounts, or run `agent-balancer link --repair spare` in Terminal. If repair refuses,"
+            ))
+    }
+
     @Test func aNeverLinkedFolderFailsAsNotLinked() throws {
         let (t, context) = try setUp()
         defer { withExtendedLifetime(t) {} }
@@ -340,7 +414,7 @@ import Testing
             context: context, account: account, runner: ClaudeRunner(context: context),
             settingsIssue: nil, now: Date(), stopAtFirst: true)
         #expect(out.failures.first?.code == .notLinked)
-        #expect(out.failures.first?.reason == "not linked")
+        #expect(out.failures.first?.reason == Messages.notLinkedReason("spare"))
         #expect(out.failures.first?.text.contains("Settings not shared.") == true)
     }
 
@@ -469,9 +543,11 @@ import Testing
         #expect(failed && code == EACCES)
         let place = "~/.claude/settings.json"
         let text =
-            "The default folder's settings.json cannot be checked, so the tool cannot tell where it resolves. Run `chmod -h -N \(place)` in Terminal. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. \(OwnList.one)"
-        #expect(try refusals(context) == [text, "check_failed", text, text, text, "check_failed"])
-        #expect(!text.contains("link --repair"))
+            "The default folder's settings.json cannot be checked, so the tool cannot tell where it resolves. Its access list may deny you `readattr`, a folder above it may deny you search, or the disk may fail to read it; only the first is cleared by a command named here. Run `chmod -h -N \(place)` in Terminal. \(OwnList.one)"
+        let shown = try refusals(context)
+        #expect(shown == [text, "check_failed", text, text, text, "check_failed"])
+        // None of the real refusals sends the person to a repair that would drop the link.
+        #expect(!shown.contains { $0?.contains("link --repair") == true })
     }
 
     /// The link check and the folder check fail with two `check_failed` texts, and both stay:
@@ -493,7 +569,7 @@ import Testing
         #expect(out.failures.map(\.code) == [.checkFailed, .checkFailed])
         #expect(
             out.failures.map(\.text) == [
-                "The default folder's CLAUDE.md cannot be checked, so the tool cannot tell where it resolves. Run `chmod -h -N \(place)` in Terminal. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. \(OwnList.one)",
+                "The default folder's CLAUDE.md cannot be checked, so the tool cannot tell where it resolves. Its access list may deny you `readattr`, a folder above it may deny you search, or the disk may fail to read it; only the first is cleared by a command named here. Run `chmod -h -N \(place)` in Terminal. \(OwnList.one)",
                 "Check failed: the sign-in is not in this account's own folder.",
             ])
     }
@@ -635,7 +711,9 @@ import Testing
         _ = try t.makeTokenFile(label: "tok", secret: Canaries.oauthRealShape())
         // No links at all: the folder is skipped and the token account is picked.
         let first = try pick(context, PickRequest(model: nil))
-        #expect(first.candidates.first { $0.label == "spare" }?.reason == "not linked")
+        #expect(
+            first.candidates.first { $0.label == "spare" }?.reason
+                == Messages.notLinkedReason("spare"))
         #expect(first.label == "tok")
 
         _ = try link(context)
@@ -890,7 +968,8 @@ import Testing
         #expect(folder.error?.code == "not_linked")
         #expect(
             folder.error?.text
-                == "Settings not shared. Run `agent-balancer link spare` in Terminal.")
+                == "Settings not shared. Press Share settings in Manage accounts, or run `agent-balancer link spare` in Terminal."
+        )
         _ = try link(context)
         document = try #require(try StatusBuilder.rebuild(context: context))
         folder = try #require(document.accounts.first { $0.label == "spare" })
@@ -936,6 +1015,52 @@ import Testing
             try StatusBuilder.rebuild(context: context, observations: observations))
         #expect(document.banner?.text == Messages.settingsChanged)
         #expect(!(document.banner?.text.contains("--all") ?? true))
+    }
+
+    /// A worker that a record names starts again from its launch file. A tombstone would make it
+    /// fail to sign in on an account whose own login the folder holds, so the file stays as the
+    /// pick wrote it, and any other file of the label goes.
+    @Test func removeKeepsANamedPickFileOfAFolderAccountAsWritten() throws {
+        let (t, context) = try setUp()
+        defer { withExtendedLifetime(t) {} }
+        let account = Account(label: "spare", kind: Kind.folder, role: Role.pool)
+        let named = try LaunchFiles.create(
+            context: context, account: account, leaseId: "l-00000001", caller: .none)
+        let other = try LaunchFiles.create(
+            context: context, account: account, leaseId: "l-00000002", caller: .none)
+        let before = try Data(contentsOf: named)
+        let snapshot = SessionsSnapshot(
+            clean: true, named: [LaunchRef(label: "spare", leaseId: "l-00000001")])
+        let removed = try TokenAccounts.removeFiles(
+            context: context, label: "spare", snapshot: snapshot)
+        #expect(try Data(contentsOf: named) == before)
+        #expect(!String(decoding: before, as: UTF8.self).contains("invalid"))
+        #expect(!FileManager.default.fileExists(atPath: other.path))
+        #expect(removed.launchFiles == 1 && removed.launchFilesKept == 1)
+    }
+
+    /// A named pick file that holds a token-shaped text in a value a pick may write is cleared
+    /// like any other file, since the read-back would stop on it for as long as it stands.
+    @Test func removeClearsANamedPickFileThatHoldsATokenShapedValue() throws {
+        let (t, context) = try setUp()
+        defer { withExtendedLifetime(t) {} }
+        let account = Account(label: "spare", kind: Kind.folder, role: Role.pool)
+        let named = try LaunchFiles.create(
+            context: context, account: account, leaseId: "l-00000001", caller: .none)
+        var object = try #require(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: named)) as? [String: Any])
+        var env = try #require(object["env"] as? [String: Any])
+        let token = Canaries.oauthRealShape()
+        env["MY_NOTE"] = token
+        object["env"] = env
+        try CallerSettings.launchText(object).write(to: named)
+        try #require(LaunchFiles.pickAsWritten(try Data(contentsOf: named), label: "spare") != nil)
+        let snapshot = SessionsSnapshot(
+            clean: true, named: [LaunchRef(label: "spare", leaseId: "l-00000001")])
+        _ = try TokenAccounts.removeFiles(context: context, label: "spare", snapshot: snapshot)
+        let after = String(decoding: try Data(contentsOf: named), as: UTF8.self)
+        #expect(!after.contains(token.prefix(20)))
+        #expect(after.contains("invalid"))
     }
 
     @Test func removeFilesKeepsTheFolderAndItsLinksIntact() throws {

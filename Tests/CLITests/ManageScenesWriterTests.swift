@@ -13,6 +13,7 @@ import Testing
 @Suite struct ManageScenesWriterTests {
     static let source = "Sources/AgentBalancerBar/Manage/ManageScenes.swift"
     static let readmeSource = "Sources/AgentBalancerBar/ReadmeScenes.swift"
+    static let menuSource = "Sources/AgentBalancerBar/RenderScenes.swift"
 
     /// The status documents of a scene source, by name, as written.
     static func documents(in path: String = source) throws -> [(name: String, text: String)] {
@@ -42,6 +43,8 @@ import Testing
         var folder: FolderInfo?
         var endedByPlan: Bool
         var reading: Reading?
+        /// The account a `possible_duplicate` warning names, as the refresher recorded it.
+        var duplicateOf: String? = nil
     }
 
     /// The reading a row shows: its weekly and five-hour use and a probed Fable meter, read
@@ -140,6 +143,10 @@ import Testing
             }
         }
         let ends = account.endingSoon == true ? [false, true] : [false]
+        let duplicate = ((row["warnings"] as? [[String: Any]]) ?? []).first {
+            $0["code"] as? String == "possible_duplicate"
+        }.flatMap { ($0["text"] as? String)?.firstMatch(of: /Same reset times as ([^.]+)\./) }
+            .map { String($0.output.1) }
         let read = reading(row, generated: generated)
         var all: [Inputs] = []
         for check in checks {
@@ -150,7 +157,8 @@ import Testing
                             all.append(
                                 Inputs(
                                     account: account, check: check, probe: probe, token: token,
-                                    folder: folder, endedByPlan: end, reading: read))
+                                    folder: folder, endedByPlan: end, reading: read,
+                                    duplicateOf: duplicate))
                         }
                     }
                 }
@@ -162,6 +170,14 @@ import Testing
     /// What the writer builds from these inputs at `now`, with `issue` in the settings memory.
     static func build(_ all: [Inputs], issue: String?, now: Date) -> StatusDocument {
         var previous = CurrentFile()
+        for inputs in all where inputs.duplicateOf != nil && !inputs.endedByPlan {
+            var entry = CurrentEntry(
+                accountKey: inputs.account.accountKey, state: "ok", code: nil, since: now,
+                endedByPlan: false)
+            entry.emailDigest = inputs.account.emailDigest
+            entry.possibleDuplicateOf = inputs.duplicateOf
+            previous.accounts[inputs.account.label] = entry
+        }
         for inputs in all where inputs.endedByPlan {
             var entry = CurrentEntry(
                 accountKey: inputs.account.accountKey, state: "ended", code: "account_ended",
@@ -182,10 +198,17 @@ import Testing
             folders[label] = inputs.folder
             readings[label] = inputs.reading
         }
+        // The account a duplicate warning names has to be in the config for the warning to show.
+        let present = Set(all.map(\.account.label))
+        let named = Set(all.compactMap(\.duplicateOf)).subtracting(present).sorted().map {
+            Account(label: $0, kind: Kind.login, role: "main", email: "\($0)@example.com")
+        }
         return StatusBuilder.build(
-            config: Config(accounts: all.map(\.account)), readings: readings, previous: previous,
+            config: Config(accounts: all.map(\.account) + named), readings: readings,
+            previous: previous,
             observations: observations, sessions: .empty, tokens: tokens,
-            launchExists: { _ in true }, now: now, folders: folders
+            launchExists: { _ in true }, now: now, folders: folders,
+            settingsFile: Config.defaultSharedSource + "/" + SharedItems.settingsName
         ).document
     }
 
@@ -231,6 +254,17 @@ import Testing
             object.keys.contains("signInCheck") ? shown(object, "signInCheck") : "no key"
         }
         compare("signInCheck", check(made), check(row))
+        // The sign-in part is an object, so it is compared as sorted JSON.
+        func signIn(_ object: [String: Any]) -> String {
+            guard let part = object["signIn"] as? [String: Any],
+                let data = try? JSONSerialization.data(
+                    withJSONObject: part.filter { !($0.value is NSNull) },
+                    options: [.sortedKeys]),
+                let text = String(data: data, encoding: .utf8)
+            else { return "null" }
+            return text
+        }
+        compare("signIn", signIn(made), signIn(row))
         let generated = document.generatedAt
         compare(
             "stateSince", since(made["stateSince"], generated: generated),
@@ -405,7 +439,7 @@ import Testing
             name: "a token_missing token row that keeps its end",
             document: "tokenAccounts", label: "spare-b",
             old:
-                #""code": "login_rejected", "text": "Login rejected, or the plan has ended. Sign in again in Terminal; if it will not sign in, the plan has ended." }"#,
+                #""code": "login_rejected", "text": "Login rejected. Sign in again in Terminal; if it will not sign in, the plan has ended." }"#,
             new:
                 #""code": "token_missing", "text": "No token saved. Run `agent-balancer login spare-b` in Terminal." }"#
         ),
@@ -426,7 +460,7 @@ import Testing
             name: "a usable README token row with no end",
             document: "manageTokens", label: "lab",
             old:
-                #"{ "count": 2 },\#n              "loginExpiresAt": "2027-11-09T20:00:00Z", "loginExpiresSource": "estimate" }"#,
+                #"{ "count": 2 },\#n              "loginExpiresAt": "2027-11-09T20:00:00Z", "loginExpiresSource": "estimate", "signIn": { "level": "ok", "endsAt": "2027-11-09T20:00:00Z", "endsSource": "token-estimate" } }"#,
             new: #"{ "count": 2 } }"#),
         SceneEdit(
             name: "a README login row without the warning its end gives",
@@ -456,5 +490,17 @@ import Testing
         let problems = try Self.problems(edited, name: edit.document)
         let flagged = "\(edit.document) \(edit.label): "
         #expect(problems.contains { $0.hasPrefix(flagged) }, "\(problems)")
+    }
+
+    /// The menu's own scenes show the rows the menu shows, so the same writer rules hold.
+    @Test func everyMenuSceneRowIsOneTheStatusWriterCanProduce() throws {
+        let documents = try Self.documents(in: Self.menuSource).filter {
+            ["sample", "moreStates"].contains($0.name)
+        }
+        #expect(documents.map(\.name) == ["sample", "moreStates"])
+        for (name, text) in documents {
+            let problems = try Self.problems(text, name: name)
+            #expect(problems == [], "\(name)")
+        }
     }
 }

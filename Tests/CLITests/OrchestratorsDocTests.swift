@@ -51,6 +51,35 @@ import Testing
         return lines
     }
 
+    /// The cells of a table row, trimmed, whatever the spacing around the bars. A bar inside a
+    /// code span belongs to the cell.
+    static func cells(_ line: Substring) -> [String]? {
+        let text = line.trimmingCharacters(in: .whitespaces)
+        guard text.count >= 2, text.hasPrefix("|"), text.hasSuffix("|") else { return nil }
+        var found: [String] = []
+        var current = ""
+        var code = false
+        for char in text.dropFirst().dropLast() {
+            if char == "`" { code.toggle() }
+            if char == "|" && !code {
+                found.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+            } else {
+                current.append(char)
+            }
+        }
+        found.append(current.trimmingCharacters(in: .whitespaces))
+        return found
+    }
+
+    /// The rows of the tables in `text`, without the line under each header.
+    static func tableRows(_ text: String) -> [[String]] {
+        text.split(separator: "\n").compactMap { line in
+            guard let row = cells(line), row.count >= 2 else { return nil }
+            return row.allSatisfy({ $0.wholeMatch(of: /:?-+:?/) != nil }) ? nil : row
+        }
+    }
+
     /// The keys `pick --json` and `events --json` write, and the keys of a candidate.
     static func answerKeys() throws -> Set<String> {
         let pick = PickResult(
@@ -185,7 +214,10 @@ import Testing
         // Like a field, a variable the source defines counts only where the contract names it.
         let variables = Set(Recipe.unsetNames).union(ProtectedEnv.credentialNames)
             .union(ProtectedEnv.loginLocationNames).union(EnginePick.protectedNames)
-            .union([ProtectedEnv.childSessionVariable, ProtectedEnv.checkpointVariable])
+            .union([
+                ProtectedEnv.childSessionVariable, ProtectedEnv.checkpointVariable,
+                ProtectedEnv.entryPointVariable,
+            ])
             .union(ChildEnvironment.passNames)
             .intersection(contract.matches(of: /`([A-Z][A-Z0-9_]*)`/).map { String($0.output.1) })
         let subcommands = Set(try Self.subcommands())
@@ -207,7 +239,10 @@ import Testing
         let levels = Set(SignInLevel.allCases.map(\.rawValue))
         let words = Set(Engine.all + ["typed", "fable", "lab", Kind.token]).union(statusNames)
             .union(levels).union(try StatusContractDocTests.tablePaths())
-            .union(try Self.mcpNames())
+            .union(try Self.mcpNames()).union([ProtectedEnv.editorEntryPoint])
+            .union(CallerSettings.allowedSettingsKeys).union([
+                "dryRun", "model", "pickedAt", "true",
+            ])
         var names: [String] = []
         for line in Self.prose(try ReadmeTests.read(Self.page)) {
             // With `_` and `-`, so a snake-case or dashed slip of a field is read too.
@@ -226,8 +261,8 @@ import Testing
     @Test func theExitCodesAreTheContracts() throws {
         func codes(_ text: String) -> [String: String] {
             Dictionary(
-                text.matches(of: /\n\| ([0-9]) \| ([^|]+) \|/).map {
-                    (String($0.output.1), $0.output.2.trimmingCharacters(in: .whitespaces))
+                Self.tableRows(text).compactMap { row in
+                    row[0].wholeMatch(of: /[0-9]/) == nil || row.count < 3 ? nil : (row[0], row[1])
                 }, uniquingKeysWith: { first, _ in first })
         }
         let page = codes(try ReadmeTests.read(Self.page))
@@ -238,7 +273,9 @@ import Testing
     /// Each exit code the text names, as in "exit 1" or "Exit 2", is one of the contract's.
     @Test func everyExitTheTextNamesIsTheContracts() throws {
         let contract = try ReadmeTests.read("docs/CONTRACT.md")
-        let codes = Set(contract.matches(of: /\n\| ([0-9]+) \|/).map { String($0.output.1) })
+        let codes = Set(
+            Self.tableRows(contract).compactMap { $0[0].wholeMatch(of: /[0-9]+/)?.output }.map(
+                String.init))
         #expect(codes == ["0", "1", "2"])
         let named = try ReadmeTests.read(Self.page).matches(of: /\b[Ee]xit ([0-9]+)\b/).map {
             String($0.output.1)
@@ -266,7 +303,10 @@ import Testing
                 (
                     "Pick an account",
                     [
-                        "When your labels leave one account, your earlier picks no longer count against it, so start only as many workers as it can hold. |"
+                        "With `--caller launcher`, when your labels leave one account, your earlier picks no longer count against it. A typed caller keeps counting them, so start only as many workers as the account can hold. |",
+                        "After a limit hit, leave the label out of every pick until the reset time that the worker's message names.",
+                        "Some plans have a limit for Opus or Sonnet alone, and `pick` cannot see it. When a worker stops with `You've hit your Opus limit`, leave that label out for this model until the reset time in the message.",
+                        "Only `env` and `crossSessionInbound` can pass, and `crossSessionInbound` only when a person added it to `launch.settingsKeys` in config.json. A name inside `env` passes only when a person listed it under `launch.envNames`. That list starts empty, so a new setup takes no `env` name at all. Any other key is refused with exit 1.",
                     ]
                 ),
                 (
@@ -289,7 +329,7 @@ import Testing
                         "| `reason` | Why, in every answer. Show it; do not parse it |",
                         "| `env` | Names and values to add to the environment of `claude`. Null at exit 2 and with `--dry-run` |",
                         "| `args` | Arguments to put after your own flags: always `--settings` and a path. Null at exit 2 and with `--dry-run` |",
-                        "| `unsetEnv` | Names to remove from the environment of `claude`: a fixed list that never depends on an environment and names every account home variable, such as `CODEX_HOME`, and every credential and sign-in name the tool lists by name, plus each other protected name but `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING` that the environment `pick` runs in holds, less any name `env` sets. Remove the protected families your own environment holds as well (see Launch Claude Code). A list under `--caller launcher`; null at exit 2 and with `--dry-run` |",
+                        "| `unsetEnv` | Names to remove from the environment of `claude`: a fixed list that never depends on an environment and names every account home variable, such as `CODEX_HOME`, and every credential and sign-in name the tool lists by name, plus each other protected name that the environment `pick` runs in holds, except `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING` and `CLAUDE_CODE_ENTRYPOINT` with the exact value `claude-vscode`, less any name `env` sets. Remove the protected families your own environment holds as well (see Launch Claude Code). A list under `--caller launcher`; null at exit 2 and with `--dry-run` |",
                         "| `candidates` | One entry per account, with `label` and `eligible`, and a `reason` to show |",
                     ]
                 ),
@@ -297,12 +337,16 @@ import Testing
                     "Launch Claude Code",
                     [
                         "Start `claude` with your own environment, minus every name in `unsetEnv` and each name of the protected families your environment holds, plus every entry of `env`, and with `args` after your own flags, as an argument array.",
-                        "The protected families are every `ANTHROPIC_*` name, every `CLAUDE_CODE_*` name but `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name.",
+                        "The protected families are every `ANTHROPIC_*` name, every `CLAUDE_CODE_*` name but `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING` and, for an editor's chat, `CLAUDE_CODE_ENTRYPOINT` with the exact value `claude-vscode`, and every `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name.",
                         "`unsetEnv` names a family name that the tool does not list by name only when the environment `pick` runs in holds it, and the MCP server's `pick` runs in the server's environment, not yours.",
                         "Never paste any of it into a shell string, and never branch on the account kind: the recipe is the same for every account.",
                         "Launch within the lease window, `picker.leaseMinutes` (10 minutes by default).",
                         "Never reuse a recipe; pick again for the next launch.",
-                        "After each launch, check that it landed, as [CONTRACT.md](CONTRACT.md#check-the-launch) says: if its session is missing, stop launching onto that account and report it. A worker that ended for lack of trust is no such case: the next section says what to do.",
+                        "After each launch, check that it landed, as [CONTRACT.md](CONTRACT.md#check-the-launch) says.",
+                        "List the sessions with `claude agents --json --all` (Claude Code 2.1.169 or later) in the environment you started the session with. For a typed line, type `launchPrefix` in front of `claude`.",
+                        "The list also holds a session that has finished, as a short worker may have before the check.",
+                        "If a `claude --bg` session is missing there, stop launching onto that account and report it. A `claude -p` session is on no list once it has ended, so a missing one says nothing about the account.",
+                        "A worker that ended for lack of trust is no such case: the next section says what to do.",
                     ]
                 ),
                 (
@@ -311,6 +355,13 @@ import Testing
                         "Exit 2 means no account fits right now, and each entry of `candidates` says why.",
                         "Do not launch, and do not choose a label yourself",
                         "pick again with `--exclude` and that worker's label.",
+                        "After a limit hit, leave the label out of every pick until the reset time that the worker's message names.",
+                    ]
+                ),
+                (
+                    "Read state between launches",
+                    [
+                        "While `more` is true, call again at once with the new cursor before you use the events."
                     ]
                 ),
                 (
@@ -330,9 +381,13 @@ import Testing
     @Test func theFieldsAndTheExampleAnswerAreTheContracts() throws {
         let section = try ReadmeTests.section("Read the answer", of: ReadmeTests.read(Self.page))
         let contract = try ReadmeTests.read("docs/CONTRACT.md")
-        let stable = Set(
-            contract.matches(of: /\n\| `([A-Za-z]+)` \|\s/).map { String($0.output.1) })
-        let listed = section.matches(of: /\n\| `([A-Za-z]+)` \|\s/).map { String($0.output.1) }
+        func names(_ text: String) -> [String] {
+            Self.tableRows(text).compactMap {
+                $0[0].wholeMatch(of: /`([A-Za-z]+)`/).map { String($0.output.1) }
+            }
+        }
+        let stable = Set(names(contract))
+        let listed = names(section)
         #expect(listed.count >= 7)
         for field in listed { #expect(stable.contains(field), "\(field)") }
 
@@ -369,10 +424,9 @@ import Testing
     @Test func eachFieldAndExitRowSaysWhatTheContractsRowSays() throws {
         func rows(_ text: String) -> [String: String] {
             var found: [String: String] = [:]
-            for line in text.split(separator: "\n") {
-                if let row = line.wholeMatch(of: /\| (`[A-Za-z]+`|[0-9]+) \| (.*) \|/) {
-                    found[String(row.output.1)] = String(row.output.2)
-                }
+            for row in Self.tableRows(text) where row[0].wholeMatch(of: /`[A-Za-z]+`|[0-9]+/) != nil
+            {
+                found[row[0]] = row.dropFirst().joined(separator: " | ")
             }
             return found
         }
@@ -418,6 +472,11 @@ import Testing
                 ("Each entry has", "One entry per account, with"), same("`label` and `eligible`"),
                 same("`reason`"),
             ],
+            "`model`": [same("The model you asked for. Informational")],
+            "`pickedAt`": [same("When the pick was made, as a UTC time. Informational")],
+            "`dryRun`": [
+                ("Present, and true, only with `--dry-run`", "`true` only with `--dry-run`")
+            ],
         ]
         #expect(Set(page.keys) == Set(meaning.keys))
         for (key, pairs) in meaning {
@@ -456,11 +515,9 @@ import Testing
     /// The rows of the tables in `text`: the first column as written, with its type and notes.
     static func fieldRows(_ text: String) -> [String: (type: String, notes: String)] {
         var found: [String: (type: String, notes: String)] = [:]
-        for line in text.split(separator: "\n") {
-            if let row = line.wholeMatch(of: /\| `([A-Za-z.\[\]]+)` \| ([^|]+) \| (.*) \|/) {
-                found[String(row.output.1)] = (
-                    String(row.output.2), String(row.output.3)
-                )
+        for row in tableRows(text) where row.count >= 3 {
+            if let name = row[0].wholeMatch(of: /`([A-Za-z.\[\]]+)`/) {
+                found[String(name.output.1)] = (row[1], row.dropFirst(2).joined(separator: " | "))
             }
         }
         return found
@@ -536,9 +593,11 @@ import Testing
     }
 
     /// Runs the whole-path example with a fake `agent-balancer` whose pick is busy `busy` times
-    /// and then ends with `exit`. The example's `time` is a clock that moves only while it sleeps.
+    /// and then ends with `exit`. The example's `time` is a clock that moves only while it sleeps,
+    /// and a look-up of the user record ends it when the environment names a user.
     static func runWholePath(
-        busy: Int, exit: Int32 = 0, error: String = "", user: String? = nil
+        busy: Int, exit: Int32 = 0, error: String = "", user: String? = nil,
+        entryPoint: String = ProtectedEnv.editorEntryPoint
     ) throws -> WholePathRun {
         let doc = try ReadmeTests.read(page)
         let example = try #require(pythonExamples(doc).first { $0.contains("\"pick\"") })
@@ -563,7 +622,7 @@ import Testing
             """,
             "claude": """
             #!/bin/sh
-            printf '%s\\n' "$* env=$AB_ENV gone=$AB_GONE kept=$\(ProtectedEnv.checkpointVariable) user=$USER" >> "$FAKE/launches.log"
+            printf '%s\\n' "$* env=$AB_ENV gone=$AB_GONE kept=$\(ProtectedEnv.checkpointVariable) entry=$\(ProtectedEnv.entryPointVariable) user=$USER" >> "$FAKE/launches.log"
             """,
         ]
         for (name, script) in scripts {
@@ -574,7 +633,9 @@ import Testing
         }
         // `subprocess` is loaded first, so only the example gets this clock.
         let clock = """
-            import os, subprocess, sys, types
+            import os, pwd, subprocess, sys, types
+            if os.environ.get("USER"):
+                pwd.getpwuid = lambda uid: sys.exit("The user record was read.")
             clock = types.ModuleType("time")
             clock.now = 0
             def sleep(seconds):
@@ -589,6 +650,7 @@ import Testing
         var env = [
             "PATH": "\(fake.path):/usr/bin:/bin", "HOME": fake.path, "FAKE": fake.path,
             "AB_GONE": "yes", ProtectedEnv.checkpointVariable: "true",
+            ProtectedEnv.entryPointVariable: entryPoint,
         ]
         env["USER"] = user
         let out = try Support.run(
@@ -607,16 +669,22 @@ import Testing
 
     /// The example picks again with the same arguments, 10 seconds after each busy answer, and
     /// launches once with the recipe of the pick that exits 0. The launch keeps the editor's file
-    /// checkpoint switch and has a `USER`, the environment's own when it holds one.
+    /// checkpoint switch. It starts a worker, so it drops every entry point, the editor's too,
+    /// which `unsetEnv` does not name. It has a `USER`, the environment's own when that is not
+    /// empty.
     @Test func theWholePathWaitsOutABusyPickAndLaunchesOnce() throws {
-        for (busy, user) in [(0, nil), (2, "someone")] {
-            let run = try Self.runWholePath(busy: busy, user: user)
+        let editor = ProtectedEnv.editorEntryPoint
+        for (busy, user, entry) in [
+            (0, nil, editor), (2, "someone", editor), (0, "", "cli"),
+        ] {
+            let run = try Self.runWholePath(busy: busy, user: user, entryPoint: entry)
+            let name = user.flatMap { $0.isEmpty ? nil : $0 } ?? NSUserName()
             #expect(run.status == 0, "\(run.stderr)")
             #expect(run.picks == Array(repeating: Self.wholePathPick, count: busy + 1))
             #expect(run.waits == Array(repeating: "10", count: busy))
             #expect(
                 run.launches == [
-                    "-p --model opus --settings /x.json Summarize the open issues env=lab gone= kept=true user=\(user ?? NSUserName())"
+                    "-p --model opus --settings /x.json Summarize the open issues env=lab gone= kept=true entry= user=\(name)"
                 ])
         }
     }
@@ -636,7 +704,7 @@ import Testing
         #expect(refused.stderr == "Error: Setup has not run.\n")
         let full = try Self.runWholePath(busy: 1, exit: 2)
         #expect(full.status == 1)
-        #expect(full.stderr == "No account has room: All full.\n")
+        #expect(full.stderr == "All full.\n")
         #expect(refused.picks.count == 1 && full.picks.count == 2)
         #expect(refused.waits.isEmpty && full.waits == ["10"])
         #expect(refused.launches.isEmpty && full.launches.isEmpty)
@@ -651,6 +719,7 @@ import Testing
             "accounts[].windows", "accounts[].windows[].name", "accounts[].windows[].usedPercent",
             "accounts[].windows[].resetsAt", "accounts[].signIn", "accounts[].signIn.level",
             "accounts[].signIn.command", "settings.showFable", "settings.limitedAtPercent",
+            "settings.maxReadingAgeMinutes",
         ]
         let pick = ["label", "reason", "env", "args", "unsetEnv"]
         #expect(Set(rows.keys) == Set(status + pick))
@@ -689,8 +758,11 @@ import Testing
         }
         // run takes one label and no pick, as its help says.
         let run = try Self.help(["run"])
-        #expect(run.contains("agent-balancer run [--print-command] <label> -- [<arguments> ...]"))
-        #expect(Self.lists(run, "--print-command"))
+        #expect(
+            run.contains(
+                "agent-balancer run [--print-command] [--report-limit] <label> -- [<arguments> ...]"
+            ))
+        #expect(Self.lists(run, "--print-command") && Self.lists(run, "--report-limit"))
     }
 
     /// The Python examples on the page: the fenced blocks that start with an import.
@@ -776,8 +848,250 @@ import Testing
         }
         #expect(page.contains("recipe (none with `--dry-run`, so launch nothing then)"))
         #expect(contract.contains("`reserve.daysLeft`"))
-        #expect(contract.contains("negative when that time has passed"))
+        #expect(contract.contains("null when no reset time is stored or that time has passed"))
         #expect(contract.contains("0 for a reading stamped in the future"))
+    }
+
+    /// The fenced blocks of `doc`, each with the language word of its opening line.
+    static func fencedBlocks(_ doc: String) -> [(language: String, body: String)] {
+        var blocks: [(language: String, body: String)] = []
+        var current: (language: String, lines: [String])?
+        for line in doc.split(separator: "\n", omittingEmptySubsequences: false) {
+            let bare = line.drop(while: { $0 == " " })
+            if bare.hasPrefix("```") {
+                if let open = current {
+                    blocks.append((open.language, open.lines.joined(separator: "\n")))
+                    current = nil
+                } else {
+                    current = (String(bare.dropFirst(3)), [])
+                }
+            } else if current != nil {
+                current?.lines.append(String(line))
+            }
+        }
+        return blocks
+    }
+
+    /// The fields of the answer table of docs/CONTRACT.md: the table that has `schemaVersion`.
+    static func answerTable(_ contract: String) throws -> Set<String> {
+        var table: [[String]] = []
+        var found: [[String]] = []
+        for line in contract.split(separator: "\n", omittingEmptySubsequences: false) {
+            if let row = Self.cells(line) {
+                table.append(row)
+            } else {
+                if table.contains(where: { $0[0] == "`schemaVersion`" }) { found = table }
+                table = []
+            }
+        }
+        let names = found.compactMap { row in
+            row[0].wholeMatch(of: /`([A-Za-z]+)`/).map { String($0.output.1) }
+        }
+        #expect(names.count >= 10)
+        return Set(names)
+    }
+
+    /// A launcher author copies the page's blocks. In a block that is not JSON, each `answer["key"]`
+    /// is a field of the contract's answer table, each placeholder that names a field is one, the
+    /// state keys are the status table's, and the exit codes are the ones where the page says the
+    /// answer is JSON.
+    @Test func everyFencedBlockThatIsNotJSONIsReadAgainstTheContract() throws {
+        let doc = try ReadmeTests.read(Self.page)
+        let contract = try ReadmeTests.read("docs/CONTRACT.md")
+        let fields = try Self.answerTable(contract)
+        let blocks = Self.fencedBlocks(doc).filter { $0.language != "json" }
+        #expect(blocks.count >= 8)
+
+        // Placeholders that stand for a value of the caller's own, not for a field.
+        let own: Set<String> = [
+            "model", "name", "engine", "cursor", "label", "prompt", "your own flags", "its folder",
+        ]
+        var placeholders: Set<String> = []
+        for block in blocks where block.language != "python" {
+            for match in block.body.matches(of: /<([A-Za-z][A-Za-z ]*)>/) {
+                let name = String(match.output.1)
+                placeholders.insert(name)
+                #expect(fields.contains(name) || own.contains(name), "<\(name)>")
+            }
+        }
+        #expect(placeholders.isSuperset(of: ["launchPrefix", "launchArgs", "model", "prompt"]))
+
+        let status = Set(
+            try StatusContractDocTests.tablePaths().flatMap {
+                $0.split(whereSeparator: { ".[]".contains($0) }).map(String.init)
+            }
+        ).union(["accounts", "label"])
+        var answerKeys: Set<String> = []
+        var stateKeys: Set<String> = []
+        for block in blocks where block.language == "python" {
+            for match in block.body.matches(of: /\banswer\["([A-Za-z_]+)"\]/) {
+                answerKeys.insert(String(match.output.1))
+            }
+            for match in block.body.matches(
+                of:
+                    /\b(?:account|window|sign_in|status)\["([A-Za-z_]+)"\]|loads\(read\.stdout\)\["([A-Za-z_]+)"\]/
+            ) {
+                stateKeys.insert(String(match.output.1 ?? match.output.2 ?? ""))
+            }
+        }
+        #expect(answerKeys.isSuperset(of: ["reason", "env", "args", "unsetEnv"]))
+        for key in answerKeys { #expect(fields.contains(key), "answer[\"\(key)\"]") }
+        #expect(
+            stateKeys.isSuperset(of: ["accounts", "windows", "usedPercent", "signIn", "level"]))
+        for key in stateKeys { #expect(status.contains(key), "state key \(key)") }
+
+        // The answer is JSON at the exits the page names, and the sketch reads it at those only.
+        let flat = ReadmeTests.flat(doc)
+        let named = flat.matches(of: /At exit ([0-9]) and ([0-9]) the answer is JSON/).map {
+            Set([String($0.output.1), String($0.output.2)])
+        }
+        #expect(named.count >= 2)
+        for codes in named { #expect(codes == ["0", "2"], "\(codes)") }
+        let sketch = try #require(blocks.first { $0.body.contains("\"pick\"") }).body
+        let accepted = sketch.matches(of: /returncode not in \(([0-9]), ([0-9])\)/).map {
+            Set([String($0.output.1), String($0.output.2)])
+        }
+        #expect(accepted == [["0", "2"]])
+        // It stops at the code the contract gives to "Nothing fits".
+        let nothing = try #require(
+            Self.tableRows(contract).first { $0.count >= 3 && $0[1] == "Nothing fits" })
+        let stops = sketch.matches(
+            of: /answer = json\.loads[^\n]*\n\s*if done\.returncode == ([0-9]):/)
+        #expect(stops.map { String($0.output.1) } == [nothing[0]])
+    }
+
+    /// The paragraph names the typed form's fields as the contract's table marks them.
+    @Test func theTypedFormFieldsAreTheOnesTheContractMarks() throws {
+        let doc = ReadmeTests.flat(
+            try ReadmeTests.section("Read the answer", of: ReadmeTests.read(Self.page)))
+        let named = try #require(
+            doc.firstMatch(
+                of: /`(\w+)`, `(\w+)` and `(\w+)` belong to the typed form below\./))
+        let said = Set([named.output.1, named.output.2, named.output.3].map(String.init))
+        let table = Dictionary(
+            Self.tableRows(try ReadmeTests.read("docs/CONTRACT.md")).compactMap { row in
+                row.count >= 3 ? (row[0], row[2]) : nil
+            }, uniquingKeysWith: { first, _ in first })
+        var marked: Set<String> = []
+        for (field, notes) in table {
+            guard let name = field.wholeMatch(of: /`(\w+)`/).map({ String($0.output.1) }) else {
+                continue
+            }
+            if notes.hasPrefix("Typed form.") || notes.contains("a typed line") {
+                marked.insert(name)
+            }
+        }
+        #expect(said == ["launchPrefix", "launchArgs", "backgroundOnly"])
+        #expect(said == marked, "\(marked)")
+    }
+
+    /// A flag that stands alone in a code span next to `agent-balancer events` is a flag of that
+    /// command or of `status`, not one of `pick`, and a flag only `events` has stands there too.
+    @Test func aFlagOfEventsWrittenAloneStandsWhereEventsIsNamed() throws {
+        // The blank lines stay, so a paragraph is the text between two of them.
+        var outside: [String] = []
+        var fence = false
+        for line in try ReadmeTests.read(Self.page).split(
+            separator: "\n", omittingEmptySubsequences: false)
+        {
+            if line.hasPrefix("```") {
+                fence.toggle()
+                outside.append("")
+            } else if !fence {
+                outside.append(String(line))
+            }
+        }
+        // A unit is a plain paragraph or one list item, so a flag meets only the commands near it.
+        var units: [String] = [""]
+        for line in outside {
+            if line.isEmpty
+                || line.range(of: #"^\s*([0-9]+\.|-|\*) "#, options: .regularExpression) != nil
+            {
+                units.append(line)
+            } else if !line.hasPrefix("|") {
+                units[units.count - 1] += "\n" + line
+            }
+        }
+        let events = try Self.help(["events"])
+        let others = try ["pick", "status"].map { try Self.help([$0]) }.joined()
+        var checked = 0
+        for unit in units {
+            let alone = unit.matches(of: /`(--[a-z][a-z-]*)`/).map { String($0.output.1) }
+            let namesEvents = unit.contains("agent-balancer events")
+            for flag in alone {
+                // A flag of `events` alone sits next to the command that has it, and where that
+                // command is named no flag of `pick` stands alone, which `explained` would let by.
+                if Self.lists(events, flag), !Self.lists(others, flag) {
+                    #expect(namesEvents, "\(flag) without agent-balancer events")
+                    checked += 1
+                } else if namesEvents {
+                    #expect(Self.lists(events, flag) || Self.lists(others, flag), "\(flag)")
+                    #expect(!Self.lists(try Self.help(["pick"]), flag), "\(flag) is a flag of pick")
+                    checked += 1
+                }
+            }
+        }
+        #expect(checked >= 1)
+    }
+
+    /// A row is read whatever the spacing after its bars, and a bar inside a code span stays in
+    /// its cell.
+    @Test func aTableRowIsReadWhateverItsSpacing() {
+        let text = "| Field | Notes |\n|---|---|\n|  `label`  |   A `a|b` value  |\n|`reason`|x|\n"
+        #expect(
+            Self.tableRows(text) == [
+                ["Field", "Notes"], ["`label`", "A `a|b` value"], ["`reason`", "x"],
+            ])
+    }
+
+    /// The `--dry-run` row says what the contract's flag item says, and a refusal is an exit 1.
+    @Test func theDryRunRowSaysWhatTheContractSays() throws {
+        let row = try #require(
+            Self.tableRows(try ReadmeTests.read(Self.page)).first { $0[0] == "`--dry-run`" })
+        let contract = ReadmeTests.flat(try ReadmeTests.read("docs/CONTRACT.md"))
+        for (said, written) in [
+            ("decide only.", "Decide only."),
+            (
+                "It writes no lease and no launch file and returns no recipe.",
+                "It writes no lease and no launch file and returns no recipe."
+            ),
+            (
+                "refuses a `claude` the tool refuses, as a pick does",
+                "refuses a `claude` the tool refuses, as a pick does"
+            ),
+        ] {
+            #expect(contract.contains(said), "CONTRACT.md: \(said)")
+            #expect(row[1].contains(written), "page: \(written)")
+        }
+        #expect(row[1].hasSuffix("and exits 1."))
+    }
+
+    /// `backgroundOnly` means in both documents that a typed line must start `claude --bg`.
+    @Test func theBackgroundOnlySentenceIsTheContractsRow() throws {
+        let page = ReadmeTests.flat(try ReadmeTests.read(Self.page))
+        let contract = Self.tableRows(try ReadmeTests.read("docs/CONTRACT.md"))
+            .first { $0[0] == "`backgroundOnly`" }
+        #expect(contract?[1] == "boolean")
+        #expect(contract?[2] == "When true, a typed line must be a `claude --bg` launch")
+        #expect(
+            page.contains(
+                "When `backgroundOnly` is true, the line must be a `claude --bg` launch."))
+    }
+
+    /// The command that links the skill is the one the formula prints, from the folder it installs.
+    @Test func theSkillPathIsTheFormulasOwn() throws {
+        let formula = try ReadmeTests.read("packaging/agent-balancer.rb")
+        let line = try #require(
+            formula.split(separator: "\n").first { $0.contains("ln -s") }
+        ).trimmingCharacters(in: .whitespaces)
+        let page = try #require(
+            Self.fencedBlocks(try ReadmeTests.read(Self.page)).first { $0.body.contains("ln -s") })
+        #expect(page.body == line.replacing("#{HOMEBREW_PREFIX}", with: "$(brew --prefix)"))
+        // The formula installs the folder that the link names, and the folder is in the source.
+        #expect(
+            formula.contains("(share/\"agent-balancer/skill\").install \"skill/agent-balancer\""))
+        let source = Support.root.appendingPathComponent("skill/agent-balancer/SKILL.md")
+        #expect(FileManager.default.fileExists(atPath: source.path))
     }
 
 }

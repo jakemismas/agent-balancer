@@ -19,7 +19,7 @@ extension PersonCommandsCLITests {
     static func launchFileLeft(_ name: String, _ command: String, _ rerun: String) -> String {
         let file = poolAPlace + "/" + name
         return
-            "The launch file `\(file)` that `\(command)` wrote could not be checked, so it was not deleted and may still hold the token of 'pool-a'. Run `chmod -h -N \(poolAPlace)` and `chmod -h -N \(file)`. Run `chflags -h nouchg,nouappnd \(poolAPlace)` first if it is locked. Then run your `\(rerun)` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)"
+            "The launch file `\(file)` that `\(command)` wrote could not be checked, so it was not deleted and may still hold the token of 'pool-a'. Run `chmod -h -N \(poolAPlace)`, `chmod -h 700 \(poolAPlace)` and `chmod -h -N \(file)`. Run `chflags -h nouchg,nouappnd \(poolAPlace)` first if it is locked. Then run your `\(rerun)` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)"
     }
 
     /// What `login` says about the launch file `name` of `pool-a` its rewrite could not check,
@@ -113,13 +113,18 @@ extension PersonCommandsCLITests {
     /// when the folder it names is locked, the folder command, then the file command. Returns
     /// whether that said Permission denied, the case for which the text names no other command.
     func followLeftFile(_ shown: String, _ cli: CLIHome) throws -> Bool? {
-        let named = namedCommands(shown, "could not be checked", home: cli.home)
+        // The cause of the failed write comes first with commands of its own for the state folder.
+        let fix =
+            shown.range(of: "The launch file").map { String(shown[$0.lowerBound...]) } ?? shown
+        let named = namedCommands(fix, "could not be checked", home: cli.home)
         let commands = named.filter { $0.first == "chmod" }
-        guard commands.count == 2 else { return nil }
+        guard commands.count == 3 else { return nil }
         try unlockNamed(named)
-        let folder = try runNamedCapturing(commands[0])
-        #expect(folder.status == 0, "\(folder.error)")
-        let file = try runNamedCapturing(commands[1])
+        for step in commands.prefix(2) {
+            let done = try runNamedCapturing(step)
+            #expect(done.status == 0, "\(done.error)")
+        }
+        let file = try runNamedCapturing(commands[2])
         guard file.status != 0 else { return false }
         #expect(file.error.contains("Permission denied"), "\(file.error)")
         return true
@@ -162,6 +167,7 @@ extension PersonCommandsCLITests {
         #expect(
             shown
                 == "Error: Could not write leases.json. "
+                + Messages.folderNotWritable("~/.agent-balancer/state") + " "
                 + Self.launchFileLeft(left.lastPathComponent, "pick", "agent-balancer pick")
                 + "\n")
 
@@ -195,7 +201,9 @@ extension PersonCommandsCLITests {
         let shown = said(stopped.stderr)
         #expect(
             shown
-                == "Error: Could not start claude. "
+                == "Error: Could not start claude. The file at \(cli.fakePath.path) did not start: "
+                + "The operation couldn\u{2019}t be completed. No such file or directory. "
+                + "Run `claude --version` in Terminal to see why; if it fails, run `claude update` or install Claude Code again. "
                 + Self.launchFileLeft(left.lastPathComponent, "run", "agent-balancer run pool-a")
                 + "\n")
         #expect(!cli.fakeRecord("args.log").contains("--settings"))
@@ -228,6 +236,7 @@ extension PersonCommandsCLITests {
             #expect(
                 said(stopped.stderr)
                     == "Error: Could not write leases.json. "
+                    + Messages.folderNotWritable("~/.agent-balancer/state") + " "
                     + Self.launchFileLeft(left.lastPathComponent, "run", rerun) + "\n",
                 "\(rerun)")
             #expect(!cli.fakeRecord("args.log").contains("--settings"), "\(rerun)")
@@ -260,7 +269,7 @@ extension PersonCommandsCLITests {
             let file = place + "/" + left.lastPathComponent
             #expect(
                 said(stopped.stderr)
-                    == "Error: Could not write leases.json. The launch file `\(file)` that `\(command)` wrote could not be checked, so it was not deleted. Run `chmod -h -N \(place)` and `chmod -h -N \(file)`. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `\(rerun)` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)\n",
+                    == "Error: Could not write leases.json. \(Messages.folderNotWritable("~/.agent-balancer/state")) The launch file `\(file)` that `\(command)` wrote could not be checked, so it was not deleted. Run `chmod -h -N \(place)`, `chmod -h 700 \(place)` and `chmod -h -N \(file)`. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `\(rerun)` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)\n",
                 "\(command)")
         }
     }
@@ -293,7 +302,7 @@ extension PersonCommandsCLITests {
             let file = place + "/" + left.lastPathComponent
             #expect(
                 said(stopped.stderr)
-                    == "Error: Could not write leases.json. The launch file `\(file)` that `\(command)` wrote could not be checked, so it was not deleted. Run `chmod -h -N \(place)` and `chmod -h -N \(file)`. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `\(rerun)` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)\n",
+                    == "Error: Could not write leases.json. \(Messages.folderNotWritable("~/.agent-balancer/state")) The launch file `\(file)` that `\(command)` wrote could not be checked, so it was not deleted. Run `chmod -h -N \(place)`, `chmod -h 700 \(place)` and `chmod -h -N \(file)`. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `\(rerun)` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)\n",
                 "\(rerun)")
         }
     }

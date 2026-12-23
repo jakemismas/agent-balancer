@@ -22,20 +22,26 @@ struct InitCommand: ParsableCommand {
 
         let runner = ProviderSeam.make(context: context).runner
         let status: AuthStatus
+        let readBegan = Date()
         switch AuthStatusReader.read(runner: runner) {
         case .failed(let issue): throw ToolError(issue.text, code: issue.code)
         case .status(let s): status = s
         }
+        // The default folder is checked with a fixed environment, so the variable is read here.
+        let movesClaude = !(context.ambient[ProtectedEnv.configDirVariable] ?? "").isEmpty
         guard status.loggedIn else {
             throw ToolError(
-                "The default folder is not logged in. Run `claude`, sign in, then run init again.",
+                movesClaude ? Messages.initSignedOutConfigDirSet : Messages.initSignedOut,
                 code: .loginRejected)
+        }
+        guard !(status.email ?? "").isEmpty else {
+            throw ToolError(Messages.initSignInNoEmail, code: .loginRejected)
         }
 
         let chosen = try resolveLabel()
         guard ConfigValidator.isValidLabel(chosen) else {
             throw ToolError(
-                "Label '\(Display.safe(chosen))' is not valid. Use 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit."
+                "Label '\(Display.typed(chosen))' is not valid. Use 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit."
             )
         }
         if existing?.account(chosen) != nil {
@@ -75,11 +81,15 @@ struct InitCommand: ParsableCommand {
         // Bound to the email it read, so an email changed before the rebuild gets no plan from it.
         observations.auth[chosen] = AuthObservation(
             error: nil, planTier: status.planTier, loginExpiresAt: status.loginExpiresAt,
-            signedIn: true, emailDigest: registered.emailDigest)
+            signedIn: true, emailDigest: registered.emailDigest,
+            checkedAt: Date(timeIntervalSince1970: readBegan.timeIntervalSince1970.rounded(.down)))
         Shared.rebuildStatus(context, observations: observations)
 
         print("Registered '\(Display.safe(chosen))' as a login account in the pool.")
         print("Recorded \(facts.hooks.count) hook entries from the default folder.")
+        if movesClaude { print(Messages.initConfigDirSet(label: Display.safe(chosen))) }
+        if !FolderPaths.isValidPath(context.dataRoot.path) { print(Messages.initOddHome) }
+        if status.planTier == nil { print(Messages.initNoPlan) }
         if facts.carriesKey {
             print(Shared.line(Issue(.keyInSettings, .warning, Messages.keyInSettings)))
         }

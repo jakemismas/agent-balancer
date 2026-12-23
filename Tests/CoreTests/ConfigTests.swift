@@ -108,6 +108,124 @@ import Testing
         #expect(throws: ToolError.self) { try ConfigStore(context: t.context).load() }
     }
 
+    @Test func aLaterSchemaNamesTheFileAndAStepThatWorks() throws {
+        let t = try TestHome()
+        try NoFollowWriter(root: t.context.dataRoot).put(
+            Data("{\"schemaVersion\":99,\"accounts\":[]}".utf8), folders: [], name: "config.json")
+        do {
+            _ = try ConfigStore(context: t.context).load()
+            Issue.record("a later schema must not load")
+        } catch let error as ToolError {
+            #expect(error.message.hasPrefix("config.json"), "\(error.message)")
+            #expect(error.message.contains("schemaVersion 99"), "\(error.message)")
+            #expect(error.message.contains("Update agent-balancer"), "\(error.message)")
+            #expect(error.message.contains(Messages.configBackupAdvice), "\(error.message)")
+        }
+    }
+
+    @Test func everySchemaTextFitsTheMenuLineWithTheBackupAdvice() throws {
+        let t = try TestHome()
+        for version in [99, 0] {
+            try NoFollowWriter(root: t.context.dataRoot).put(
+                Data("{\"schemaVersion\":\(version),\"accounts\":[]}".utf8), folders: [],
+                name: "config.json")
+            do {
+                _ = try ConfigStore(context: t.context).load()
+                Issue.record("schema \(version) must not load")
+            } catch let error as ToolError {
+                #expect(!error.message.contains("copy the newest"), "\(error.message)")
+                #expect(!error.message.contains("copy an older"), "\(error.message)")
+                #expect(("Error: " + error.message).count <= 240, "\(error.message)")
+            }
+        }
+    }
+
+    @Test func anEarlierSchemaIsNotToldToUpdate() throws {
+        let t = try TestHome()
+        try NoFollowWriter(root: t.context.dataRoot).put(
+            Data("{\"schemaVersion\":0,\"accounts\":[]}".utf8), folders: [], name: "config.json")
+        do {
+            _ = try ConfigStore(context: t.context).load()
+            Issue.record("an earlier schema must not load")
+        } catch let error as ToolError {
+            #expect(error.message.hasPrefix("config.json"), "\(error.message)")
+            #expect(error.message.contains("schemaVersion 0"), "\(error.message)")
+            #expect(!error.message.contains("Update agent-balancer"), "\(error.message)")
+            #expect(error.message.contains("Set schemaVersion to"), "\(error.message)")
+            #expect(error.message.contains(Messages.configBackupAdvice), "\(error.message)")
+        }
+    }
+
+    @Test(arguments: [
+        ("\"role\":\"boss\"", "unknown role"),
+        ("\"role\":\"pool\",\"reserve\":-1", "reserve"),
+    ])
+    func aValueRuleFailureAtLoadNamesTheFile(extra: String, word: String) throws {
+        let t = try TestHome()
+        let account =
+            "{\"label\":\"pool-a\",\"kind\":\"login\",\"email\":\"a@example.com\",\"accountKey\":\"k1\",\(extra)}"
+        try NoFollowWriter(root: t.context.dataRoot).put(
+            Data("{\"schemaVersion\":1,\"accounts\":[\(account)]}".utf8), folders: [],
+            name: "config.json")
+        do {
+            _ = try ConfigStore(context: t.context).load()
+            Issue.record("a value that fails a rule must not load")
+        } catch let error as ToolError {
+            #expect(error.message.hasPrefix("config.json: "), "\(error.message)")
+            #expect(error.message.contains(word), "\(error.message)")
+        }
+    }
+
+    @Test func aRetentionOutsideItsRangeAtLoadNamesTheFileOnceAndKeepsTheKey() throws {
+        let t = try TestHome()
+        try NoFollowWriter(root: t.context.dataRoot).put(
+            Data(
+                "{\"schemaVersion\":1,\"accounts\":[],\"history\":{\"retentionDays\":99999}}".utf8),
+            folders: [], name: "config.json")
+        do {
+            _ = try ConfigStore(context: t.context).load()
+            Issue.record("a value that fails a rule must not load")
+        } catch let error as ToolError {
+            #expect(error.message.hasPrefix("config.json: "), "\(error.message)")
+            #expect(error.message.contains("history.retentionDays"), "\(error.message)")
+            #expect(!error.message.dropFirst(12).contains("config.json"), "\(error.message)")
+        }
+    }
+
+    @Test func storeNamesAMisspelledAccountsKeyInsteadOfReadingNoAccounts() throws {
+        let t = try TestHome()
+        try NoFollowWriter(root: t.context.dataRoot).put(
+            Data("{\"schemaVersion\":1,\"acounts\":[]}".utf8), folders: [], name: "config.json")
+        do {
+            _ = try ConfigStore(context: t.context).load()
+            Issue.record("a config with no accounts list must not load")
+        } catch let error as ToolError {
+            #expect(error.message.contains("\"accounts\""), "\(error.message)")
+            #expect(error.message.contains("backups"), "\(error.message)")
+        }
+    }
+
+    @Test func theBackupAdviceDoesNotPromiseAFileOrTheLatestEdits() throws {
+        let t = try TestHome()
+        for text in ["{", "{\"schemaVersion\":1,\"acounts\":[]}"] {
+            try NoFollowWriter(root: t.context.dataRoot).put(
+                Data(text.utf8), folders: [], name: "config.json")
+            do {
+                _ = try ConfigStore(context: t.context).load()
+                Issue.record("a broken config must not load")
+            } catch let error as ToolError {
+                #expect(error.message.contains(Messages.configBackupAdvice), "\(error.message)")
+            }
+        }
+        #expect(Messages.configBackupAdvice.contains("holds a file"))
+        #expect(Messages.configBackupAdvice.contains("loses later edits"))
+        #expect(!Messages.configBackupAdvice.contains("copy the newest file"))
+        // The menu shows the first 240 characters of the tool's line.
+        #expect(
+            ("Error: ~/.agent-balancer/config.json is not valid JSON. Fix the file. "
+                + Messages.configBackupAdvice).count <= 240)
+    }
+
     @Test func backupGoesToBackupsAndNeverOverwritesAnEarlierOne() throws {
         let t = try TestHome()
         let store = ConfigStore(context: t.context)

@@ -27,6 +27,7 @@ extension FolderAccountsCLITests {
         #expect(panel.signIn == nil)
         #expect(panel.problem?.title == "Wrong account")
         #expect(panel.problem?.steps.steps == [Messages.signExpectedBackIn])
+        #expect(panel.problem?.steps.command == "agent-balancer login spare --browser")
         #expect(panel.account.email.value == Self.email)
         #expect(panel.account.plan.value == ManageBuilder.notKnown)
         let list = try #require(vm.rows.first { $0.label == "spare" })
@@ -113,7 +114,7 @@ extension FolderAccountsCLITests {
         // Cancelled in the browser: still signed out afterwards.
         await vm.signIn("spare")
         var bar = try #require(vm.bar)
-        #expect(!bar.ok && bar.text.hasPrefix("Error login_rejected:"), "\(bar.text)")
+        #expect(!bar.ok && bar.text == ManageViewModel.unfinishedText, "\(bar.text)")
         #expect(bar.command == "agent-balancer login spare --browser")
 
         // Another account.
@@ -225,5 +226,29 @@ extension FolderAccountsCLITests {
             encoding: .utf8)
         #expect(login.contains("ConfigValidator.isPlainEmail(email)"))
         #expect(login.contains("Messages.emailNotPlain(label)"))
+    }
+}
+
+/// The window's Accept new plan against this build's own tool, with the home of a plan that
+/// changed: the tool refuses the account before the click and takes it after the yes.
+extension FolderAccountsCLITests {
+    @Test @MainActor func theWindowAcceptsAChangedPlanAndThePickTakesTheAccountAgain() async throws
+    {
+        let cli = try PlanChangeCLITests().setUp()
+        defer { cli.cleanup() }
+        let window = try manageWindow(cli)
+        window.windowOpened()
+        window.selection = "main"
+        #expect(window.panel?.acceptPlan == true)
+        #expect(window.panel?.account.plan.value == "max_20x, now max_5x")
+        #expect(try cli.run(["pick", "--json", "--dry-run"]).status == 2)
+        window.openPlan()
+        #expect(window.review != nil)
+        await window.confirmReview()
+        #expect(window.bar?.ok == true, "\(window.bar?.text ?? "nothing ran")")
+        #expect(window.bar?.command == "agent-balancer config set main plan max_5x")
+        #expect(try cli.run(["pick", "--json", "--dry-run"]).status == 0)
+        window.reload()
+        #expect(window.panel?.acceptPlan == nil)
     }
 }

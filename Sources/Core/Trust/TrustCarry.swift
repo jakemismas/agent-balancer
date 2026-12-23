@@ -145,7 +145,7 @@ public struct TrustCarry: Sendable {
 
     private func account(_ label: String) throws -> Account {
         guard let account = config.account(label) else {
-            throw ToolError("No account is labelled '\(Display.safe(label, limit: 32))'.")
+            throw ToolError(Messages.noAccountLabelled(label))
         }
         guard account.resolvedEngine == Engine.claude else {
             throw ToolError(Messages.trustOtherEngine(label, account.resolvedEngine))
@@ -160,6 +160,15 @@ public struct TrustCarry: Sendable {
         return try AccountKinds.probeContext(for: account, context: context).configDir
     }
 
+    /// False for a folder account that is not linked or whose links are broken. A folder the
+    /// checks refuse stays in, so its own fix is named.
+    private func asksFolder(_ account: Account) -> Bool {
+        switch Verifier.linkFacts(context: context, label: account.label).verdict {
+        case .ok, .refused: return true
+        default: return false
+        }
+    }
+
     /// The other trust lists to ask for a target in `home`, in the order of the registry, each once
     /// and under the first label that uses it. `refused` says why the first account whose folder
     /// the checks refuse cannot be asked. One whose folder is missing has no list to ask.
@@ -170,6 +179,8 @@ public struct TrustCarry: Sendable {
         var lists: [(label: String, home: URL?)] = []
         var refused: NotCopied?
         for account in config.claudeOnly.accounts {
+            // Claude Code runs with its own defaults in a folder whose settings are not shared.
+            if account.kind == Kind.folder, !asksFolder(account) { continue }
             do {
                 let other = try self.home(of: account)
                 if asked.insert(other?.path).inserted { lists.append((account.label, other)) }

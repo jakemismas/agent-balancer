@@ -117,7 +117,7 @@ public enum CodexFolder {
     static func configMissingText(_ label: String) -> String {
         let safe = Display.safe(label, limit: 32)
         return
-            "The folder of '\(safe)' lacks the \(configName) this tool wrote, which keeps the Codex sign-in in that folder. Run `agent-balancer remove \(safe)`, then add it again."
+            "The folder of '\(safe)' lacks the \(configName) this tool wrote, which keeps the Codex sign-in in that folder. Run `agent-balancer remove \(safe)`, delete the folder `\(place(label: label))`, then add it again and sign it in. A Codex sign-in left in that folder goes with it."
     }
 
     /// What `remove` says once Codex signed the account out and its folder stays, by what became of

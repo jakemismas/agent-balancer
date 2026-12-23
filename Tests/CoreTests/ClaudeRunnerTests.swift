@@ -25,6 +25,35 @@ import Testing
             Issue.record("expected a throw")
         } catch let error as ToolError {
             #expect(error.code == .checkFailed)
+            #expect(
+                error.message
+                    == "The claude program was not found in ~/.local/bin, /opt/homebrew/bin or /usr/local/bin. Install Claude Code, or link it into ~/.local/bin, then run this command again."
+            )
+        }
+        for program in [Program.codex, .agy] {
+            let other = ClaudeRunner(context: t.context, candidates: [t.fakePath], program: program)
+            #expect(throws: ToolError.self) { try other.locate() }
+            do { _ = try other.locate() } catch let error as ToolError {
+                #expect(
+                    error.message.hasSuffix(
+                        "Install \(program.rawValue), or link it into ~/.local/bin, then run this command again."
+                    ))
+            }
+        }
+    }
+
+    @Test func missingCodexNamesOneInstallSentenceAndTheCommandToRun() throws {
+        let t = try TestHome()
+        let runner = CodexRunner(context: t.context, candidates: [t.fakePath])
+        do {
+            _ = try runner.locate()
+            Issue.record("expected a throw")
+        } catch let error as ToolError {
+            #expect(error.message.components(separatedBy: "Install").count == 2)
+            #expect(!error.message.contains("link it into"))
+            #expect(!error.message.contains("this command again"))
+            #expect(error.message.contains("`agent-balancer refresh`"))
+            #expect(error.message.hasPrefix("The codex program was not found in ~/.local/bin"))
         }
     }
 
@@ -51,6 +80,81 @@ import Testing
         #expect(t.fakeLines("agy-args.log").isEmpty)
     }
 
+    /// A program that passes the lookup and cannot be started: the text names its path and the
+    /// system's reason, and the next step.
+    @Test func aStartThatFailsNamesThePathTheReasonAndTheNextStep() throws {
+        let t = try TestHome()
+        try t.installFake()
+        try Data("#!/nonexistent/interpreter\n".utf8).write(to: t.fakePath)
+        do {
+            _ = try t.runner.launchAttached(arguments: [])
+            Issue.record("expected a throw")
+        } catch let error as ToolError {
+            #expect(error.code == .checkFailed)
+            #expect(error.message.hasPrefix("Could not start claude."))
+            #expect(error.message.contains(t.fakePath.path))
+            #expect(error.message.contains("`claude --version`"))
+            #expect(error.message.contains("`claude update`"))
+        }
+    }
+
+    /// The two ways a check starts a program give the text of `run`: the path, the system's reason
+    /// and the next step.
+    @Test func aCheckThatCannotStartItsProgramSaysWhatRunSays() throws {
+        let t = try TestHome()
+        try t.installFake()
+        try Data("#!/nonexistent/interpreter\n".utf8).write(to: t.fakePath)
+        let expected = Messages.couldNotStart(
+            "claude", path: t.fakePath.path,
+            reason: "The operation couldn\u{2019}t be completed. No such file or directory")
+        func said(_ body: () throws -> Void) -> String {
+            do {
+                try body()
+                return "no throw"
+            } catch let error as ToolError {
+                return error.message
+            } catch {
+                return "\(error)"
+            }
+        }
+        let env = ["HOME": t.home.path, "PATH": "/usr/bin:/bin"]
+        let single = said {
+            _ = try ChildProcess.run(
+                executable: t.fakePath, program: "claude", arguments: [], environment: env,
+                workingDirectory: t.home, timeout: 5, outputCap: 1_024, inheritInput: false,
+                rawOutput: nil)
+        }
+        let exchange = said {
+            _ = try ChildExchange.run(
+                executable: t.fakePath, program: "claude", arguments: [], environment: env,
+                workingDirectory: t.home, requests: [Data("{}".utf8)],
+                responseID: .control("r1"), timeout: 5, outputCap: 1_024)
+        }
+        let start = "Could not start claude. The file at \(t.fakePath.path) did not start: "
+        #expect(single.hasPrefix(start))
+        #expect(single.contains("`claude --version`"))
+        #expect(single == exchange)
+        #expect(single == expected, "\(single)")
+    }
+
+    /// Eight copies of the tool above a check stop it with a text that names the program; seven
+    /// do not.
+    @Test func aCheckBelowEightCopiesOfTheToolIsRefusedAndNamesTheProgram() throws {
+        let t = try TestHome()
+        try t.installFake()
+        try ClaudeRunner.refuseNested(t.fakePath, above: 7)
+        do {
+            try ClaudeRunner.refuseNested(t.fakePath, above: 8)
+            Issue.record("expected a throw")
+        } catch let error as ToolError {
+            #expect(error.code == .checkFailed)
+            #expect(error.message.contains(t.fakePath.path))
+            #expect(error.message.contains("starts agent-balancer again"))
+            #expect(error.message.contains("by its full path"))
+            #expect(error.message.contains("~/.local/bin/claude"))
+        }
+    }
+
     @Test func refusesAGroupWritableBinary() throws {
         let t = try TestHome()
         try t.installFake()
@@ -71,6 +175,37 @@ import Testing
             [.posixPermissions: 0o777],
             ofItemAtPath: t.home.appendingPathComponent(".local/bin").path)
         #expect(throws: ToolError.self) { try t.runner.locate() }
+    }
+
+    /// A mode that group or others can write names group and the `chmod` that clears it.
+    @Test(arguments: [0o775, 0o757]) func aWritableBinaryIsRefusedWithItsFix(mode: Int) throws {
+        let t = try TestHome()
+        try t.installFake()
+        try FileManager.default.setAttributes(
+            [.posixPermissions: mode], ofItemAtPath: t.fakePath.path)
+        do {
+            _ = try t.runner.locate()
+            Issue.record("expected a refusal")
+        } catch let error as ToolError {
+            #expect(error.message.contains("not writable by group or others"))
+            #expect(error.message.contains("Run `chmod go-w "))
+            #expect(error.message.contains("~/.local/bin/claude"))
+            #expect(error.message.hasSuffix("in Terminal."))
+        }
+    }
+
+    @Test func aWritableLocalBinFolderIsRefusedWithItsFix() throws {
+        let t = try TestHome()
+        try t.installFake()
+        let folder = t.home.appendingPathComponent(".local/bin")
+        try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: folder.path)
+        do {
+            _ = try t.runner.locate()
+            Issue.record("expected a refusal")
+        } catch let error as ToolError {
+            #expect(error.message.contains("not writable by group or others"))
+            #expect(error.message.contains("Run `chmod go-w ~/.local/bin`"))
+        }
     }
 
     @Test func aSymlinkedFakeMayChangeTargetBetweenRunsWithoutAFailure() throws {

@@ -6,6 +6,8 @@ import SwiftUI
 struct AppSettingsActions {
     var setShowFable: (Bool) -> Void = { _ in }
     var toggleLogin: () -> Void = {}
+    /// Reads Open at login's state again, as the window becomes key.
+    var readLogin: () -> Void = {}
     var copy: (String) -> Void = { _ in }
 }
 
@@ -74,6 +76,13 @@ struct AppSettingsView: View {
         .frame(width: Self.width, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(palette.text1)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
+            note in
+            // System Settings can turn the item on while this window is open.
+            if (note.object as? NSWindow)?.title == LiveAppSettingsWindow.title {
+                actions.readLogin()
+            }
+        }
     }
 
     /// What VoiceOver adds to the Fable checkbox: the failure of the last change, which the line
@@ -105,7 +114,13 @@ struct AppSettingsView: View {
         if flat {
             stand(on: showFable, title: "Show Fable meter")
         } else {
+            // The title keeps the window's ink unless told otherwise, so a setting that cannot
+            // change dims it here, not only its box.
             Toggle("Show Fable meter", isOn: fableBox).toggleStyle(.checkbox).font(.ui(12))
+                .foregroundStyle(
+                    canChange && !fableBlocked
+                        ? palette.text1 : Color(nsColor: .disabledControlTextColor)
+                )
                 .disabled(!canChange || fableBlocked).accessibilityHint(hint)
         }
     }
@@ -116,6 +131,7 @@ struct AppSettingsView: View {
         } else {
             Toggle("Open at login", isOn: loginBox).toggleStyle(.checkbox).font(.ui(12))
                 .accessibilityHint(Self.loginHint(loginError))
+                .takesFirstClick { actions.toggleLogin() }
         }
     }
 
@@ -151,7 +167,8 @@ struct AppSettingsWindowView: View {
             loginOn: loginItem.isOn, loginError: loginItem.error,
             actions: AppSettingsActions(
                 setShowFable: { on in Task { await model.setShowFable(on) } },
-                toggleLogin: { loginItem.toggle() }, copy: copy))
+                toggleLogin: { loginItem.toggle() }, readLogin: { loginItem.readState() },
+                copy: copy))
     }
 }
 
@@ -233,6 +250,7 @@ final class AppSettingsOpener {
 
     func present() {
         loginItem.refresh()
+        model.clearStandingRejection()
         let shown =
             window
             ?? make(AnyView(AppSettingsWindowView(model: model, loginItem: loginItem, copy: copy)))
@@ -266,5 +284,6 @@ struct SettingsGearButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Self.label)
         .help(Self.label)
+        .takesFirstClick(help: Self.label, action: action)
     }
 }

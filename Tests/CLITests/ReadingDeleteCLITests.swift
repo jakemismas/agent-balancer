@@ -51,7 +51,8 @@ extension SignInChangeReadingCLITests {
         let pick = try cli.run(["pick", "--json", "--dry-run"])
         #expect(pick.status == 2)
         #expect(
-            try SignInSwitch.reason(pick, "main") == "Folder is logged in as another account.")
+            try SignInSwitch.reason(pick, "main")
+                == Messages.wrongAccount("main", kind: Kind.login))
     }
 
     /// An email change on `main`, whose reading file is at `file` in a readings folder at
@@ -168,7 +169,7 @@ extension TokenAccountsCLITests {
         #expect(said.contains("The new token for 'lab' was not saved."), "\(said)")
         #expect(try SignInSwitch.store(cli).load(label: "lab")?.sevenDay?.usedPercent == 97)
         let context = ToolContext(home: cli.home, ambient: [:])
-        let kept = (try? TokenStore.read(context: context, label: "lab"))?.value == first
+        let kept = (try? TokenStore.read(context: context, label: "lab"))?.reveal() == first
         #expect(kept)
     }
 
@@ -221,7 +222,7 @@ extension TokenAccountsCLITests {
         #expect(said.contains("The new token for 'lab' was not saved."), "\(said)")
         #expect(try SignInSwitch.store(cli).load(label: "lab") == nil)
         let context = ToolContext(home: cli.home, ambient: [:])
-        let kept = (try? TokenStore.read(context: context, label: "lab"))?.value == first
+        let kept = (try? TokenStore.read(context: context, label: "lab"))?.reveal() == first
         #expect(kept)
 
         #expect(try cli.run(["status", "--json", "--cached"]).status == 0)
@@ -238,7 +239,8 @@ extension SignInChangeReadingCLITests {
         defer { cli.cleanup() }
         try store(cli, "main", week: 88)
         #expect(try cli.run(["pick", "--json"]).status == 0)
-        let line = "Only 2.0% of the week is left, and 5% is needed."
+        let line =
+            "Only 2.0% of the week is left, and 5% is needed (use 88.0% plus 5 points for 1 open pick). Open picks count; try again in a few minutes."
         #expect(SignInState.reason(try SignInState.pick(cli), "main") == line)
         let readings = ReadingDelete.readings(cli)
         #expect(chmod(readings, 0o500) == 0)
@@ -287,7 +289,8 @@ extension SignInChangeReadingCLITests {
         #expect(try ReadingDelete.account(cli, "main") != nil)
         #expect(
             SignInState.reason(try SignInState.pick(cli), "main")
-                == "Only 2.0% of the week is left, and 5% is needed.")
+                == "Only 2.0% of the week is left, and 5% is needed (use 88.0% plus 5 points for 1 open pick). Open picks count; try again in a few minutes."
+        )
 
         let rerun = try cli.run(["remove", "main"])
         #expect(rerun.status == 0, "\(ReadingDelete.said(rerun))")
@@ -319,7 +322,10 @@ extension FolderAccountsCLITests {
             #expect(ReadingDelete.said(out).contains("Account 'spare':"), "\(args)")
             let main = try #require(try ReadingDelete.account(cli, "main"))
             #expect(main.email == "main@example.com", "\(args)")
-            #expect(try SignInSwitch.store(cli).load(label: "main") == nil, "\(args)")
+            // A save that fails puts back the reading the email change deleted first.
+            let kept = args[3] == "email"
+            let stored = try SignInSwitch.store(cli).load(label: "main") != nil
+            #expect(stored == kept, "\(args)")
             #expect(try SignInSwitch.store(cli).load(label: "primary") == nil, "\(args)")
 
             #expect(try cli.run(["status", "--json", "--cached"]).status == 0)
@@ -360,7 +366,8 @@ extension SignInChangeReadingCLITests {
         defer { cli.cleanup() }
         try store(cli, "main", week: 88)
         #expect(try cli.run(["pick", "--json"]).status == 0)
-        let line = "Only 2.0% of the week is left, and 5% is needed."
+        let line =
+            "Only 2.0% of the week is left, and 5% is needed (use 88.0% plus 5 points for 1 open pick). Open picks count; try again in a few minutes."
         #expect(SignInState.reason(try SignInState.pick(cli), "main") == line)
 
         // No new file can be made in `state/`, so the lease file cannot be written.
@@ -398,7 +405,7 @@ extension SignInChangeReadingCLITests {
         #expect(chmod(state, 0o700) == 0)
         #expect(
             changed.unfinished
-                == "Could not write leases.json. The label changed from 'main' to 'primary', and its open picks count for 'primary', but their old entries under 'main' in `~/.agent-balancer/state/leases.json` were not dropped. Until those picks end, an account labelled 'main' counts them too."
+                == "Could not write leases.json. \(Messages.folderNotWritable("~/.agent-balancer/state")) The label changed from 'main' to 'primary', and its open picks count for 'primary', but their old entries under 'main' in `~/.agent-balancer/state/leases.json` were not dropped. Until those picks end, an account labelled 'main' counts them too."
         )
         #expect(try SignInState.saved(cli, "primary").label == "primary")
         let leases = try LeaseStore(context: context).current(now: Date(), leaseMinutes: 10)
@@ -406,7 +413,8 @@ extension SignInChangeReadingCLITests {
         #expect(Set(leases.map(\.id)).count == 1)
         #expect(
             SignInState.reason(try SignInState.pick(cli), "primary")
-                == "Only 2.0% of the week is left, and 5% is needed.")
+                == "Only 2.0% of the week is left, and 5% is needed (use 88.0% plus 5 points for 1 open pick). Open picks count; try again in a few minutes."
+        )
     }
 
     @Test func aRenameWhoseOldReadingStaysTakesBackItsCopiesOrNamesWhatItCouldNot() throws {
@@ -474,7 +482,8 @@ extension SignInChangeReadingCLITests {
             }
             #expect(
                 SignInState.reason(try SignInState.pick(cli), "main")
-                    == "Only 2.0% of the week is left, and 5% is needed.")
+                    == "Only 2.0% of the week is left, and 5% is needed (use 88.0% plus 5 points for 1 open pick). Open picks count; try again in a few minutes."
+            )
         }
     }
 }

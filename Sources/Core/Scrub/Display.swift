@@ -22,6 +22,12 @@ public enum Display {
         return safe(Scrubber.tokenPass(line), limit: whole ? Int.max : 240)
     }
 
+    /// A name that a person typed: tokens are cut first, so a token typed in the place of a label
+    /// is never printed back. Not part of `safe`, which also shows paths and commands to copy.
+    public static func typed(_ text: String, limit: Int = defaultLimit) -> String {
+        safe(Scrubber.tokenPass(text), limit: limit)
+    }
+
     /// Replaces every control, format, line and paragraph separator scalar with a visible
     /// `\u{XX}` escape, then caps the length.
     public static func safe(_ text: String, limit: Int = defaultLimit) -> String {

@@ -84,24 +84,46 @@ extension PickService {
             arguments: recipe.arguments, line: line, configDir: home)
     }
 
+    /// What the read after a Codex session found, with the config and account it was made for.
+    struct CodexRead {
+        let config: Config
+        let account: Account
+        let reading: Reading
+    }
+
+    /// Reads the account's usage again as `refresh` does: the read, or nil when the account is gone
+    /// or the read failed, and the status of that read (nil when the account is gone). A failed
+    /// read changes nothing but the stored reading.
+    func codexReading(label: String) -> (read: CodexRead?, status: CodexStatus?) {
+        guard let config = try? ConfigStore(context: context).loadRequired(),
+            let account = config.account(label), account.resolvedEngine == Engine.codex
+        else { return (nil, nil) }
+        var reader = CodexReader(
+            context: context, config: config, store: nil, candidates: codexCandidates)
+        reader.clock = clock
+        let status = reader.refresh(account: account, force: true).status
+        guard case .read(let reading) = status else { return (nil, status) }
+        return (CodexRead(config: config, account: account, reading: reading), status)
+    }
+
+    /// Records the hit or the end of one that `read` shows, and rebuilds the status. Returns the
+    /// limit, or nil when none stands.
+    @discardableResult
+    func recordCodexRead(_ read: CodexRead) -> CodexLimit? {
+        let limit = CodexLimit.judge(
+            read.reading, limitedAtPercent: read.config.picker.limitedAtPercent)
+        CodexLimit.record(account: read.account, limit: limit, context: context, now: clock())
+        StatusBuilder.rebuildQuietly(context: context)
+        return limit
+    }
+
     /// After a Codex session ends: reads the account's usage again and, when the reading says
     /// limited, records the hit. Returns the line to show, or nil when nothing is limited or the
     /// read failed. A failed read changes nothing but the stored reading, as `refresh` does.
     public func afterCodexRun(label: String) -> String? {
-        guard let config = try? ConfigStore(context: context).loadRequired(),
-            let account = config.account(label), account.resolvedEngine == Engine.codex
-        else { return nil }
-        var reader = CodexReader(
-            context: context, config: config, store: nil, candidates: codexCandidates)
-        reader.clock = clock
-        guard case .read(let reading) = reader.refresh(account: account, force: true).status else {
+        guard let read = codexReading(label: label).read, let limit = recordCodexRead(read) else {
             return nil
         }
-        let now = clock()
-        let limit = CodexLimit.judge(reading, limitedAtPercent: config.picker.limitedAtPercent)
-        CodexLimit.record(account: account, limit: limit, context: context, now: now)
-        StatusBuilder.rebuildQuietly(context: context)
-        guard let limit else { return nil }
         return
             "'\(Display.safe(label, limit: 32))' is limited until \(Picker.shortTime(limit.resetsAt))."
     }

@@ -143,12 +143,59 @@ extension ManageViewModelTests {
         #expect(try #require(vm.panel?.problem).text == ManageBuilder.notPlacedText)
     }
 
+    /// A folder account with no email can never be confirmed, so the panel names the command that
+    /// sets it where the account would otherwise offer Sign in or a bare problem.
+    @Test @MainActor func aFolderWithNoEmailNamesTheCommandThatSetsIt() throws {
+        let command = "agent-balancer config set fol-none email <address>"
+        let json = """
+            { "schemaVersion": 1, "generatedAt": "2026-11-09T21:10:00Z", "banner": null,
+              "accounts": [
+                { "label": "fol-none", "role": "pool", "kind": "folder", "fullLogin": true,
+                  "linked": true, "state": "error", "signInCheck": "not_confirmed",
+                  "error": { "code": "check_failed", "text": "\(Messages.emailNotRecorded)" } },
+                { "label": "fol-out", "role": "pool", "kind": "folder", "fullLogin": true,
+                  "linked": true, "state": "error", "signInCheck": "signed_out",
+                  "error": { "code": "login_rejected", "text": "Logged out." } }
+              ] }
+            """
+        let fake = try Fake(statusJson: json)
+        let vm = Self.model(fake)
+        vm.selection = "fol-none"
+        let problem = try #require(vm.panel?.problem)
+        #expect(problem.steps.command == command)
+        vm.selection = "fol-out"
+        let signedOut = try #require(vm.panel)
+        #expect(signedOut.signIn == nil && signedOut.signInNote != nil)
+        #expect(signedOut.signInNoteCommand == "agent-balancer config set fol-out email <address>")
+    }
+
+    // MARK: An email the sign-in cannot be passed
+
+    @Test @MainActor func aSpaceAfterTheEmailOfAnotherAccountsFolderNamesTheEmailAsTheFix() throws {
+        let fake = try Fake()
+        func panel(_ fields: [String: Any]) throws -> ManagePanel {
+            try fake.status(changing: "fol-wrong", fields)
+            let vm = Self.model(fake)
+            vm.selection = "fol-wrong"
+            return try #require(vm.panel)
+        }
+        let spaced = try panel(["email": "fol-wrong@example.com "])
+        #expect(spaced.signInNote == MenuBuilder.plain(Messages.emailNotPlain("fol-wrong")))
+        #expect(spaced.signInNoteCommand == "agent-balancer config set fol-wrong email <address>")
+        // The steps for another account stay beside it.
+        #expect(spaced.problem?.title == "Wrong account")
+        #expect(spaced.problem?.steps.command == "agent-balancer login fol-wrong --browser")
+        // A plain email gives no such note.
+        let plain = try panel(["email": "fol-wrong@example.com"])
+        #expect(plain.signInNote == nil && plain.signInNoteCommand == nil)
+    }
+
     // MARK: The wrong_account steps
 
     @Test @MainActor func theWrongAccountStepsAreTheToolsOwnAndTheWindowShowsNoMenuAction() throws {
-        let menu = MenuBuilder.steps(code: "wrong_account", label: "fol-wrong")
+        let menu = MenuBuilder.steps(code: "wrong_account", label: "fol-wrong", kind: Kind.folder)
         #expect(menu.steps == [Messages.signExpectedBackIn, "Choose Refresh now."])
-        #expect(menu.command == nil)
+        #expect(menu.command == "agent-balancer login fol-wrong --browser")
         let fake = try Fake()
         let vm = Self.model(fake)
         let wrong = try #require(vm.accounts.first { $0.label == "fol-wrong" })
@@ -162,7 +209,7 @@ extension ManageViewModelTests {
         let problem = try #require(vm.panel?.problem)
         #expect(problem.title == "Wrong account")
         #expect(problem.steps.steps == [Messages.signExpectedBackIn])
-        #expect(problem.steps.command == nil)
+        #expect(problem.steps.command == "agent-balancer login fol-wrong --browser")
 
         // No step the window shows names an action only the menu has, for any row it reads.
         let rows = Self.folderRows + Self.otherRows
@@ -184,7 +231,7 @@ extension ManageViewModelTests {
         let vm = Self.model(fake)
         try Self.typedRemoveSheet(vm, "fol-ok")
         let draft = try #require(vm.removeSheet)
-        #expect(draft.text == "It stops getting workers. Its folder, login and chats stay.")
+        #expect(draft.text == "No new chat starts on it. Its folder, login and chats stay.")
         #expect(draft.kind == Kind.folder && draft.email == "fol-ok@example.com")
         try fake.status(changing: "fol-ok", ["kind": "token"])
         await vm.confirmRemove()
@@ -296,13 +343,20 @@ extension ManageViewModelTests {
     @Test @MainActor func everySignInStateWithAndWithoutARowErrorShowsTheProblemItShould() throws {
         let wrong = "Wrong account"
         let cells: [ProblemCell] = [
-            // Signed in: none, whatever code the row shows over the sign-in, but an ended folder
-            // keeps its sign-in line and gives its own end as the problem.
+            // Signed in: none, unless the row is in error, which says why no pick takes the
+            // account, and an ended folder keeps its sign-in line and gives its own end as the
+            // problem.
             ProblemCell(reads: .signedIn, problem: nil, tier: true),
             ProblemCell(reads: .signedIn, problem: nil, kind: Kind.token),
             ProblemCell(
-                reads: .signedIn, problem: nil, state: "error", code: "settings_changed",
+                reads: .signedIn, problem: "Settings changed", state: "error",
+                code: "settings_changed", tier: true),
+            ProblemCell(
+                reads: .signedIn, problem: "Plan changed", state: "error", code: "plan_changed",
                 tier: true),
+            ProblemCell(
+                reads: .signedIn, problem: "Duplicate login", state: "error",
+                code: "duplicate_login", tier: true),
             ProblemCell(
                 reads: .signedIn, problem: "Account ended", state: "ended", code: "account_ended",
                 tier: true, ended: true),
@@ -422,13 +476,19 @@ extension ManageViewModelTests {
             if cell.reads == .otherAccount {
                 let own = cell.code == "wrong_account" ? cell.errorText : nil
                 #expect(
-                    problem.text == cell.withEnd(MenuBuilder.plain(own ?? Messages.wrongAccount)),
+                    problem.text
+                        == cell.withEnd(
+                            MenuBuilder.plain(own ?? Messages.wrongAccount(label, kind: cell.kind))),
                     "\(name)")
-                // A login account has no folder to relabel.
-                let step =
-                    cell.kind == Kind.login
-                    ? Messages.signExpectedBackInLogin : Messages.signExpectedBackIn
-                #expect(problem.steps.steps == [step], "\(name)")
+                // A login account has no folder to relabel, and signs in with Claude Code's own
+                // command.
+                if cell.kind == Kind.login {
+                    let steps = ["Open Terminal.", Messages.signExpectedBackInLogin]
+                    #expect(problem.steps.steps == steps, "\(name)")
+                    #expect(problem.steps.command == "claude auth login", "\(name)")
+                } else {
+                    #expect(problem.steps.steps == [Messages.signExpectedBackIn], "\(name)")
+                }
             } else {
                 #expect(problem.text == cell.problemText, "\(name)")
                 if cell.doubtedUnderEnd {
@@ -457,7 +517,8 @@ extension ManageViewModelTests {
             FolderKind.evaluate(
                 AuthStatus(
                     loggedIn: true, email: "other@example.com", planTier: "max_20x",
-                    configDirectory: folder.path), account: account, folder: folder, now: Date()))
+                    configDirectory: folder.path), account: account, folder: folder, now: Date()),
+            now: Date())
         let shown = try Self.row(
             try StatusBuilder.rebuild(
                 context: context, observations: StatusObservations(auth: ["spare": other])),

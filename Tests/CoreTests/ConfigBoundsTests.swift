@@ -74,6 +74,42 @@ import Testing
         #expect(message.contains(name), "\(path): \(message)")
     }
 
+    /// A key left out of a section by hand takes its default, so one slip never stops a command.
+    @Test func aKeyLeftOutOfASectionStillLoads() throws {
+        let object = try validObject()
+        var paths: [String] = []
+        for (section, value) in object where section != "accounts" {
+            guard let block = value as? [String: Any] else { continue }
+            for key in block.keys { paths.append(section + "." + key) }
+        }
+        paths.append("accounts.0.reserve.marginPercent")
+        #expect(paths.count > 10)
+        for path in paths {
+            var keys = path.split(separator: ".")
+            let last = String(keys.removeLast())
+            var parent = try #require(
+                keys.reduce(object as Any?) { value, key in
+                    if let index = Int(key) { return (value as? [Any])?[index] }
+                    return (value as? [String: Any])?[String(key)]
+                } as? [String: Any])
+            parent[last] = nil
+            let edited = setting(object, keys[...], to: parent)
+            let message = try loadMessage(edited)
+            #expect(message == nil, "\(path) left out: \(message ?? "")")
+        }
+    }
+
+    @Test func aMissingKeyNamesItsPathWithoutAValue() throws {
+        let object = setting(
+            try validObject(), "accounts.0.role".split(separator: ".")[...], to: NSNull())
+        let message = try #require(try loadMessage(object))
+        #expect(message == "config.json: `accounts.0.role` is missing or has the wrong type.")
+        let tasks = setting(
+            try validObject(), "tasks.my-secret-task".split(separator: ".")[...], to: "x")
+        #expect(
+            try loadMessage(tasks) == "config.json: `tasks` is missing or has the wrong type.")
+    }
+
     @Test func theListHoldsEveryNumericFieldOfAConfig() throws {
         func numbers(_ value: Any, _ path: String) -> [String] {
             if let object = value as? [String: Any] {

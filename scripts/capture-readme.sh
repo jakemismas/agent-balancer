@@ -50,10 +50,10 @@ refuse() { echo "capture-readme: $*" >&2; exit 1; }
 # Picture, target, fixture, appearance, width in points (the README's width for it), account.
 case "$SET" in
   readme)
-    PICTURES="hero-light hero hero light 457 -
-hero-dark hero hero dark 457 -
-menu-light menu menu light 441 -
-menu-dark menu menu dark 441 -
+    PICTURES="hero-light hero hero light 429 -
+hero-dark hero hero dark 429 -
+menu-light menu menu light 429 -
+menu-dark menu menu dark 429 -
 manage-tokens-light manage tokens light 752 spare-b
 manage-tokens-dark manage tokens dark 752 spare-b
 manage-folders-light manage folders light 752 spare-b
@@ -94,7 +94,7 @@ if ioreg -n Root -d1 | grep -F '"CGSSessionScreenIsLocked"=Yes' > /dev/null; the
 fi
 
 # Manage accounts turns its actions off unless agent-balancer is at one of the app's two fixed
-# paths. The app only looks there during a capture and never runs it, as the status is fresh.
+# paths. During a capture the app runs it only to ask for its version, as the status is fresh.
 [ -x /opt/homebrew/bin/agent-balancer ] || [ -x /usr/local/bin/agent-balancer ] \
   || refuse "install agent-balancer first: Manage accounts looks for it at a fixed path"
 

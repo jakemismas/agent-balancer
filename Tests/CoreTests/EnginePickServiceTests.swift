@@ -121,6 +121,41 @@ import Testing
         #expect(result.reason.contains("Engine codex is off"))
     }
 
+    // MARK: The words of an answer with no account
+
+    @Test func aRegistryOfOtherEnginesAloneSaysNoClaudeAccountAndNamesTheFlags() throws {
+        let w = try world()
+        for request in [PickRequest(), PickRequest(engine: "claude")] {
+            let result = try w.service.pick(request)
+            #expect(result.label == nil)
+            #expect(result.reason.hasPrefix("No account has room."), "\(result.reason)")
+            #expect(result.reason.contains("--engine"), "\(result.reason)")
+        }
+    }
+
+    @Test func anEmptyRegistryTellsTheNextStep() throws {
+        let w = try EngineWorld(accounts: [], engines: [], tasks: [:], claude: true)
+        let result = try w.service.pick(PickRequest())
+        #expect(result.label == nil)
+        #expect(
+            result.reason
+                == "No account is configured. Run `agent-balancer init`, or `agent-balancer add <label>`.",
+            "\(result.reason)")
+    }
+
+    @Test func eachExcludedAccountOfAnEngineGetsItsOwnSentence() throws {
+        let w = try world(extra: [EngineWorld.account("a2", engine: Self.alpha)])
+        try w.read("a2")
+        let result = try w.service.pick(
+            PickRequest(exclude: ["a1", "a2"], engine: Self.alpha))
+        #expect(result.label == nil)
+        #expect(
+            result.reason.contains("a2: excluded by caller. a1: excluded by caller")
+                || result.reason.contains("a1: excluded by caller. a2: excluded by caller"),
+            "\(result.reason)")
+        #expect(!result.reason.contains("caller a"), "\(result.reason)")
+    }
+
     // MARK: A provider that breaks the rules of a recipe
 
     @Test func aRecipeWithASettingsFileIsRefusedAndNothingIsWritten() throws {

@@ -50,6 +50,130 @@ import Testing
         #expect(r.sevenDay?.usedPercent == 30.0)
     }
 
+    // MARK: Failed requests
+
+    func resultFailure(status: Int?, text: String, subtype: String = "success") -> Core.Issue? {
+        var line: [String: Any] = ["type": "result", "subtype": subtype, "is_error": true]
+        if let status { line["api_error_status"] = status }
+        line["result"] = text
+        let data = try? JSONSerialization.data(withJSONObject: line)
+        let output = String(data: data ?? Data(), encoding: .utf8) ?? ""
+        guard case .failed(let issue) = ProbeReader.parse(output, readAt: readAt) else {
+            Issue.record("expected a failure for \(text)")
+            return nil
+        }
+        return issue
+    }
+
+    @Test func aRenewalHeldByAnotherProcessIsNotARejection() throws {
+        let text =
+            "Failed to refresh OAuth token: another Claude Code process is refreshing it or exited mid-refresh. This is usually transient; retry in a minute, and if it persists close other Claude Code processes or sign in again"
+        let issue = try #require(resultFailure(status: nil, text: text))
+        #expect(issue.code == .checkFailed)
+        #expect(issue.text == ProbeReader.renewalBusy)
+        #expect(!issue.text.contains("success"))
+    }
+
+    @Test func aFullDiskKeepsItsOwnWords() throws {
+        let text =
+            "Failed to refresh OAuth token: the disk that holds the Claude Code config directory (~/.claude by default), or your disk quota on it, is full"
+        let issue = try #require(resultFailure(status: nil, text: text))
+        #expect(issue.code == .checkFailed)
+        #expect(issue.text == ProbeReader.diskFull)
+    }
+
+    @Test func aProxyDemandIsNotARejection() throws {
+        let issue = try #require(
+            resultFailure(status: 407, text: "API Error: 407 Proxy Authentication Required"))
+        #expect(issue.code == .checkFailed)
+        #expect(issue.text == "Check failed: the service answered HTTP 407.")
+    }
+
+    @Test(
+        arguments: [
+            "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due",
+            "Claude Code can't use your organization's Claude subscription, usually because the plan has ended or a payment is past due",
+            "Claude Code isn't included in your plan",
+        ])
+    func anEndedOrUnpaidPlanNamesThePlanAndNeverCopiesTheVendorsText(text: String) throws {
+        for status in [nil, 403, 200] as [Int?] {
+            let issue = try #require(resultFailure(status: status, text: text))
+            // Not a rejection of the sign-in, so no lasting state follows from it.
+            #expect(issue.code == .checkFailed)
+            #expect(issue.text == ProbeReader.planRefused)
+            #expect(!issue.text.contains("success"))
+            #expect(!issue.text.contains("subscription"))
+        }
+    }
+
+    @Test func aTextThatNamesUsageCreditsGetsTheToolsOwnWords() throws {
+        let issue = try #require(
+            resultFailure(
+                status: nil, text: "Fable 5.1 now uses usage credits for My Org Ltd"))
+        #expect(issue.code == .checkFailed)
+        #expect(issue.text == ProbeReader.usageCredits)
+        #expect(!issue.text.contains("My Org"))
+    }
+
+    @Test func aStatusOf403AloneIsNoSignOfAnEndedPlan() throws {
+        let issue = try #require(resultFailure(status: 403, text: "Forbidden by the proxy"))
+        #expect(issue.code == .checkFailed)
+        #expect(issue.text == "Check failed: the service answered HTTP 403.")
+    }
+
+    @Test func aPlanTextWithStatus401IsStillARejection() throws {
+        let issue = try #require(
+            resultFailure(status: 401, text: "Claude Code isn't included in your plan"))
+        #expect(issue.code == .loginRejected)
+    }
+
+    @Test func aStatusOf401IsARejectionOnItsOwn() throws {
+        let issue = try #require(resultFailure(status: 401, text: "Something else entirely"))
+        #expect(issue.code == .loginRejected)
+    }
+
+    @Test func aPhraseWithAnotherStatusIsNotARejection() throws {
+        let issue = try #require(
+            resultFailure(status: 529, text: "Failed to authenticate: overloaded"))
+        #expect(issue.code == .checkFailed)
+    }
+
+    @Test(
+        arguments: [
+            "Failed to authenticate: OAuth session expired and could not be refreshed",
+            "Failed to authenticate: this login reached its time limit",
+            "Login reached its time limit \u{b7} Please run /login",
+            "Failed to authenticate: OAuth token revoked",
+            "Failed to authenticate: your claude.ai login expired",
+            "Your account does not have access to Claude. Please login again or contact your administrator.",
+            "Login expired \u{b7} Run /login to sign in again, or re-authenticate your Anthropic profile",
+            "OAuth token revoked",
+        ])
+    func anEndedSignInIsARejectionWithNoStatus(text: String) throws {
+        let issue = try #require(resultFailure(status: nil, text: text))
+        #expect(issue.code == .loginRejected)
+    }
+
+    @Test func aFailedRequestWithNoStatusNamesTheConnectionAndKeepsTheResultText() throws {
+        let text = "SSL certificate error (self signed certificate) for acme-corp.example.com"
+        let issue = try #require(resultFailure(status: nil, text: text))
+        #expect(issue.code == .checkFailed)
+        #expect(issue.text == ProbeReader.noAnswer)
+        #expect(!issue.text.contains("success"))
+        #expect(!issue.text.contains("acme"))
+    }
+
+    @Test func aFailedRequestWithAStatusNamesTheStatus() throws {
+        let issue = try #require(resultFailure(status: 502, text: "API Error: 502 Bad Gateway"))
+        #expect(issue.text == "Check failed: the service answered HTTP 502.")
+    }
+
+    @Test func anOtherSubtypeKeepsItsName() throws {
+        let issue = try #require(
+            resultFailure(status: nil, text: "x", subtype: "error_max_turns"))
+        #expect(issue.text == "Check failed: the probe ended with error_max_turns.")
+    }
+
     @Test func aValueOutsideTheScaleIsCheckFailed() throws {
         let issue = try failure("out_of_range.jsonl")
         #expect(issue.code == .checkFailed)

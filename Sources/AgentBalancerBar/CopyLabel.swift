@@ -45,7 +45,6 @@ enum CopyLabel {
         if label.hasPrefix("-") { return fallback }
         switch verb {
         case "login": return "Copy the command that signs in \(label)"
-        case "link": return "Copy the command that links \(label)"
         case "add": return "Copy the command that adds \(label)"
         case "remove": return "Copy the command that removes \(label)"
         case "config":

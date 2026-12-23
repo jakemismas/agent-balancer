@@ -273,12 +273,13 @@ extension CLIHome {
     /// enough to be believed, the version and, when `canaries` are given, their facts planted.
     func stageCodex(
         five: Int = 12, week: Int = 34, allowed: String = "true",
-        version: String = "codex-cli 0.177.4", canaries: [Canary] = [], signedIn: Bool = true
+        version: String = "codex-cli 0.177.4", canaries: [Canary] = [], signedIn: Bool = true,
+        weekResetIn: Int = 400_000
     ) throws {
         let now = Int(Date().timeIntervalSince1970)
         let windows = [
             CodexStage.window(five, minutes: 300, reset: now + 10_000),
-            CodexStage.window(week, minutes: 10080, reset: now + 400_000),
+            CodexStage.window(week, minutes: 10080, reset: now + weekResetIn),
         ]
         try fake(
             "codex-reply-limits.json",

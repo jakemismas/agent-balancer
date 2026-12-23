@@ -16,7 +16,7 @@ import Testing
         ("claude auth login", "Copy the command that signs in to Claude Code"),
         ("agent-balancer login lab", "Copy the command that signs in lab"),
         ("agent-balancer login lab --browser", "Copy the command that signs in lab"),
-        ("agent-balancer link lab", "Copy the command that links lab"),
+        ("agent-balancer link lab", "Copy the command agent-balancer link lab"),
         ("agent-balancer remove lab", "Copy the command that removes lab"),
         (
             "agent-balancer config set lab email <address>",
@@ -108,17 +108,13 @@ import Testing
         #expect(chip.spoken == "Copy folder path")
     }
 
-    @Test func theRowsFiveHourAdviceChipSpeaksItsCommandForThatAccount() throws {
+    @Test func theFiveHourAdviceCommandIsSpokenForThatAccount() throws {
         let model = try SignInRowLookTests.row(
             SignInRowLookTests.account(level: nil, suggestion: true, warning: false))
         let hint = try #require(model.fiveHourHint)
         #expect(
             CopyLabel.command(hint.command)
                 == "Copy the command that sets no five-hour limit for lab")
-        let row = ColorSchemeTests.folded(try AppSurfaceTests.source("RowView.swift"))
-        #expect(
-            row.contains(
-                "CopyChip(text: hint.command, what: \"command\", copy: copy, outlined: true)"))
     }
 
     @Test func everySignInStepAndManageCommandGoesThroughTheSpokenLabel() throws {
@@ -130,5 +126,42 @@ import Testing
                     "\(path): \(line)")
             }
         }
+    }
+
+    /// A Copy button never stands alone: the text it copies stands beside it as a Text, or the
+    /// words beside it name the command, so a person sees what the button copies.
+    @Test func everyCopyButtonHasTheTextItCopiesBesideIt() throws {
+        // A button whose words differ from its copied text, and the words that stand for it.
+        let named = [
+            "path": "Text(panel.folderPath",
+            "rejection.command": "Text(rejection.step)",
+            "model.command.copied": "Text(model.command.shown)",
+        ]
+        var seen = 0
+        for (path, source) in try AppSurfaceTests.appSources() {
+            let code = NoScreenTests.code(source)
+            var from = code.startIndex
+            while let found = code.range(of: "CopyChip(", range: from..<code.endIndex) {
+                from = found.upperBound
+                if code[code.index(found.lowerBound, offsetBy: -7)..<found.lowerBound] == "struct "
+                {
+                    continue
+                }
+                let after = ColorSchemeTests.folded(String(code[found.upperBound...].prefix(160)))
+                let copied = try #require(
+                    after.range(of: #"^text: ([^,]+),"#, options: .regularExpression),
+                    Comment(rawValue: path))
+                let expression = String(after[copied].dropFirst(6).dropLast())
+                let before = String(code[..<found.lowerBound].suffix(900))
+                let needle = named[expression] ?? "Text(\(expression))"
+                #expect(
+                    before.contains(needle), "\(path): the button for \(expression) has no words")
+                seen += 1
+            }
+        }
+        #expect(seen >= 8, "\(seen)")
+        let rejection = ToolRejection(tool: nil)
+        #expect(rejection.step.contains(rejection.command))
+        #expect(SetupChecklist.first.command.shown == SetupChecklist.first.command.copied)
     }
 }

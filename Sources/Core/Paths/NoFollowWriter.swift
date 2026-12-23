@@ -58,7 +58,7 @@ public struct NoFollowWriter: Sendable {
         let (fd, temp): (Int32, String)
         switch makeTemporary(in: dir, for: name) {
         case .made(let handle, let made): (fd, temp) = (handle, made)
-        case .notMade: throw ToolError("Could not write \(name).")
+        case .notMade(let failure): throw couldNotWrite(name, failure, folder: dir, place: place)
         case .left(let made):
             throw ToolError.adding(
                 Messages.emptyTemporaryLeft(place: place, name: made, holding: holding),
@@ -73,13 +73,13 @@ public struct NoFollowWriter: Sendable {
         if let (root, folders) = traced {
             trace.note(root, .file(joined(folders + [temp]), .create))
         }
-        var ok = writeAll(data, to: fd, name: name)
-        if ok { ok = fsync(fd) == 0 && fchmod(fd, 0o600) == 0 }
+        var failure = writeAll(data, to: fd, name: name)
+        if failure == 0 && !(fsync(fd) == 0 && fchmod(fd, 0o600) == 0) { failure = errno }
         // Each stop after the file was made takes this one path, so its file is named alike.
         func stop(_ error: Error) -> Error {
             discardTemporary(temp, in: dir) ? error : stopped(error, leaving: temp)
         }
-        if !ok { throw stop(ToolError("Could not write \(name).")) }
+        if failure != 0 { throw stop(couldNotWrite(name, failure)) }
         do {
             try Self.beforeRename.run(name)
         } catch {
@@ -88,24 +88,43 @@ public struct NoFollowWriter: Sendable {
         if let (root, folders) = traced {
             trace.note(root, .file(joined(folders + [name]), existed ? .replace : .create))
         }
-        if renameat(dir, temp, dir, name) != 0 { throw stop(ToolError("Could not write \(name).")) }
+        if renameat(dir, temp, dir, name) != 0 {
+            // The second look below changes errno, so the rename's own is kept first.
+            let failure = errno
+            throw stop(
+                renameRefusal(in: dir, name: name, place: place) ?? couldNotWrite(name, failure))
+        }
         // The rename survives a power cut only once its folder is synced.
         _ = folderSync.call(name, dir)
     }
 
-    /// Writes all of `data` to `fd`. A call an interrupt cut short is repeated; any other failure
-    /// or a call that writes nothing returns false.
-    private static func writeAll(_ data: Data, to fd: Int32, name: String) -> Bool {
+    /// The text for a rename that failed over a file that a flag locks, with the command that
+    /// ends it; nil otherwise or when no place is known. An access list names no cause here,
+    /// since a folder's list refuses the rename the same way.
+    private static func renameRefusal(in dir: Int32, name: String, place: String?) -> ToolError? {
+        guard let place, case .flagged(let flags)? = replaceProblem(in: dir, name: name) else {
+            return nil
+        }
+        let shown = place + "/" + name
+        return ToolError(
+            Messages.fileRefused(
+                "`\(shown)`", shown, .flagged(flags), "replace or delete it"))
+    }
+
+    /// Writes all of `data` to `fd`. A call an interrupt cut short is repeated. Returns 0, or the
+    /// `errno` of the call that failed, or `EIO` for a call that writes nothing.
+    private static func writeAll(_ data: Data, to fd: Int32, name: String) -> Int32 {
         data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
             var offset = 0
             while offset < buffer.count {
                 let n = writeCall.call(
                     name, fd, buffer.baseAddress! + offset, buffer.count - offset)
                 if n < 0 && errno == EINTR { continue }
-                if n <= 0 { return false }
+                if n < 0 { return errno }
+                if n == 0 { return EIO }
                 offset += n
             }
-            return true
+            return 0
         }
     }
 
@@ -126,8 +145,27 @@ public struct NoFollowWriter: Sendable {
     /// one it could neither clear nor delete, which stays.
     enum Temporary {
         case made(Int32, String)
-        case notMade
+        /// Nothing was made; the value is the `errno` of the call that failed, or 0.
+        case notMade(Int32)
         case left(String)
+    }
+
+    /// Whether `failure`, an `errno` kept right after the call that set it, says the volume has
+    /// no room left.
+    static func isDiskFull(_ failure: Int32) -> Bool { failure == ENOSPC || failure == EDQUOT }
+
+    /// "Could not write `name`.", and the cause when the disk is full or, with the folder given,
+    /// the folder refuses the user a write.
+    private static func couldNotWrite(
+        _ name: String, _ failure: Int32, folder: Int32? = nil, place: String? = nil
+    ) -> ToolError {
+        var cause = ""
+        if isDiskFull(failure) {
+            cause = " " + Messages.diskFull
+        } else if let folder, let place, failure == EACCES || failure == EPERM {
+            cause = " " + notWritableText(folder, place)
+        }
+        return ToolError("Could not write \(name)." + cause)
     }
 
     /// Makes a new file of the writer's temporary shape in `dir` at 0600, with the inheritable
@@ -140,17 +178,19 @@ public struct NoFollowWriter: Sendable {
         let create = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
         // Upkeep deletes only a temporary file whose lock it can take, so a live write holds it.
         var fd = lockedCreate.call(name, dir, temp, create | O_EXLOCK)
-        if fd < 0 && (errno == ENOTSUP || errno == EOPNOTSUPP) {
+        var failure = fd < 0 ? errno : 0
+        if fd < 0 && (failure == ENOTSUP || failure == EOPNOTSUPP) {
             // Such a volume makes the file, then refuses the lock; upkeep keeps every one there.
             guard discardTemporary(temp, in: dir) else { return .left(temp) }
             fd = openat(dir, temp, create, 0o600)
+            failure = fd < 0 ? errno : 0
         }
-        guard fd >= 0 else { return .notMade }
+        guard fd >= 0 else { return .notMade(failure) }
         // A new file takes its folder's inheritable entries, so they go before the first byte.
         guard shutOthersOut(fd) else {
             flock(fd, LOCK_UN)
             close(fd)
-            return discardTemporary(temp, in: dir) ? .notMade : .left(temp)
+            return discardTemporary(temp, in: dir) ? .notMade(0) : .left(temp)
         }
         return .made(fd, temp)
     }
@@ -173,11 +213,12 @@ public struct NoFollowWriter: Sendable {
         while true {
             tries += 1
             let made: (Int32, String)
-            switch Self.makeTemporary(in: dir) {
+            switch Self.makeTemporary(in: dir, for: root.path + "/" + path) {
             case .made(let fd, let name): made = (fd, name)
-            case .notMade:
+            case .notMade(let failure):
                 Self.trace.note(root, .refused(path))
-                throw ToolError(Self.notWritableText(dir, place))
+                throw ToolError(
+                    Self.isDiskFull(failure) ? Messages.diskFull : Self.notWritableText(dir, place))
             case .left(let name):
                 Self.trace.note(root, .refused(path))
                 let left = Messages.checkLeft(place + "/" + name, folder: false)
@@ -203,6 +244,10 @@ public struct NoFollowWriter: Sendable {
             flock(made.0, LOCK_UN)
             close(made.0)
             if vanished && tries == 1 { continue }
+            if vanished {
+                Self.trace.note(root, .refused(path))
+                throw ToolError(Messages.checkFileVanished(place))
+            }
             guard listed == .closed && opens else {
                 Self.trace.note(root, .refused(path))
                 throw ToolError(Messages.folderGivesClosedFiles(place))
@@ -497,6 +542,35 @@ public struct NoFollowWriter: Sendable {
 
     static let lockedCreate = CreateCallSeam()
 
+    typealias LinkCall = @Sendable (String, Int32) -> Int32
+
+    /// Test seam: stands in for the call that makes the link `name`, which gets its target and the
+    /// open folder.
+    final class LinkCallSeam: @unchecked Sendable {
+        let seam = NameSeam<LinkCall>()
+
+        func call(_ name: String, _ target: String, _ dir: Int32) -> Int32 {
+            guard let stand = seam.value(name) else { return symlinkat(target, dir, name) }
+            return stand(target, dir)
+        }
+    }
+
+    static let linkCall = LinkCallSeam()
+
+    typealias LockCall = @Sendable (Int32, Int32) -> Int32
+
+    /// Test seam: stands in for the lock call on the lock file `name`.
+    final class LockCallSeam: @unchecked Sendable {
+        let seam = NameSeam<LockCall>()
+
+        func call(_ name: String, _ fd: Int32, _ operation: Int32) -> Int32 {
+            guard let stand = seam.value(name) else { return flock(fd, operation) }
+            return stand(fd, operation)
+        }
+    }
+
+    static let lockCall = LockCallSeam()
+
     typealias FolderSyncCall = @Sendable (Int32) -> Int32
 
     /// Test seam: stands in for the sync of the folder after the rename of the file `name`.
@@ -510,6 +584,9 @@ public struct NoFollowWriter: Sendable {
     }
 
     static let folderSync = FolderSyncSeam()
+
+    /// Test seam: stands in for the sync of the appended file `name`, whose handle it gets.
+    static let appendSync = FolderSyncSeam()
 
     /// Test seam: the mode `mkdirat` asks for the folder `name`, as a narrow umask would leave it.
     static let folderMode = NameSeam<mode_t>()
@@ -624,7 +701,7 @@ public struct NoFollowWriter: Sendable {
     }
 
     /// The folder checks on the open folder `fd`, which is `path` below the data folder.
-    private static func check(
+    static func check(
         _ fd: Int32, root: URL, path: [String], ownerId: uid_t, strict: Bool
     ) throws {
         let refusal: FolderRefusal?
@@ -642,7 +719,7 @@ public struct NoFollowWriter: Sendable {
     }
 
     /// Why the open folder `fd` fails the checks of its owner and mode, or nil when it passes.
-    private static func modeProblem(_ fd: Int32, ownerId: uid_t) -> FolderRefusal? {
+    static func modeProblem(_ fd: Int32, ownerId: uid_t) -> FolderRefusal? {
         var st = stat()
         guard fstat(fd, &st) == 0 else { return .cannotOpen }
         if st.st_uid != ownerId { return .notYours }
@@ -716,7 +793,14 @@ extension NoFollowWriter {
         let fd = try openLockFile(folders: folders, name: name)
         let deadline = Date().addingTimeInterval(max(0, wait))
         while true {
-            if flock(fd, LOCK_EX | LOCK_NB) == 0 { return FileLock(descriptor: fd) }
+            if Self.lockCall.call(name, fd, LOCK_EX | LOCK_NB) == 0 {
+                return FileLock(descriptor: fd)
+            }
+            // Only these two mean the volume has no locks; any other fault may pass in a moment.
+            if errno == ENOTSUP || errno == EOPNOTSUPP {
+                close(fd)
+                throw ToolError(Messages.locksNotSupported)
+            }
             if Date() >= deadline {
                 close(fd)
                 return nil
@@ -776,7 +860,7 @@ extension NoFollowWriter {
         guard fstat(fd, &st) == 0 else {
             close(fd)
             NoFollowWriter.trace.note(root, .fileRefused(path))
-            throw ToolError(Messages.lockFileUnchecked(place))
+            throw ToolError(Messages.lockFileUnchecked(place, openedAsFile: true))
         }
         guard (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid() else {
             close(fd)
@@ -890,7 +974,7 @@ extension NoFollowWriter {
     ) throws -> String {
         NoFollowWriter.trace.note(root, .changed(NoFollowWriter.joined(parent)))
         let now = judgedAt.timeIntervalSince1970
-        for entry in try NoFollowWriter.entries(of: dir) {
+        for entry in try NoFollowWriter.entries(of: dir).sorted() {
             var st = stat()
             if fstatat(dir, entry, &st, AT_SYMLINK_NOFOLLOW) != 0 {
                 // Another probe removed its own folder after the listing.
@@ -900,10 +984,16 @@ extension NoFollowWriter {
                     Messages.fileRefused("`\(place)`", place, .unchecked, "remove it"),
                     code: .checkFailed)
             }
+            if NoFollowWriter.isFinderFile(
+                entry, regular: (st.st_mode & S_IFMT) == S_IFREG, ownedByUser: st.st_uid == getuid()
+            ) {
+                continue
+            }
             let isFolder = (st.st_mode & S_IFMT) == S_IFDIR && st.st_uid == getuid()
             guard isFolder, NoFollowWriter.isScratchName(entry, prefix: prefix) else {
                 throw ToolError(
-                    Messages.holdsForeignEntry(NoFollowWriter.place(parent)), code: .checkFailed)
+                    Messages.holdsForeignEntry(NoFollowWriter.place(parent), entry),
+                    code: .checkFailed)
             }
             let modified = Double(st.st_mtimespec.tv_sec)
             // A running probe holds its folder's lock, so a folder this cannot lock stays.
@@ -995,6 +1085,14 @@ extension NoFollowWriter {
         NoFollowWriter.removeTree(in: dir, name: name, depth: 0)
     }
 
+    /// Whether an entry of a probe folder is the one file Finder writes there when the user opens
+    /// the folder: a regular file of the user's with exactly this name. A folder, a link or any
+    /// other hidden name is not, since the probe folder keeps project files such as `.mcp.json`
+    /// and `.claude` away from a probe, and the file is never opened or removed.
+    static func isFinderFile(_ name: String, regular: Bool, ownedByUser: Bool) -> Bool {
+        name == ".DS_Store" && regular && ownedByUser
+    }
+
     /// Whether `name` is `prefix` and then 16 of the characters `Paths.randomHex` writes, compared
     /// byte for byte: only ASCII `0-9` and `a-f`, never a look-alike digit or letter in another
     /// script.
@@ -1064,8 +1162,11 @@ public struct OwnFileInfo: Equatable, Sendable {
 
 extension NoFollowWriter {
     /// Appends `data` to `<root>/<folders...>/<name>` at mode 0600. The final name is opened with
-    /// `O_NOFOLLOW`, and a file that is not a regular file made by you is refused.
-    public func append(_ data: Data, folders: [String], name: String) throws {
+    /// `O_NOFOLLOW`, and a file that is not a regular file made by you is refused. With `synced`,
+    /// the file is synced once after the write, for a log that a later save rests on.
+    public func append(
+        _ data: Data, folders: [String], name: String, synced: Bool = false
+    ) throws {
         try Paths.checkName(name)
         let dir = try NoFollowWriter.openFolder(root: root, folders: folders, create: true)
         defer { close(dir) }
@@ -1085,7 +1186,23 @@ extension NoFollowWriter {
             usleep(10_000)
             fd = openat(dir, name, flags, 0o600)
         }
-        guard fd >= 0 else { throw ToolError("Could not write \(name).") }
+        guard fd >= 0 else {
+            let failure = errno
+            // A refusal on a file that is there comes from the file; the folder refuses only a new one.
+            var there = stat()
+            if failure == EACCES || failure == EPERM,
+                fstatat(dir, name, &there, AT_SYMLINK_NOFOLLOW) == 0
+            {
+                let file = NoFollowWriter.place(folders + [name])
+                let cause =
+                    FileFlags(there.st_flags).map {
+                        Messages.flagged("`\(file)`", file, $0, "write to it")
+                    } ?? Messages.fileNotWritable(file)
+                throw ToolError("Could not write \(name). " + cause)
+            }
+            throw NoFollowWriter.couldNotWrite(
+                name, failure, folder: dir, place: NoFollowWriter.place(folders))
+        }
         defer { close(fd) }
         var st = stat()
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid() else {
@@ -1096,9 +1213,10 @@ extension NoFollowWriter {
         }
         _ = fchmod(fd, 0o600)
         guard NoFollowWriter.shutOthersOut(fd) else { throw ToolError("Could not write \(name).") }
-        if !NoFollowWriter.writeAll(data, to: fd, name: name) {
-            throw ToolError("Could not write \(name).")
-        }
+        let failure = NoFollowWriter.writeAll(data, to: fd, name: name)
+        if failure != 0 { throw NoFollowWriter.couldNotWrite(name, failure) }
+        // The line is written by now, so a failed sync does not fail the append: a retry would write it twice.
+        if synced { _ = NoFollowWriter.appendSync.call(name, fd) }
     }
 
     /// The names in `<root>/<folders...>`, or an empty list when that folder does not exist.
@@ -1707,14 +1825,17 @@ extension NoFollowWriter {
         let place = Self.place(path)
         switch entry {
         case .folder:
-            return (nil, true)
+            // A folder that passes the folder checks can still be locked, which fails every save in it.
+            guard let flags = folderFlags(path) else { return (nil, true) }
+            return (Messages.doctorLocked(place, flags, folder: true), true)
         case .problem(.widerThanPrivate):
             let shared = isSharedByAccessList(path)
             return (
-                Messages.doctorFolderProblem(place, .widerThanPrivate, alsoShared: shared), true
+                Messages.doctorFolderProblem(
+                    place, .widerThanPrivate, alsoShared: shared, locked: userFlagSet(path)), true
             )
         case .problem(.sharedByAccessList):
-            return (Messages.doctorFolderShared(place), true)
+            return (Messages.doctorFolderShared(place, locked: userFlagSet(path)), true)
         case .problem(let problem):
             return (Messages.doctorFolderProblem(place, problem), false)
         default:
@@ -1750,6 +1871,37 @@ extension NoFollowWriter {
         let path = folders.reduce(root) { $0.appendingPathComponent($1, isDirectory: true) }
             .appendingPathComponent(name).path
         return AccessList.letsOthersIn(path: path) ? .shared : nil
+    }
+
+    /// The flags that keep the tool from replacing or deleting the file `name`, or nil when
+    /// nothing locks it, it is missing, or the folders do not pass the folder checks. Only a flag
+    /// is named: an access list that refuses a delete may be the folder's.
+    public func lockFlags(folders: [String], name: String) -> FileFlags? {
+        guard (try? Paths.checkName(name)) != nil,
+            let dir = try? NoFollowWriter.openFolder(
+                root: root, folders: folders, create: false, strict: strict),
+            dir >= 0
+        else { return nil }
+        defer { close(dir) }
+        guard case .flagged(let flags)? = Self.replaceProblem(in: dir, name: name) else {
+            return nil
+        }
+        return flags
+    }
+
+    /// Whether a flag that `chflags nouchg,nouappnd` clears is set on the folder, which makes the
+    /// `chmod` that `doctor` names fail until it is cleared.
+    private func userFlagSet(_ folders: [String]) -> Bool {
+        folderFlags(folders).map { !$0.user.isEmpty } ?? false
+    }
+
+    /// The flags on the folder `<root>/<folders...>`, which keep the tool from making and
+    /// deleting what it writes in it, or nil.
+    private func folderFlags(_ folders: [String]) -> FileFlags? {
+        var st = stat()
+        let path = folders.reduce(root) { $0.appendingPathComponent($1, isDirectory: true) }.path
+        guard lstat(path, &st) == 0 else { return nil }
+        return FileFlags(st.st_flags)
     }
 
     /// The folder checks' verdict on the handle `fd`, which it closes, or nil when it did not
@@ -1808,8 +1960,11 @@ extension NoFollowWriter {
         guard dir >= 0 else { throw ToolError("The folder for the link does not exist.") }
         defer { close(dir) }
         Self.trace.note(root, .changed(Self.joined(folders)))
-        guard symlinkat(target, dir, name) == 0 else {
-            throw ToolError("Could not create the link \(name).")
+        guard Self.linkCall.call(name, target, dir) == 0 else {
+            let failure = errno
+            throw ToolError(
+                "Could not create the link \(name)."
+                    + (Self.isDiskFull(failure) ? " " + Messages.diskFull : ""))
         }
     }
 

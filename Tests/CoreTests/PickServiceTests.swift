@@ -383,6 +383,133 @@ import Testing
         #expect(!ChildEnvironment.launchPassCodeNames.contains(name))
     }
 
+    // MARK: The editor's entry point
+
+    static let entryPointName = "CLAUDE_CODE_ENTRYPOINT"
+    static let editorValue = "claude-vscode"
+
+    /// Values other programs give the name, and values one step away from the editor's.
+    static let otherEntryPoints = [
+        "cli", "sdk-cli", "sdk-ts", "sdk-py", "mcp", "remote", "claude-desktop", "true", "",
+        "Claude-VSCode", "claude-vscod", "claude-vscode-2", "claude-vscode ", " claude-vscode",
+        "claude-vscode\n", "claude_vscode",
+    ]
+
+    /// Claude Code records a chat without the editor's value as one a script started, so a
+    /// launcher's child keeps that value for an account of any kind. Another value still goes, and
+    /// so does every other name of the family.
+    @Test(arguments: [Kind.login, Kind.token, Kind.folder])
+    func aLauncherPickKeepsTheEntryPointOnlyWithTheEditorsValue(kind: String) throws {
+        let others =
+            Self.droppedCodeNames.filter { $0 != Self.entryPointName }
+            + ["CLAUDE_CODE_ENTRYPOIN", "CLAUDE_CODE_ENTRYPOINT_2"]
+        for value in [Self.editorValue, "cli"] {
+            var ambient = [Self.entryPointName: value, Self.checkpointName: "true"]
+            for name in others + ["CLAUDE_CODE_SESSION_ACCESS_TOKEN"] {
+                ambient[name] = Self.editorValue
+            }
+            let home: TestHome
+            let result: PickResult
+            if kind == Kind.folder {
+                let folders = FolderAccountsTests()
+                let (t, context) = try folders.setUp(ambient: ambient)
+                _ = try folders.link(context)
+                home = t
+                result = try folders.pick(context, PickRequest(caller: .launcher))
+            } else {
+                let (t, service) = try setUp(
+                    [kind == Kind.token ? token("pool-a") : login()], ambient: ambient)
+                if kind == Kind.token {
+                    _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+                }
+                home = t
+                result = try service.pick(PickRequest(caller: .launcher))
+            }
+            defer { withExtendedLifetime(home) {} }
+            let env = try #require(result.env)
+            #expect((env[ProtectedEnv.configDirVariable] != nil) == (kind == Kind.folder))
+            #expect(env[Self.entryPointName] == nil)
+            let listed = value == Self.editorValue ? others : others + [Self.entryPointName]
+            let unset = try #require(result.unsetEnv)
+            #expect(
+                unset == Recipe.unsetNames.filter { env[$0] == nil } + listed.sorted(),
+                "\(value): \(unset)")
+        }
+    }
+
+    /// Only the exact value keeps the name. The fixed list never holds it, with either position of
+    /// the table's switch.
+    @Test func everyOtherEntryPointIsStillListed() {
+        for stripAll in [false, true] {
+            let fixed = Recipe.unsetNames(env: [:], stripAll: stripAll)
+            #expect(!fixed.contains(Self.entryPointName))
+            func held(_ value: String) -> [String] {
+                Recipe.unsetNames(
+                    env: [:], ambient: [Self.entryPointName: value], stripAll: stripAll)
+            }
+            #expect(held(Self.editorValue) == fixed)
+            for value in Self.otherEntryPoints {
+                #expect(held(value) == fixed + [Self.entryPointName], "'\(value)'")
+            }
+        }
+    }
+
+    /// Only a launcher's child keeps the editor's value: a session `run` starts, a sign-in and a
+    /// probe lose the name.
+    @Test func runTheSignInsAndTheProbesStillDropTheEditorsEntryPoint() throws {
+        let t = try TestHome()
+        try t.installFake()
+        let context = t.context(ambient: [
+            "HOME": t.home.path, "PATH": "/usr/bin:/bin", "USER": "me", "TERM": "xterm",
+            Self.entryPointName: Self.editorValue,
+        ])
+        let runner = ClaudeRunner(context: context)
+        let folder = t.home.appendingPathComponent("acct/.claude")
+        let children: [(String, () throws -> Void)] = [
+            ("run", { _ = try runner.launchAttached(arguments: ["--version"]) }),
+            (
+                "folder sign-in",
+                {
+                    _ = try runner.launchAttached(
+                        arguments: EngineTable.ClaudeCommands.authLogin, configDir: folder)
+                }
+            ),
+            ("token sign-in", { _ = try runner.runSetupToken(timeout: 60, rawOutput: { _ in }) }),
+            ("probe", { _ = try runner.run(arguments: ["--version"]) }),
+        ]
+        for (child, start) in children {
+            try t.fake("env-names.txt", "")
+            try start()
+            let seen = t.fakeLines("env-names.txt")
+            #expect(seen.contains("USER"), "\(child)")
+            #expect(!seen.contains(Self.entryPointName), "\(child)")
+        }
+        for spec in EngineTable.specs {
+            let person = ChildEnvironment.person(spec: spec, context: context, configDir: nil)
+            let probe = ChildEnvironment.probe(
+                spec: spec, context: context, programFolder: folder, configDir: nil,
+                passProxyEnv: true)
+            #expect(person[Self.entryPointName] == nil && person["USER"] != nil, "\(spec.engine)")
+            #expect(probe[Self.entryPointName] == nil && probe["USER"] != nil, "\(spec.engine)")
+        }
+    }
+
+    /// A caller's settings and the launch file's list of names refuse the name with the editor's
+    /// value too.
+    @Test func noSettingsOrLaunchFileMayCarryTheEntryPoint() throws {
+        let name = Self.entryPointName
+        let refusal = CallerSettingsTests().refusal(
+            "{\"env\":{\"\(name)\":\"\(Self.editorValue)\"}}")
+        #expect(refusal?.contains("'\(name)' is never allowed") == true)
+        var config = Config(accounts: [login()])
+        config.launch.envNames = [name]
+        #expect(
+            ConfigTests().message(config)
+                == "launch.envNames holds a name that is never allowed.")
+        #expect(ProtectedEnv.isProtected(name))
+        #expect(!ChildEnvironment.launchPassCodeNames.contains(name))
+    }
+
     /// The rows of the environment case table (docs/ARCHITECTURE.md section 4A.3).
     static let keyRows: [[String: String]] = [
         [ProtectedEnv.tokenVariable: "x"], ["ANTHROPIC_API_KEY": "x"],
@@ -669,6 +796,23 @@ import Testing
         #expect(launcher.unsetEnv?.contains(name) == true)
     }
 
+    /// A name of 100 characters, with enough variety that the scrubber would hide it as a token.
+    static let longHooksOffName =
+        "CLAUDE_CODE_HOOKS_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789_QWERTYUIOPASDFGHJKLZXCVBNM_9876543210"
+
+    @Test func aLongHooksOffNameIsToldWholeInTheRefusalOfATypedPick() throws {
+        let name = Self.longHooksOffName
+        #expect(name.count > 64 && name.count <= 128)
+        let (t, service) = try setUp([login()], ambient: [name: "/elsewhere"])
+        defer { withExtendedLifetime(t) {} }
+        do {
+            _ = try service.pick(PickRequest())
+            Issue.record("a typed pick was not refused under \(name)")
+        } catch let error as ToolError {
+            #expect(error.message.hasPrefix("\(name) is set in this shell"), "\(error.message)")
+        }
+    }
+
     @Test func theDesignsExampleLaunchListsLoadAndAPickWithThemReturnsARecipe() throws {
         let (t, service) = try setUp([login()]) {
             $0.launch.settingsKeys = ["env", "crossSessionInbound"]
@@ -844,7 +988,8 @@ import Testing
                 ]), label: label)
     }
 
-    static let fourPercentLeft = "Only 4.0% of the week is left, and 5% is needed."
+    static let fourPercentLeft =
+        "Only 4.0% of the week is left, and 5% is needed (use 86.0% plus 5 points for 1 open pick). Open picks count; try again in a few minutes."
 
     @Test func fourLauncherPicksInARowGetTheOneAccountTheirExclusionsLeave() throws {
         let (t, service) = try nearTheirLimit(["pool-a", "pool-b", "pool-c"])
@@ -865,7 +1010,8 @@ import Testing
         #expect(typed.label == nil)
         #expect(
             typed.candidates.first { $0.label == "pool-b" }?.reason
-                == "Only 0.0% of the week is left, and 5% is needed.")
+                == "Only 0.0% of the week is left, and 5% is needed (use 86.0% plus 20 points for 4 open picks). Open picks count; try again in a few minutes."
+        )
     }
 
     @Test func aMainAccountLeftAloneIsNotRefusedByItsLeasesEither() throws {
@@ -904,6 +1050,16 @@ import Testing
         exclude: [String]
     ) throws {
         let (t, service) = try nearTheirLimit(["pool-a"])
+        // A label to exclude must name an account; this one is of another engine, so no Claude
+        // pick judges it.
+        if !exclude.isEmpty {
+            let store = ConfigStore(context: t.context)
+            var config = try #require(try store.load())
+            var other = Account(label: "pool-z", kind: Kind.login, role: Role.pool)
+            other.engine = Engine.codex
+            config.accounts.append(other)
+            try store.save(config)
+        }
         let request = PickRequest(caller: .launcher, exclude: exclude)
         #expect(try service.pick(request).label == "pool-a")
         let second = try service.pick(request)
@@ -914,7 +1070,7 @@ import Testing
 
     @Test func theOneAccountLeftIsStillJudgedByItsOwnLimits() throws {
         let rows: [(role: String, week: Double, five: Double, reason: String)] = [
-            (Role.pool, 91, 10, Self.fourPercentLeft),
+            (Role.pool, 91, 10, "Only 4.0% of the week is left, and 5% is needed."),
             (Role.pool, 96, 10, "Limited until "),
             (Role.pool, 20, 96, "Limited until "),
             (Role.main, 86, 10, "Weekly use 86.0% is above the reserve line of 90.0%"),
@@ -966,9 +1122,14 @@ import Testing
         // With main left too, they count.
         let two = PickRequest(caller: .launcher, exclude: ["a2"], task: "review")
         #expect(try w.service.pick(two).label == nil)
-        // A pick that judges no account of `claude` counts them whatever it leaves out.
+        // A pick that judges no account of `claude` leaves a1 alone the same way, and counts the
+        // leases when no exclusion leaves one account.
         let engine = PickRequest(caller: .launcher, exclude: ["a2"], engine: "fakea")
-        #expect(try w.service.pick(engine).label == nil)
+        for turn in 1...2 {
+            #expect(try w.service.pick(engine).label == "a1", "engine pick \(turn)")
+        }
+        let both = PickRequest(caller: .launcher, engine: "fakea")
+        #expect(try w.service.pick(both).label == nil)
     }
 
     /// A task that lists `claude` and another engine, with one account and two.
@@ -1070,6 +1231,29 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: leases.path))
     }
 
+    /// A reading of a Codex account serves a pick for 75 minutes, so a lease that ended keeps its
+    /// place in the file that long, and for 15 minutes when no account has such an engine.
+    @Test(arguments: [true, false])
+    func anEndedLeaseStaysInTheFileForAsLongAsAReadingOfItsEngineMayServe(codex: Bool) throws {
+        var accounts = [token("pool-a")]
+        if codex {
+            var other = token("cx")
+            other.engine = Engine.codex
+            accounts.append(other)
+        }
+        let (t, _) = try setUp(accounts)
+        let start = Date()
+        let store = LeaseStore(context: t.context)
+        try store.save([
+            Lease(
+                id: "l-00000001", label: "pool-a", model: "x", at: start.addingTimeInterval(-1_200))
+        ])
+        // The first save reads it as ended, and the next one must keep it when a reading can use it.
+        _ = try store.current(now: start, leaseMinutes: 10)
+        try store.save([])
+        #expect((store.newestTime() != nil) == codex)
+    }
+
     @Test func aLeaseDatedInTheFutureIsDropped() throws {
         let (t, service) = try setUp([token("pool-a"), token("pool-b")])
         _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
@@ -1082,6 +1266,476 @@ import Testing
         let kept = try LeaseStore(context: t.context).current(
             now: Date().addingTimeInterval(7_200), leaseMinutes: 600)
         #expect(kept.map(\.label) == ["pool-a"])
+    }
+
+    /// Launches made after a reading are missing from it, so their leases count until the account
+    /// is read again, past `leaseMinutes`. Their unclaimed launch files still go after it, and a
+    /// `run` in between, which saves the lease file too, loses none of them.
+    @Test(arguments: [(Role.pool, 3), (Role.main, 2)])
+    func aLeaseCountsUntilItsAccountIsReadAgain(role: String, room: Int) throws {
+        let (t, base) = try setUp([login(role: role), token("pool-b")])
+        _ = try t.makeTokenFile(label: "pool-b", secret: Canaries.oauth())
+        let read = Date()
+        try store(t, "main", week: 30, five: 80)
+        try store(t, "pool-b", week: 10, resetDays: 6)
+        let only = PickRequest(model: "sonnet", caller: .launcher)
+        func pick(after seconds: TimeInterval) throws -> PickResult {
+            var service = base
+            service.clock = { read.addingTimeInterval(seconds) }
+            return try service.pick(only)
+        }
+        func mainFiles() -> Int {
+            launchFiles(t).filter { $0.path.contains("/main/") }.count
+        }
+        // The main account is taken only when nothing else fits, so fill the other one for it.
+        if role == Role.main { try store(t, "pool-b", week: 96) }
+        for turn in 1...room {
+            #expect(try pick(after: 60).label == "main", "pick \(turn)")
+        }
+        let other = role == Role.main ? nil : "pool-b"
+        #expect(try pick(after: 61).label == other)
+        #expect(mainFiles() == room)
+
+        // Another command saves the lease file once those leases are older than `leaseMinutes`.
+        var runs = base
+        runs.clock = { read.addingTimeInterval(720) }
+        _ = try runs.prepareRun(label: "pool-b", arguments: [])
+        // Such a lease is worth a new reading, and still counts when that probe fails. The next
+        // probe waits a minute after it.
+        try t.fake("probe.exit", "1")
+        try t.fake("probe.jsonl", "")
+        let late = try pick(after: 750)
+        #expect(late.label == other, "\(late.reason)")
+        #expect(!t.fakeLines("models.log").isEmpty)
+        #expect(mainFiles() == 0)
+
+        // The next reading shows what those launches used, so they count no longer.
+        try FileManager.default.removeItem(
+            at: t.home.appendingPathComponent(".ab-fake/probe.exit"))
+        // A reply moves the stored reset day, and the main account's reserve line follows it, so
+        // the reply's week use stays well under that line.
+        try t.fake(
+            "probe.jsonl",
+            try t.probeFixture("ok.jsonl", now: read).replacingOccurrences(
+                of: "\"utilization\":0.456", with: "\"utilization\":0.35"))
+        #expect(try pick(after: 820).label == "main")
+        // The file keeps each lease while a reading as old as it can count, and no longer.
+        func ages(at seconds: TimeInterval) throws -> [Int] {
+            let data = try Data(
+                contentsOf: t.context.dataRoot.appendingPathComponent("state/leases.json"))
+            return try Reading.decoder().decode(LeaseFile.self, from: data).leases.map {
+                Int((read.addingTimeInterval(seconds).timeIntervalSince($0.at)).rounded())
+            }
+        }
+        #expect(try ages(at: 820).filter { $0 > 690 }.count == (other == nil ? room : room + 1))
+        #expect(try pick(after: 970).label == "main")
+        #expect(try ages(at: 970).allSatisfy { $0 < 300 })
+    }
+
+    /// An account of another engine keeps its leases counted the same way, in a task pick and in a
+    /// pick that judges no Claude account.
+    @Test(arguments: ["task", "engine"])
+    func aPickCountsALeaseOfAnotherEngineUntilTheNextReading(scope: String) throws {
+        let w = try taskWorld()
+        try w.read("main", source: ReadingSource.probe, weekly: 96)
+        try w.read("a1", weekly: 86, age: 800)
+        try w.read("a2", weekly: 96)
+        func save(_ age: TimeInterval) throws {
+            try LeaseStore(context: w.context).save([
+                Lease(
+                    id: "l-00000001", label: "a1", model: "default",
+                    at: w.now.addingTimeInterval(-age))
+            ])
+        }
+        let request =
+            scope == "task"
+            ? PickRequest(caller: .launcher, dryRun: true, task: "review")
+            : PickRequest(caller: .launcher, dryRun: true, engine: "fakea")
+        // One lease older than the reading, one newer; both are older than `leaseMinutes`.
+        try save(820)
+        #expect(try w.service.pick(request).label == "a1")
+        try save(700)
+        #expect(try w.service.pick(request).label == nil)
+    }
+
+    // MARK: Time in a pick
+
+    /// A pick that waits for its lock judges its readings later than it checked their age, so it
+    /// probes one that would turn too old meanwhile. A reading that has time left gets no probe,
+    /// and nor does one whose reset is near: the answer would name the same reset time.
+    @Test func aReadingThatWouldTurnTooOldInTheWaitIsProbedFirst() throws {
+        let rows: [(maxAge: Int, age: Double, reset: Double, probes: Int)] = [
+            (15, 780, 3_600, 0), (15, 890, 3_600, 1), (15, 60, 20, 0),
+            // A short age limit never puts every fresh reading inside the margin.
+            (1, 20, 3_600, 0), (1, 40, 3_600, 1),
+        ]
+        for row in rows {
+            let (t, base) = try setUp([token("pool-a")]) {
+                $0.picker.maxReadingAgeMinutes = row.maxAge
+            }
+            _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+            let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+            try t.fakeProbe("ok.jsonl", now: now)
+            try storeAged(t, "pool-a", at: now.addingTimeInterval(-row.age), reset: row.reset)
+            var service = base
+            service.clock = { now }
+            let result = try service.pick(PickRequest(dryRun: true))
+            #expect(result.label == "pool-a", "\(row): \(result.reason)")
+            #expect(t.fakeLines("models.log").count == row.probes, "\(row)")
+        }
+    }
+
+    /// An early probe that fails takes nothing from a reading that is still young enough when the
+    /// pick decides: the account stays in the running, and the status records the failure.
+    @Test func anEarlyProbeThatFailsLeavesTheStoredReadingInUse() throws {
+        let (t, base) = try setUp([token("pool-a")])
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        try t.fake("probe.exit", "1")
+        try t.fake("probe.jsonl", "")
+        let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        try storeAged(t, "pool-a", at: now.addingTimeInterval(-870))
+        var service = base
+        service.clock = { now }
+        let result = try service.pick(PickRequest(dryRun: true))
+        #expect(result.label == "pool-a", "\(result.reason)")
+        #expect(!t.fakeLines("models.log").isEmpty)
+        let status = try String(
+            contentsOf: t.context.dataRoot.appendingPathComponent("state/status.json"),
+            encoding: .utf8)
+        #expect(status.contains("check_failed"))
+    }
+
+    /// A pick whose only probes read a young reading again waits for them at most
+    /// `earlyProbeSeconds`, since its caller gives up soon; one that has an account to read for the
+    /// first time keeps its whole deadline.
+    @Test(arguments: [false, true])
+    func aPickWithOnlyEarlyProbesWaitsNoLongerThanTheEarlyLimit(unread: Bool) throws {
+        let (t, base) = try setUp([token("pool-a"), token("pool-b")])
+        for label in ["pool-a", "pool-b"] {
+            _ = try t.makeTokenFile(label: label, secret: Canaries.oauth())
+        }
+        let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        try t.fakeProbe("ok.jsonl", now: now)
+        try t.fake("delay-haiku", "5")
+        try storeAged(t, "pool-a", at: now.addingTimeInterval(-870))
+        if !unread { try storeAged(t, "pool-b", at: now.addingTimeInterval(-60)) }
+        var service = base
+        service.clock = { now }
+        service.earlyProbeSeconds = 1
+        let began = ContinuousClock.now
+        let result = try service.pick(PickRequest(dryRun: true))
+        let seconds = began.duration(to: .now).components.seconds
+        #expect(result.label != nil, "\(result.reason)")
+        #expect(unread ? seconds >= 4 : seconds < 4, "\(seconds) s")
+    }
+
+    /// A sign-in check the pick stops waiting for in its text form, which alone gives the first end
+    /// of the sign-in, changes nothing the status holds of that sign-in.
+    @Test func aSignInCheckCutInHalfLeavesTheSignInEndsAsTheyWere() throws {
+        let (t, base) = try setUp([login()])
+        func answer(_ end: String) throws {
+            try t.fake(
+                "auth.json",
+                #"{"loggedIn":true,"email":"main@example.com","planTier":"max_20x","loginExpiresAt":"\#(end)"}"#
+            )
+        }
+        func firstEnd() throws -> Date? {
+            let url = t.context.dataRoot.appendingPathComponent("state/current.json")
+            return try EventLog.decoder().decode(CurrentFile.self, from: Data(contentsOf: url))
+                .accounts["main"]?.signInEndsFirst
+        }
+        try store(t, "main", week: 30)
+        try answer("2099-01-01T00:00:00Z")
+        try t.fake("auth-text.txt", "Sign-in ends: between 2098-12-20 and 2099-01-01\n")
+        #expect(try base.pick(PickRequest(dryRun: true)).label == "main")
+        let first = try #require(try firstEnd())
+
+        try answer("2099-02-01T00:00:00Z")
+        let calls = t.fakeLines("args.log").filter { $0.hasPrefix("auth status") }.count
+        try t.fake("hang-auth-after", "\(calls + 1) 600")
+        var service = base
+        service.signInCheckSeconds = 3
+        _ = try service.pick(PickRequest(dryRun: true))
+        defer {
+            for pid in t.fakeLines("hang-auth.pids").compactMap(Int32.init) { kill(pid, SIGTERM) }
+        }
+        #expect(try firstEnd() == first)
+    }
+
+    /// A reading of `label` read at `at`, whose 5-hour window resets `reset` seconds from now.
+    func storeAged(
+        _ t: TestHome, _ label: String, at: Date, reset: TimeInterval = 3_600, week: Double = 10
+    ) throws {
+        try ReadingStore(context: t.context).save(
+            Reading(
+                readAt: at,
+                windows: [
+                    WindowName.fiveHour: WindowReading(
+                        usedPercent: 10, resetsAt: Date().addingTimeInterval(reset), readAt: at),
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: week, resetsAt: Date().addingTimeInterval(86_400), readAt: at),
+                ]), label: label)
+    }
+
+    /// The clock of a Mac that sleeps for nine hours during the first sign-in check. The sleep is
+    /// no time the pick worked, so its probes keep their deadline.
+    @Test func aSleepDuringTheFirstSignInCheckLeavesTheProbesTheirTime() throws {
+        let (t, base) = try setUp([login()])
+        let wake = Date()
+        try storeAged(t, "main", at: wake.addingTimeInterval(-10 * 3_600))
+        try t.fake("delay-haiku", "3")
+        var service = base
+        let calls = t.home.appendingPathComponent(".ab-fake/args.log")
+        service.clock = {
+            let seen = (try? String(contentsOf: calls, encoding: .utf8)) ?? ""
+            return seen.contains("auth status") ? wake : wake.addingTimeInterval(-9 * 3_600)
+        }
+        let result = try service.pick(PickRequest())
+        #expect(result.label == "main", "\(result.reason)")
+        let status = try String(
+            contentsOf: t.context.dataRoot.appendingPathComponent("state/status.json"),
+            encoding: .utf8)
+        #expect(!status.contains("check_failed"))
+    }
+
+    // MARK: Checks that fail
+
+    func failingProbe(_ t: TestHome) throws {
+        try t.fakeProbe("http_503.jsonl")
+        try t.fake("probe.exit", "1")
+    }
+
+    /// An ended lease asks for a new reading, but only when the pick counts leases at all, and a
+    /// check that failed a moment ago is not asked again by the next pick.
+    func leaseThatEnded(_ t: TestHome, _ label: String, now: Date) throws {
+        try LeaseStore(context: t.context).save([
+            Lease(id: "l-00000001", label: label, model: "x", at: now.addingTimeInterval(-700))
+        ])
+    }
+
+    @Test func aPickPassesOverAnAccountWhoseCheckFailedAMinuteAgoWhileAnotherIsFresh() throws {
+        let (t, base) = try setUp([token("pool-a"), token("pool-b")])
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        _ = try t.makeTokenFile(label: "pool-b", secret: Canaries.oauth())
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        try storeAged(t, "pool-a", at: start.addingTimeInterval(-1_200))
+        try storeAged(t, "pool-b", at: start.addingTimeInterval(-30))
+        try failingProbe(t)
+        func pick(after seconds: TimeInterval) throws -> PickResult {
+            var service = base
+            service.clock = { start.addingTimeInterval(seconds) }
+            return try service.pick(PickRequest(dryRun: true))
+        }
+        func probes() -> Int { t.fakeLines("models.log").count }
+        #expect(try pick(after: 0).label == "pool-b")
+        #expect(probes() == 1)
+        // Ten seconds later pool-a is passed over, and pool-b still answers.
+        let second = try pick(after: 10)
+        #expect(second.label == "pool-b", "\(second.reason)")
+        #expect(probes() == 1)
+        // A minute later it is checked again.
+        #expect(try pick(after: 75).label == "pool-b")
+        #expect(probes() == 2)
+    }
+
+    @Test func aPickAsksAgainWhenTheOnlyFreshAccountIsFull() throws {
+        let (t, base) = try setUp([token("pool-a"), token("pool-b")])
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        _ = try t.makeTokenFile(label: "pool-b", secret: Canaries.oauth())
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        try storeAged(t, "pool-a", at: start.addingTimeInterval(-1_200))
+        try storeAged(t, "pool-b", at: start.addingTimeInterval(-30), week: 98)
+        try failingProbe(t)
+        func pick(after seconds: TimeInterval) throws -> PickResult {
+            var service = base
+            service.clock = { start.addingTimeInterval(seconds) }
+            return try service.pick(PickRequest(dryRun: true))
+        }
+        let first = try pick(after: 0)
+        #expect(first.label == nil)
+        #expect(t.fakeLines("models.log").count == 1)
+        // Ten seconds later pool-b has no room, so pool-a is not passed over and says why.
+        let second = try pick(after: 10)
+        #expect(t.fakeLines("models.log").count == 2)
+        #expect(
+            second.reason.contains("pool-a: stale reading, refresh failed: the service answered"),
+            "\(second.reason)")
+    }
+
+    @Test func aPassedOverAccountIsAskedAgainWhenOpenPicksFillTheFreshOne() throws {
+        let (t, base) = try setUp([token("pool-a"), token("pool-b")])
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        _ = try t.makeTokenFile(label: "pool-b", secret: Canaries.oauth())
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        try storeAged(t, "pool-a", at: start.addingTimeInterval(-1_200))
+        try storeAged(t, "pool-b", at: start.addingTimeInterval(-30), week: 85)
+        try failingProbe(t)
+        var first = base
+        first.clock = { start }
+        _ = try first.pick(PickRequest(dryRun: true))
+        #expect(t.fakeLines("models.log").count == 1)
+        // Open launches fill pool-b, so nobody the pick could hand out has room: pool-a is asked.
+        try LeaseStore(context: t.context).save(
+            (1...3).map {
+                Lease(
+                    id: "l-0000000\($0)", label: "pool-b", model: "x",
+                    at: start.addingTimeInterval(5))
+            })
+        try FileManager.default.removeItem(
+            at: t.home.appendingPathComponent(".ab-fake/probe.exit"))
+        try t.fakeProbe("ok.jsonl")
+        var second = base
+        second.clock = { start.addingTimeInterval(10) }
+        let result = try second.pick(PickRequest(dryRun: true))
+        #expect(t.fakeLines("models.log").count == 2)
+        #expect(result.label == "pool-a", "\(result.reason)")
+    }
+
+    @Test func aPassedOverAccountIsReportedAsNotChecked() throws {
+        let (t, base) = try setUp([token("pool-a"), token("pool-b")])
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        _ = try t.makeTokenFile(label: "pool-b", secret: Canaries.oauth())
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        try storeAged(t, "pool-a", at: start.addingTimeInterval(-1_200))
+        try storeAged(t, "pool-b", at: start.addingTimeInterval(-30), week: 85)
+        try failingProbe(t)
+        var first = base
+        first.clock = { start }
+        _ = try first.pick(PickRequest(dryRun: true))
+        #expect(t.fakeLines("models.log").count == 1)
+        // pool-b still has room, so pool-a stays passed over.
+        var second = base
+        second.clock = { start.addingTimeInterval(10) }
+        let result = try second.pick(PickRequest(dryRun: true))
+        #expect(t.fakeLines("models.log").count == 1)
+        #expect(result.label == "pool-b", "\(result.reason)")
+        let skipped = try #require(result.candidates.first { $0.label == "pool-a" })
+        #expect(
+            skipped.reason.contains(
+                "stale reading, refresh failed: its last check failed less than a minute ago"),
+            "\(skipped.reason)")
+    }
+
+    @Test func aPickChecksAnAccountThatFailedWhenNoOtherHasAFreshReading() throws {
+        let (t, base) = try setUp([token("pool-a")])
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        try storeAged(t, "pool-a", at: start.addingTimeInterval(-1_200))
+        try failingProbe(t)
+        for seconds in [0.0, 10, 20] {
+            var service = base
+            service.clock = { start.addingTimeInterval(seconds) }
+            _ = try service.pick(PickRequest(dryRun: true))
+        }
+        #expect(t.fakeLines("models.log").count == 3)
+    }
+
+    @Test func anEarlyProbeThatFailedIsNotRepeatedByTheNextPick() throws {
+        let (t, base) = try setUp([token("pool-a")]) { $0.picker.maxReadingAgeMinutes = 60 }
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        try storeAged(t, "pool-a", at: start.addingTimeInterval(-800))
+        try leaseThatEnded(t, "pool-a", now: start)
+        try failingProbe(t)
+        for seconds in [0.0, 10, 20] {
+            var service = base
+            service.clock = { start.addingTimeInterval(seconds) }
+            let result = try service.pick(PickRequest(dryRun: true))
+            #expect(result.label == "pool-a", "\(result.reason)")
+        }
+        #expect(t.fakeLines("models.log").count == 1)
+    }
+
+    @Test func aLeaseThatEndedAsksForNoProbeWhenThePickLeavesOneAccount() throws {
+        for exclude in [["pool-b"], []] as [[String]] {
+            let (t, base) = try setUp([token("pool-a"), token("pool-b")]) {
+                $0.picker.maxReadingAgeMinutes = 60
+            }
+            _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+            _ = try t.makeTokenFile(label: "pool-b", secret: Canaries.oauth())
+            let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+            try storeAged(t, "pool-a", at: start.addingTimeInterval(-800))
+            try storeAged(t, "pool-b", at: start.addingTimeInterval(-60))
+            try leaseThatEnded(t, "pool-a", now: start)
+            var service = base
+            service.clock = { start }
+            _ = try service.pick(PickRequest(caller: .launcher, exclude: exclude, dryRun: true))
+            // With no exclusion the leases spread the picks, so the new reading is worth it.
+            #expect(t.fakeLines("models.log").count == (exclude.isEmpty ? 1 : 0), "\(exclude)")
+        }
+    }
+
+    @Test func theSecondReadUnderTheLockRunsNoFableProbeForAnotherModel() throws {
+        let (t, base) = try setUp([token("pool-a")]) { $0.fable.probe = true }
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        try t.fakeProbe("ok.jsonl", now: start)
+        try storeAged(t, "pool-a", at: start.addingTimeInterval(-300))
+        // The clock runs 12 minutes ahead once the pick holds its lock, so the reading is
+        // read again there.
+        let lock = t.context.dataRoot.appendingPathComponent("locks/" + Layout.pickLockName)
+        var service = base
+        service.clock = {
+            FileManager.default.fileExists(atPath: lock.path)
+                ? start.addingTimeInterval(720) : start
+        }
+        _ = try service.pick(PickRequest(model: "sonnet", dryRun: true))
+        let models = t.fakeLines("models.log")
+        #expect(!models.isEmpty)
+        #expect(!models.contains("fable"), "\(models)")
+    }
+
+    @Test func aPickWhoseChecksFailedDoesNotSayThatNoAccountHasRoom() throws {
+        let (t, base) = try setUp([token("pool-a"), token("pool-b")])
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        _ = try t.makeTokenFile(label: "pool-b", secret: Canaries.oauth())
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        try storeAged(t, "pool-a", at: start.addingTimeInterval(-1_200))
+        try storeAged(t, "pool-b", at: start.addingTimeInterval(-1_300))
+        try failingProbe(t)
+        var service = base
+        service.clock = { start }
+        let result = try service.pick(PickRequest(dryRun: true))
+        #expect(result.label == nil)
+        #expect(result.reason.hasPrefix("No account could be checked."), "\(result.reason)")
+        #expect(
+            result.reason.contains("stale reading, refresh failed: the service answered HTTP 503"))
+        #expect(!result.reason.contains("No account has room"))
+        #expect(result.reason.count <= 800)
+
+        // An account that is full is refused for its use, and the old words stay.
+        try ReadingStore(context: t.context).save(
+            Reading(
+                readAt: start.addingTimeInterval(-60),
+                windows: [
+                    WindowName.fiveHour: WindowReading(
+                        usedPercent: 10, resetsAt: start.addingTimeInterval(3_600),
+                        readAt: start.addingTimeInterval(-60)),
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: 99, resetsAt: start.addingTimeInterval(86_400),
+                        readAt: start.addingTimeInterval(-60)),
+                ]), label: "pool-b")
+        let full = try service.pick(PickRequest(dryRun: true))
+        #expect(full.reason.hasPrefix("No account has room."), "\(full.reason)")
+    }
+
+    @Test func aRunByNameDatesItsLeaseAfterTheSignInCheck() throws {
+        let (t, base) = try setUp([login()])
+        _ = try HookRecord(context: t.context).readSettings()
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let calls = t.home.appendingPathComponent(".ab-fake/args.log")
+        var service = base
+        // Two sign-in checks run before the lock is taken; the one under the lock is the third, so the
+        // time moves on only after that one has run.
+        service.clock = {
+            let seen = (try? String(contentsOf: calls, encoding: .utf8)) ?? ""
+            let checks = seen.split(separator: "\n").filter { $0.hasPrefix("auth status") }.count
+            return checks >= 3 ? start.addingTimeInterval(40) : start
+        }
+        _ = try service.prepareRun(label: "main", arguments: [])
+        let leases = try LeaseStore(context: t.context).current(
+            now: start.addingTimeInterval(40), leaseMinutes: 10)
+        #expect(leases.map(\.at) == [start.addingTimeInterval(40)])
     }
 
     @Test func nothingEligibleExitsTwoShapeWithNoFiles() throws {
@@ -1120,7 +1774,10 @@ import Testing
                 + "\"seven_day\":{\"resetsAt\":\(seconds + 3 * 86_400)}}}}\n")
         let result = try service.pick(PickRequest())
         #expect(result.label == nil)
-        #expect(result.candidates.map(\.reason) == ["stale reading, refresh failed"])
+        #expect(
+            result.candidates.map(\.reason).allSatisfy {
+                $0.hasPrefix("stale reading, refresh failed")
+            })
         #expect(launchFiles(t).isEmpty)
     }
 
@@ -1253,7 +1910,9 @@ import Testing
         #expect(result.candidates.first?.reason.hasPrefix("Limited until") == true)
         let stored = try ReadingStore(context: t.context).load(label: "main")
         #expect(stored?.sevenDay?.usedPercent == 95)
-        #expect(stored?.sevenDay?.resetsAt == minute(seconds + 3 * 86_400))
+        // A reply with no reset time keeps the stored one; another one that is ahead moves it.
+        let expected = ["null": 3, "6 days out": 6, "2 days out": 2][weeklyReset] ?? 3
+        #expect(stored?.sevenDay?.resetsAt == minute(seconds + expected * 86_400))
         #expect(launchFiles(t).isEmpty)
     }
 
@@ -1344,7 +2003,8 @@ import Testing
         try t.fake("delay", "3")
         let result = try service.pick(PickRequest())
         #expect(result.label == nil)
-        #expect(result.candidates.allSatisfy { $0.reason == "stale reading, refresh failed" })
+        #expect(
+            result.candidates.allSatisfy { $0.reason.hasPrefix("stale reading, refresh failed") })
         // Let the probes that began end before looking.
         let until = Date().addingTimeInterval(20)
         var starts: [String] = []
@@ -1400,7 +2060,8 @@ import Testing
         #expect(Date().timeIntervalSince(started) < 3.5)
         #expect(result.label == nil)
         #expect(result.candidates.count == 2)
-        #expect(result.candidates.allSatisfy { $0.reason == "stale reading, refresh failed" })
+        #expect(
+            result.candidates.allSatisfy { $0.reason.hasPrefix("stale reading, refresh failed") })
         #expect(launchFiles(t).isEmpty)
     }
 
@@ -1476,6 +2137,9 @@ import Testing
                 Issue.record("a launch path outside the pattern was given out")
             } catch let error as ToolError {
                 #expect(error.message.hasPrefix("The launch file path cannot be written safely"))
+                #expect(error.message.contains("`agent-balancer run <label>`"), "\(error.message)")
+                #expect(error.message.contains("`agent-balancer pick --caller launcher`"))
+                #expect(!error.message.contains("Move your home data"))
             }
         }
         #expect(launchFiles(oddHome).isEmpty)
@@ -1540,6 +2204,114 @@ import Testing
         #expect(t.fakeLines("models.log").filter { $0 == "fable" }.count == 2)
     }
 
+    /// A failed Fable probe counts as the try of the day, but a Fable reading a day old must not
+    /// then refuse the account to every Fable pick until tomorrow.
+    @Test func aFableReadingADayOldIsProbedAgainTenMinutesAfterAFailedTry() throws {
+        let (t, service) = try setUp([token("pool-a")]) { $0.fable.probe = true }
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        try t.fakeProbe("ok.jsonl", model: "haiku")
+        try t.fakeProbe("fable.jsonl", model: "fable")
+        _ = try service.pick(PickRequest(model: "fable"))
+        func probes() -> Int { t.fakeLines("models.log").filter { $0 == "fable" }.count }
+        #expect(probes() == 1)
+
+        let store = ReadingStore(context: t.context)
+        var stored = try #require(try store.load(label: "pool-a"))
+        stored.fable?.readAt = Date().addingTimeInterval(-25 * 3_600)
+        stored.fableProbedAt = Date().addingTimeInterval(-300)
+        stored.fableCheck = FableCheck.failed
+        try store.save(stored, label: "pool-a")
+        // Tried 5 minutes ago: no probe yet.
+        _ = try service.pick(PickRequest(model: "fable"))
+        #expect(probes() == 1)
+
+        stored.fableProbedAt = Date().addingTimeInterval(-1_200)
+        try store.save(stored, label: "pool-a")
+        let again = try service.pick(PickRequest(model: "fable"))
+        #expect(again.label == "pool-a", "\(again.reason)")
+        #expect(probes() == 2)
+    }
+
+    func fableProbes(_ t: TestHome) -> Int {
+        t.fakeLines("models.log").filter { $0 == "fable" }.count
+    }
+
+    /// A plan whose Fable runs only on usage credits gives no Fable reading, and a worker started
+    /// there stops at a question that nobody answers.
+    @Test func aFableCheckThatNamesUsageCreditsKeepsTheAccountOutOfFableLaunches() throws {
+        let (t, service) = try setUp([token("pool-a")]) { $0.fable.probe = true }
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        try t.fakeProbe("low_week.jsonl")
+        try t.fakeProbe("usage_credits.jsonl", model: "fable")
+        let first = try service.pick(PickRequest(model: "fable"))
+        #expect(first.label == nil, "\(first.reason)")
+        #expect(first.reason.contains("no Fable reading came back"), "\(first.reason)")
+        #expect(fableProbes(t) == 1)
+        // The next Fable pick asks nothing again for the rest of the day, and stays out.
+        let second = try service.pick(PickRequest(model: "fable"))
+        #expect(second.label == nil)
+        #expect(fableProbes(t) == 1)
+        // Another model never needed Fable.
+        #expect(try service.pick(PickRequest(model: "sonnet")).label == "pool-a")
+        #expect(fableProbes(t) == 1)
+
+        // A day later the check asks again, and a reading that comes back lets the account in.
+        let store = ReadingStore(context: t.context)
+        var stored = try #require(try store.load(label: "pool-a"))
+        stored.fableProbedAt = Date().addingTimeInterval(-25 * 3_600)
+        try store.save(stored, label: "pool-a")
+        try t.fakeProbe("fable.jsonl", model: "fable")
+        let later = try service.pick(PickRequest(model: "fable"))
+        #expect(fableProbes(t) == 2)
+        #expect(later.label == "pool-a", "\(later.reason)")
+    }
+
+    /// A check that worked and named no Fable limit is the answer of that day. Only a check that
+    /// failed is tried again after 10 minutes.
+    @Test func aFableCheckThatWorkedWithNoFableLimitIsNotPaidAgainByEveryPick() throws {
+        let (t, service) = try setUp([token("pool-a")]) { $0.fable.probe = true }
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        try t.fakeProbe("low_week.jsonl")
+        try t.fakeProbe("low_week.jsonl", model: "fable")
+        let first = try service.pick(PickRequest(model: "fable"))
+        #expect(first.label == "pool-a", "\(first.reason)")
+        #expect(fableProbes(t) == 1)
+
+        let store = ReadingStore(context: t.context)
+        var stored = try #require(try store.load(label: "pool-a"))
+        #expect(stored.fable?.source != ReadingSource.probe)
+        stored.fableProbedAt = Date().addingTimeInterval(-1_200)
+        try store.save(stored, label: "pool-a")
+        #expect(try service.pick(PickRequest(model: "fable")).label == "pool-a")
+        #expect(fableProbes(t) == 1)
+        // The day after it asks again.
+        stored.fableProbedAt = Date().addingTimeInterval(-25 * 3_600)
+        try store.save(stored, label: "pool-a")
+        _ = try service.pick(PickRequest(model: "fable"))
+        #expect(fableProbes(t) == 2)
+    }
+
+    @Test func aFableCheckThatFailedIsTriedAgainAfterTenMinutesAndKeepsTheEstimate() throws {
+        let (t, service) = try setUp([token("pool-a")]) { $0.fable.probe = true }
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        try t.fakeProbe("low_week.jsonl")
+        try t.fakeProbe("http_503.jsonl", model: "fable")
+        let first = try service.pick(PickRequest(model: "fable"))
+        #expect(first.label == "pool-a", "\(first.reason)")
+        #expect(fableProbes(t) == 1)
+
+        let store = ReadingStore(context: t.context)
+        var stored = try #require(try store.load(label: "pool-a"))
+        stored.fableProbedAt = Date().addingTimeInterval(-300)
+        try store.save(stored, label: "pool-a")
+        _ = try service.pick(PickRequest(model: "fable"))
+        #expect(fableProbes(t) == 1)
+        stored.fableProbedAt = Date().addingTimeInterval(-1_200)
+        try store.save(stored, label: "pool-a")
+        #expect(try service.pick(PickRequest(model: "fable")).label == "pool-a")
+        #expect(fableProbes(t) == 2)
+    }
+
     /// The pick that takes the new week counts no Fable use of the old one, though that reading is
     /// an hour old and not a day. A Fable pick reads the Fable window again, and has the room the
     /// new week guarantees when that probe fails. A pick for another model leaves it unread.
@@ -1596,6 +2368,14 @@ import Testing
         if !pick.answers {
             #expect(
                 second.reason.contains("Fable room guaranteed at 98% of cap."), "\(second.reason)")
+            // The Fable limit stayed full: a pick that finds no Fable reading probes again after
+            // the 10 minutes, and the answer then refuses the account.
+            clock.advance(660)
+            low[WindowName.fable] = (1.0, new)
+            try t.fake("probe-fable.jsonl", reply(low))
+            let third = try service.pick(PickRequest(model: "fable"))
+            #expect(third.label == nil, "\(third.reason)")
+            #expect(fableProbes() == 2)
         }
     }
 
@@ -1625,7 +2405,7 @@ import Testing
         let (t, service) = try setUp([folder])
         let result = try service.pick(PickRequest())
         #expect(result.label == nil)
-        #expect(result.candidates.first?.reason == "not linked")
+        #expect(result.candidates.first?.reason == Messages.notLinkedReason("f"))
         #expect(!t.home.path.isEmpty)
     }
 }

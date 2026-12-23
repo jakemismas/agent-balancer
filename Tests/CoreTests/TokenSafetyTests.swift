@@ -114,6 +114,37 @@ private func tombstone(_ label: String) -> [String: String] {
     }
 }
 
+@Suite struct TokenSecretReadTests {
+    static let planted = "sk-ant-oat01-" + String(repeating: "Zq7", count: 12)
+
+    @Test func aDumpOfATokenSecretNeverHoldsTheValue() {
+        let secret = TokenSecret(value: Self.planted)
+        var dumped = ""
+        dump(secret, to: &dumped)
+        #expect(!dumped.contains(Self.planted), "\(dumped)")
+        #expect("\(secret)" == "[token]")
+        #expect(String(reflecting: secret) == "[token]")
+        #expect(Mirror(reflecting: secret).children.isEmpty)
+        #expect(secret.reveal() == Self.planted)
+    }
+
+    @Test func theValueStaysPrivateToItsFile() throws {
+        let sources = try Self.sourceText("Sources/Core/Tokens/TokenSecret.swift")
+        #expect(sources.contains("private let value"))
+    }
+
+    static func sourceText(_ path: String) throws -> String {
+        var url = URL(fileURLWithPath: #filePath)
+        while !FileManager.default.fileExists(
+            atPath: url.appendingPathComponent("Package.swift").path),
+            url.path != "/"
+        {
+            url.deleteLastPathComponent()
+        }
+        return try String(contentsOf: url.appendingPathComponent(path), encoding: .utf8)
+    }
+}
+
 @Suite struct TokenWriteInterruptionTests {
     @Test func aFailureBeforeTheRenameLeavesTheOldTokenWhole() throws {
         let t = try TestHome()
@@ -247,6 +278,115 @@ final class Box<T>: @unchecked Sendable {
             #expect(fileText(url).contains(fresh) && !fileText(url).contains(old))
         }
         #expect(!t.allText().contains(old))
+    }
+
+    /// What a `login` that ends in the middle of the write leaves: the temporary files of the
+    /// writer, holding the front of the new token, and the old token file whole.
+    @Test func aLoginEndedInTheWriteLeavesNoHalfTokenInUseAndTheOldTokenStillWorks() throws {
+        let (t, service) = try setUp("pool-end")
+        let old = Canaries.oauth()
+        let fresh = Canaries.oauth()
+        _ = try TokenAccounts.install(context: t.context, label: "pool-end", token: old)
+        _ = try service.pick(PickRequest())
+        let half = String(fresh.prefix(fresh.count / 2))
+        let tokenFolder = try TokenPaths.fileURL(context: t.context, label: "pool-end")
+            .deletingLastPathComponent()
+        let launchFolder = try #require(leaseFiles(t).first).deletingLastPathComponent()
+        let leftovers = [
+            tokenFolder.appendingPathComponent(".tmp-0123456789abcdef"),
+            launchFolder.appendingPathComponent(".tmp-fedcba9876543210"),
+        ]
+        for url in leftovers {
+            try "{\"env\":{\"\(ProtectedEnv.tokenVariable)\":\"\(half)".write(
+                to: url, atomically: false, encoding: .utf8)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: url.path)
+        }
+
+        let picked = try service.pick(PickRequest())
+        #expect(picked.label == "pool-end")
+        let config = try ConfigStore(context: t.context).loadRequired()
+        let account = try #require(config.account("pool-end"))
+        _ = Refresher(context: t.context, config: config).refresh(account: account, force: true)
+
+        for url in leftovers { #expect(!exists(url)) }
+        let file = try TokenPaths.fileURL(context: t.context, label: "pool-end")
+        #expect(fileText(file).contains(old) && !fileText(file).contains(half))
+        for url in leaseFiles(t) {
+            #expect(fileText(url).contains(old) && !fileText(url).contains(half))
+        }
+        #expect(!t.allText().contains(half))
+        let again = try service.pick(PickRequest())
+        #expect(again.label == "pool-end")
+    }
+
+    /// A `login` that ends right after the new token file landed, before it rewrote the launch
+    /// files: the next pick and refresh leave the old token in none of them.
+    @Test func aLoginEndedAfterTheSaveLeavesNoOldTokenInALaunchFilePastThePickAndRefresh() throws {
+        let (t, service) = try setUp("pool-end")
+        let old = Canaries.oauth()
+        let fresh = Canaries.oauth()
+        _ = try TokenAccounts.install(context: t.context, label: "pool-end", token: old)
+        _ = try service.pick(PickRequest())
+        #expect(leaseFiles(t).count == 1)
+        try TokenStore.save(context: t.context, label: "pool-end", token: fresh)
+
+        _ = try service.pick(PickRequest())
+        let config = try ConfigStore(context: t.context).loadRequired()
+        let account = try #require(config.account("pool-end"))
+        _ = Refresher(context: t.context, config: config).refresh(account: account, force: true)
+
+        for url in leaseFiles(t) {
+            #expect(!fileText(url).contains(old), "\(url.lastPathComponent)")
+        }
+        #expect(!t.allText().contains(old))
+        // The new token reaches every pick made after the save.
+        #expect(try service.pick(PickRequest()).label == "pool-end")
+        #expect(
+            !fileText(try TokenPaths.fileURL(context: t.context, label: "pool-end")).contains(old))
+    }
+
+    /// The pick's rewrite touches only a file that holds another token: a tombstone stays one, and
+    /// a file that holds the current token keeps its bytes.
+    @Test func aPickLeavesATombstoneAndAFileWithTheCurrentTokenAsTheyAre() throws {
+        let (t, service) = try setUp("pool-end")
+        let current = Canaries.oauth()
+        _ = try TokenAccounts.install(context: t.context, label: "pool-end", token: current)
+        _ = try service.pick(PickRequest())
+        let kept = try #require(leaseFiles(t).first)
+        let tombstone = kept.deletingLastPathComponent().appendingPathComponent("l-0badc0de.json")
+        try LaunchFiles.tombstone(label: "pool-end").write(to: tombstone)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o600], ofItemAtPath: tombstone.path)
+        let before = try Data(contentsOf: kept)
+
+        _ = try service.pick(PickRequest())
+        #expect(try Data(contentsOf: kept) == before)
+        #expect(try Data(contentsOf: tombstone) == LaunchFiles.tombstone(label: "pool-end"))
+    }
+
+    /// A pick that rewrites one stale file leaves the others with their bytes and their time.
+    @Test func aPickRewritesOnlyTheFileThatHoldsAnotherToken() throws {
+        let (t, service) = try setUp("pool-end")
+        let current = Canaries.oauth()
+        let old = Canaries.oauth()
+        _ = try TokenAccounts.install(context: t.context, label: "pool-end", token: current)
+        _ = try service.pick(PickRequest())
+        let kept = try #require(leaseFiles(t).first)
+        let stale = kept.deletingLastPathComponent().appendingPathComponent("l-0badc0de.json")
+        let text = fileText(kept).replacingOccurrences(of: current, with: old)
+        try Data(text.utf8).write(to: stale)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o600], ofItemAtPath: stale.path)
+        let longAgo = Date(timeIntervalSinceNow: -3600)
+        try FileManager.default.setAttributes(
+            [.modificationDate: longAgo], ofItemAtPath: kept.path)
+
+        _ = try service.pick(PickRequest())
+        #expect(!fileText(stale).contains(old))
+        #expect(fileText(stale).contains(current))
+        let date = try FileManager.default.attributesOfItem(atPath: kept.path)[.modificationDate]
+        #expect(date as? Date == longAgo)
     }
 
     @Test func aPickStartedDuringARemoveFindsNoFileHoldingTheOldToken() throws {
@@ -651,13 +791,13 @@ extension RemoveAndReplaceRuleTests {
         let inTokens = try plant(try tokenFolder(t), secret)
         let inLaunch = try plant(
             launched.deletingLastPathComponent(), secret, name: ".tmp-fedcba9876543210")
-        #expect(TokenAccounts.writerLeftovers(context: t.context) == 2)
+        #expect(writerLeftovers(context: t.context) == 2)
 
         let removed = try TokenAccounts.removeFiles(
             context: t.context, label: "pool-tl", snapshot: .empty)
         #expect(removed.tokenFile && removed.temporariesLeft == 0)
         #expect(!exists(inTokens) && !exists(inLaunch))
-        #expect(TokenAccounts.writerLeftovers(context: t.context) == 0)
+        #expect(writerLeftovers(context: t.context) == 0)
         #expect(!t.allText().contains(secret))
     }
 
@@ -675,7 +815,7 @@ extension RemoveAndReplaceRuleTests {
         #expect(fileText(outside) == "keep")
         #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil)
         // A link is not a leftover of the writer, so it is never reported as one.
-        #expect(TokenAccounts.writerLeftovers(context: t.context) == 0)
+        #expect(writerLeftovers(context: t.context) == 0)
     }
 
     @Test func aReplaceDeletesTheLeftoversAndLeavesTheOldTokenNowhere() throws {
@@ -717,7 +857,7 @@ extension RemoveAndReplaceRuleTests {
         #expect(removed == 0)
         #expect(exists(launched))
         #expect(!exists(inTokens) && !exists(inLaunch) && !exists(inOther))
-        #expect(TokenAccounts.writerLeftovers(context: t.context) == 0)
+        #expect(writerLeftovers(context: t.context) == 0)
     }
 }
 

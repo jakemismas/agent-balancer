@@ -25,6 +25,39 @@ import Testing
         return rest[..<end].split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
+    /// Only a launcher that leaves one account stops counting its earlier picks (CONTRACT.md); a
+    /// typed caller keeps counting them, so the `--exclude` row of the orchestrator page says so.
+    @Test func theExcludeRowNamesTheLauncherCallerForTheLeasesSentence() throws {
+        let page = try Self.prose("docs/ORCHESTRATORS.md")
+        let start = try #require(page.range(of: "| `--exclude <label>` |"))
+        let rest = page[start.upperBound...]
+        let row = String(rest[..<(rest.range(of: " |")?.lowerBound ?? rest.endIndex)])
+        #expect(
+            row.contains(
+                "With `--caller launcher`, when your labels leave one account, your earlier picks no longer count against it."
+            ))
+        #expect(
+            row.contains(
+                "A typed caller keeps counting them, so start only as many workers as the account can hold."
+            ))
+        #expect(!row.contains("When your labels leave one account"))
+    }
+
+    /// A removed login account's launch files keep the token variable, set to `invalid`, and the
+    /// doc says why: a session that reads one fails to sign in and never falls back to the stored
+    /// login of the default folder.
+    @Test func architectureSaysWhyARemovedAccountsLaunchFilesHoldTheLiteralInvalid() throws {
+        let doc = try Self.prose("docs/ARCHITECTURE.md")
+        #expect(
+            doc.contains(
+                "token variable set to the literal `invalid` and no other secret: a session that reads it fails to sign in instead of falling back to the stored login"
+            ))
+        #expect(
+            doc.contains(
+                "so a session of a token account that reads it fails to sign in instead of falling back to the stored login of the default folder, which is another account."
+            ))
+    }
+
     @Test func theContractNamesEveryCommandThatProbes() throws {
         let contract = try Self.prose("docs/CONTRACT.md")
         #expect(contract.contains("Only `refresh`, `pick` and a token account's `login` probe."))
@@ -34,13 +67,120 @@ import Testing
         #expect(!callers.contains("(only `refresh` and `pick` probe)"))
     }
 
-    @Test func sectionTenOneSaysNextSetsAsideLeasesAndTheAgeRuleAndKeepsTheProbeSourceRule()
+    @Test func sectionEightSaysWhySkippingAJobFolderOfAnotherShapeIsSafe() throws {
+        let sessions = try Self.section("## 8. In-use detection", level: "##")
+        #expect(
+            sessions.contains(
+                "is not a job record, and skipping it is safe when a session names it: a session that names a job by its `jobId` of another shape makes the pass unclean."
+            ))
+        #expect(
+            sessions.contains(
+                "A job record with no `jobId` that names a launch file is a known limit"))
+    }
+
+    /// Nothing reads the status a probe's reply carries, so the text names only the two use
+    /// windows as what marks an account limited.
+    @Test func theLimitedRuleNamesTheUseWindowsAndNoProbeStatus() throws {
+        let states = try Self.section("## 9. Errors and states", level: "##")
+        let status = try Self.section("### 10.1 `agent-balancer status --json`", level: "###")
+        #expect(
+            states.contains("| `limited` | weekly or 5-hour use at or above `limitedAtPercent`;"))
+        #expect(status.contains("of the windows at or over `limitedAtPercent`, the one with"))
+        for text in [states, status] {
+            #expect(!text.contains("probe status"))
+            #expect(!text.contains("rejected status"))
+        }
+        // The probe's own row and its reading rule agree: the reply's status is not read.
+        let probe = try Self.prose("docs/ARCHITECTURE.md")
+        #expect(probe.contains("`rate_limit_event.rate_limit_info`: `unifiedWindows.five_hour`"))
+        #expect(probe.contains("the reply's own `status` is not read"))
+    }
+
+    /// The contract lists every reason `refresh` probes a fresh reading again and the one account
+    /// it leaves out, the guide gives the day only to `refresh`, and the placeholder is named.
+    @Test func theRefreshRulesAndTheFableDayAreWordedAsTheCodeActs() throws {
+        let contract = try Self.prose("docs/CONTRACT.md")
+        #expect(
+            contract.contains(
+                "`refresh` also probes again an account whose five-hour or weekly reset time has passed, or whose sign-in a probe found rejected"
+            ))
+        #expect(
+            contract.contains(
+                "It does not probe an account whose last day is over, and prints `<label>: not read: the account has ended` for it, unless you name it with `--label`."
+            ))
+        #expect(
+            contract.contains(
+                "and the error text names the command, with `<label>` for the account's label."))
+        let guide = try Self.prose("docs/GUIDE.md")
+        #expect(!guide.contains("the new number can take about a day"))
+        #expect(
+            guide.contains(
+                "`agent-balancer refresh` shows the new number only on its daily Fable read"))
+        #expect(
+            guide.contains(
+                "A Fable pick reads it again about 10 minutes after the last Fable probe."))
+    }
+
+    /// The sign-in check runs with no proxy names whatever `probe.passProxyEnv` says, and the page
+    /// says so instead of promising them to it.
+    @Test func theProxyNamesGoToTheProbeOnlyAndTheArchitectureSaysSo() throws {
+        let doc = try Self.prose("docs/ARCHITECTURE.md")
+        #expect(
+            doc.contains(
+                "and only to the probe, never to the `auth status` sign-in check, which never gets them"
+            ))
+        let reader = try String(
+            contentsOf: Support.root.appendingPathComponent(
+                "Sources/Core/Readers/AuthStatusReader.swift"), encoding: .utf8)
+        #expect(!reader.contains("passProxyEnv"))
+    }
+
+    /// The scan skips a name of another shape because it looks for none, not because `claude`
+    /// ignores such a name, and the fix for a list entry that can be a link names `-h`.
+    @Test func theOverstatedLinesOfTheLaunchSectionsAreWorded() throws {
+        let doc = try Self.prose("docs/ARCHITECTURE.md")
+        #expect(!doc.contains("is no variable `claude` reads"))
+        #expect(doc.contains("every name it looks for has that shape"))
+        #expect(
+            doc.contains("`chmod -N` for a list entry, or `chmod -h -N` on one that can be a link"))
+        #expect(
+            doc.contains(
+                "The read-back stop starts with the writer's refusal of the file it could not write, then names these commands."
+            ))
+        #expect(
+            doc.contains(
+                "When that refusal is a full disk, the text says that no lock or permission command helps and that space must be freed first."
+            ))
+    }
+
+    @Test func theArchitectureNamesEachPlaceWhereAClaudeOnlyFactStaysInGenericCode() throws {
+        let doc = try Self.prose("docs/ARCHITECTURE.md")
+        for phrase in [
+            "Claude-only facts that stay in generic code, each in one named place:",
+            "`Scrubber.secretPrefixes` spells the prefix of a Claude Code token",
+            "`Config.defaultSharedSource` spells Claude Code's default config folder, `~/.claude`;",
+            "`ToolContext.defaultClaudeFolder` spells it as a folder;",
+            "`TokenCapture` spells the shape of a setup-token, `sk-ant-oat`, two digits and a dash;",
+            "`FolderPaths.innerFolderName` spells the `.claude` folder inside a folder account;",
+            "`RenderOutput.toolFolders` lists `.claude` among the home folders a render may not write into.",
+            "the generic session code takes the config folder variable from `ProtectedEnv.configDirVariable`.",
+        ] {
+            #expect(doc.contains(phrase), "\(phrase)")
+        }
+        // Each named place still holds its fact, so the paragraph stays true.
+        #expect(Scrubber.secretPrefixes == ["sk-" + "ant-"])
+        #expect(Config.defaultSharedSource == "~/.claude")
+        #expect(FolderPaths.innerFolderName == ".claude")
+        #expect(RenderOutput.toolFolders.contains(".claude"))
+    }
+
+    @Test func sectionTenOneSaysNextCountsLeasesAndSetsAsideTheAgeRuleAndKeepsTheProbeSourceRule()
         throws
     {
         let status = try Self.section("### 10.1 `agent-balancer status --json`", level: "###")
         #expect(
             status.contains(
-                "computed with the picker rules but without leases and without the age rule of `picker.maxReadingAgeMinutes`, the main account's included,"
+                "computed with the picker rules and the open leases, as `pick` counts them, but without the age rule of `picker.maxReadingAgeMinutes`, the main account's included,"
             ))
         #expect(
             status.contains(
@@ -57,14 +197,15 @@ import Testing
             "how many entries in `\(launch)/` where a label's folder belongs `lstat` cannot check, such as a label's folder whose access list denies its owner",
             "says to run `chmod -h -N` on each entry there, then run `agent-balancer uninstall` again.",
             "Such an entry may be a link with an access list of its own, and `-h` makes `chmod` act on the link itself, not on the folder it points to.",
-            "`chmod -h -N` opens the entry, so it says Permission denied where the access list also denies its owner `read` (`list` on a folder); the text then names no other command and says so, since plain `chmod -N` would act on what a link points to.",
+            "`chmod -h -N` opens the entry, so it says Permission denied where the access list also denies its owner `read` (`list` on a folder), or its mode denies its owner `read`; the text then names `chmod -h 600` or `chmod -h 700` for the mode, and plain `chmod -N` for a list only where `readlink` shows the entry is no link, since plain `chmod -N` would act on what a link points to.",
             "an entry `lstat` cannot check, or a folder wider than 0700 or one the user cannot open or search, such as one at 0600 or one whose access list denies its owner `list` or `search`)",
             "`chmod 700` on a folder wider than 0700, `chmod -N` and then `chmod 700` on one that cannot be opened or searched, each after `chflags nouchg,nouappnd` on the folder if it is locked, since a lock or an append-only flag keeps `chmod` from changing it, or, on an entry `lstat` cannot check, such as one whose access list denies its owner `readattr`, `chmod -h -N` and then `chmod -h 700`.",
             "`chmod -N` removes an access list, which `chmod 700` leaves in place.",
+            "For a folder it cannot open or check, whose flags it cannot read, it always names `chflags nouchg,nouappnd` first, with `-h` for the one it cannot check, if it is locked.",
             "A folder wider than 0700 or one that cannot be opened or searched is one `lstat` showed as a real folder, never a link, so its commands need no `-h`, and plain `chmod -N` clears its list without opening it.",
             "An entry `lstat` cannot check may be a link, so `-h` makes each command act on the link itself; `-N` comes first because `chmod -h 700` fails as long as `lstat` cannot check the entry.",
-            "`chmod -h -N` opens the entry, so where the entry's own access list also denies its owner `read` it says Permission denied, and no text names a command for that case: the only `chmod` that clears such a list without opening the entry is plain `chmod -N`, which acts on what a link points to.",
-            "The text says so, and such an entry, a link or not, stays refused until whoever set that list clears it; each rerun stops with the same text.",
+            "`chmod -h -N` opens the entry, so where the entry's own access list also denies its owner `read`, or its mode does, it says Permission denied. The text names `chmod -h 600` or `chmod -h 700` for the mode, and the only `chmod` that clears such a list without opening the entry is plain `chmod -N`, which acts on what a link points to, so the text names it only where `readlink` shows the entry is no link.",
+            "A link whose own list denies its owner `read` stays refused until whoever set that list clears it, or it is moved aside; each rerun stops with the same text.",
             "An append-only flag (`chflags uappnd`) on a token, temporary or launch file, or on `\(tokens)/` or a label's folder that holds one, keeps the file from being deleted, and the `chflags -h nouchg` that the closing texts of steps 1 to 3 name does not clear it: run `chflags -h nouappnd` on that file or folder, then run `agent-balancer uninstall` again.",
             "An entry of another user's that `lstat` cannot check gets the same commands, which only that user or an administrator can run on it: have that user or an administrator run them, or move the entry out of `~/.agent-balancer`, then run `agent-balancer uninstall` again.",
             "When it cannot take the pick lock after the typed word, it removes nothing and exits 1.",
@@ -175,6 +316,23 @@ import Testing
         #expect(!refresh.contains("unless such a rebuild could not save that file."))
     }
 
+    /// The menu reads `config.json` through the tool's own load, and the architecture names the
+    /// wait that follows a setup: one minute after `init`, the next timed refresh with no status.
+    @Test func theArchitectureSaysTheMenuLoadsTheConfigAndNamesTheWaitAfterSetup() throws {
+        let doc = try Self.prose("docs/ARCHITECTURE.md")
+        #expect(doc.contains("It loads `config.json` with the schema and value checks of the tool"))
+        #expect(!doc.contains("it takes whether the file is there, how many"))
+        #expect(
+            doc.contains(
+                "After `init` with the app open, the account row reads \"Reading accounts\" for at most a minute"
+            ))
+        #expect(doc.contains("A `config.json` that loads with no status file starts no refresh"))
+        let reader = try String(
+            contentsOf: Support.root.appendingPathComponent(
+                "Sources/Core/ViewModels/StatusSnapshot.swift"), encoding: .utf8)
+        #expect(reader.contains("which it\n/// loads with the tool's own schema and value checks"))
+    }
+
     @Test func theDocsStateTheRuleForAModelThePickCannotPlace() throws {
         let contract = try Self.prose("docs/CONTRACT.md")
         #expect(contract.contains("so `pick` skips every account set to refuse Fable launches"))
@@ -274,7 +432,7 @@ import Testing
             ))
         #expect(
             contract.contains(
-                "This holds for a main account too, so several workers started on one reading can fill its 5-hour window. A pick that judges no Claude Code account, such as `--engine codex`, always counts leases."
+                "This holds for a main account too, so several workers started on one reading can fill its 5-hour window. A pick that judges no Claude Code account, such as `--engine codex`, follows the same rule for the accounts it judges."
             ))
         #expect(
             contract.contains(
@@ -312,7 +470,7 @@ import Testing
             "How much of the week was used when that Fable reading was taken does not matter.",
             "The fallback below takes its place, counted from the use of the new week.",
             "When that probe fails, a Fable pick has the guaranteed room of the fallback",
-            "When it resets only the week and that probe fails, the guaranteed room can be too high until the next Fable probe, for up to a day.",
+            "When it resets only the week and that probe fails, the guaranteed room can be too high until the next Fable probe, which a Fable pick runs 10 minutes later.",
             "The low readings of the week do not count for it: two lower Fable replies in a row replace it, as they replace any other Fable reading.",
         ] {
             #expect(budgets.contains(phrase), "\(phrase)")
@@ -321,7 +479,7 @@ import Testing
         let probes = try Self.section("### 4A.6 Readings and in-use under each kind", level: "###")
         for phrase in [
             "An early reset of the week that drops the Fable reading makes one due at once (7.4), without waiting for the day or for the 10 minutes.",
-            "`refresh` runs one once a day by that count, and one more after an early reset of the week that drops the Fable reading.",
+            "`refresh` runs one once a day by that count, one 5 minutes after a held low reply, and one more after an early reset of the week that drops the Fable reading.",
         ] {
             #expect(probes.contains(phrase), "\(phrase)")
         }
@@ -336,7 +494,7 @@ import Testing
             "The two can differ, so a small dip and then one wrong reading can still show a full account as free, until the next reading.",
             "With the default refresh interval of \(minutes) minutes, the new numbers show within about two hours of the reset while the app runs.",
             "run `agent-balancer refresh --force`, wait five minutes and run it again.",
-            "When only the Fable limit is reset, the new number can take up to two days, and `agent-balancer refresh --force` does not read it sooner.",
+            "When only the Fable limit is reset, `agent-balancer refresh` shows the new number only on its daily Fable read, and `agent-balancer refresh --force` does not read it sooner.",
         ] {
             #expect(guide.contains(phrase), "\(phrase)")
         }
@@ -452,6 +610,12 @@ import Testing
         #expect(contract.contains("not the one your typed line or your launcher starts"))
         let guide = try Self.prose("docs/GUIDE.md")
         #expect(guide.contains("which your shell finds on its own PATH"))
+    }
+
+    @Test func theGuideSaysWhereAnOlderEventLogIsAfterAReturnToTheEarlierVersion() throws {
+        let guide = try Self.prose("docs/GUIDE.md")
+        #expect(guide.contains("`~/.agent-balancer/state/events-damaged-*.jsonl`"))
+        #expect(guide.contains("If you go back to version 1.5.0"))
     }
 
     @Test func theDocsSayWhatTheBinaryChecksNameAndThatADryRunChecksTheBinaryToo() throws {
@@ -635,7 +799,7 @@ import Testing
                 "Other names, such as `GEMINI_API_KEY`, pass, but `USER` and `LOGNAME` hold your own user name, whatever your environment says."
             ))
         let rule =
-            "When your environment has no `USER`, set it to your user name: without it, Claude Code calls a signed-in account signed out."
+            "When your environment has no `USER`, or an empty one, set it to your user name: without it, Claude Code calls a signed-in account signed out."
         // The guide says it at step 3 and again in Launch Claude Code.
         for (file, copies) in [
             ("docs/CONTRACT.md", 1), ("docs/ORCHESTRATORS.md", 2),
@@ -653,48 +817,94 @@ import Testing
         let launcher = try Self.section("### 5.2 The orchestrator launch line", level: "###")
         #expect(
             launcher.contains(
-                "When that environment has no `USER`, it sets `USER` to the user's own name: without it, Claude Code calls a signed-in account signed out."
+                "When that environment has no `USER`, or an empty one, it sets `USER` to the user's own name: without it, Claude Code calls a signed-in account signed out."
             ))
     }
 }
 
 extension ContractAndArchitectureTextTests {
-    /// Every text a launcher reads keeps the editor's file checkpoint switch and says why, and the
-    /// Python example keeps the same two names.
-    @Test func everyTextALauncherReadsKeepsTheFileCheckpointSwitch() throws {
+    /// Every text a launcher reads keeps the two names an editor sets, says why, and says what the
+    /// editor's entry point may do to managed settings. The entry point is for an editor's chat
+    /// only: a worker that inherits it loses it, and so does the Python example, which starts one.
+    @Test func everyTextALauncherReadsKeepsTheNamesAnEditorSets() throws {
         let marker = ProtectedEnv.childSessionVariable
         let kept = ProtectedEnv.checkpointVariable
+        let entry = ProtectedEnv.entryPointVariable
+        let editor = ProtectedEnv.editorEntryPoint
+        let settings = "managed settings of an organization may not load"
         for file in [
             "docs/ORCHESTRATORS.md", "docs/CONTRACT.md", "docs/ARCHITECTURE.md",
             "skill/agent-balancer/SKILL.md",
         ] {
             let text = try Self.prose(file)
-            #expect(text.contains("name but `\(marker)` and `\(kept)`, and every"), "\(file)")
-            #expect(!text.contains("name but `\(marker)`,"), "\(file)")
+            #expect(
+                text.contains(
+                    "name but `\(marker)`, `\(kept)` and, for an editor's chat, `\(entry)` with the exact value `\(editor)`, and every"
+                ), "\(file)")
+            #expect(!text.contains("name but `\(marker)` and"), "\(file)")
+            #expect(!text.contains("name but `\(marker)`, `\(kept)` and `"), "\(file)")
             #expect(text.contains("\"Rewind code\" fails in"), "\(file)")
+            #expect(text.contains("a script had started it"), "\(file)")
+            #expect(text.contains("documentation says that the session picker"), "\(file)")
+            #expect(text.contains("also when `unsetEnv` does not name it"), "\(file)")
+            #expect(text.contains("shell of an editor's chat"), "\(file)")
+            #expect(text.contains("own value decides"), "\(file)")
+            #expect(text.contains(settings), "\(file)")
+            #expect(text.contains("as in a chat that the editor starts by itself"), "\(file)")
         }
         for file in ["docs/ORCHESTRATORS.md", "docs/CONTRACT.md"] {
-            #expect(
-                try Self.prose(file).contains(
-                    "Keep the second of those two, which `unsetEnv` never names"), "\(file)")
+            let text = try Self.prose(file)
+            for sentence in [
+                "`unsetEnv` never names it.",
+                "Keep `\(entry)` only in a chat that you start for the editor, as its process wrapper does, and only with the exact value `\(editor)`.",
+                "`unsetEnv` names it when the environment `pick` runs in holds any other value.",
+                "Your own value decides: when it is exactly `\(editor)`, keep it in an editor's chat even when `unsetEnv` names it.",
+                "Remove it from a worker of your own, also when `unsetEnv` does not name it",
+            ] {
+                #expect(text.contains(sentence), "\(file): \(sentence)")
+            }
         }
         let tool = try #require(MCPTool.pick.definition["description"] as? String)
         #expect(
             tool.contains(
-                "and never \(kept), without which an editor's chat cannot rewind code"))
+                "and never \(kept), without which an editor's chat cannot rewind code, nor \(entry) with the exact value \(editor)."
+            ))
+        for sentence in [
+            "Keep \(entry) only with that value and only in a chat you start for the editor, even when unsetEnv names it: your own value decides, not this server's.",
+            "Without it, Claude Code records the chat as if a script had started it, and its documentation says that the session picker leaves such a chat out.",
+            "Remove it from a worker of your own, also when unsetEnv does not name it: the shell of an editor's chat can hand it down.",
+        ] {
+            #expect(tool.contains(sentence), "\(sentence)")
+        }
+        #expect(tool.contains(settings))
+        #expect(tool.contains("as in a chat that the editor starts by itself"))
+        #expect(
+            MCPTool.families.contains(
+                "name but \(marker), \(kept) and, for an editor's chat, \(entry) with the exact value \(editor), and every"
+            ))
         let page = try Self.prose("docs/ORCHESTRATORS.md")
         #expect(page.contains("KEEP = (\"\(marker)\", \"\(kept)\")"))
-        #expect(page.contains("name.startswith(FAMILIES) and name not in KEEP"))
-        #expect(MCPTool.families.contains("name but \(marker) and \(kept), and every"))
+        #expect(page.contains("The example starts a worker, so it removes `\(entry)`"))
         let rule = try Self.section("### 4A.3 The ambient rule", level: "###")
         #expect(
             rule.contains(
-                "so `run`, the sign-ins and the probes drop it, and no launch file or caller's settings may carry it"
+                "so `run`, the sign-ins and the probes drop them, and no launch file or caller's settings may carry them"
+            ))
+        #expect(rule.contains("Nobody has checked this with managed settings."))
+        #expect(
+            rule.contains(
+                "On Claude Code 2.1.355, in three runs of two chats each, the picker listed exactly the chats that carry the exact value and none that lack it."
+            ))
+        #expect(rule.contains("On Claude Code 2.1.354 and one folder account, a chat with"))
+        #expect(
+            rule.contains(
+                "except the marker, the checkpoint switch and the entry point with the exact value `\(editor)`, that the environment the pick runs in holds"
             ))
         // The opt-out goes with the family, which is a limit the section states.
         let optOut = "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING"
         #expect(Recipe.unsetNames(env: [:], ambient: [optOut: "1"]).contains(optOut))
         #expect(rule.contains("`\(optOut)`, is not kept"))
+        #expect(rule.contains("the `env` of `settings.json` in the account's folder"))
     }
 
     /// No line of the sources names a command for when `chmod -h -N` says Permission denied: the
@@ -795,7 +1005,8 @@ extension ContractAndArchitectureTextTests {
             found.sorted() == [
                 "/swiftpm-testing-helper",
                 "AGENT_BALANCER_TEST_AGY_WINDOW", "AGENT_BALANCER_TEST_DEADLINE_SECONDS",
-                "AGENT_BALANCER_TEST_FAIL_LEASE_DROP", "AGENT_BALANCER_TEST_STATUS_LOCK_SECONDS",
+                "AGENT_BALANCER_TEST_FAIL_LEASE_DROP", "AGENT_BALANCER_TEST_PICK_SPENT_SECONDS",
+                "AGENT_BALANCER_TEST_STATUS_LOCK_SECONDS",
             ])
     }
 }
@@ -875,10 +1086,13 @@ extension ContractAndArchitectureTextTests {
                 "This holds for the 5-hour, weekly and other engines' bars in the menu and the bars in Manage accounts; the Fable bar stays normal."
             ))
         let status = try Self.section("### 10.1 `agent-balancer status --json`", level: "###")
-        #expect(status.contains(#""settings": { "limitedAtPercent": 95, "showFable": false }"#))
         #expect(
             status.contains(
-                #"`settings` is `{ "limitedAtPercent": <number>, "showFable": <boolean> }`: the `picker.limitedAtPercent` key of `config.json` (7.1), 95 when the key is missing, and the `menu.showFable` key, false when the key is missing."#
+                #""settings": { "limitedAtPercent": 95, "maxReadingAgeMinutes": 15, "showFable": false }"#
+            ))
+        #expect(
+            status.contains(
+                #"`settings` is `{ "limitedAtPercent": <number>, "maxReadingAgeMinutes": <number>, "showFable": <boolean> }`: the `picker.limitedAtPercent` key of `config.json` (7.1), 95 when the key is missing, the `picker.maxReadingAgeMinutes` key, 15 when the key is missing, and the `menu.showFable` key, false when the key is missing."#
             ))
         let contract = try Self.prose("docs/CONTRACT.md")
         for sentence in [
@@ -1090,8 +1304,8 @@ extension ContractAndArchitectureTextTests {
             "`uninstall` does the same and refuses while a session runs on such an account or may; a record that it cannot read does not stop it.",
             "It also stops `share-sessions` and the `remove` of a Claude Code folder account. `share-sessions <label> off` never says that an account does not share from a file it cannot read.",
             "When the whole file cannot be read, the text also says to end the chats of each account that shares, delete its `sessions` link and rename its earlier folder back to `sessions`, since the tool no longer knows that link once the file is moved aside.",
-            "the Fable meter setting, the daily sign-in check, the record of a sign-in notice, and Share sessions and Stop sharing in Manage accounts.",
-            "Unless `accounts[].sessionsShared` is false for the account, the list may also hold sessions of other accounts. That was not checked, so a session you find there does not show where the launch landed.",
+            "the Fable meter setting, the daily sign-in check, the record of a sign-in notice, Share sessions and Stop sharing in Manage accounts (interface 4), and Share settings, Review hooks, Accept hooks and Accept new plan in Manage accounts (interface 5). Its other calls run as before.",
+            "Unless `accounts[].sessionsShared` is false for the account, the list may also hold sessions of other accounts. A session you find there does not show where the launch landed, and the list of another account leaves out that account's background sessions, so list in the environment the session was started with.",
         ] {
             #expect(contract.contains(phrase), "\(phrase)")
         }
@@ -1111,7 +1325,7 @@ extension ContractAndArchitectureTextTests {
             "It starts the tool, detached, from a program of its own whose path ends like the app's.",
             "The typed label stops only the simple form of both.",
             "It opens the app without the variable and clicks by controlling the screen.",
-            "It runs no command: it makes the link itself, and can list it in `links.json` too. While `links.json` lists no sessions link for the account, `verify`, `doctor`, `unlink` and `uninstall` say nothing of one that is there. `share-sessions <label> off` and `remove` name such a link and leave it.",
+            "It runs no command: it makes the link itself, and can list it in `links.json` too. While `links.json` lists no sessions link for the account, `verify` and `doctor` name one that is there, and `unlink` and `uninstall` say nothing of it. `share-sessions <label> off` and `remove` name such a link and leave it.",
             "That check is the only one on this route, because the app starts the tool without the variable.",
             "An app opened from a chat without the variable, or a chat that controls the screen, is not detected.",
             "`share-sessions <label> on|off` (of a folder account, after one confirmation)",
@@ -1124,7 +1338,7 @@ extension ContractAndArchitectureTextTests {
         #expect(!docs.folders.contains("so a chat cannot type the label"))
         for phrase in [
             "This is advisory: a chat that drops the variable, detaches and types into a terminal of its own passes every one of these checks (5.1)",
-            "an account's sessions can be shared with no command at all, by a link made in its folder by hand, and while `links.json` lists none for the account, `verify`, `doctor`, `unlink` and `uninstall` say nothing of it;",
+            "an account's sessions can be shared with no command at all, by a link made in its folder by hand, and while `links.json` lists none for the account, `verify` and `doctor` name it, and `unlink` and `uninstall` say nothing of it;",
             "| T29 | A chat that was misled, or one that skips permission prompts, sends instructions to chats on other accounts through a shared `sessions/` folder |",
             "| Sharing is off until a person turns it on for one account (T13 and T16 name the ways around that),",
             "The tool neither reads nor filters messages.",
@@ -1140,7 +1354,7 @@ extension ContractAndArchitectureTextTests {
             "among the programs that started the command. It knows no other chat program, such as an editor's own agent.",
             "It cannot stop a chat with shell access that works around this on purpose.",
             "or make the link with no command at all.",
-            "Neither `agent-balancer verify <label>` nor `agent-balancer doctor` names a link that the tool did not list.",
+            "`agent-balancer verify <label>` and `agent-balancer doctor` name a sessions link that the tool did not list.",
         ] {
             #expect(docs.guide.contains(phrase), "\(phrase)")
         }
@@ -1234,7 +1448,7 @@ extension ContractAndArchitectureTextTests {
         let docs = try Self.sharingTexts()
         for phrase in [
             "- A session runs on the account or may run on it (`LiveSession.mayRun`, section 8), a background session whose job has ended there still has its process, or a session record cannot be read. For `on`, each live session listed in the account's own folder counts too, since that folder is about to move.",
-            "take the link out too and put the account's own folder back. Each refuses for the same sessions as `off` (section 8).",
+            "take the link out too and put the account's own folder back. Each refuses for the same sessions as `off` (section 8), `uninstall` also for an account whose link is gone but whose own folder goes back.",
         ] {
             #expect(docs.folders.contains(phrase), "\(phrase)")
         }
@@ -1257,17 +1471,27 @@ extension ContractAndArchitectureTextTests {
         }
     }
 
-    /// One record that cannot be read, on any account, stops a change to sharing. The documents say
+    /// The cut of an issue line has one home, Shared.issueLimit.
+    @Test func noCommandWritesTheIssueLimitAsALiteral() throws {
+        let dir = Support.root.appendingPathComponent("Sources/agent-balancer/Commands")
+        for name in try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        where name.hasSuffix(".swift") {
+            let text = try String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)
+            #expect(!text.contains("limit: 1200"), "\(name)")
+        }
+    }
+
+    /// One record that cannot be read stops a change to sharing for the accounts that read its folder. The documents say
     /// that `doctor` names it, in the words that it prints.
     @Test func theDocsSayThatDoctorNamesEachRecordItCannotRead() throws {
         let said = "sessions: these records could not be read, so in-use is unknown: "
         #expect(
             try Self.prose("Sources/agent-balancer/Commands/Doctor.swift").contains(
-                "\"" + said + "\\(places).\", limit: 1200"))
+                "\"" + said + "\\(places).\", limit: Shared.issueLimit"))
         let sessions = try Self.section("## 8. In-use detection", level: "##")
         for phrase in [
             "`doctor` then names each record, or each folder it could not list or check, once and with its account: \"\(said)`jobs/1a2b3c4d` of 'work'.\" A record of the default folder reads \"of the default folder\". The names pass the scrub, and the line is cut at 1,200 characters.",
-            "One such record on any account stops `share-sessions` for every account, and `unlink` and `remove` for each account that shares.",
+            "One such record stops `share-sessions`, `unlink` and `remove` for those accounts and for the default folder, since `on` joins it, and makes the in-use count of those accounts unknown. The accounts of every other folder keep their counts.",
             "The name of such a folder is the one id of another shape that the tool prints: `doctor` names the folder, cut at \(Display.defaultLimit) characters.",
         ] {
             #expect(sessions.contains(phrase), "\(phrase)")
@@ -1276,6 +1500,109 @@ extension ContractAndArchitectureTextTests {
             try Self.sharingTexts().guide.contains(
                 "When the tool says that a session record cannot be read, `agent-balancer doctor` names the record."
             ))
+    }
+
+    /// `run` looks at the chat shell variable and never at the programs above it, so a script
+    /// started below a chat program can still use `run <label> --report-limit`.
+    @Test func theContractSaysRunLooksOnlyAtTheChatShellVariable() throws {
+        let contract = try Self.prose("docs/CONTRACT.md")
+        #expect(
+            contract.contains(
+                "Inside a Claude Code chat shell, each of them refuses before it starts a session or changes anything. Below a Claude Code, Codex or Antigravity program that the tool recognizes, `uninstall`, `remove`, `login` and `link` refuse too, but `run` does not look at the programs above it."
+            ))
+        let old =
+            "and below a Claude Code, Codex or Antigravity program that the tool recognizes, each of them refuses"
+        #expect(!contract.contains(old))
+    }
+
+    /// Without a terminal, plain `run` ends on a terminate or hangup signal only after the program
+    /// ends, and the program never gets the signal; `--report-limit` ends both at once.
+    @Test func theContractSaysWhenPlainRunWithoutATerminalEndsOnASignal() throws {
+        let contract = try Self.prose("docs/CONTRACT.md")
+        #expect(
+            contract.contains(
+                "With no terminal, plain `run` ends on a terminate or hangup signal only after the program has ended, and the program does not receive the signal; with `--report-limit` both end at once."
+            ))
+    }
+
+    /// Only `run --report-limit` ends the program on a terminate or hangup signal. Plain `run` leaves
+    /// the program to the terminal's own hangup, and the pages say so.
+    @Test func theContractLimitsTheNeverOutlivesSentenceToReportLimit() throws {
+        let contract = try Self.prose("docs/CONTRACT.md")
+        #expect(
+            contract.contains(
+                "the lease and the terminal's hand-over are those of `run` without the option; its signals are not, see below."
+            ))
+        #expect(
+            contract.contains(
+                "With `--report-limit` the program never outlives `agent-balancer`:"
+            ))
+        #expect(
+            contract.contains(
+                "Plain `run` does not end the program on that signal: it leaves the program to the terminal's own hangup."
+            ))
+        #expect(!contract.contains("but it never outlives `agent-balancer`"))
+        let architecture = try Self.prose("docs/ARCHITECTURE.md")
+        #expect(
+            architecture.contains(
+                "with `--report-limit`, a terminate or hangup signal ends `claude` and what it started before it ends the tool (`LimitReport.swift`); plain `run` leaves `claude` to the terminal's own hangup."
+            ))
+    }
+
+    /// The tool stops a `claude` that starts it again, and the guide and the design say so.
+    @Test func theGuideAndTheDesignSayWhatHappensWhenClaudeStartsTheToolAgain() throws {
+        let guide = try Self.prose("docs/GUIDE.md")
+        #expect(
+            guide.contains(
+                "Keep a script of your own out of `~/.local/bin/claude`, and start the real `claude` in it by its full path. The tool starts that file for its own checks, so a script there that asks the tool for a pick starts the tool again. When 8 copies of the tool are already above a check, the check fails and says so."
+            ))
+        let architecture = try Self.prose("docs/ARCHITECTURE.md")
+        #expect(
+            architecture.contains(
+                "At 8 or more the check fails with `check_failed` and starts nothing, because a `claude` that starts the tool again would otherwise nest without end."
+            ))
+    }
+
+    /// A first item in the default folder after `link` stops every linked folder account until
+    /// each one is repaired, and the guide says so for every shared item, not for skills only.
+    @Test func theGuideNamesEverySharedItemThatStopsFolderAccountsWhenItIsNew() throws {
+        let guide = try Self.prose("docs/GUIDE.md")
+        #expect(
+            guide.contains(
+                "If the default folder had no `CLAUDE.md` file, skills folder, agents folder or commands folder when you ran `agent-balancer link`, and you make one later, every linked folder account stops, because a chat there would start without your new instructions."
+            ))
+        #expect(
+            guide.contains(
+                "For each folder account, run `agent-balancer link --repair <label>` in your own terminal, or press Repair on its panel in Manage accounts. Until then `agent-balancer pick` skips it"
+            ))
+        #expect(!guide.contains("If `~/.claude/skills` did not exist when you ran"))
+    }
+
+    /// `status` shows the last check of the default settings and never reads the file.
+    @Test func theGuideSaysStatusShowsTheLastCheckOfTheSettingsAndWhatClearsRun() throws {
+        let guide = try Self.prose("docs/GUIDE.md")
+        #expect(
+            guide.contains(
+                "`agent-balancer status` and the menu show the result of the last check of your default settings and never read the file."
+            ))
+        #expect(
+            guide.contains(
+                "until `agent-balancer doctor`, `agent-balancer verify` or `agent-balancer pick` has checked the file again."
+            ))
+    }
+
+    /// A sign-in that has ended stays a warning until Claude Code rejects the login, so a working
+    /// account is not taken out of picks.
+    @Test func theGuideSaysAnEndedSignInStaysAWarningUntilClaudeCodeRejectsIt() throws {
+        let guide = try Self.prose("docs/GUIDE.md")
+        #expect(
+            guide.contains(
+                "After the end, the row stays a warning until Claude Code rejects the login, then it shows an error."
+            ))
+        #expect(
+            guide.contains("a warning from 3 days before. After the end"))
+        let old = "a warning from 3 days before and an error once the sign-in has ended"
+        #expect(!guide.contains(old))
     }
 
     /// `sessionsShared` is null when the tool cannot say whether an account shares. Each text on the
@@ -1329,7 +1656,8 @@ extension ContractAndArchitectureTextTests {
             "Neither merges or deletes a folder or renames over another entry.",
             "so no stop leaves a link that no list names.",
             "`unlink`, `remove` and `uninstall` take the link out too and put the account's own folder back.",
-            "Every new account folder starts with sharing off. A folder that kept its `\(link)` link after `remove` (4A.4) still shares when its label is added again, and nobody is asked.",
+            "Every new account folder starts with sharing off. A folder that kept its `\(link)` link after `remove` (4A.4) is refused when its label is added again while it may hold chats, so nobody is asked into sharing.",
+            "A check that fails never refuses it.",
             "- The account's folder is missing or the folder checks refuse it. `remove` still works there (4A.4).",
             "The text names it and says to end the account's chats and delete the link, because the account shares the sessions it leads to until then. While `links.json` still has an entry for the account, the text also says to run `off` again, which then puts the account's own folder back.",
         ] {
@@ -1338,7 +1666,7 @@ extension ContractAndArchitectureTextTests {
         let removing = try Self.section("### 4A.4 The token kind", level: "###")
         #expect(
             removing.contains(
-                "Two sessions links stay: one in an account folder that the folder checks refuse, which it only forgets, and one that `links.json` does not list. The remove, and each stop after that, then says that the link stays and that chats in that folder still share the sessions it leads to until you end those chats and delete the link."
+                "Three sessions links stay: one in an account folder that the folder checks refuse, which it only forgets, one that `links.json` does not list, and one that took the place of the tool's own link, which it forgets and leaves, so `links.json` no longer lists it either. The remove, and each stop after that, then says that the link stays and that chats in that folder still share the sessions it leads to until you end those chats and delete the link."
             ))
         #expect(!docs.folders.contains("`\(link)/`, `daemon/`"))
         #expect(!docs.folders.contains("and never touches the folder"))
@@ -1427,6 +1755,97 @@ extension ContractAndArchitectureTextTests {
             "A worker on a folder account can do so only while that account shares its sessions,",
         ] {
             #expect(orchestrators.contains(phrase), "\(phrase)")
+        }
+    }
+
+    /// What a caller does after a limit hit and for a limit that `pick` cannot see, which settings
+    /// can pass, and how it checks a launch.
+    @Test func theContractAndTheMapSayWhatAPickCannotSeeAndHowToCheckALaunch() throws {
+        let contract = try Self.prose("docs/CONTRACT.md")
+        let limit =
+            "After a limit hit, leave the label out of every pick until the reset time that the worker's message names."
+        let opus =
+            "Some plans have a limit for Opus or Sonnet alone, and `pick` cannot see it. When a worker stops with `You've hit your Opus limit`, leave that label out for this model until the reset time in the message."
+        for phrase in [
+            limit, opus,
+            "Only `env` and `crossSessionInbound` can pass, and `crossSessionInbound` only when a person added it to `launch.settingsKeys` in config.json. A name inside `env` passes only when a person listed it under `launch.envNames`. That list starts empty, so a new setup takes no `env` name at all.",
+        ] {
+            #expect(contract.contains(phrase), "\(phrase)")
+        }
+        let check = try TrustCLITests.section("Check the launch", "CONTRACT")
+        for phrase in [
+            "List the sessions in the environment you started the session with",
+            "For a typed line, type `launchPrefix` in front of `claude agents --json --all`.",
+            "A launcher runs `claude agents --json --all` in the environment it built for `claude`, not in its own.",
+            "`--all` (Claude Code 2.1.169 or later) also lists a session that has finished",
+            "A `claude -p` session is on no list once it has ended, so a missing one says nothing about the account.",
+        ] {
+            #expect(check.contains(phrase), "\(phrase)")
+        }
+        let map = try Self.section(
+            "### 7.4 Two budgets per account: the Fable reading and its fallback", level: "###")
+        #expect(map.contains(opus))
+        let launch = try Self.section("### 5.2 The orchestrator launch line", level: "###")
+        #expect(launch.contains("claude agents --json --all` (Claude Code 2.1.169 or later)"))
+        #expect(launch.contains("A `claude -p` session is on no list once it has ended"))
+        let callers = try Self.section("## 16. The contract callers use", level: "##")
+        #expect(callers.contains("claude agents --json --all` (Claude Code 2.1.169 or later)"))
+        #expect(callers.contains("A `claude -p` session is on no list once it has ended"))
+    }
+
+    @Test func theArchitectureSaysDoctorFailsForAClaudeCodeThatIsTooOld() throws {
+        let layout = try Self.section("## 13. Data folder layout and permissions", level: "##")
+        let flat = layout.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        for phrase in [
+            "`doctor` reads `claude --version` and exits 1 when it is below \(ClaudeAge.oldestProbeText) with probes in safe mode",
+            "or below \(ClaudeAge.oldestFolderText) when the config has a folder account",
+            "Its text names `claude update` as the fix.",
+        ] {
+            #expect(flat.contains(phrase), "\(phrase)")
+        }
+    }
+
+    @Test func theGuideSaysWhatARemovedDefaultItemDoes() throws {
+        let guide = try Self.prose("docs/GUIDE.md")
+        #expect(
+            guide.contains(
+                "If you move or remove one of those items from the default folder later, every linked folder account stops until it is back, and a repair drops the link to it, so the account needs a second repair after the item returns."
+            ))
+    }
+
+    @Test func theArchitectureSaysAMovedSharedItemNeedsASecondRepair() throws {
+        let doc = try Self.prose("docs/ARCHITECTURE.md")
+        #expect(
+            doc.contains(
+                "stops every linked folder account until it is back, and a repair drops its link, so the account needs a second repair when the item returns."
+            ))
+    }
+
+    @Test func theContractSaysAResponseObjectGetsNoReply() throws {
+        let doc = try Self.prose("docs/CONTRACT.md")
+        #expect(
+            doc.contains(
+                "A response object from the client that carries an id is ignored without a reply."))
+    }
+
+    @Test func thePickTablesNameDryRunModelAndPickedAt() throws {
+        let contract = try Self.prose("docs/CONTRACT.md")
+        let page = try Self.prose("docs/ORCHESTRATORS.md")
+        for (doc, row) in [
+            (
+                contract,
+                "| `dryRun` | boolean | Present, and true, only with `--dry-run`; absent otherwise |"
+            ),
+            (contract, "| `model` | string | The model you asked for. Informational |"),
+            (
+                contract,
+                "| `pickedAt` | string | When the pick was made, as a UTC time. Informational |"
+            ),
+            (page, "| `dryRun` | `true` only with `--dry-run`; the key is absent otherwise |"),
+            (page, "| `model` | The model you asked for. Informational |"),
+            (page, "| `pickedAt` | When the pick was made, as a UTC time. Informational |"),
+        ] {
+            #expect(doc.contains(row), "\(row)")
         }
     }
 }

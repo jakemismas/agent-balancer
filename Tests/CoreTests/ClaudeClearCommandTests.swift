@@ -8,25 +8,34 @@ import Testing
 /// first for an entry root owns and the `chflags` that a lock needs first; a lookup that stops
 /// names where, and a command only when it lets the lookup through, or what keeps it.
 @Suite struct ClaudeClearCommandTests {
-    @Test func theCommandNamesThePathAsAPersonTypesIt() throws {
+    @Test func theFixSentenceNamesThePathAsAPersonTypesIt() throws {
         let t = try TestHome()
         let runner = t.runner
         let home = t.home.path
+        func fix(_ path: String, ownerIsUser: Bool) -> String {
+            runner.clearFix(
+                FileFacts(
+                    realPath: path, ownerIsUserOrRoot: true, ownerIsUser: ownerIsUser,
+                    writableByOthers: false, listLetsOthersChange: true, flags: nil,
+                    isRegularFile: true, isExecutable: true, isSticky: false,
+                    identity: .notAFolder))
+        }
+        func run(_ command: String) -> String {
+            "Run `\(command)` in Terminal to drop every entry of its access list."
+        }
+        #expect(fix(home + "/bin/claude", ownerIsUser: true) == run("chmod -N ~/bin/claude"))
         #expect(
-            runner.clearCommand(home + "/bin/claude", ownerIsUser: true) == "chmod -N ~/bin/claude")
+            fix(home + "/it's here/claude", ownerIsUser: true)
+                == run("chmod -N ~/'it'\\''s here/claude'"))
         #expect(
-            runner.clearCommand(home + "/it's here/claude", ownerIsUser: true)
-                == "chmod -N ~/'it'\\''s here/claude'")
+            fix("/opt/my tools/claude", ownerIsUser: true) == run("chmod -N '/opt/my tools/claude'")
+        )
         #expect(
-            runner.clearCommand("/opt/my tools/claude", ownerIsUser: true)
-                == "chmod -N '/opt/my tools/claude'")
-        #expect(
-            runner.clearCommand("/usr/local/bin/claude", ownerIsUser: false)
-                == "sudo chmod -N /usr/local/bin/claude")
+            fix("/usr/local/bin/claude", ownerIsUser: false)
+                == run("sudo chmod -N /usr/local/bin/claude"))
         // A path that only starts with the home's name is not in it.
         #expect(
-            runner.clearCommand(home + "x/bin/claude", ownerIsUser: true)
-                == "chmod -N \(home)x/bin/claude")
+            fix(home + "x/bin/claude", ownerIsUser: true) == run("chmod -N \(home)x/bin/claude"))
     }
 
     @Test func aRootOwnedFileIsNotTheUsers() throws {

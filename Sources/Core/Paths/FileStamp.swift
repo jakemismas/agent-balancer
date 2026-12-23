@@ -17,6 +17,13 @@ public struct FileStamp: Codable, Equatable, Sendable {
         present: false, isRegular: false, device: 0, inode: 0, size: 0, mtimeSeconds: 0,
         mtimeNanos: 0, ctimeSeconds: 0, ctimeNanos: 0)
 
+    /// Whether `other` equals this stamp in every field but `device`.
+    func isSameFile(as other: FileStamp) -> Bool {
+        var moved = other
+        moved.device = device
+        return self == moved
+    }
+
     /// A missing path is `absent`. Any other failure throws, so a caller never treats an
     /// unknown state as a known one.
     public static func take(_ path: String, followLinks: Bool) throws -> FileStamp {
@@ -44,6 +51,12 @@ public struct SettingsStamp: Codable, Equatable, Sendable {
         SettingsStamp(
             link: try FileStamp.take(url.path, followLinks: false),
             target: try FileStamp.take(url.path, followLinks: true))
+    }
+
+    /// Whether `other` is this stamp in every field but the device number. The number of a disk
+    /// can change at a restart while its files stay as they were.
+    public func isSameFile(as other: SettingsStamp) -> Bool {
+        link.isSameFile(as: other.link) && target.isSameFile(as: other.target)
     }
 
     /// True when nothing is there, or the path resolves to a regular file. A folder, a link that

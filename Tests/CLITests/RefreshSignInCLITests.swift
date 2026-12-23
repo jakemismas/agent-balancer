@@ -94,6 +94,17 @@ extension FolderAccountsCLITests {
         }
     }
 
+    @Test func aPlainRefreshExitsOneWhenASignInCheckFindsAnError() throws {
+        let cli = try freshPair()
+        defer { cli.cleanup() }
+        try stageBothSignIns(cli, loggedIn: false)
+        let out = try cli.run(["refresh"])
+        #expect(String(decoding: out.stdout, as: UTF8.self).contains("Error login_rejected"))
+        #expect(out.status == 1)
+        try stageBothSignIns(cli, loggedIn: true)
+        #expect(try cli.run(["refresh"]).status == 0)
+    }
+
     @Test func refreshProbesAgainOnlyTheAccountWhoseLastProbeFoundItsSignInRejected() throws {
         let cli = try freshPair()
         defer { cli.cleanup() }
@@ -172,6 +183,7 @@ extension FolderAccountsCLITests {
         let cli = try freshPair()
         defer { cli.cleanup() }
         try stageBothSignIns(cli, loggedIn: true, tier: "pro")
+        // The row waits for the person's decision, so the readings that worked keep the exit at 0.
         #expect(try cli.run(["refresh"]).status == 0)
         var reported: [String: [String: String]] = [:]
         for label in ["main", "spare"] {
@@ -188,6 +200,125 @@ extension FolderAccountsCLITests {
             let error = try row(cli, label)["error"] as? [String: String]
             #expect(error == reported[label], "\(label)")
         }
+    }
+
+    @Test func refreshPrintsTheErrorItsSignInCheckFound() throws {
+        let cli = try freshPair()
+        defer { cli.cleanup() }
+        func refreshed() throws -> (lines: [String], status: Int32) {
+            let out = try cli.run(["refresh"])
+            let shown = String(decoding: out.stdout, as: UTF8.self)
+            return (shown.split(separator: "\n").map(String.init), out.status)
+        }
+        func errors(_ lines: [String]) -> [String] { lines.filter { $0.contains(": Error ") } }
+        let probes = probeRuns(cli)
+        #expect(errors(try refreshed().lines).isEmpty)
+
+        // Signed out while the readings are fresh: the readings stand, and the check says so.
+        try stageBothSignIns(cli, loggedIn: false)
+        let out = try refreshed()
+        #expect(out.status == 1)
+        #expect(out.lines.filter { $0.contains(": fresh (") }.count == 2)
+        let found = errors(out.lines)
+        #expect(found.count == 2 && found == Array(out.lines.suffix(2)))
+        #expect(found.first?.hasPrefix("main: Error login_rejected: ") == true)
+        #expect(found.last?.hasPrefix("spare: Error login_rejected: ") == true)
+
+        try stageBothSignIns(cli, loggedIn: true, tier: "pro")
+        let changed = "Error plan_changed: " + Messages.planChanged
+        let plan = try refreshed()
+        #expect(plan.status == 0)
+        #expect(errors(plan.lines) == ["main: " + changed, "spare: " + changed])
+        #expect(probeRuns(cli) == probes)
+
+        // A plan that dropped ends an account marked as ending soon, and its row says that.
+        #expect(try cli.run(["config", "set", "spare", "ending-soon", "true"]).status == 0)
+        #expect(errors(try refreshed().lines) == ["main: " + changed])
+        #expect(errorCode(try statusRow(cli)) == "account_ended")
+
+        // The row still says it has ended while another account is signed in, and says a rejected
+        // sign-in in the words of an account that is ending.
+        try cli.fake(
+            "auth.json", try authJSON(cli, loggedIn: true, email: "other@example.com"))
+        #expect(errors(try refreshed().lines) == ["main: " + changed])
+        #expect(errorCode(try statusRow(cli)) == "account_ended")
+        try stageBothSignIns(cli, loggedIn: false)
+        #expect(
+            errors(try refreshed().lines).last
+                == "spare: Error login_rejected: " + Messages.loginRejectedEnding)
+        let error = try #require(try statusRow(cli)["error"] as? [String: Any])
+        #expect(error["text"] as? String == Messages.loginRejectedEnding)
+        #expect(probeRuns(cli) == probes)
+    }
+
+    /// An account that is ending and has not ended keeps its other errors.
+    @Test func refreshPrintsAnotherAccountsSignInOfAnAccountThatIsEnding() throws {
+        let cli = try freshPair()
+        defer { cli.cleanup() }
+        #expect(try cli.run(["config", "set", "spare", "ending-soon", "true"]).status == 0)
+        try cli.fake(
+            "auth.json", try authJSON(cli, loggedIn: true, email: "other@example.com"))
+        let out = try cli.run(["refresh"])
+        #expect(
+            String(decoding: out.stdout, as: UTF8.self).contains(
+                "spare: Error wrong_account: " + Messages.wrongAccount("spare", kind: Kind.folder)))
+        #expect(errorCode(try statusRow(cli)) == "wrong_account")
+    }
+
+    /// The email changes while the refresh waits for the account's lock, so its check compares the
+    /// old one and says nothing true of the account.
+    @Test func refreshPrintsNoErrorForAnAccountThatChangedMeanwhile() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        try stageBothSignIns(cli, loggedIn: true)
+        try cli.fake("auth.json", try authJSON(cli, loggedIn: true, email: "new@example.com"))
+        let held = try #require(
+            try NoFollowWriter(root: cli.dataRoot).acquireLock(
+                folders: Layout.locksFolders, name: Layout.lockName("spare"), wait: 5))
+        defer { held.release() }
+        let refresh = SignInRace.started(cli, ["refresh"])
+        // The probe of `main` shows that the refresh has read the registry.
+        #expect(SignInRace.waitUntil { probeRuns(cli) == 1 })
+        let store = ConfigStore(context: context(cli))
+        var config = try store.loadRequired()
+        let index = try #require(config.accounts.firstIndex { $0.label == "spare" })
+        config.accounts[index].email = "new@example.com"
+        try store.save(config)
+        held.release()
+        #expect(SignInRace.waitUntil { refresh.isDone })
+        let out = try #require(refresh.value)
+        let shown = String(decoding: out.stdout, as: UTF8.self)
+        #expect(out.status == 0 && shown.contains("spare: " + Messages.refreshNotChecked))
+        #expect(!shown.contains("Error"), "\(shown)")
+    }
+
+    @Test func refreshPrintsOneErrorForAnAccountWhoseProbeFailed() throws {
+        let cli = try freshPair()
+        defer { cli.cleanup() }
+        try stageBothSignIns(cli, loggedIn: false)
+        let out = try cli.run(["refresh", "--force"])
+        #expect(out.status == 1)
+        let shown = String(decoding: out.stdout, as: UTF8.self)
+        for label in ["main", "spare"] {
+            #expect(shown.components(separatedBy: "\(label): Error ").count == 2, "\(shown)")
+        }
+    }
+
+    @Test func refreshExitsZeroForAnAccountWithNoRecordedEmail() throws {
+        let cli = try freshPair()
+        defer { cli.cleanup() }
+        try stageBothSignIns(cli, loggedIn: true)
+        let store = ConfigStore(context: context(cli))
+        var config = try store.loadRequired()
+        let index = try #require(config.accounts.firstIndex { $0.label == "main" })
+        config.accounts[index].email = nil
+        try store.save(config)
+        let out = try cli.run(["refresh"])
+        let shown = String(decoding: out.stdout, as: UTF8.self)
+        let line = "main: Error check_failed: " + Messages.emailNotRecorded
+        #expect(shown.contains(line), "\(shown)")
+        #expect(out.status == 0, "\(shown)")
     }
 
     @Test func refreshRecordsTheExpectedPlanOfASignedInLoginAccount() throws {

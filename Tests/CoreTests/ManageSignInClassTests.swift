@@ -209,7 +209,8 @@ extension ManageViewModelTests {
     {
         if check == .unreadable {
             return AuthObservation(
-                AccountCheck(issues: [Issue(.checkFailed, .error, "Check failed: no answer.")]))
+                AccountCheck(issues: [Issue(.checkFailed, .error, "Check failed: no answer.")]),
+                now: Date())
         }
         var dir = folder?.path
         if check == .elsewhere { dir = "/elsewhere/.claude" }
@@ -221,9 +222,11 @@ extension ManageViewModelTests {
             configDirectory: dir)
         if let folder {
             return AuthObservation(
-                FolderKind.evaluate(status, account: account, folder: folder, now: Date()))
+                FolderKind.evaluate(status, account: account, folder: folder, now: Date()),
+                now: Date())
         }
-        return AuthObservation(LoginKind.evaluate(status, account: account, now: Date()))
+        return AuthObservation(
+            LoginKind.evaluate(status, account: account, now: Date()), now: Date())
     }
 
     /// One account of a generated home: a folder with a link state, or a token account with or
@@ -447,7 +450,7 @@ extension ManageViewModelTests {
     /// Error codes a row can carry, and the codes each kind can never record.
     static let warningOnlyCodes: Set<StateCode> = [
         .limited, .fableLimited, .loginExpiring, .possibleDuplicate, .keyInSettings, .stale,
-        .launchFileMissing, .launchFileUnchecked, .sessionsLinkBroken,
+        .launchFileMissing, .launchFileUnchecked, .sessionsLinkBroken, .rulesNotShared,
     ]
     static let neverRecorded: [String: Set<String>] = [
         Kind.folder: ["token_missing"],
@@ -620,7 +623,8 @@ extension ManageViewModelTests {
             FolderKind.evaluate(
                 AuthStatus(
                     loggedIn: true, email: "other@example.com", planTier: "max_20x",
-                    configDirectory: folder.path), account: account, folder: folder, now: Date()))
+                    configDirectory: folder.path), account: account, folder: folder, now: Date()),
+            now: Date())
 
         func after(_ observations: StatusObservations) throws -> (String?, String?, String?) {
             let row = try Self.row(
@@ -635,7 +639,9 @@ extension ManageViewModelTests {
             #expect(panel.problem?.title == "Wrong account", "\(place)")
             // Ended, it says that too.
             let end = place == "under account_ended" ? " Account ended." : ""
-            #expect(panel.problem?.text == Messages.wrongAccount + end, "\(place)")
+            #expect(
+                panel.problem?.text == MenuBuilder.plain(
+                    Messages.wrongAccount("spare", kind: Kind.folder)) + end, "\(place)")
             #expect(panel.problem?.steps.steps == [Messages.signExpectedBackIn], "\(place)")
             // The other account's plan never shows as this account's.
             #expect(panel.account.email.value == "acct@example.com", "\(place)")
@@ -680,7 +686,8 @@ extension ManageViewModelTests {
             FolderKind.evaluate(
                 AuthStatus(
                     loggedIn: true, email: account.email, planTier: "max_20x",
-                    configDirectory: folder.path), account: account, folder: folder, now: Date()))
+                    configDirectory: folder.path), account: account, folder: folder, now: Date()),
+            now: Date())
         _ = try StatusBuilder.rebuild(
             context: context, observations: StatusObservations(auth: ["spare": placed]))
 
@@ -691,7 +698,9 @@ extension ManageViewModelTests {
         var accounts = try #require(object["accounts"] as? [String: Any])
         var entry = try #require(accounts["spare"] as? [String: Any])
         #expect(entry["planTier"] as? String == "max_20x")
-        entry["authError"] = ["code": "wrong_account", "text": Messages.wrongAccount]
+        entry["authError"] = [
+            "code": "wrong_account", "text": Messages.wrongAccount("spare", kind: Kind.folder),
+        ]
         entry.removeValue(forKey: "signInCheck")
         accounts["spare"] = entry
         object["accounts"] = accounts
@@ -729,7 +738,8 @@ extension ManageViewModelTests {
             FolderKind.evaluate(
                 AuthStatus(
                     loggedIn: true, email: account.email, planTier: "max_20x",
-                    configDirectory: folder.path), account: account, folder: folder, now: Date()))
+                    configDirectory: folder.path), account: account, folder: folder, now: Date()),
+            now: Date())
         _ = try StatusBuilder.rebuild(
             context: context, observations: StatusObservations(auth: ["spare": placed]))
 

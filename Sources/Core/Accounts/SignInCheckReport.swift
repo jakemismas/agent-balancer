@@ -8,7 +8,9 @@ public enum SignInCheckReport {
         guard observation.seen == nil else { return nil }
         let text = observation.error?.text ?? "claude gave no answer."
         let prefix = "Check failed: "
-        return Display.safe(text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : text)
+        return Display.safe(
+            text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : text,
+            limit: Picker.reasonLimit)
     }
 
     /// 1 when any account's check failed, else 0.

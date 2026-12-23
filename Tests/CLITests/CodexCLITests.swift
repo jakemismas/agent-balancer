@@ -111,6 +111,15 @@ import Testing
         #expect(page.contains("claude") && page.contains("codex"))
     }
 
+    @Test func theAddHelpSaysWhatEndingSoonDoesWithNoFiveHourLimit() throws {
+        let page = try LeakMatrixTests.help(["add"])
+        let flat = page.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(
+            flat.contains(
+                "once its 5-hour use is known or `no-limit five_hour` is set or detected. Use it or --ends, not both."
+            ))
+    }
+
     // MARK: refresh
 
     @Test func theExchangeSendsOnlyTheFourRequestsInOrder() throws {
@@ -189,6 +198,30 @@ import Testing
         #expect(text(one.stdout).contains("cx: read") && !text(one.stdout).contains("main:"))
     }
 
+    @Test func aRefreshReadsNoCodexAccountWhoseLastDayIsOverUnlessItIsNamed() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let context = ToolContext(home: cli.home, ambient: [:])
+        var config = try ConfigStore(context: context).loadRequired()
+        let at = try #require(config.accounts.firstIndex { $0.label == "cx" })
+        config.accounts[at].endsAt = "2026-01-01"
+        try ConfigStore(context: context).save(config)
+        func starts() -> Int {
+            cli.fakeRecord("codex-args.log").split(separator: "\n").filter { $0 == "app-server" }
+                .count
+        }
+        for force in [[], ["--force"]] {
+            let out = try cli.run(["refresh"] + force)
+            #expect(out.status == 0, "\(force) \(text(out.stdout))")
+            #expect(text(out.stdout).contains("cx: not read: the account has ended\n"), "\(force)")
+            #expect(!text(out.stdout).contains("cx: read"), "\(force)")
+            #expect(starts() == 0, "\(force)")
+        }
+        let named = try cli.run(["refresh", "--label", "cx"])
+        #expect(text(named.stdout).contains("cx: read"), "\(text(named.stdout))")
+        #expect(starts() == 1)
+    }
+
     struct Case: Sendable, CustomStringConvertible {
         let name: String
         let stage: @Sendable (CLIHome) throws -> Void
@@ -234,7 +267,10 @@ import Testing
         let out = try cli.run(["refresh", "--force"])
         #expect(out.status == 1, "\(item.name)")
         #expect(text(out.stdout).contains("cx: unavailable ("), "\(item.name): \(text(out.stdout))")
-        #expect(cli.read("state/readings/cx.json").isEmpty, "\(item.name) left a reading")
+        // A signed-out read keeps only its reason there, which no reader takes for a reading.
+        #expect(
+            !cli.read("state/readings/cx.json").contains("usedPercent"),
+            "\(item.name) left a reading")
         let pick = try cli.run(["pick", "--engine", "codex", "--json"])
         #expect(pick.status == 2, "\(item.name) was picked")
         let answer = try object(pick)
@@ -258,6 +294,18 @@ import Testing
         #expect(took < 20, "took \(took)")
         #expect(cli.read("state/readings/cx.json").isEmpty)
         #expect(gone(cli))
+    }
+
+    @Test func aPickWithNoCodexProgramGivesTheWholeInstallSentence() throws {
+        let cli = try setUp(claude: false)
+        defer { cli.cleanup() }
+        try FileManager.default.removeItem(at: cli.home.appendingPathComponent(".local/bin/codex"))
+        for flags in [["--dry-run"], ["--json"]] {
+            let out = try cli.run(["pick", "--engine", "codex"] + flags)
+            let said = text(out.stdout) + text(out.stderr)
+            #expect(said.contains("custom install folder is not found."), "\(said)")
+            #expect(!said.contains("..."), "\(said)")
+        }
     }
 
     @Test func theCodexReadStopsAtTheRefreshDeadlineLikeTheSignInChecks() throws {
@@ -306,6 +354,38 @@ import Testing
         #expect(out.stdout.count < 2000)
     }
 
+    @Test func aWeeklyUseOverTheLimitSettingReadsAsLimitedInStatusAndRecordsNoEvent() throws {
+        let cli = try setUp(claude: false)
+        defer { cli.cleanup() }
+        try cli.stageCodex(week: 99)
+        #expect(try cli.run(["refresh", "--force"]).status == 0)
+        let table = text(try cli.run(["status", "--cached"]).stdout)
+        #expect(table.contains("  limited (weekly) until "), "\(table)")
+        let json = try object(try cli.run(["status", "--cached", "--json"]))
+        let engines = try #require(json["engines"] as? [String: Any])
+        let accounts = try #require(
+            (engines["codex"] as? [String: Any])?["accounts"] as? [[String: Any]])
+        let limited = try #require(accounts.first?["limited"] as? [String: Any])
+        #expect(limited["window"] as? String == "weekly" && limited["resetsAt"] is String)
+        #expect(!cli.read("state/events.jsonl").contains("limited"))
+        // The picker refuses the same account for the same reason.
+        let pick = try cli.run(["pick", "--engine", "codex", "--json"])
+        #expect(pick.status == 2)
+        // A lower setting that the use stays under shows no line.
+        try cli.stageCodex(week: 50)
+        #expect(try cli.run(["refresh", "--force"]).status == 0)
+        #expect(!text(try cli.run(["status", "--cached"]).stdout).contains("limited ("))
+    }
+
+    @Test func aWindowThatHasResetSinceTheReadingShowsNoLimitedLine() throws {
+        let cli = try setUp(claude: false)
+        defer { cli.cleanup() }
+        try cli.stageCodex(week: 99, weekResetIn: -100)
+        #expect(try cli.run(["refresh", "--force"]).status == 0)
+        let table = text(try cli.run(["status", "--cached"]).stdout)
+        #expect(!table.contains("limited ("), "\(table)")
+    }
+
     @Test func ordinaryUsageAllowedFalseReadsAsLimitedAndIsNotPicked() throws {
         let cli = try setUp(claude: false)
         defer { cli.cleanup() }
@@ -328,6 +408,174 @@ import Testing
         let table = text(try cli.run(["status", "--cached"]).stdout)
         #expect(table.contains("unavailable version_untested"), "\(table)")
         #expect(try cli.run(["pick", "--engine", "codex", "--json"]).status == 2)
+    }
+
+    @Test func aPlainRefreshReadsAgainWhenTheStoredVersionIsOutsideTheWindow() throws {
+        let cli = try setUp(claude: false)
+        defer { cli.cleanup() }
+        try cli.stageCodex(version: "codex-cli 0.178.0")
+        #expect(try cli.run(["refresh"]).status == 0)
+        #expect(try cli.run(["pick", "--engine", "codex", "--json"]).status == 2)
+        // Codex is updated into the window: the stored reading is not trusted as fresh.
+        try cli.stageCodex(version: "codex-cli 0.177.4")
+        let again = text(try cli.run(["refresh"]).stdout)
+        #expect(again.contains("cx: read"), "\(again)")
+        #expect(!again.contains("cx: fresh"), "\(again)")
+        let pick = try object(try cli.run(["pick", "--engine", "codex", "--json"]))
+        #expect(pick["label"] as? String == "cx")
+        // A reading inside the window stays fresh.
+        #expect(text(try cli.run(["refresh"]).stdout).contains("cx: fresh"))
+    }
+
+    @Test func aPlainRefreshKeepsAReadingFreshWhenTheUntestedVersionDidNotChange() throws {
+        let cli = try setUp(claude: false)
+        defer { cli.cleanup() }
+        try cli.stageCodex(version: "codex-cli 0.178.0")
+        #expect(text(try cli.run(["refresh"]).stdout).contains("cx: read"))
+        let again = text(try cli.run(["refresh"]).stdout)
+        #expect(again.contains("cx: fresh"), "\(again)")
+    }
+
+    @Test func aVersionTheToolCannotParseIsUntestedAndEveryPickReasonNamesAStep() throws {
+        let cli = try setUp(claude: false)
+        defer { cli.cleanup() }
+        try cli.stageCodex(version: "codex-cli unknown-build")
+        #expect(try cli.run(["refresh", "--engine", "codex"]).status == 0)
+        let table = text(try cli.run(["status", "--cached"]).stdout)
+        #expect(table.contains("unavailable version_untested"), "\(table)")
+        func reason(_ cli: CLIHome) throws -> String {
+            let pick = try cli.run(["pick", "--engine", "codex", "--json"])
+            #expect(pick.status == 2)
+            let candidates = try #require(try object(pick)["candidates"] as? [[String: Any]])
+            return try #require(candidates.first?["reason"] as? String)
+        }
+        #expect(try reason(cli).contains("`agent-balancer doctor`"))
+        let doctor = text(try cli.run(["doctor"]).stdout)
+        #expect(doctor.contains("codex --version"), "\(doctor)")
+        // A version outside the window names the same step.
+        try cli.stageCodex(version: "codex-cli 0.178.0")
+        #expect(try cli.run(["refresh", "--engine", "codex", "--force"]).status == 0)
+        #expect(try reason(cli).contains("`agent-balancer doctor`"))
+    }
+
+    @Test func aFailedRefreshOfTheProgramThatEndsAtStartNamesItsExitAndAStep() throws {
+        let cli = try setUp(claude: false)
+        defer { cli.cleanup() }
+        let program = cli.home.appendingPathComponent(".local/bin/codex")
+        let script = """
+            #!/bin/sh
+            if [ "$1" = "--version" ]; then echo "codex-cli 0.177.4"; exit 0; fi
+            echo "stderr-words-of-the-program" >&2
+            exit 3
+            """
+        try script.write(to: program, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755], ofItemAtPath: program.path)
+        let out = try cli.run(["refresh", "--engine", "codex", "--force"])
+        let shown = cli.everything(out)
+        #expect(shown.contains("exit status 3"), "\(shown)")
+        #expect(shown.contains("run `codex` in your own terminal to see why"), "\(shown)")
+        #expect(!shown.contains("stderr-words-of-the-program"))
+    }
+
+    @Test func doctorNamesAMissingCodexProgramAndStartsNoCodex() throws {
+        let cli = try setUp(claude: false)
+        defer { cli.cleanup() }
+        #expect(try cli.run(["refresh", "--engine", "codex"]).status == 0)
+        let before = cli.fakeRecord("codex-args.log")
+        let found = text(try cli.run(["doctor"]).stdout)
+        #expect(found.contains("codex: ~/.local/bin/codex"), "\(found)")
+        #expect(cli.fakeRecord("codex-args.log") == before)
+        let program = cli.home.appendingPathComponent(".local/bin/codex")
+        try FileManager.default.moveItem(
+            at: program, to: cli.home.appendingPathComponent(".local/bin/codex-away"))
+        let missing = try cli.run(["doctor"])
+        let shown = text(missing.stdout)
+        #expect(shown.contains("Install Codex"), "\(shown)")
+        #expect(missing.status == 1)
+    }
+
+    @Test func aSetupWithNoCodexAccountHasNoWordOfCodexInDoctor() throws {
+        let cli = try setUp(add: false)
+        defer { cli.cleanup() }
+        let shown = text(try cli.run(["doctor"]).stdout).lowercased()
+        #expect(!shown.contains("codex") && !shown.contains("antigravity"), "\(shown)")
+    }
+
+    @Test func anEndedCodexAccountShowsEndedInStatusLikeTheClaudeRow() throws {
+        let cli = try setUp(claude: false)
+        defer { cli.cleanup() }
+        #expect(try cli.run(["refresh", "--engine", "codex"]).status == 0)
+        let context = ToolContext(home: cli.home, ambient: [:])
+        var config = try #require(try ConfigStore(context: context).load())
+        let index = try #require(config.accounts.firstIndex { $0.label == "cx" })
+        config.accounts[index].endsAt = "2020-01-01"
+        try ConfigStore(context: context).save(config)
+        let doc = try object(try cli.run(["status", "--cached", "--json"]))
+        let engines = try #require(doc["engines"] as? [String: Any])
+        let codex = try #require(engines["codex"] as? [String: Any])
+        let row = try #require((codex["accounts"] as? [[String: Any]])?.first)
+        #expect((row["unavailable"] as? [String: Any])?["code"] as? String == "account_ended")
+    }
+
+    @Test func aReadingTooOldForAPickIsMarkedUnavailableAndOneYoungEnoughIsNot() throws {
+        let cli = try setUp(claude: false)
+        defer { cli.cleanup() }
+        #expect(try cli.run(["refresh"]).status == 0)
+        let store = ReadingStore(context: ToolContext(home: cli.home, ambient: [:]))
+        func codeAfterAge(minutes: Double) throws -> String? {
+            var reading = try #require(try store.load(label: "cx"))
+            let age = Date().addingTimeInterval(-minutes * 60)
+            reading.readAt = age
+            for name in Array(reading.windows.keys) { reading.windows[name]?.readAt = age }
+            try store.save(reading, label: "cx")
+            let doc = try object(try cli.run(["status", "--cached", "--json"]))
+            let engines = try #require(doc["engines"] as? [String: Any])
+            let row = try #require(
+                ((engines["codex"] as? [String: Any])?["accounts"] as? [[String: Any]])?.first)
+            return (row["unavailable"] as? [String: Any])?["code"] as? String
+        }
+        #expect(try codeAfterAge(minutes: 74) == nil)
+        #expect(try codeAfterAge(minutes: 300) == "reading_stale")
+        let plain = text(try cli.run(["status", "--cached"]).stdout)
+        #expect(plain.contains("unavailable reading_stale: run agent-balancer refresh"), "\(plain)")
+    }
+
+    @Test func doctorSaysToUpdateCodexAndRefreshForAnOlderVersionThanTheTestedWindow() throws {
+        let cli = try setUp(claude: false)
+        defer { cli.cleanup() }
+        try cli.stageCodex(version: "codex-cli 0.176.0")
+        _ = try cli.run(["refresh"])
+        let shown = text(try cli.run(["doctor"]).stdout)
+        #expect(
+            shown.contains(
+                "Codex 0.176.0 is untested, this tool was tested with 0.177. Update Codex, then run `agent-balancer refresh`; until then no pick takes this account."
+            ), "\(shown)")
+    }
+
+    @Test func doctorSaysWhatToDoForAVersionOutsideTheTestedWindowAndKeepsItsExitCode() throws {
+        let cli = try setUp(claude: false)
+        defer { cli.cleanup() }
+        try cli.stageCodex(version: "codex-cli 0.178.0")
+        #expect(try cli.run(["refresh"]).status == 0)
+        let before = try cli.run(["doctor"])
+        let shown = text(before.stdout)
+        #expect(
+            shown.contains(
+                "Codex 0.178.0 is untested, this tool was tested with 0.177. Update agent-balancer; until then no pick takes this account."
+            ), "\(shown)")
+        // A tested version says nothing of the kind, and the exit code is the same either way.
+        try cli.stageCodex(version: "codex-cli 0.177.4")
+        #expect(try cli.run(["refresh", "--force"]).status == 0)
+        let after = try cli.run(["doctor"])
+        #expect(!text(after.stdout).contains("is untested"))
+        #expect(before.status == after.status)
+        // A reading that cannot be read never stops doctor.
+        try Data("not json".utf8).write(
+            to: cli.dataRoot.appendingPathComponent("state/readings/cx.json"))
+        let damaged = try cli.run(["doctor"])
+        #expect(text(damaged.stdout).contains("engine: codex"))
+        #expect(damaged.status == after.status)
     }
 
     @Test func aHealthyAccountIsPickedWithAProgramAloneRecipe() throws {
@@ -461,7 +709,10 @@ import Testing
         let part = try #require(contract.components(separatedBy: "### Codex accounts").last)
         #expect(part.contains("agent-balancer add <label> --engine codex"))
         // Every `unavailable` code the status can give for a Codex account is in the sentence.
-        for code in ["no_reading", "signed_out", "version_untested", "unknown"] {
+        for code in [
+            "no_reading", "signed_out", "version_untested", "unknown", "reading_stale",
+            "folder_unusable",
+        ] {
             #expect(part.contains("`\(code)`") || part.contains(" \(code) "), "\(code)")
         }
         #expect(part.contains("`codex login`") && part.contains("`engines.codex.accounts[]`"))
@@ -491,5 +742,41 @@ import Testing
         ] {
             #expect(part.contains(fact), "\(fact)")
         }
+    }
+
+    @Test func aCodexAccountIsNeitherTheMainAccountNorGivenAnEmail() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        func config() throws -> Config {
+            try ConfigStore(context: ToolContext(home: cli.home, ambient: [:])).loadRequired()
+        }
+        let main = try cli.run(["config", "set-main", "cx"])
+        #expect(main.status == 1, "\(text(main.stdout))")
+        #expect(
+            text(main.stderr).contains("set-main applies only to Claude Code accounts."),
+            "\(text(main.stderr))")
+        #expect(try config().account("cx")?.role == Role.pool)
+        // The address of a Claude Code account is no collision for a Codex account, which is
+        // refused before any check of it.
+        let same = try cli.run(["config", "set", "cx", "email", "main@example.com"])
+        #expect(same.status == 1)
+        #expect(
+            text(same.stderr).contains("email applies only to Claude Code accounts."),
+            "\(text(same.stderr))")
+        #expect(!text(same.stderr).contains("remove main"))
+        #expect(try config().account("cx")?.email == nil)
+        // And the other way: a new Claude Code account may use the address a Codex one holds.
+        var stored = try config()
+        stored.accounts[1].email = "z@example.com"
+        try ConfigStore(context: ToolContext(home: cli.home, ambient: [:])).save(stored)
+        let add = try cli.run(["add", "m2", "--kind", "folder", "--email", "z@example.com"])
+        #expect(!text(add.stderr).contains("already has this email"), "\(text(add.stderr))")
+        let codexAdd = try cli.run([
+            "add", "cx2", "--engine", "codex", "--kind", "folder", "--email", "q@example.com",
+        ])
+        #expect(codexAdd.status == 1)
+        #expect(
+            text(codexAdd.stderr).contains("email applies only to Claude Code accounts."),
+            "\(text(codexAdd.stderr))")
     }
 }

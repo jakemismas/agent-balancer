@@ -131,17 +131,17 @@ public enum Recipe {
     }
 
     /// The names a launcher removes, less any name the recipe's `env` sets: the fixed list, then
-    /// every other protected name the environment of the pick holds but the file checkpoint
-    /// switch. An MCP pick runs in the server's environment, not the launcher's, so no name of the
-    /// fixed list depends on it.
+    /// every other protected name the environment of the pick holds but those a launcher can keep
+    /// (`ProtectedEnv.launcherKeeps`). An MCP pick runs in the server's environment, not the
+    /// launcher's, so no name of the fixed list depends on it.
     static func unsetNames(
         env: [String: String], ambient: [String: String] = [:],
         stripAll: Bool = ChildEnvironment.stripsEveryListedName
     ) -> [String] {
         var names = fixedNames(stripAll: stripAll)
-        for name in ambient.keys.sorted()
+        for (name, value) in ambient.sorted(by: { $0.key < $1.key })
         where (ProtectedEnv.isProtected(name) || ChildEnvironment.dropsForLaunch(name))
-            && name != ProtectedEnv.checkpointVariable && !names.contains(name)
+            && !ProtectedEnv.launcherKeeps(name, value: value) && !names.contains(name)
             && name.range(of: #"\A[A-Za-z_][A-Za-z0-9_]*\z"#, options: .regularExpression) != nil
         {
             names.append(name)
@@ -163,7 +163,7 @@ public enum Recipe {
     public static func launchArgs(settingsPath: String) throws -> String {
         guard FolderPaths.isValidPath(settingsPath) else {
             throw ToolError(
-                "The launch file path cannot be written safely into a command line. Move your home data to a path of letters, digits, dots, hyphens and underscores."
+                "The launch file path cannot be written safely into a command line. Run `agent-balancer run <label>` or `agent-balancer pick --caller launcher`, which do not type it. Typed picks, --print-command and folder accounts need a home path of letters, digits, dots, hyphens and underscores."
             )
         }
         return "--settings '\(settingsPath)'"

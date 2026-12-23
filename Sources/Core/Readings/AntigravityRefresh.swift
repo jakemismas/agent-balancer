@@ -33,6 +33,10 @@ public struct AntigravityRefresh: Equatable, Sendable {
             return "read (" + groups.joined(separator: "; ") + ")"
         case .unavailable(.noTestedVersion, _):
             return Messages.antigravityWaits
+        case .unavailable(.vendorChanged(field: "files"), let note?)
+        where note.hasPrefix("Could not write "):
+            // The reply was fine; the write failed, and its text says why.
+            return "unavailable (" + note + ")"
         case .unavailable(let reason, let note):
             return "unavailable (\(Self.text(reason)))" + (note.map { " " + $0 } ?? "")
         }
@@ -77,6 +81,8 @@ public struct AntigravityReader: Sendable {
     public var clock: @Sendable () -> Date = { Date() }
     /// The bound of one read; tests shorten it.
     var kill: TimeInterval = AntigravityReader.killSeconds
+    /// Runs just before the lock is taken, so a test can end the data folder at that moment.
+    var beforeLock: @Sendable () -> Void = {}
     /// The `agy` versions a read may ask for its usage: the engine table's tested window. While
     /// there is none, a read starts nothing.
     let window: ClosedRange<VendorVersion>?
@@ -132,6 +138,7 @@ public struct AntigravityReader: Sendable {
         guard account.resolvedEngine == Engine.antigravity else {
             return result(.unavailable(.vendorChanged(field: "engine"), note: nil))
         }
+        let hadFolder = FileManager.default.fileExists(atPath: context.dataRoot.path)
         let plan = NoFollowWriter.Plan(
             step: "check",
             targets: [
@@ -146,7 +153,8 @@ public struct AntigravityReader: Sendable {
             do {
                 // The wait ends with the command's children; past that end the read is a timeout.
                 let wait = ChildDeadline.allowed(Self.lockWaitSeconds)
-                guard wait > 0,
+                beforeLock()
+                guard wait > 0, Refresher.dataFolderHolds(hadFolder: hadFolder, context: context),
                     let lock = try writer.acquireLock(
                         folders: Layout.locksFolders, name: Layout.lockName(account.label),
                         wait: wait)
@@ -158,7 +166,9 @@ public struct AntigravityReader: Sendable {
                 return result(try read(account))
             } catch let error as ToolError {
                 return result(
-                    .unavailable(.vendorChanged(field: "files"), note: Display.safe(error.message)))
+                    .unavailable(
+                        .vendorChanged(field: "files"),
+                        note: Display.safe(error.message, limit: 400)))
             } catch {
                 return result(.unavailable(.vendorChanged(field: "files"), note: nil))
             }

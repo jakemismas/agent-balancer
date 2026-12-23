@@ -90,11 +90,14 @@ import Testing
         let show = try shown(cli)
         #expect(
             lines(show, "main") == [
-                "  kind: login", "  role: main", "  fable-launches: false (default)",
+                "  kind: login", "  role: main",
+                "  no-limit: auto (a main account keeps its 5-hour guard)",
+                "  fable-launches: false (default)",
             ], "\(show)")
         #expect(
             lines(show, "spare") == [
-                "  kind: token", "  role: pool", "  fable-launches: true (default)",
+                "  kind: token", "  role: pool", "  no-limit: auto (not detected)",
+                "  fable-launches: true (default)",
             ], "\(show)")
         #expect(try saved(cli)["fable"] == nil)
 
@@ -187,11 +190,12 @@ import Testing
         #expect(lines(try shown(cli), "main").last == line)
     }
 
-    @Test func setMainOnAnotherEnginesAccountAddsNoNote() throws {
+    @Test func setMainOnAnotherEnginesAccountIsRefusedWithNoNote() throws {
         let cli = try setUp([login(role: Role.pool), codex])
         defer { cli.cleanup() }
         let out = try cli.run(["config", "set-main", "cx"])
-        #expect(out.status == 0, "\(text(out.stderr))")
+        #expect(out.status == 1, "\(text(out.stderr))")
+        #expect(text(out.stderr).contains("set-main applies only to Claude Code accounts."))
         #expect(!text(out.stdout).contains("Fable"))
         #expect(try saved(cli, "cx")["fable"] == nil)
     }

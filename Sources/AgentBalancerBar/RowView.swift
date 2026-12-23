@@ -79,7 +79,7 @@ struct StatusMark: View {
     var body: some View {
         Image(systemName: kind.symbol).resizable().scaledToFit()
             .symbolRenderingMode(.palette)
-            .foregroundStyle(palette.triangleMark, kind == .warning ? palette.warn : palette.crit)
+            .foregroundStyle(palette.markInk, kind == .warning ? palette.warn : palette.crit)
             .frame(width: 11, height: 11)
             .accessibilityLabel(kind.spoken)
             .accessibilityHidden(!spoken)
@@ -91,6 +91,7 @@ struct RowView: View {
     let palette: Palette
     let copy: (String) -> Void
     let manage: ((String) -> Void)?
+    let say: (String) -> Void
     @State private var showSteps: Bool
     /// Each new count sharpens the row from a brief blur.
     @State private var revealCount = 0
@@ -100,20 +101,27 @@ struct RowView: View {
 
     init(
         model: RowModel, palette: Palette, copy: @escaping (String) -> Void,
-        stepsOpen: Bool = false,
+        stepsOpen: Bool = false, say: @escaping (String) -> Void = { _ in },
         manage: ((String) -> Void)? = nil
     ) {
         self.model = model
         self.palette = palette
         self.copy = copy
+        self.say = say
         self.manage = manage
         self.stepsOpen = stepsOpen
         _showSteps = State(initialValue: stepsOpen)
     }
 
+    /// The problem text as drawn: the command name keeps its hyphen but never breaks a line there.
+    /// The command a person copies is a separate string, so it keeps the real hyphen.
+    static func problemText(_ text: String) -> String {
+        text.replacingOccurrences(of: "agent-balancer", with: "agent\u{2011}balancer")
+    }
+
     /// The dim of a stale row's text. Its bars, dots, triangles and main badge stay out of it, so
-    /// each keeps its 3:1 or 4.5:1.
-    private var dim: Double { model.dimmed ? 0.65 : 1 }
+    /// each keeps its 3:1 or 4.5:1. The dim stays light enough for the text to hold 3:1 too.
+    private var dim: Double { model.dimmed ? 0.88 : 1 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -158,7 +166,7 @@ struct RowView: View {
             if let signIn = model.signIn {
                 SignInNoteView(
                     model: signIn, label: model.label, palette: palette, copy: copy, dim: dim,
-                    stepsOpen: stepsOpen)
+                    stepsOpen: stepsOpen, say: say)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -194,25 +202,21 @@ struct RowView: View {
     }
 
     /// The words in the five-hour meter's place. While the tool advises the no-limit setting,
-    /// the line ends with a Copy button for its command, and the help tag and the button's
-    /// VoiceOver hint say since when no window was seen.
-    private func fiveHourNote(_ note: String) -> some View {
+    /// the line's help tag says since when no window was seen and where to set it. The command
+    /// and its button stay in Manage accounts, where the text beside them explains them.
+    private func fiveHourNote(_ note: String, help: String? = nil) -> some View {
         HStack(spacing: 8) {
             Text(note).font(.ui(11)).foregroundStyle(palette.text2).opacity(dim)
             Spacer(minLength: 0)
-            if let hint = model.fiveHourHint {
-                CopyChip(text: hint.command, what: "command", copy: copy, outlined: true)
-                    .accessibilityHint(hint.rowText)
-            }
         }
-        .help(model.fiveHourHint?.rowText ?? "")
+        .help(help ?? model.fiveHourHint?.rowHelp ?? "")
     }
 
     @ViewBuilder private var bodyView: some View {
         switch model.body {
         case .meters(let m):
             VStack(alignment: .leading, spacing: MenuMetrics.meterGap) {
-                if let note = m.noFiveHour { fiveHourNote(note) }
+                if let note = m.noFiveHour { fiveHourNote(note, help: m.noFiveHourHelp) }
                 ForEach(m.ordered, id: \.name) { meter in
                     MeterLine(
                         model: meter, palette: palette,
@@ -222,8 +226,10 @@ struct RowView: View {
             }
             .padding(.top, MenuMetrics.nameToMeters)
             if let reset = m.resetText {
-                ResetLine(reset: reset, palette: palette, textOpacity: dim)
-                    .padding(.top, MenuMetrics.resetGap).padding(.leading, MenuMetrics.resetInset)
+                ResetLine(
+                    reset: reset, palette: palette, textOpacity: dim, moments: m.resetMoments
+                )
+                .padding(.top, MenuMetrics.resetGap).padding(.leading, MenuMetrics.resetInset)
             }
         case .note(let text):
             Text(text).font(.ui(11)).foregroundStyle(palette.text2).padding(.top, 4).opacity(dim)
@@ -235,7 +241,8 @@ struct RowView: View {
                         Text(e.title).font(.ui(11.5, .semibold))
                             .foregroundStyle(palette.text1).opacity(dim)
                         if !e.text.isEmpty {
-                            Text(e.text).font(.ui(11.5)).foregroundStyle(palette.text1)
+                            Text(Self.problemText(e.text)).font(.ui(11.5))
+                                .foregroundStyle(palette.text1)
                                 .fixedSize(horizontal: false, vertical: true).opacity(dim)
                         }
                     }
@@ -243,7 +250,12 @@ struct RowView: View {
                     ChromeButton(
                         title: StepsButton.title(open: showSteps), small: true,
                         accessibility: StepsButton.spoken(open: showSteps, label: model.label),
-                        outlined: true, action: { showSteps.toggle() }
+                        outlined: true,
+                        action: {
+                            let open = !showSteps
+                            showSteps = open
+                            say(StepsButton.said(open: open, label: model.label, steps: e.steps))
+                        }
                     )
                     .fixedSize()
                 }
@@ -293,6 +305,14 @@ enum StepsButton {
     static func title(open: Bool) -> String { open ? "Hide steps" : "Show steps" }
 
     static func spoken(open: Bool, label: String) -> String { "\(title(open: open)) for \(label)" }
+
+    /// What VoiceOver is told once the button is pressed: the steps are not read out by
+    /// themselves, so it hears that they are there, or gone.
+    static func said(open: Bool, label: String, steps: StepsModel) -> String {
+        guard open else { return "Steps hidden for \(label)" }
+        let count = steps.steps.count
+        return "\(count) \(count == 1 ? "step" : "steps") shown for \(label)"
+    }
 }
 
 struct MeterLine: View {
@@ -429,11 +449,16 @@ struct ResetLine: View {
     let reset: String
     let palette: Palette
     var textOpacity = 1.0
+    /// The instants the line names; its words roll only when these change.
+    var moments: [Date?] = []
+
+    /// What the words roll on: the instants, or the words when none are given.
+    var rollKey: AnyHashable { moments.isEmpty ? AnyHashable(reset) : AnyHashable(moments) }
 
     var body: some View {
         Text(reset).font(.ui(10.5)).foregroundStyle(palette.text2)
             .fixedSize(horizontal: false, vertical: true)
-            .valueRoll(reset)
+            .valueRoll(reset, key: rollKey)
             .opacity(textOpacity)
             .accessibilityHidden(true)
     }
@@ -448,16 +473,19 @@ struct SignInNoteView: View {
     let palette: Palette
     let copy: (String) -> Void
     var dim = 1.0
+    let say: (String) -> Void
     @State private var showSteps: Bool
 
     init(
         model: SignInNoteModel, label: String, palette: Palette,
-        copy: @escaping (String) -> Void, dim: Double = 1, stepsOpen: Bool = false
+        copy: @escaping (String) -> Void, dim: Double = 1, stepsOpen: Bool = false,
+        say: @escaping (String) -> Void = { _ in }
     ) {
         self.model = model
         self.label = label
         self.palette = palette
         self.copy = copy
+        self.say = say
         self.dim = dim
         _showSteps = State(initialValue: stepsOpen)
     }
@@ -487,7 +515,12 @@ struct SignInNoteView: View {
                     ChromeButton(
                         title: StepsButton.title(open: showSteps), small: true,
                         accessibility: StepsButton.spoken(open: showSteps, label: label),
-                        outlined: true, action: { showSteps.toggle() }
+                        outlined: true,
+                        action: {
+                            let open = !showSteps
+                            showSteps = open
+                            say(StepsButton.said(open: open, label: label, steps: model.steps))
+                        }
                     )
                     .fixedSize()
                 }

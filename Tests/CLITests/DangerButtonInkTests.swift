@@ -150,6 +150,10 @@ import Testing
             red: RGBA(hex: 0xFF453A), surface: RGBA(hex: 0x22211C), floor: 4.73),
     ]
 
+    /// The sheet has no entry here: its surface is drawn by the system around the content, which
+    /// is transparent, so a bitmap of the content or of a window that is never shown does not
+    /// hold it. Off screen, a plain panel reads white and 1E1E1E, where macOS 14's real sheet
+    /// measured white and 22211C. A picture of the real sheet on macOS 27 is needed.
     static let seen27: [String: Seen] = [
         "Manage light, window": Seen(
             red: RGBA(hex: 0xE9152D), surface: RGBA(hex: 0xEDEEEE), floor: 3.91),

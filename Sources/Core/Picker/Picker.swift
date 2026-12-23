@@ -29,11 +29,26 @@ public struct PickInput: Sendable {
     public var account: Account
     public var reading: Reading?
     public var skip: String?
+    /// Set when this pick's check of the account failed: why, in the tool's own cut words, or an
+    /// empty text when the cause has no fixed words.
+    public var checkFailure: String?
+    /// The oldest this account's reading may be, in minutes, for an engine whose readings a pick
+    /// does not refresh; nil for the picker's own limit, which a Claude pick meets by refreshing.
+    public var maxAgeMinutes: Int?
+    /// Set when the stored readings show a pool account's plan has no 5-hour limit
+    /// (`NoLimitDetection`). The 5-hour use then counts as known, as with the setting.
+    public var noLimitDetected: NoLimitDetected?
 
-    public init(account: Account, reading: Reading?, skip: String? = nil) {
+    public init(
+        account: Account, reading: Reading?, skip: String? = nil, checkFailure: String? = nil,
+        maxAgeMinutes: Int? = nil, noLimitDetected: NoLimitDetected? = nil
+    ) {
+        self.noLimitDetected = noLimitDetected
         self.account = account
         self.reading = reading
         self.skip = skip
+        self.checkFailure = checkFailure
+        self.maxAgeMinutes = maxAgeMinutes
     }
 }
 
@@ -54,12 +69,18 @@ public struct PickDecision: Equatable, Sendable {
     public var candidates: [CandidateResult]
     /// The rank of the chosen account; nil when none was chosen.
     public var rank: PickRank? = nil
+    /// True when no account was refused for its use and a check of one failed, so the answer
+    /// says that no account could be checked.
+    public var unchecked = false
 }
 
 /// The pure picker of docs/ARCHITECTURE.md section 7.2: `(config, readings, now, model)` to a
 /// decision. It reads no file and starts no process. Keep it free of I/O and the clock: `PickService`
 /// does both, so the decision stays testable as a table.
 public enum Picker {
+    /// The most characters of a pick reason that any place shows: a refusal names every account.
+    public static let reasonLimit = 2000
+
     private struct Eligible {
         var index: Int
         var expiry: Date
@@ -74,20 +95,54 @@ public enum Picker {
     }
 
     private static let fiveHourUnknown = "5-hour use unknown."
+    /// The sentence that begins the answer when no account was refused for its use and the
+    /// check of one failed.
+    static let noneChecked = "No account could be checked."
+    static let noClaudeAccount =
+        "No account has room. No Claude Code account is configured. Use --engine or --task for the other engines."
+    /// The answer for a registry that holds no account at all.
+    static let noAccountConfigured =
+        "No account is configured. Run `agent-balancer init`, or `agent-balancer add <label>`."
+    private static let openPicksCount = "Open picks count; try again in a few minutes."
+
+    /// The refusals of the accounts one after another, each ending in a period but the last, so
+    /// no reason runs into the next account's name.
+    static func sentences(_ texts: [String]) -> String {
+        texts.enumerated().map { index, text in
+            index < texts.count - 1 && !text.hasSuffix(".") ? text + "." : text
+        }.joined(separator: " ")
+    }
+
+    /// "5 points for 1 open pick", the part of a use figure that comes from picks not yet ended.
+    private static func openPicks(_ leases: Int, points: Double) -> String {
+        String(format: "%.0f points for %ld open pick%@", points, leases, leases == 1 ? "" : "s")
+    }
+
+    /// The open-picks part of a refusal, only when the open picks tip it: the same comparison
+    /// that refuses, made again with their points left out, would let the account through.
+    private static func openPicksPart(_ leases: Int, points: Double, tipped: Bool) -> String? {
+        leases > 0 && tipped ? openPicks(leases, points: points) : nil
+    }
 
     private enum Verdict {
+        /// Refused for its use or by a launch rule.
         case no(String)
+        /// Left out for a reason that says nothing about its use: a skip, an end, or a reading
+        /// that is missing or out of date.
+        case skipped(String)
         case yes(Eligible)
     }
 
+    /// `otherEngines` is true when the registry holds accounts of another engine that `config`, as
+    /// the Claude flow sees it, leaves out.
     public static func decide(
         inputs: [PickInput], config: Config, model: PickModel, openLeases: [String: Int],
-        now: Date
+        now: Date, otherEngines: Bool = false
     ) -> PickDecision {
         var verdicts: [Verdict] = []
         for (index, input) in inputs.enumerated() {
             if let skip = input.skip {
-                verdicts.append(.no(skip))
+                verdicts.append(.skipped(skip))
             } else {
                 verdicts.append(
                     evaluate(
@@ -97,7 +152,7 @@ public enum Picker {
         }
         let candidates = zip(inputs, verdicts).map { input, verdict -> CandidateResult in
             switch verdict {
-            case .no(let reason):
+            case .no(let reason), .skipped(let reason):
                 return CandidateResult(label: input.account.label, eligible: false, reason: reason)
             case .yes(let e):
                 return CandidateResult(label: input.account.label, eligible: true, reason: e.reason)
@@ -117,14 +172,26 @@ public enum Picker {
             return a.index < b.index
         }
         guard let best = ranked.first else {
-            let detail = zip(inputs, candidates).map {
-                "\(Display.safe($0.account.label)): \($1.reason)"
+            let detail = sentences(
+                zip(inputs, candidates).map { "\(Display.safe($0.account.label)): \($1.reason)" })
+            // A check that failed leaves the answer open, so it is no word on room.
+            let refusedForUse = verdicts.contains {
+                if case .no = $0 { return true }
+                return false
             }
-            .joined(separator: " ")
-            let reason =
-                detail.isEmpty ? "No account is configured." : "No account has room. " + detail
+            let unchecked = !refusedForUse && inputs.contains { $0.checkFailure != nil }
+            let head = unchecked ? noneChecked : "No account has room."
+            let reason: String
+            if !detail.isEmpty {
+                reason = head + " " + detail
+            } else if config.hasOtherEngine || otherEngines {
+                reason = noClaudeAccount
+            } else {
+                reason = noAccountConfigured
+            }
             return PickDecision(
-                chosen: nil, reason: Display.safe(reason, limit: 800), candidates: candidates)
+                chosen: nil, reason: Display.safe(reason, limit: reasonLimit),
+                candidates: candidates, unchecked: unchecked)
         }
         let head =
             best.expiryFromReset
@@ -148,32 +215,48 @@ public enum Picker {
     ) -> Verdict {
         let account = input.account
         let picker = config.picker
-        if let ends = endsAtEnd(account.endsAt), now >= ends { return .no("Account ended.") }
+        if let ends = endsAtEnd(account.endsAt), now >= ends { return .skipped("Account ended.") }
 
-        let maxAge = picker.maxReadingAgeMinutes
+        let maxAge = input.maxAgeMinutes ?? picker.maxReadingAgeMinutes
         guard let reading = input.reading, let weekly = reading.sevenDay else {
-            return .no("no weekly reading")
+            return .skipped("no weekly reading")
         }
         let isMain = account.role == Role.main
         if isMain && reading.source != ReadingSource.probe {
-            return .no("No probe reading, which the main account needs.")
+            return .skipped("No probe reading, which the main account needs.")
         }
         for name in WindowName.picker {
             if let reset = reading.windows[name]?.resetsAt, reset <= now {
-                return .no("window reset, refresh failed")
+                // A pick of an engine that it does not refresh tried no refresh.
+                if input.maxAgeMinutes != nil {
+                    return .skipped(
+                        "a window reset since the reading; run `agent-balancer refresh`")
+                }
+                return .skipped("window reset, refresh failed" + Self.because(input))
             }
         }
         guard reading.isFresh(now: now, maxAgeMinutes: maxAge) else {
-            return .no("stale reading, refresh failed")
+            if input.maxAgeMinutes != nil { return .skipped(Self.tooOld(reading, now: now)) }
+            return .skipped("stale reading, refresh failed" + Self.because(input))
         }
 
         let limitedAt = Double(picker.limitedAtPercent)
-        if weekly.usedPercent >= limitedAt {
-            return .no("Limited until \(shortTime(weekly.resetsAt)).")
-        }
         let five = reading.fiveHour
-        // A plan set as having no 5-hour limit has no window to read; one in the reading counts.
-        let fiveHourKnown = five != nil || account.noLimit?.contains(WindowName.fiveHour) == true
+        if weekly.usedPercent >= limitedAt {
+            // Both windows full: the account is back only when the later one resets.
+            var until = weekly.resetsAt
+            if let five, five.usedPercent >= limitedAt, let fiveReset = five.resetsAt,
+                let weeklyReset = until, fiveReset > weeklyReset
+            {
+                until = fiveReset
+            }
+            return .no("Limited until \(shortTime(until)).")
+        }
+        // A plan set or detected as having no 5-hour limit has no window to read; one in the
+        // reading counts. A main account is never lifted by a detection.
+        let fiveHourKnown =
+            five != nil || account.noLimit?.contains(WindowName.fiveHour) == true
+            || (!isMain && input.noLimitDetected != nil)
         if let five, five.usedPercent >= limitedAt {
             return .no("Limited until \(shortTime(five.resetsAt)).")
         }
@@ -190,31 +273,60 @@ public enum Picker {
             let line = reserveLine(reserve, daysLeft: days)
             let margin = Double(reserve.marginPercent)
             if reserve.points.isEmpty || used + margin > line {
+                let tipped = !reserve.points.isEmpty && weekly.usedPercent + margin <= line
+                let part = Self.openPicksPart(leases, points: bump, tipped: tipped)
                 return .no(
                     String(
                         format:
-                            "Weekly use %.1f%% is above the reserve line of %.1f%% minus a %ld point margin.",
-                        used, line, reserve.marginPercent))
+                            "Weekly use %@ is above the reserve line of %.1f%% minus a %ld point margin.",
+                        part.map {
+                            String(format: "%.1f%% plus %@ (%.1f%%)", weekly.usedPercent, $0, used)
+                        } ?? String(format: "%.1f%%", tipped ? used : weekly.usedPercent),
+                        line, reserve.marginPercent))
             }
             // Unknown 5-hour use could lock the user out until the reset, which nothing undoes.
             guard fiveHourKnown else {
                 return .no("No 5-hour reading, which the main account needs.")
             }
-            if let fiveUsed, fiveUsed + run >= limitedAt {
-                return .no(String(format: "5-hour use %.1f%% leaves no room for a run.", fiveUsed))
+            if let five, let fiveUsed, fiveUsed + run >= limitedAt {
+                let part = Self.openPicksPart(
+                    leases, points: bump, tipped: five.usedPercent + run < limitedAt)
+                return .no(
+                    part.map {
+                        String(
+                            format: "5-hour use %.1f%% plus %@ leaves no room for a run. %@",
+                            five.usedPercent, $0, openPicksCount)
+                    }
+                        ?? String(
+                            format: "5-hour use %.1f%% leaves no room for a run.", five.usedPercent)
+                )
             }
             room = line - margin - used
         } else {
             let left = limitedAt - used
             if left < Double(picker.minRoomPercent) {
+                let tipped = limitedAt - weekly.usedPercent >= Double(picker.minRoomPercent)
+                let part = Self.openPicksPart(leases, points: bump, tipped: tipped)
                 return .no(
                     String(
-                        format: "Only %.1f%% of the week is left, and %ld%% is needed.",
-                        max(0, left),
-                        picker.minRoomPercent))
+                        format: "Only %.1f%% of the week is left, and %ld%% is needed%@",
+                        max(0, tipped ? left : limitedAt - weekly.usedPercent),
+                        picker.minRoomPercent,
+                        part.map {
+                            String(
+                                format: " (use %.1f%% plus %@). %@", weekly.usedPercent, $0,
+                                openPicksCount)
+                        } ?? "."))
             }
-            if let fiveUsed, fiveUsed >= limitedAt {
-                return .no(String(format: "5-hour use %.1f%% leaves no room.", fiveUsed))
+            if let five, let fiveUsed, fiveUsed >= limitedAt {
+                let part = Self.openPicksPart(
+                    leases, points: bump, tipped: five.usedPercent < limitedAt)
+                return .no(
+                    part.map {
+                        String(
+                            format: "5-hour use %.1f%% plus %@ leaves no room. %@",
+                            five.usedPercent, $0, openPicksCount)
+                    } ?? String(format: "5-hour use %.1f%% leaves no room.", five.usedPercent))
             }
             room = left
         }
@@ -273,6 +385,11 @@ public enum Picker {
         // Room needs a Fable reading that only a Fable pick's paid probe keeps fresh.
         if model == .unknown { return .yes("Model unknown, so Fable room not checked.") }
         let settings = config.fable
+        // A plan that gives Fable only with usage credits stops a worker at a question that nobody
+        // answers, so the estimate does not stand in for a reading that never came.
+        if model == .fable, settings.probe, reading.fableCheck == FableCheck.refused {
+            return .no(Messages.fableNoReading)
+        }
         if settings.probe, let f = reading.fable, f.source == ReadingSource.probe,
             let fableUsed = f.usedPercent
         {
@@ -308,6 +425,18 @@ public enum Picker {
     }
 
     // MARK: Helpers
+
+    /// Why a reading of an engine that a pick does not refresh is left out: its age and the step.
+    private static func tooOld(_ reading: Reading, now: Date) -> String {
+        let minutes = Int(now.timeIntervalSince(reading.readAt) / 60)
+        let age = minutes < 0 ? "dated ahead of the clock" : "\(minutes) minutes old"
+        return "reading is \(age); run `agent-balancer refresh`"
+    }
+
+    /// The words that end a "refresh failed" reason: why the check of this pick failed, if known.
+    private static func because(_ input: PickInput) -> String {
+        input.checkFailure.flatMap { $0.isEmpty ? nil : ": " + $0 } ?? ""
+    }
 
     /// The reserve line of section 7.2 rule 2: the configured value, linear between points, flat
     /// beyond the ends. With no known reset the lowest line of any point applies. No points

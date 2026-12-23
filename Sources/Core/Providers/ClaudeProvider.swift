@@ -43,17 +43,16 @@ public struct ClaudeProvider: Provider {
     }
 
     /// What a probe's output says: a refusal of the probe form, else the reading or the first
-    /// failure, with the child's own error text added to a plain failure of a non-zero exit.
+    /// failure. The child's own error text is never kept; a full disk, the one cause it names
+    /// that a person can fix, gets its fixed words.
     public func probeResult(_ output: RunOutput, readAt: Date) -> ProbeReadResult {
         if let issue = ProbeForm.failure(for: output) { return .failed(issue) }
         let parsed = ProbeReader.parse(
             output.stdout, readAt: Date(timeIntervalSince1970: floor(readAt.timeIntervalSince1970)))
-        if case .failed(var issue) = parsed, output.status != 0, issue.code == .checkFailed {
-            let shown = Display.safe(String(output.stderr.prefix(200)))
-            if !shown.isEmpty {
-                issue = Issue(.checkFailed, .error, issue.text + " " + shown)
-                return .failed(issue)
-            }
+        if case .failed(let issue) = parsed, output.status != 0, issue.code == .checkFailed,
+            output.stderr.lowercased().contains("no space left on device")
+        {
+            return .failed(Issue(.checkFailed, .error, ProbeReader.diskFull))
         }
         return parsed
     }

@@ -7,6 +7,9 @@ struct StatusBuild {
     var current: CurrentFile
     var events: [EventDraft]
     var history: [(label: String, line: HistoryLine, priorAt: Date?, priorSignature: String?)]
+    /// What the next launch was decided from, so a row that shows a kept rejection later can
+    /// leave its account out of that decision again.
+    var pickInputs: [PickInput] = []
 }
 
 /// What the builder needs to know about one token account's file, from `lstat` and a shape check.
@@ -26,6 +29,8 @@ struct FolderInfo: Sendable {
     var facts: FolderFacts
     var display: String
     var sessions: SessionsLink.State? = .off
+    /// The warning text when the account lacks a link to the default folder's rules, or nil.
+    var rulesWarning: String? = nil
 }
 
 /// Merges readings, sign-in checks and in-use sessions into the status document, and rebuilds
@@ -39,19 +44,23 @@ public enum StatusBuilder {
         launchExists: (LaunchRef) -> Bool, launchUnchecked: (LaunchRef) -> Bool = { _ in false },
         now: Date, folders: [String: FolderInfo] = [:],
         suggestions: [String: FiveHourSuggestion] = [:],
-        notices: [String: Date] = [:],
-        settingsFile: String = Config.defaultSharedSource + "/" + SharedItems.settingsName
+        detections: [String: NoLimitDetected] = [:],
+        notices: [String: Date] = [:], openLeases: [String: Int] = [:],
+        lastLineHadNoWindow: (Account) -> Bool = { _ in false },
+        settingsFile: String
     ) -> StatusBuild {
         var current = CurrentFile()
         current.prunedAt = previous.prunedAt
-        current.settings =
-            observations.settings.map {
-                SettingsMemory(issue: $0.issue, carriesKey: $0.carriesKey, hooksOff: $0.hooksOff)
-            } ?? previous.settings
-        let settings = current.settings ?? SettingsMemory()
+        current.settings = observations.settings.map { SettingsMemory($0) } ?? previous.settings
+        let settings = current.settings?.byCause ?? SettingsMemory()
+        // The text of a settings issue that has no accept command: hooks that are off, or a file
+        // that cannot be read.
         let hooksOffText =
             settings.issue == nil
-            ? nil : settings.hooksOff.map { Messages.hooksOff($0, file: settingsFile) }
+            ? nil
+            : settings.issue.flatMap(HookRecord.SettingsProblem.init(rawValue:))
+                .map({ $0.text(file: settingsFile) })
+                ?? settings.hooksOff.map { Messages.hooksOff($0, file: settingsFile) }
 
         var events: [EventDraft] = []
         var history: [(label: String, line: HistoryLine, priorAt: Date?, priorSignature: String?)] =
@@ -108,7 +117,8 @@ public enum StatusBuilder {
 
         let retention = config.history.retentionDays
         for account in config.accounts {
-            var known = byKey[account.accountKey]?.entry
+            var known = Self.pastEntry(
+                of: account, previous: previous, byKey: byKey, config: config)
             if observations.readingDropped.contains(account.label) {
                 // A limit kept through an error goes too, and a new one gets its own start.
                 known?.limitedWindow = nil
@@ -158,6 +168,10 @@ public enum StatusBuilder {
                         .sessionsLinkBroken, .warning, Messages.sessionsLinkBroken(account.label)))
             }
 
+            if let text = folders[account.label]?.rulesWarning {
+                evaluation.warnings.append(Issue(.rulesNotShared, .warning, text))
+            }
+
             if known == nil {
                 events.append(
                     EventDraft(
@@ -180,6 +194,9 @@ public enum StatusBuilder {
             {
                 next.since = now
             }
+            next.adviceFrom = Self.adviceFrom(
+                account: account, previous: previous, observations: observations,
+                reading: reading, now: now)
             next.state = evaluation.state
             next.code = code
             switch evaluation.state {
@@ -210,7 +227,9 @@ public enum StatusBuilder {
                 let warning = evaluation.warnings.first(where: { $0.code == .loginExpiring })
             {
                 let day = Self.day(expires)
-                if day != entry.expiringNotified {
+                // The version before this one stored the day in the system zone: the same end.
+                let notified = [day, TimeFormat.day(expires, in: TimeFormat.system)]
+                if !notified.contains(where: { $0 == entry.expiringNotified }) {
                     drafted = [
                         EventDraft(
                             label: account.label, accountKey: account.accountKey,
@@ -232,11 +251,37 @@ public enum StatusBuilder {
             if let reading, retention > 0 {
                 let line = Self.historyLine(account: account, reading: reading, state: next.state)
                 let changedState = known?.state != next.state
+                // A mark far ahead of the clock means the clock was set back, so it holds no line.
                 let quiet =
-                    next.historyAt.map { now.timeIntervalSince($0) < ReadingHistory.minimumGap }
-                    ?? false
-                if line.signature != next.historySignature && (changedState || !quiet) {
-                    history.append((account.label, line, next.historyAt, next.historySignature))
+                    next.historyAt.map {
+                        let gap = now.timeIntervalSince($0)
+                        return gap >= -60 && gap < ReadingHistory.minimumGap
+                    } ?? false
+                // A window that follows readings without one is the evidence that ends the
+                // guess of a plan without a 5-hour limit, so it is written whatever the gap.
+                // The signature knows only the lines of this rebuild; a note that a refused
+                // reply added after them is read from the file, and only for this case.
+                let windowReturns =
+                    quiet && !changedState && line.signature != next.historySignature
+                    && line.fiveHour != nil
+                    && (Self.signatureHadNoWindow(next.historySignature)
+                        || lastLineHadNoWindow(account))
+                if line.signature != next.historySignature
+                    && (changedState || !quiet || windowReturns)
+                {
+                    var written = line
+                    if next.state == "error", code == StateCode.loginRejected.rawValue {
+                        // The reading keeps its own line, and the refusal is dated when it was found.
+                        let showed = Self.historyLine(
+                            account: account, reading: reading,
+                            state: next.limitedWindow == nil ? "ok" : "limited")
+                        if showed.signature != next.historySignature {
+                            history.append(
+                                (account.label, showed, next.historyAt, next.historySignature))
+                        }
+                        written.at = max(reading.readAt, now)
+                    }
+                    history.append((account.label, written, next.historyAt, next.historySignature))
                     next.historyAt = now
                     next.historySignature = line.signature
                 }
@@ -245,7 +290,7 @@ public enum StatusBuilder {
 
             let sessionsHere = (live[account.label] ?? []).sorted { $0.id < $1.id }
             let inUse =
-                sessions.clean
+                sessions.isClean(for: account.kind == Kind.folder ? account.label : nil)
                 ? InUseStatus(
                     count: sessionsHere.count,
                     sessions: sessionsHere.map {
@@ -254,25 +299,24 @@ public enum StatusBuilder {
             let row = Self.row(
                 account: account, config: config, reading: reading, entry: next,
                 evaluation: evaluation, inUse: inUse, now: now, folder: folders[account.label],
-                suggestion: suggestions[account.label], notifiedEndsAt: notices[account.label],
+                suggestion: suggestions[account.label], detected: detections[account.label],
+                notifiedEndsAt: notices[account.label],
                 showSince: !(next.state == "ok" && next.lastReadingAt == nil))
             rows.append(row)
 
             var skip: String?
-            if let error = evaluation.error { skip = error.text }
-            var forPicker = reading
-            forPicker?.readAt = now
-            inputs.append(PickInput(account: account, reading: forPicker, skip: skip))
+            if let error = evaluation.error {
+                skip = error.text
+            } else if settings.carriesKey {
+                skip = Messages.keyInSettingsSkip
+            }
+            let forPicker = reading.map { Self.forNext($0, now: now) }
+            inputs.append(
+                PickInput(
+                    account: account, reading: forPicker, skip: skip,
+                    noLimitDetected: detections[account.label]))
         }
 
-        let all = Picker.decide(
-            inputs: inputs, config: config, model: .other, openLeases: [:], now: now)
-        let fable = Picker.decide(
-            inputs: inputs, config: config, model: .fable, openLeases: [:], now: now)
-        func choice(_ d: PickDecision) -> NextChoice {
-            NextChoice(
-                label: d.chosen.map { config.accounts[$0].label }, reason: d.reason)
-        }
         var banner: StatusIssue?
         if let issue = settings.issue {
             // `--all` is named only when a linked folder account is hit too.
@@ -288,16 +332,105 @@ public enum StatusBuilder {
                         ? (missing ? Messages.hookRecordMissingAll : Messages.settingsChangedAll)
                         : (missing ? Messages.hookRecordMissing : Messages.settingsChanged)))
         }
+        if banner == nil, settings.carriesKey {
+            banner = StatusIssue(
+                code: StateCode.keyInSettings.rawValue, text: Messages.keyInSettingsBanner)
+        }
         let document = StatusDocument(
             generatedAt: now, banner: banner, accounts: rows,
-            next: NextStatus(all: choice(all), fable: choice(fable)),
+            next: nextStatus(inputs: inputs, config: config, openLeases: openLeases, now: now),
             settings: StatusSettings(
-                showFable: config.showFable, limitedAtPercent: config.picker.limitedAtPercent))
-        return StatusBuild(document: document, current: current, events: events, history: history)
+                showFable: config.showFable, limitedAtPercent: config.picker.limitedAtPercent,
+                maxReadingAgeMinutes: config.picker.maxReadingAgeMinutes))
+        return StatusBuild(
+            document: document, current: current, events: events, history: history,
+            pickInputs: inputs)
+    }
+
+    /// The open picks of each account, which `next` counts as a pick does. An unreadable lease
+    /// file counts as none: status never stops on it.
+    static func openPickCounts(context: ToolContext, config: Config, now: Date) -> [String: Int] {
+        let open = LeaseStore(context: context).currentIfReadable(
+            now: now, leaseMinutes: config.picker.leaseMinutes)
+        return LeaseStore.counts(open ?? [])
+    }
+
+    /// The account the next launch takes, for any model and for Fable.
+    static func nextStatus(
+        inputs: [PickInput], config: Config, openLeases: [String: Int], now: Date
+    ) -> NextStatus {
+        func choice(_ model: PickModel) -> NextChoice {
+            let decision = Picker.decide(
+                inputs: inputs, config: config, model: model, openLeases: openLeases, now: now)
+            return NextChoice(
+                label: decision.chosen.map { config.accounts[$0].label }, reason: decision.reason)
+        }
+        return NextStatus(all: choice(.other), fable: choice(.fable))
+    }
+
+    /// An account's own entry when its key fits, else the entry of the account it was renamed
+    /// from. Accounts that share a key never take each other's.
+    static func pastEntry(
+        of account: Account, previous: CurrentFile,
+        byKey: [String: (label: String, entry: CurrentEntry)], config: Config
+    ) -> CurrentEntry? {
+        if let own = previous.accounts[account.label], own.accountKey == account.accountKey {
+            return own
+        }
+        guard let held = byKey[account.accountKey] else { return nil }
+        return config.account(held.label)?.accountKey == account.accountKey ? nil : held.entry
+    }
+
+    /// The reading `next` is worked out from: a window whose reset has passed counts as empty.
+    static func forNext(_ reading: Reading, now: Date) -> Reading {
+        var out = reading
+        out.readAt = now
+        for name in WindowName.picker {
+            guard let window = out.windows[name], let reset = window.resetsAt, reset <= now
+            else { continue }
+            out.windows[name] = WindowReading(usedPercent: 0, resetsAt: nil, readAt: window.readAt)
+        }
+        // A Fable pick reads the window again first, so the daily age and the week's rise are no
+        // reason to leave the account out here.
+        if var fable = out.fable, fable.source == ReadingSource.probe {
+            fable.readAt = now
+            fable.weeklyUsedPercentAtRead = nil
+            if let reset = fable.resetsAt, reset <= now, fable.usedPercent != nil {
+                fable.usedPercent = 0
+                fable.resetsAt = nil
+            }
+            out.fable = fable
+        }
+        return out
+    }
+
+    /// The time from which history lines count for the advice to set no 5-hour limit: when this
+    /// command dropped the account's reading for a new sign-in, else the time kept from an earlier
+    /// drop of the same account, else nil. A drop takes the time of a reading that is still
+    /// stored, else now, in whole seconds as the history keeps them.
+    static func adviceFrom(
+        account: Account, previous: CurrentFile, observations: StatusObservations,
+        reading: Reading?, now: Date
+    ) -> Date? {
+        if observations.readingDropped.contains(account.label) {
+            let at = reading?.readAt ?? now
+            return Date(timeIntervalSince1970: at.timeIntervalSince1970.rounded(.down))
+        }
+        guard let own = previous.accounts[account.label], own.accountKey == account.accountKey
+        else { return nil }
+        return own.adviceFrom
     }
 
     static func day(_ date: Date) -> String {
-        TimeFormat.day(date, in: TimeFormat.system)
+        TimeFormat.day(date, in: TimeFormat.utc)
+    }
+
+    /// True when the signature of the last line written (`HistoryLine.signature`) has no 5-hour
+    /// window, its fourth part.
+    static func signatureHadNoWindow(_ signature: String?) -> Bool {
+        guard let signature else { return false }
+        let parts = signature.split(separator: "|", omittingEmptySubsequences: false)
+        return parts.count == 5 && parts[3] == "-"
     }
 
     static func historyLine(account: Account, reading: Reading, state: String) -> HistoryLine {
@@ -320,7 +453,7 @@ public enum StatusBuilder {
         account: Account, config: Config, reading: Reading?, entry: CurrentEntry,
         evaluation e: Transitions.Evaluation, inUse: InUseStatus, now: Date,
         folder: FolderInfo? = nil, suggestion: FiveHourSuggestion? = nil,
-        notifiedEndsAt: Date? = nil,
+        detected: NoLimitDetected? = nil, notifiedEndsAt: Date? = nil,
         showSince: Bool
     ) -> AccountStatus {
         func window(_ w: WindowReading?, source: String) -> WindowStatus? {
@@ -370,9 +503,11 @@ public enum StatusBuilder {
         var reserve: ReserveStatus?
         if account.role == Role.main {
             let spec = account.reserve ?? Reserve.standard
-            let days = reading?.sevenDay?.resetsAt.map { $0.timeIntervalSince(now) / 86_400 }
+            // The same reading next launch uses, so a week that is over is not judged.
+            let judged = reading.map { Self.forNext($0, now: now) }
+            let days = judged?.sevenDay?.resetsAt.map { $0.timeIntervalSince(now) / 86_400 }
             let line = Picker.reserveLine(spec, daysLeft: days)
-            let used = reading?.sevenDay?.usedPercent
+            let used = judged?.sevenDay?.usedPercent
             reserve = ReserveStatus(
                 linePercent: Reading.round1(line), marginPercent: spec.marginPercent,
                 launchAllowed: !spec.points.isEmpty
@@ -382,7 +517,8 @@ public enum StatusBuilder {
         var signIn = e.signIn
         signIn?.notifiedEndsAt = notifiedEndsAt
         return AccountStatus(
-            label: account.label, email: account.email, role: account.role, kind: account.kind,
+            label: account.label, email: account.email.map { Display.safe($0, limit: .max) },
+            role: account.role, kind: account.kind,
             fullLogin: Kind.hasFullLogin(account.kind), configDir: folder?.display,
             accountKey: account.accountKey, endingSoon: account.endingSoon == true,
             linked: folder.map { $0.facts.verdict == .ok },
@@ -398,7 +534,8 @@ public enum StatusBuilder {
             loginExpiresSource: e.loginExpiresSource, signIn: signIn, windows: windows,
             fiveHourSuggestion: suggestion, reserve: reserve,
             signInCheck: account.kind == Kind.folder ? entry.signInCheck : nil,
-            noLimit: account.noLimit)
+            noLimit: account.noLimit, noLimitDetected: detected.map { _ in [WindowName.fiveHour] },
+            noLimitDetectedSince: detected?.since)
     }
 
     // MARK: Rebuild
@@ -431,12 +568,13 @@ public enum StatusBuilder {
     /// stall a rebuild there.
     static func rebuilt(
         context: ToolContext, observations: StatusObservations, now: Date, lockWait: TimeInterval?,
-        registry: EngineRegistry = .standard, afterRecordsRead: () -> Void = {}
-    ) throws -> (document: StatusDocument, savedState: Bool)? {
+        registry: EngineRegistry = .standard, afterRecordsRead: () -> Void = {},
+        onSaving: () -> Void = {}
+    ) throws -> (document: StatusDocument, savedState: Bool, eventsFailure: String?)? {
         try NoFollowWriter.run(context.dataRoot, rebuildPlan(context: context)) {
             try rebuiltSteps(
                 context: context, observations: observations, now: now, lockWait: lockWait,
-                registry: registry, afterRecordsRead: afterRecordsRead)
+                registry: registry, afterRecordsRead: afterRecordsRead, onSaving: onSaving)
         }
     }
 
@@ -448,13 +586,21 @@ public enum StatusBuilder {
 
     private static func rebuiltSteps(
         context: ToolContext, observations: StatusObservations, now: Date, lockWait: TimeInterval?,
-        registry: EngineRegistry, afterRecordsRead: () -> Void
-    ) throws -> (document: StatusDocument, savedState: Bool)? {
+        registry: EngineRegistry, afterRecordsRead: () -> Void, onSaving: () -> Void
+    ) throws -> (document: StatusDocument, savedState: Bool, eventsFailure: String?)? {
         let writer = NoFollowWriter(root: context.dataRoot)
-        let wait = lockWait ?? lockWaitSeconds
+        // The status lock, the records read and the records save share one end.
+        let ends =
+            DispatchTime.now().uptimeNanoseconds + UInt64((lockWait ?? lockWaitSeconds) * 1e9)
+        // Compare first: once the end has passed there is no time left, and a wrapped difference
+        // would be a wait of centuries.
+        let wait = {
+            let now = DispatchTime.now().uptimeNanoseconds
+            return now >= ends ? 0 : Double(ends - now) / 1e9
+        }
         guard
             let lock = try writer.acquireLock(
-                folders: Layout.locksFolders, name: lockName, wait: wait)
+                folders: Layout.locksFolders, name: lockName, wait: wait())
         else {
             Self.log(context, "status rebuild skipped: the history lock stayed held")
             return nil
@@ -463,7 +609,7 @@ public enum StatusBuilder {
         // The token records also change outside this lock, as a probe's rejection is kept, so
         // their own lock is held only while they are read here and saved at the end, and a
         // rebuild that stalls in between does not hold up that write.
-        guard let read = try readRecords(context: context, writer: writer, wait: wait, held: lock)
+        guard let read = try readRecords(context: context, writer: writer, wait: wait(), held: lock)
         else {
             return nil
         }
@@ -523,7 +669,8 @@ public enum StatusBuilder {
             // The account shares whatever sessions a link that no list names leads to.
             if sessions == .off, link.hasOtherLink(account.label) { sessions = nil }
             folders[account.label] = FolderInfo(
-                facts: facts, display: context.display(dir), sessions: sessions)
+                facts: facts, display: context.display(dir), sessions: sessions,
+                rulesWarning: Verifier.rulesWarning(context: context, label: account.label))
         }
         // One read of each launch file, so a file that changes between two reads is never gone.
         var presences: [LaunchRef: LaunchFiles.Presence] = [:]
@@ -536,9 +683,23 @@ public enum StatusBuilder {
         // A current five-hour window ends the case, so only an account without one reads its
         // history file.
         var suggestions: [String: FiveHourSuggestion] = [:]
+        var detections: [String: NoLimitDetected] = [:]
         for account in config.accounts where readings[account.label]?.fiveHour == nil {
-            if let found = FiveHourSuggestion.load(account: account, context: context, now: now) {
-                suggestions[account.label] = found
+            let from = Self.adviceFrom(
+                account: account, previous: previous, observations: observations,
+                reading: readings[account.label], now: now)
+            // A pool account has no advice: the tool decides it. A main account keeps its guard.
+            if account.role == Role.main {
+                if let found = FiveHourSuggestion.load(
+                    account: account, context: context, now: now, from: from)
+                {
+                    suggestions[account.label] = found
+                }
+            } else if let found = NoLimitDetection.detected(
+                account: account, reading: readings[account.label], context: context, now: now,
+                from: from, early: false)
+            {
+                detections[account.label] = found
             }
         }
         let built = build(
@@ -547,7 +708,14 @@ public enum StatusBuilder {
             launchExists: { presence($0) == .there },
             launchUnchecked: { presence($0) == .unchecked },
             now: now, folders: folders, suggestions: suggestions,
-            notices: SignInNoticeRecord(context: context).load(),
+            detections: detections, notices: SignInNoticeRecord(context: context).load(),
+            openLeases: openPickCounts(context: context, config: config, now: now),
+            lastLineHadNoWindow: { account in
+                var decoded = 0
+                let last = try? ReadingHistory(context: context).lastLine(
+                    label: account.label, accountKey: account.accountKey, decoded: &decoded)
+                return last.map { $0.fiveHour == nil } ?? false
+            },
             settingsFile: HookRecord.settingsShown(context))
 
         var document = built.document
@@ -555,13 +723,23 @@ public enum StatusBuilder {
         let active = fullConfig.active
         if active.hasOtherEngine {
             var other: [String: Reading] = [:]
+            var failures: [String: CodexFailure.Kept] = [:]
             for account in active.accounts where account.resolvedEngine != Engine.claude {
                 if let reading = try? store.load(label: account.label) {
                     other[account.label] = reading
+                } else if let kept = CodexFailure.kept(context: context, label: account.label) {
+                    failures[account.label] = kept
                 }
             }
+            var folderRefusals: [String: String] = [:]
+            for account in active.accounts
+            where account.resolvedEngine == Engine.codex && account.kind == Kind.folder {
+                folderRefusals[account.label] = CodexFolder.unusableReason(
+                    context: context, label: account.label)
+            }
             if let section = EngineStatus.build(
-                config: active, readings: other, registry: registry)
+                config: active, readings: other, registry: registry, failures: failures,
+                folderRefusals: folderRefusals, now: now)
             {
                 document.engines = section.engines
                 document.tasks = section.tasks
@@ -572,12 +750,14 @@ public enum StatusBuilder {
         // The transitions live in current.json; keeping the old file when the events could not be
         // saved lets the next rebuild detect them again instead of losing them.
         var eventsSaved = true
+        var eventsFailure: String?
         do {
             for note in try events.append(built.events, now: now) {
                 Self.log(context, note, held: lock)
             }
         } catch {
             eventsSaved = false
+            eventsFailure = ToolError.text(of: error)
             Self.log(
                 context, "events step failed: \((error as? ToolError)?.message ?? "unknown")",
                 held: lock)
@@ -634,9 +814,10 @@ public enum StatusBuilder {
                 context, "history step failed: \((error as? ToolError)?.message ?? "unknown")",
                 held: lock)
         }
+        onSaving()
         let savedState: Bool
         if let records = try writer.acquireLock(
-            folders: Layout.locksFolders, name: recordsLockName, wait: wait)
+            folders: Layout.locksFolders, name: recordsLockName, wait: wait())
         {
             defer { records.release() }
             savedState = try saveRecords(
@@ -652,10 +833,13 @@ public enum StatusBuilder {
                 held: lock)
             savedState = false
         }
+        document = showingKeptRejections(
+            document, context: context, config: config, inputs: built.pickInputs,
+            openLeases: openPickCounts(context: context, config: config, now: now))
         try writer.put(
             try StatusDocument.encoder().encode(document) + Data([0x0A]),
             folders: Layout.stateFolders, name: statusName)
-        return (document, savedState)
+        return (document, savedState, eventsFailure)
     }
 
     /// Reads the durable rejections under the records lock, then lets it go. Nil, logged, when
@@ -896,6 +1080,56 @@ public enum StatusBuilder {
         }
     }
 
+    /// What `pick` and `run` already hold against a token account, shown in the status too: the
+    /// banner names a durable rejections file that cannot be read, which keeps every token
+    /// account out, and a token account whose row shows no error while a rejection that only
+    /// the durable file or `state/current.json` keeps still stands shows `login_rejected`. A
+    /// banner that is already there stays.
+    static func showingKeptRejections(
+        _ document: StatusDocument, context: ToolContext, config: Config, inputs: [PickInput],
+        openLeases: [String: Int]
+    ) -> StatusDocument {
+        var document = document
+        // `pick` leaves these out, so the next launch is worked out again without them.
+        var keptOut: Set<String> = []
+        func leaveOut() {
+            guard !keptOut.isEmpty else { return }
+            let left = inputs.map { input -> PickInput in
+                var input = input
+                if keptOut.contains(input.account.label) {
+                    input.skip = input.skip ?? Messages.folderLoginRejected(input.account.label)
+                }
+                return input
+            }
+            document.next = nextStatus(
+                inputs: left, config: config, openLeases: openLeases, now: document.generatedAt)
+        }
+        if tokenRejectionsUnreadable(context: context) {
+            if document.banner == nil {
+                document.banner = StatusIssue(
+                    code: StateCode.loginRejected.rawValue, text: Messages.tokenRejectionsUnreadable
+                )
+            }
+            keptOut = Set(config.accounts.filter { $0.kind == Kind.token }.map(\.label))
+            leaveOut()
+            return document
+        }
+        for index in document.accounts.indices {
+            let row = document.accounts[index]
+            guard row.kind == Kind.token, row.error == nil, row.state != "ended",
+                let account = config.account(row.label),
+                probeRejection(context: context, account: account) != nil
+            else { continue }
+            document.accounts[index].state = "error"
+            document.accounts[index].error = StatusIssue(
+                code: StateCode.loginRejected.rawValue,
+                text: Messages.folderLoginRejected(row.label))
+            keptOut.insert(row.label)
+        }
+        leaveOut()
+        return document
+    }
+
     /// True when `state/token-rejections.json` is there but cannot be read as one, so `pick` and
     /// `run` keep every token account out and no rebuild writes it, for `status` and `doctor`.
     public static func tokenRejectionsUnreadable(context: ToolContext) -> Bool {
@@ -955,7 +1189,7 @@ public enum StatusBuilder {
                 .file(Layout.locksFolders, lockName, [.lock]),
                 .file([], ConfigStore.fileName, [.read]),
                 .folder(Layout.readingsFolders, [.open]),
-                .folder(TokenPaths.folders, [.open]),
+                TokenPaths.openTarget,
                 .file(Layout.stateFolders, currentName, [.read, .replace]),
                 .file(Layout.stateFolders, statusName, [.replace]),
                 .file(Layout.stateFolders, rejectionsName, [.read, .replace]),
@@ -992,6 +1226,9 @@ public enum StatusBuilder {
         case saved
         /// A lock stayed held, so the rebuild saved nothing, or not `state/current.json`.
         case lockBusy
+        /// A file could not be written, with the text that names it and the fix. The status may
+        /// have been saved without `state/current.json`, or not at all.
+        case notSaved(String)
         /// The rebuild failed; the failure is logged.
         case failed
     }
@@ -1005,22 +1242,29 @@ public enum StatusBuilder {
         rebuildOutcome(context: context, observations: observations) == .saved
     }
 
-    /// `rebuildQuietly`, saying why nothing was saved.
+    /// `rebuildQuietly`, saying why nothing was saved. `lockWait` is the most it waits for a lock,
+    /// at most the usual wait.
     public static func rebuildOutcome(
-        context: ToolContext, observations: StatusObservations = StatusObservations()
+        context: ToolContext, observations: StatusObservations = StatusObservations(),
+        lockWait: TimeInterval? = nil
     ) -> RebuildOutcome {
         NoFollowWriter.run(context.dataRoot, rebuildPlan(context: context)) {
+            // A failure before the saves, such as no config, is no news to the command.
+            var saving = false
             do {
-                let saved = try rebuilt(
+                let built = try rebuilt(
                     context: context, observations: observations, now: Date(),
-                    lockWait: CommandDeadline.statusLockWait(context))?
-                    .savedState
-                return saved == true ? .saved : .lockBusy
+                    lockWait: min(
+                        lockWait ?? lockWaitSeconds, CommandDeadline.statusLockWait(context)),
+                    onSaving: { saving = true })
+                if built?.savedState == true { return .saved }
+                if let why = built?.eventsFailure { return .notSaved(why) }
+                return .lockBusy
             } catch {
                 Self.log(
                     context,
                     "status rebuild failed: \((error as? ToolError)?.message ?? "unknown")")
-                return .failed
+                return saving ? .notSaved(ToolError.text(of: error)) : .failed
             }
         }
     }

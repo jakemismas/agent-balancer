@@ -17,11 +17,14 @@ struct ManageActions {
     var openUsagePage: (String) -> Void = { _ in }
     /// Adds the main role to the selected pool account; other main accounts keep theirs.
     var addMainRole: () -> Void = {}
-    /// Says the selected pool account's plan has no 5-hour limit, as the status advises.
-    var setNoFiveHourLimit: () -> Void = {}
     /// Asks, in a sheet, whether the selected folder account starts (true) or stops sharing its
     /// sessions.
     var openSharing: (Bool) -> Void = { _ in }
+    /// Lists what sharing the default folder's settings would do for the selected folder account,
+    /// and asks.
+    var openLink: () -> Void = {}
+    /// Asks whether to accept the plan the selected account's last sign-in check saw.
+    var openPlan: () -> Void = {}
     /// Tells the model the panel has brought the Sign-in group into view.
     var revealedSignIn: () -> Void = {}
 }
@@ -46,10 +49,17 @@ struct ChromeButton: View {
     var body: some View {
         if style == .primary {
             Button(action: action) {
-                label.foregroundStyle(palette.onAccent)
+                // An off button drops the copper: dimming white on copper left under 1.2 to 1.
+                label.foregroundStyle(enabled ? palette.onAccent : palette.text1)
                     .padding(.horizontal, small ? 8 : 11).padding(.vertical, small ? 1 : 3)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(palette.accentFill))
-                    .opacity(enabled ? 1 : 0.45)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6).fill(
+                            enabled ? palette.accentFill : .clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(enabled ? .clear : palette.separator, lineWidth: 1)
+                    )
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain).disabled(!enabled).accessibilityLabel(accessibility ?? title)
@@ -164,7 +174,7 @@ struct CommandField: View {
         let palette = Palette.of(scheme)
         HStack(spacing: 8) {
             Text(command).font(.ui(11, mono: true)).foregroundStyle(palette.text1)
-                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
             CopyChip(text: command, what: "command", copy: copy)
         }

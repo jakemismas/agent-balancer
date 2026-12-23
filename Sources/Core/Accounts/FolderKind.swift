@@ -109,12 +109,31 @@ public enum FolderPaths {
         return nil
     }
 
+    /// False only when the folder's `projects/`, where Claude Code keeps each project's chats, is
+    /// missing or a real folder with no name in it. Nothing in it is opened.
+    public static func mayHoldChats(_ folder: URL) -> Bool {
+        let projects = folder.appendingPathComponent("projects")
+        var st = stat()
+        guard lstat(projects.path, &st) == 0 else { return errno != ENOENT }
+        // A link may lead to a disk that is not there now.
+        guard (st.st_mode & S_IFMT) == S_IFDIR else { return true }
+        return (try? NoFollowReader.listOutside(projects))?.isEmpty != true
+    }
+
+    /// True when `projects` in the folder is a link of the person's own. Only that name is looked
+    /// at, and the link is not followed.
+    public static func projectsIsALink(_ folder: URL) -> Bool {
+        var st = stat()
+        return lstat(folder.appendingPathComponent("projects").path, &st) == 0
+            && (st.st_mode & S_IFMT) == S_IFLNK
+    }
+
     /// What every command says about a folder account whose folder is missing: `remove` and a
     /// new `add`, which makes it, set it up again.
     public static func missingText(_ label: String) -> String {
         let safe = Display.safe(label, limit: 32)
         return
-            "The folder of '\(safe)' is missing. Run `agent-balancer remove \(safe)`, then add it again."
+            "The folder of '\(safe)' is missing. If you moved it, move it back. If you changed its label in config.json, change it back instead: the folder is named for the label. Otherwise run `agent-balancer remove \(safe)`, then add it again."
     }
 
     /// What every command says about a folder account whose folder the checks refuse, with the
@@ -132,27 +151,32 @@ public enum FolderPaths {
     {
         let safe = Display.safe(label, limit: 32)
         let (place, entry) = refusedPlace(context: context, path: path)
-        let remove = orRemove ? "or run `agent-balancer remove \(safe)`" : "then add it again"
+        // Every folder account lies in `accounts`, so a remove of one account cannot clear it.
+        let shared =
+            place == ([NoFollowWriter.dataFolderPlace] + path.prefix(1)).joined(separator: "/")
+        let tail =
+            orRemove
+            ? (shared ? "" : ", or run `agent-balancer remove \(safe)`") : ", then add it again"
         let why: String
         switch entry {
         case .link:
             why =
-                "is a link, which the tool never follows. Move the folder it points to back in its place, \(remove)."
+                "is a link, which the tool never follows. Move the folder it points to back in its place\(tail)."
         case .notFolder:
-            why = "is not a folder. Move it out of the way, \(remove)."
+            why = "is not a folder. Move it out of the way\(tail)."
         case .notYours:
-            why = "belongs to another user. Move it out of the way, \(remove)."
+            why = "belongs to another user. Move it out of the way\(tail)."
         case .problem(.widerThanPrivate):
-            why = "is wider than 0700. Run `chmod 700 \(place)`, \(remove)."
+            why = "is wider than 0700. Run `chmod 700 \(place)`\(tail)."
         case .problem(.sharedByAccessList):
             why =
-                "has an access list that lets another user or group in, or that cannot be read. Run `chmod -N \(place)`, \(remove)."
+                "has an access list that lets another user or group in, or that cannot be read. Run `chmod -N \(place)`\(tail)."
         case .problem(.cannotOpen):
             why =
-                "cannot be opened or searched. Run `chmod -N \(place)`, then `chmod 700 \(place)`, \(remove)."
+                "cannot be opened or searched. Run `chmod -N \(place)`, then `chmod 700 \(place)`\(tail)."
         case .problem(.cannotCheck), .missing, .folder:
             why =
-                "cannot be checked. Run `chmod -h -N \(place)`, then `chmod -h 700 \(place)`, \(remove). \(Messages.ownListBlocksOne)"
+                "cannot be checked. Run `chmod -h -N \(place)`, then `chmod -h 700 \(place)`\(tail). \(Messages.ownListBlocksOne)"
         }
         return "Account '\(safe)': its folder `\(place)` \(why)"
     }
@@ -278,7 +302,8 @@ public struct FolderKind: AccountKindHandler {
             check.issues.insert(
                 Issue(
                     .checkFailed, .error,
-                    "Check failed: the folder of this sign-in could not be confirmed."),
+                    "Check failed: the folder of this sign-in could not be confirmed. "
+                        + Messages.folderNotReportedMaybeOld),
                 at: 0)
             return check
         }

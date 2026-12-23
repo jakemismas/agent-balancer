@@ -347,20 +347,14 @@ extension ManageDetailViewTests {
             + fields
     }
 
-    /// Where the status advises the setting, a pool account shows the advice with its date and
-    /// one button right after it, which VoiceOver names with the account, and which calls the
-    /// window's action and copies nothing. A main account keeps the sentence the CLI prints and
-    /// the command to copy. With no advice there is neither. The model and the code prove the
-    /// button on every system; the built one is read on macOS 27 and later.
+    /// Where the status advises the setting, a main account shows the sentence the CLI prints and
+    /// the command to copy. A pool account shows neither, and no account has a button: the tool
+    /// decides the setting for a pool account. With no advice there is nothing.
     @Test(.localZone("America/Los_Angeles"))
-    func theAdviceShowsAButtonOnAPoolAccountAndTheCommandOnAMainOne() throws {
-        final class Calls { var made: [String] = [] }
-        let tip =
-            "This account then ranks by its weekly reset, as the others do. To undo it, run in Terminal: agent-balancer config set lab no-limit none"
-        #expect(ManageTips.noFiveHourLimit(label: "lab") == tip)
+    func theAdviceShowsTheCommandOnAMainAccountOnly() throws {
         #expect(
             try Self.codeBlock("private var fiveHourBox: some View").contains(
-                #"if let enabled = panel.setNoFiveHourLimit { let tip = ManageTips.noFiveHourLimit(label: panel.label) ChromeButton( title: "Set no 5-hour limit", small: true, enabled: enabled, accessibility: "Set no 5-hour limit for \(panel.label)", outlined: true, action: actions.setNoFiveHourLimit ) .help(tip).accessibilityHint(tip) } else { CommandField("#
+                "if let hint = panel.fiveHour { VStack(alignment: .leading, spacing: 4) { Text(hint.text)"
             ))
         for (name, fields) in Self.kinds {
             for advice in [true, false] {
@@ -371,15 +365,8 @@ extension ManageDetailViewTests {
                         try Self.account(advice ? Self.advised(fields, label: label) : fields),
                         settings: ManageSettings(), now: Self.now, checked: Self.generated,
                         canAct: canAct)
-                    #expect(
-                        panel.setNoFiveHourLimit == (advice && !panel.isMain ? canAct : nil),
-                        "\(place)")
-                    let calls = Calls()
-                    var actions = ManageActions()
-                    actions.copy = { calls.made.append("copy " + $0) }
-                    actions.setNoFiveHourLimit = { calls.made.append("set") }
                     let body = ManagePanelView(
-                        panel: panel, endsDate: .constant("2026-12-01"), actions: actions,
+                        panel: panel, endsDate: .constant("2026-12-01"), actions: ManageActions(),
                         removeEnabled: true
                     ).body
                     let buttons = ViewTree.all(ChromeButton.self, in: body).filter {
@@ -387,43 +374,18 @@ extension ManageDetailViewTests {
                     }
                     let commands = ViewTree.all(CommandField.self, in: body).map(\.command)
                         .filter { $0.hasSuffix("no-limit five_hour") }
-                    let order = Self.sequence(in: body)
-                    let texts = order.filter { $0.contains("since Nov 1") }
-                    guard advice else {
-                        #expect(buttons.isEmpty && commands.isEmpty && texts.isEmpty, "\(place)")
+                    let texts = Self.sequence(in: body).filter { $0.contains("since Nov 1") }
+                    #expect(buttons.isEmpty, "\(place)")
+                    guard advice, panel.isMain else {
+                        #expect(commands.isEmpty && texts.isEmpty, "\(place)")
                         continue
                     }
-                    guard !panel.isMain else {
-                        #expect(
-                            buttons.isEmpty
-                                && commands == ["agent-balancer config set me no-limit five_hour"],
-                            "\(place)")
-                        #expect(
-                            texts == [
-                                "No five-hour window seen since Nov 1. If this plan has none, run:"
-                            ], "\(place)")
-                        continue
-                    }
-                    #expect(commands.isEmpty, "\(place)")
+                    #expect(
+                        commands == ["agent-balancer config set me no-limit five_hour"], "\(place)")
                     #expect(
                         texts == [
-                            "No 5-hour limit seen since Nov 1. If this plan has none, set it here:"
+                            "No five-hour window seen since Nov 1. If this plan has none, run:"
                         ], "\(place)")
-                    let row = try #require(order.firstIndex(of: "No 5-hour limit"), "\(place)")
-                    let said = try #require(
-                        texts.first.flatMap(order.firstIndex(of:)), "\(place)")
-                    #expect(row < said, "\(place): \(order)")
-                    // Below macOS 27 the tree readers cannot follow the button's help tag.
-                    guard #available(macOS 27, *) else { continue }
-                    try #require(buttons.count == 1, "\(place)")
-                    #expect(buttons[0].enabled == canAct && buttons[0].outlined, "\(place)")
-                    #expect(buttons[0].accessibility == "Set no 5-hour limit for lab", "\(place)")
-                    buttons[0].action()
-                    #expect(calls.made == ["set"], "\(place)")
-                    let made = try #require(
-                        order.firstIndex(of: "[Set no 5-hour limit]"), "\(place)")
-                    #expect(made == said + 1, "\(place): \(order)")
-                    #expect(TipMarkTests.helpTags(in: body).contains([tip]), "\(place)")
                 }
             }
         }
@@ -481,10 +443,9 @@ extension ManageDetailViewTests {
         }
     }
 
-    /// Through the window: the button runs the advised command for the selected account and the
-    /// bar names it, and once the status carries the setting the button is gone and the row says
-    /// On.
-    @Test func theNoLimitButtonRunsThroughTheWindowsModel() async throws {
+    /// A pool account that the tool detected shows Detected in its No 5-hour limit row, the row
+    /// of the setting shows On, and neither has a button.
+    @Test func theNoLimitRowSaysDetectedAndHasNoButton() throws {
         func status(_ fields: String) -> String {
             """
             { "schemaVersion": 1, "generatedAt": "2026-11-09T21:10:00Z", "banner": null,
@@ -494,22 +455,21 @@ extension ManageDetailViewTests {
         }
         let week =
             #""weekly": { "usedPercent": 12.0, "resetsAt": "2026-11-13T17:00:00Z", "source": "probe" }, "#
-        let home = try ManageLookTests.SetupHome(
-            config: true, status: status(Self.advised(week, label: "lab")))
+        let detected =
+            #""noLimitDetected": ["five_hour"], "noLimitDetectedSince": "2026-11-01T20:00:00Z", "#
+            + week
+        let home = try ManageLookTests.SetupHome(config: true, status: status(detected))
         home.model.selection = "lab"
-        let content = try ManageLookTests.windowContent(home.model)
-        #expect(content.panel?.setNoFiveHourLimit == true)
-        content.actions.setNoFiveHourLimit()
-        let deadline = Date().addingTimeInterval(MainActorWait.ceiling)
-        while home.model.bar == nil, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(home.model.bar?.command == "agent-balancer config set lab no-limit five_hour")
-        #expect(home.model.bar?.ok == true)
-        try home.files(config: true, status: status(#""noLimit": ["five_hour"],"#))
+        let panel = try #require(try ManageLookTests.windowContent(home.model).panel)
+        #expect(panel.noLimit.value == "Detected" && panel.fiveHour == nil)
+        try home.files(config: true, status: status(#""noLimit": ["five_hour"],"# + detected))
         home.model.reload()
-        let after = try #require(try ManageLookTests.windowContent(home.model).panel)
-        #expect(after.setNoFiveHourLimit == nil && after.noLimit.value == "On")
+        let set = try #require(try ManageLookTests.windowContent(home.model).panel)
+        #expect(set.noLimit.value == "On")
+        try home.files(config: true, status: status(#""noLimit": [],"# + week))
+        home.model.reload()
+        let none = try #require(try ManageLookTests.windowContent(home.model).panel)
+        #expect(none.noLimit.value == "Off")
     }
 
     // MARK: Shared sessions
@@ -527,7 +487,7 @@ extension ManageDetailViewTests {
         )
         #expect(
             try Self.codeBlock("private func sharingButton(").hasPrefix(
-                #"{ let title = SharingSheet.button(on: on) let tip = on ? ManageTips.shareSessions : ManageTips.stopSharing return ChromeButton( title: title, small: true, enabled: enabled, accessibility: "\(title) for \(panel.label)", outlined: true, action: { actions.openSharing(on) } ) .fixedSize() .help(tip).accessibilityHint(tip)"#
+                #"{ let title = ConfirmSheet.button(on: on) let tip = on ? ManageTips.shareSessions : ManageTips.stopSharing return ChromeButton( title: title, small: true, enabled: enabled, accessibility: "\(title) for \(panel.label)", outlined: true, action: { actions.openSharing(on) } ) .fixedSize() .help(tip).accessibilityHint(tip)"#
             ))
         final class Calls { var made: [String] = [] }
         let broken = #""warnings": [ { "code": "sessions_link_broken", "text": "Broken." } ]"#
@@ -543,7 +503,7 @@ extension ManageDetailViewTests {
             "Stop sharing":
                 "This account's chats then list and message only each other. Chats on your other accounts no longer see them.",
         ]
-        #expect([true, false].map(SharingSheet.button) == ["Share sessions", "Stop sharing"])
+        #expect([true, false].map(ConfirmSheet.button) == ["Share sessions", "Stop sharing"])
         #expect(
             [ManageTips.shareSessions, ManageTips.stopSharing]
                 == [tips["Share sessions"], tips["Stop sharing"]])
@@ -619,6 +579,56 @@ extension ManageDetailViewTests {
         }
     }
 
+    /// A folder account that is not linked has Share settings, or Repair when its link broke,
+    /// under the row's words, with its tip. A click only asks. A linked folder, a token account
+    /// and a login account have no such button.
+    @Test func theSharedSettingsRowHoldsTheButtonThatListsFirst() throws {
+        final class Calls { var made: [String] = [] }
+        let broken = #""error": { "code": "settings_changed", "text": "Broken." }"#
+        let cases: [(kind: String, fields: String, title: String?)] = [
+            (Kind.folder, #""linked": false"#, "Share settings"),
+            (Kind.folder, #""linked": false, "# + broken, "Repair"),
+            (Kind.folder, #""linked": true"#, nil), (Kind.token, #""linked": false"#, nil),
+            (Kind.login, #""linked": false"#, nil),
+        ]
+        for item in cases {
+            for canAct in [true, false] {
+                let place = "\(item.kind) \(item.fields) \(canAct)"
+                let panel = ManageBuilder.panel(
+                    try Self.account(
+                        #""label": "lab", "role": "pool", "kind": "\#(item.kind)", "state": "ok", "#
+                            + item.fields),
+                    settings: ManageSettings(), now: Self.now, checked: Self.generated,
+                    canAct: canAct)
+                let calls = Calls()
+                var actions = ManageActions()
+                actions.openLink = { calls.made.append("ask") }
+                let body = ManagePanelView(
+                    panel: panel, endsDate: .constant("2026-12-01"), actions: actions,
+                    removeEnabled: true
+                ).body
+                let titles = ["Share settings", "Repair"]
+                let buttons = ViewTree.all(ChromeButton.self, in: body).filter {
+                    titles.contains($0.title)
+                }
+                #expect(panel.linkButton == item.title, "\(place)")
+                // Below macOS 27 the tree readers cannot follow the buttons' help tags.
+                guard #available(macOS 27, *) else { continue }
+                guard let title = item.title else {
+                    #expect(buttons.isEmpty, "\(place)")
+                    continue
+                }
+                #expect(buttons.map(\.title) == [title], "\(place)")
+                #expect(buttons.allSatisfy { $0.enabled == canAct && $0.small && $0.outlined })
+                #expect(buttons.map(\.accessibility) == [title + " for lab"], "\(place)")
+                for button in buttons { button.action() }
+                #expect(calls.made == ["ask"], "\(place)")
+                let tip = ManageTips.sharedSettings(repair: title == "Repair")
+                #expect(TipMarkTests.helpTags(in: body).flatMap { $0 }.contains(tip), "\(place)")
+            }
+        }
+    }
+
     /// The sheet draws the words the model gives it, each live session on a line of its own, then
     /// Cancel and one button for yes. Both wait for a running command, and yes needs management on.
     @Test func theSharingSheetAsksOnceInTheModelsWords() throws {
@@ -639,14 +649,14 @@ extension ManageDetailViewTests {
                 for (management, busy) in [(true, false), (true, true), (false, false)] {
                     let place = "\(on) \(use) \(management) \(busy)"
                     let calls = Calls()
-                    let body = SharingSheetContent(
+                    let body = ConfirmSheetContent(
                         sheet: sheet, canConfirm: management, busy: busy,
                         cancel: { calls.made.append("cancel") },
                         confirm: { calls.made.append("confirm") }
                     ).body
                     let said = TipMarkTests.strings(in: body)
-                    let words = [sheet.title, sheet.text] + [sheet.closeFirst].compactMap { $0 }
-                    for text in words + sheet.sessions {
+                    let words = [sheet.title, sheet.text] + [sheet.listTitle].compactMap { $0 }
+                    for text in words + sheet.list {
                         #expect(said.contains(text), "\(place): \(text)")
                     }
                     #expect(said.contains(allows) == on, "\(place)")
@@ -678,8 +688,8 @@ extension ManageDetailViewTests {
                 draft: .constant(RemoveDraft(label: "lab", text: "It stops getting workers.")),
                 canConfirm: true, busy: busy, actions: RemoveSheetActions())
         }
-        func share(_ busy: Bool) -> SharingSheetContent {
-            SharingSheetContent(
+        func share(_ busy: Bool) -> ConfirmSheetContent {
+            ConfirmSheetContent(
                 sheet: ManageBuilder.sharingSheet(
                     SharingDraft(label: "lab", on: true), accounts: []),
                 canConfirm: true, busy: busy)
@@ -719,8 +729,8 @@ extension ManageDetailViewTests {
                         #""label": "other", "role": "pool", "kind": "folder", "state": "ok", "sessionsShared": true"#
                     ),
                 ])
-            #expect(sheet.sessions.count == sessions)
-            return NSHostingView(rootView: SharingSheetContent(sheet: sheet, canConfirm: true))
+            #expect(sheet.list.count == sessions)
+            return NSHostingView(rootView: ConfirmSheetContent(sheet: sheet, canConfirm: true))
                 .fittingSize
         }
         let longest = String(repeating: "m", count: 32)
@@ -740,6 +750,34 @@ extension ManageDetailViewTests {
             }
             #expect(heights[0] < heights[1] && heights[1] + 24 < heights[2], "\(on): \(heights)")
             #expect(heights[2] < heights[3] && heights[3] == heights[4], "\(on): \(heights)")
+        }
+    }
+
+    /// The questions about linking and about the hooks keep their width, wrap the longest label
+    /// and a list line of 300 characters, and stay inside the smallest window however long the
+    /// list is, since the list scrolls.
+    @Test func theReviewSheetsStayInsideTheSmallestWindow() {
+        let longest = String(repeating: "m", count: 32)
+        let line = "  PreToolUse [" + String(repeating: "Bash|Read|", count: 30) + "] 0123456789ab"
+        func size(_ ask: ReviewDraft.Ask, lines: Int) -> CGSize {
+            let sheet = ManageBuilder.reviewSheet(
+                ReviewDraft(
+                    ask: ask, label: longest, kind: Kind.folder, email: nil,
+                    command: .acceptHooks(digest: nil), lines: Array(repeating: line, count: lines))
+            )
+            return NSHostingView(rootView: ConfirmSheetContent(sheet: sheet, canConfirm: true))
+                .fittingSize
+        }
+        for ask in [ReviewDraft.Ask.share(repair: false), .share(repair: true), .hooks] {
+            let heights = [0, 1, 3, 40].map { size(ask, lines: $0).height }
+            for lines in [0, 1, 40] {
+                #expect(size(ask, lines: lines).width == 418, "\(ask) \(lines)")
+            }
+            for height in heights {
+                #expect(height <= ManageWindowView.minimumSize.height, "\(ask): \(heights)")
+            }
+            // A long list scrolls, so forty lines take no more room than the most the list gets.
+            #expect(heights[2] <= heights[3], "\(ask): \(heights)")
         }
     }
 
@@ -789,7 +827,7 @@ extension ManageDetailViewTests {
             try AppSurfaceTests.source("Manage/ManageWindow.swift"))
         #expect(
             window.contains(
-                ".sheet( isPresented: Binding( get: { model.sharing != nil }, set: { if !$0 { model.closeSharing() } }) ) { SharingSheetContent( sheet: model.sharingSheet, canConfirm: model.isOn, busy: model.busy, cancel: { model.closeSharing() }, confirm: { Task { await answer { await model.confirmSharing() } } } )"
+                ".sheet( isPresented: Binding( get: { model.sharing != nil }, set: { if !$0 { model.closeSharing() } }) ) { ConfirmSheetContent( sheet: model.sharingSheet, canConfirm: model.isOn, busy: model.busy, cancel: { model.closeSharing() }, confirm: { Task { await answer { await model.confirmSharing() } } } )"
             ))
         #expect(
             window.contains("confirm: { Task { await answer { await model.confirmRemove() } } }"))
@@ -808,30 +846,29 @@ extension ManageDetailViewTests {
         let menu = try ContractAndArchitectureTextTests.section("## 11. Menu bar", level: "##")
         let on = ManageBuilder.sharingSheet(SharingDraft(label: "<label>", on: true), accounts: [])
         for phrase in [
-            "the window runs ten command shapes only:",
-            "and `share-sessions <label> on|off` (Share sessions and Stop sharing, a folder account).",
-            "The window makes a link only through `share-sessions`, after one confirmation. The tool makes that link, which shares no hooks, and the window makes none itself. Stop sharing takes the link out again, and so does Remove, whose sheet says so while the account shares its sessions.",
+            "the window runs thirteen command shapes only:",
+            "`share-sessions <label> on|off` (Share sessions and Stop sharing, a folder account) and three forms of `link`, described below.",
+            "The window makes the sessions link by `share-sessions`, after one confirmation. The tool makes that link, which shares no hooks, and the window makes none itself. Stop sharing takes the link out again, and so does Remove, whose sheet says so while the account shares its sessions.",
             "For Share sessions the sheet says \"\(on.text)\"; for Stop sharing",
             "and, while another account shares, that chats on your login account, your token accounts and any other account that shares still reach each other.",
             "the tool reads the sessions again and decides, and the bar shows its refusal whole.",
             "so the app starts the tool with no shell or helper between them.",
             "The tool refuses a chat that it can recognize (5.1). An app opened from a chat without the chat-shell variable, or a chat that controls the screen, is not detected.",
             "Share sessions and Stop sharing only while the label still names a folder account with the email the sheet was opened for",
-            "Share sessions and Stop sharing, which need interface 4, then fail with that one line in the Manage accounts bar,",
+            "Share sessions and Stop sharing, which need interface 4, and Share settings, Review hooks, Accept hooks and Accept new plan, which need interface 5, then fail with that one line in the Manage accounts bar,",
             "The third sheet, which asks about sharing sessions, follows the same rule: its Cancel and Esc are off while `share-sessions` runs.",
-            "apart from the outlined Remove, Copy, Open usage page, Add main role, Set no 5-hour limit, Share sessions and Stop sharing buttons,",
-            "A folder's row leaves `sessionsShared` out, as one written before that field does, so its Shared sessions row reads \"Not known\".",
+            "apart from the outlined Remove, Copy, Open usage page, Add main role, Share sessions and Stop sharing buttons,",
+            "Only the email-note frame's folder row carries `sessionsShared`, as true, so its Shared sessions row reads \"On\"; the other folder rows leave it out, as one written before that field does, so theirs read \"Not known\".",
         ] {
             #expect(menu.contains(phrase), "\(phrase)")
         }
-        // The last sentence goes once a scene's row holds the field.
         let scenes = try AppSurfaceTests.source("Manage/ManageScenes.swift")
-        #expect(!scenes.contains("sessionsShared"))
+        #expect(scenes.components(separatedBy: "sessionsShared").count == 2)
         let threats = try ContractAndArchitectureTextTests.section(
             "## 14. Threat model", level: "##")
         for phrase in [
-            "The window runs ten command shapes only: its one role change is `config set-main`,",
-            "it makes a link only through `share-sessions`, after one confirmation that says what sharing lets chats do, and takes that link out again only for Stop sharing and Remove;",
+            "The window runs thirteen command shapes only: its one role change is `config set-main`,",
+            "it makes the sessions link only through `share-sessions`, after one confirmation that says what sharing lets chats do, and takes that link out again only for Stop sharing and Remove;",
             "the tool also looks at the programs that started the app and refuses a chat it can recognize (5.1);",
             "that check is the window's own, because the app starts the tool without the variable; an app opened from a chat without the variable, or a chat that controls the screen, is not detected;",
         ] {

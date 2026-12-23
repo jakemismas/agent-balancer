@@ -18,7 +18,7 @@ struct LogoutCommand: ParsableCommand {
         try Shared.requireOwnTerminal(context)
         let config = try ConfigStore(context: context).loadRequired()
         guard let account = config.account(label) else {
-            throw ToolError("No account is labelled '\(Display.safe(label))'.")
+            throw ToolError(Messages.noAccountLabelled(label))
         }
         guard account.resolvedEngine == Engine.codex, account.kind == Kind.folder else {
             let safe = Display.safe(label)
@@ -47,7 +47,11 @@ struct LogoutCommand: ParsableCommand {
         Shared.rebuildStatus(context)
         var failed = false
         if case .notSignedOut(let why) = done.signOut {
-            print("Error: Codex did not sign '\(safe)' out: " + why)
+            if done.readingLeft == nil {
+                print("Error: " + Messages.codexLogoutFailed(label, why: why))
+            } else {
+                print("Error: Codex did not sign '\(safe)' out: " + why)
+            }
             failed = true
         }
         if let left = done.readingLeft {

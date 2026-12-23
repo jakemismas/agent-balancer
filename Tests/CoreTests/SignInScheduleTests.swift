@@ -231,20 +231,90 @@ extension MenuControllerTests {
         #expect(Self.notedCalls(fake) == [Self.notedMain])
     }
 
-    @Test @MainActor func aDeniedNoticeStillTellsTheTool() async throws {
-        // A denied permission is a notifier that shows nothing; the center cannot tell the two
-        // apart, so the tool is told either way.
-        @MainActor final class Silent: SignInNotifier { func deliver(_ notice: SignInNotice) {} }
+    @Test @MainActor func aNoticeMacOSRefusesIsNotRecordedAndTheNextStartTriesItAgain()
+        async throws
+    {
         let fake = try Fake()
         try fake.writeConfig()
+        let refused = RecordingNotifier()
+        refused.shown = false
+        let center = SignInNoticeCenter(notifier: refused)
         let controller = Self.controller(
-            fake, clock: StepClock(SignInFixtures.now),
-            center: SignInNoticeCenter(notifier: Silent()))
+            fake, clock: StepClock(SignInFixtures.now), center: center)
         try Self.writeStatus(fake, SignInFixtures.account(level: "error"))
         controller.reload()
         #expect(
+            await Self.waitFor(MainActorWait.ceiling) { refused.delivered.count == 1 },
+            "timed out waiting")
+        // Later reads of the same status ask macOS no more in this process.
+        for _ in 0..<3 {
+            controller.reload()
+            await Task { @MainActor in }.value
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(fake.calls().isEmpty)
+        #expect(center.pending.isEmpty)
+        #expect(refused.delivered.count == 1)
+        // A new process, with a notifier that shows the notice: one notice and one call.
+        let shown = RecordingNotifier()
+        let next = Self.controller(
+            fake, clock: StepClock(SignInFixtures.now),
+            center: SignInNoticeCenter(notifier: shown))
+        next.reload()
+        #expect(
             await Self.waitFor(MainActorWait.ceiling) { Self.notedCalls(fake) == [Self.notedMain] },
             "timed out waiting")
+        #expect(shown.delivered.count == 1)
+    }
+
+    /// Holds each notice until the test answers, as macOS does while a permission question is
+    /// open.
+    @MainActor final class OpenQuestion: SignInNotifier {
+        var asked = 0
+        var answer: CheckedContinuation<Bool, Never>?
+        func deliver(_ notice: SignInNotice) async -> Bool {
+            asked += 1
+            return await withCheckedContinuation { answer = $0 }
+        }
+    }
+
+    @Test @MainActor func anOpenPermissionQuestionNeverHoldsARefresh() async throws {
+        let fake = try Fake()
+        try fake.writeConfig()
+        let question = OpenQuestion()
+        let controller = Self.controller(
+            fake, clock: StepClock(SignInFixtures.now),
+            center: SignInNoticeCenter(notifier: question))
+        try Self.writeStatus(fake, SignInFixtures.account(level: "error"))
+        controller.reload()
+        #expect(
+            await Self.waitFor(MainActorWait.ceiling) { question.answer != nil },
+            "timed out waiting")
+        await controller.refreshNow()
+        #expect(controller.refreshState == .idle)
+        #expect(fake.calls() == ["refresh"])
+        controller.reload()
+        #expect(question.asked == 1)
+        question.answer?.resume(returning: true)
+        #expect(
+            await Self.waitFor(MainActorWait.ceiling) {
+                Self.notedCalls(fake) == [Self.notedMain]
+            }, "timed out waiting")
+    }
+
+    @Test @MainActor func aStatusWithNoEndWhileTheRecordIsInFlightStillMakesTheCall() async throws {
+        let fake = try Fake()
+        try fake.writeConfig()
+        let notifier = RecordingNotifier()
+        let center = SignInNoticeCenter(notifier: notifier)
+        let controller = Self.controller(
+            fake, clock: StepClock(SignInFixtures.now), center: center)
+        let warning = SignInFixtures.status([SignInFixtures.account(level: "warning")])
+        let none = SignInFixtures.status([SignInFixtures.account(level: nil)])
+        #expect(await center.process(warning) == ["main"])
+        _ = await center.process(none)
+        await controller.recordNotices(["main"])
+        #expect(Self.notedCalls(fake) == [Self.notedMain])
     }
 
     @Test @MainActor func aRecordTheToolAlreadyHoldsPostsNothingAndRunsNothing() async throws {
@@ -434,6 +504,34 @@ extension MenuControllerTests {
         #expect(controller.refreshState == .idle)
     }
 
+    @Test @MainActor func aRefreshAskedDuringACheckShowsItRunningAtOnceAndAsksOnce() async throws {
+        let fake = try Fake()
+        try fake.writeConfig()
+        try fake.writeStatus(generatedAt: SignInScheduleTests.start)
+        let controller = Self.controller(
+            fake, clock: StepClock(SignInScheduleTests.start), checkTimeout: MainActorWait.ceiling)
+        try fake.holdCheck(true)
+        let check = Task { await controller.checkSignInsIfDue() }
+        #expect(
+            await Self.waitFor(MainActorWait.ceiling) { fake.calls() == ["signin-check"] },
+            "timed out waiting")
+        let first = Task { await controller.refreshNow() }
+        // The main actor runs jobs in the order they were queued, so the ask has begun by now.
+        let running = await Task { controller.refreshState == .running }.value
+        #expect(running)
+        #expect(fake.calls() == ["signin-check"])
+        // A second click starts nothing more, and a read of the files does not end the wait.
+        let second = Task { await controller.refreshNow() }
+        controller.reload()
+        #expect(controller.refreshState == .running)
+        try fake.releaseCheck()
+        await check.value
+        await first.value
+        await second.value
+        #expect(fake.calls() == ["signin-check", "signin-check-done", "refresh"])
+        #expect(controller.refreshState == .idle)
+    }
+
     @Test @MainActor func aCheckThatComesDueDuringARefreshWaitsForItAndNothingElseRuns()
         async throws
     {
@@ -498,10 +596,8 @@ extension MenuControllerTests {
         let first = "2027-01-04T00:00:00Z"
         let second = "2027-12-30T00:00:00Z"
         // The first notice is posted and its record is running, held in the tool.
-        #expect(
-            center.process(SignInFixtures.status([SignInFixtures.account(level: "warning")])) == [
-                "main"
-            ])
+        let firstStatus = SignInFixtures.status([SignInFixtures.account(level: "warning")])
+        #expect(await center.process(firstStatus) == ["main"])
         let inFlight = Task { await controller.recordNotices(["main"]) }
         #expect(
             await Self.waitFor(MainActorWait.ceiling) {
@@ -512,7 +608,7 @@ extension MenuControllerTests {
         let again = SignInFixtures.status([
             SignInFixtures.account(level: "warning", endsAt: second)
         ])
-        #expect(center.process(again) == ["main"])
+        #expect(await center.process(again) == ["main"])
         // The first record ends after that. It must leave the new entry alone.
         try fake.releaseNoted()
         await inFlight.value

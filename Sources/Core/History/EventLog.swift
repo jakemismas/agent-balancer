@@ -10,6 +10,11 @@ public enum EventType {
     public static let accountAdded = "account_added"
     public static let accountRemoved = "account_removed"
     public static let tokenReplaced = "token_replaced"
+
+    public static let all = [
+        limited, limitCleared, error, recovered, loginExpiring, accountAdded, accountRemoved,
+        tokenReplaced,
+    ]
 }
 
 /// One event before it gets its number.
@@ -41,17 +46,20 @@ public struct EventRecord: Codable, Equatable, Sendable {
 extension EventRecord {
     static let maxSeq = 1_000_000_000_000
 
+    /// Both spellings of a window: the event one, and the reading one that earlier Codex events
+    /// carry.
+    static func isEventWindow(_ name: String) -> Bool {
+        CurrentFile.windowNames.contains(name)
+            || [WindowName.fiveHour, WindowName.sevenDay].contains(name)
+    }
+
     /// Whether every value that reaches a terminal or the events JSON has a shape the tool writes.
     /// A `seq` this large could only come from editing, and would trap later arithmetic.
     var isSound: Bool {
         seq > 0 && seq < Self.maxSeq && ConfigValidator.isValidLabel(label)
-            && [
-                EventType.limited, EventType.limitCleared, EventType.error, EventType.recovered,
-                EventType.loginExpiring, EventType.accountAdded, EventType.accountRemoved,
-                EventType.tokenReplaced,
-            ].contains(type)
+            && EventType.all.contains(type)
             && (code.map { StateCode(rawValue: $0) != nil } ?? true)
-            && (window.map(CurrentFile.windowNames.contains) ?? true)
+            && (window.map(Self.isEventWindow) ?? true)
     }
 }
 
@@ -250,7 +258,8 @@ public struct EventLog: Sendable {
             parsed.events += fresh
             try writer.put(try body(parsed), folders: Layout.stateFolders, name: Self.fileName)
         } else {
-            try writer.append(added, folders: Layout.stateFolders, name: Self.fileName)
+            try writer.append(
+                added, folders: Layout.stateFolders, name: Self.fileName, synced: true)
         }
         return notes
     }

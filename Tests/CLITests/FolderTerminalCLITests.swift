@@ -125,6 +125,61 @@ extension FolderAccountsCLITests {
         #expect(try world(cli) == before)
     }
 
+    @Test func aDryRunOfAcceptingHooksWritesNoStatus() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        _ = try cli.run(["doctor"])
+        let status = cli.dataRoot.appendingPathComponent("state/status.json")
+        try FileManager.default.removeItem(at: status)
+        let out = try cli.run(["link", "--accept-source-change", "--dry-run"])
+        #expect(out.status == 0, "\(shown(out.stderr))")
+        #expect(shown(out.stdout).contains("Nothing to accept"), "\(shown(out.stdout))")
+        #expect(!FileManager.default.fileExists(atPath: status.path))
+        // Without the dry run the same command rebuilds it.
+        let plain = try cli.run(["link", "--accept-source-change"])
+        #expect(plain.status == 0, "\(shown(plain.stderr))")
+        #expect(FileManager.default.fileExists(atPath: status.path))
+    }
+
+    /// Every file under `state/` with its bytes and its time of last change, so a file written
+    /// again with the same words shows too. The saved check of the settings is the one file the
+    /// dry run writes again on purpose, so only its words count.
+    func stateFiles(_ cli: CLIHome) throws -> [String: String] {
+        let root = cli.dataRoot.appendingPathComponent("state").resolvingSymlinksInPath()
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .contentModificationDateKey]
+        var found: [String: String] = [:]
+        let walker = FileManager.default.enumerator(
+            at: root, includingPropertiesForKeys: Array(keys))
+        while let url = walker?.nextObject() as? URL {
+            let name = String(url.resolvingSymlinksInPath().path.dropFirst(root.path.count))
+            let values = try url.resourceValues(forKeys: keys)
+            let when =
+                name == "/" + Layout.settingsSeenName
+                ? 0
+                : values.contentModificationDate
+                    .map { $0.timeIntervalSinceReferenceDate } ?? 0
+            found[name] =
+                "\(when) " + (values.isDirectory == true ? "folder" : cli.read("state" + name))
+        }
+        return found
+    }
+
+    /// A dry run with nothing to accept leaves every file under `state/` as it was, and the plain
+    /// command still rebuilds the status after a settings change.
+    @Test func aDryRunOfAcceptingHooksLeavesEveryFileUnderStateAsItWas() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        _ = try cli.run(["doctor"])
+        let before = try stateFiles(cli)
+        #expect(before.keys.contains("/status.json"), "\(before.keys.sorted())")
+        let out = try cli.run(["link", "--accept-source-change", "--dry-run"])
+        #expect(out.status == 0, "\(shown(out.stderr))")
+        #expect(shown(out.stdout).contains("Nothing to accept"), "\(shown(out.stdout))")
+        let after = try stateFiles(cli)
+        #expect(Set(after.keys) == Set(before.keys))
+        for (name, was) in before { #expect(after[name] == was, "\(name)") }
+    }
+
     @Test func everyApplyingCommandProceedsWhenOnlyClaudeCodeIsSetInAnEditorTerminal() throws {
         let cli = try setUp()
         defer { cli.cleanup() }
@@ -339,6 +394,28 @@ extension FolderAccountsCLITests {
         #expect(after.status == 0, "\(shown(after.stderr))")
     }
 
+    /// `remove` of one account cannot clear a wide `accounts` folder, which every folder account
+    /// shares, so no text offers it.
+    @Test func aWideFolderOfEveryAccountOffersTheChmodAndNoRemove() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        #expect(try cli.run(["add", "third", "--kind", "folder"]).status == 0)
+        let shared = cli.dataRoot.appendingPathComponent("accounts").path
+        chmod(shared, 0o755)
+        defer { chmod(shared, 0o700) }
+        let out = try cli.run(["verify", "spare", "--no-reading"])
+        let said = shown(out.stdout) + shown(out.stderr)
+        #expect(
+            said.contains("is wider than 0700. Run `chmod 700 ~/.agent-balancer/accounts`."),
+            "\(said)")
+        #expect(!said.contains("agent-balancer remove"), "\(said)")
+        // A folder of one account is still cleared by removing that account.
+        chmod(shared, 0o700)
+        chmod(try folderPath(cli), 0o755)
+        let own = shown(try cli.run(["add", "fourth", "--kind", "folder"]).stderr)
+        #expect(own.contains("or run `agent-balancer remove spare`"), "\(own)")
+    }
+
     // MARK: uninstall keeps what is not a regular file
 
     @Test func uninstallKeepsAnEntryThatIsNotARegularFileAndWhatItPointsTo() throws {
@@ -426,8 +503,10 @@ extension FolderAccountsCLITests {
         for args in [["run", "--print-command", "spare"], ["run", "spare"]] {
             let stale = try cli.run(args)
             #expect(stale.status == 1, "\(args)")
-            #expect(shown(stale.stderr).contains(Messages.settingsNotChecked), "\(args)")
-            #expect(shown(stale.stderr).contains("`agent-balancer doctor` in Terminal"))
+            #expect(
+                shown(stale.stderr).contains(
+                    Messages.settingsNotOpened(file: "~/.claude/settings.json")),
+                "\(args)")
             #expect(shown(stale.stdout).isEmpty)
         }
         #expect(cli.dataEntries().map(\.path).sorted() == before)

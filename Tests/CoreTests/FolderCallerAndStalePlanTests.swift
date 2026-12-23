@@ -128,6 +128,10 @@ extension FolderAccountsTests {
             Issue.record("unexpected error")
         }
         #expect(Messages.terminalRequired.contains("own terminal"))
+        // Each command that needs the terminal types something else: the text names all three.
+        for typed in ["the label", "`accept`", "`uninstall`", "the token"] {
+            #expect(Messages.terminalRequired.contains(typed), "\(typed)")
+        }
     }
 
     // MARK: The programs above the tool
@@ -195,6 +199,28 @@ extension FolderAccountsTests {
         // The kernel's own answer. What is above the test run differs from one start to the next,
         // so the walk over real programs is tested on a chain the command line tests start.
         #expect(ConsentCaller.programs(of: 1) == [])
+    }
+
+    @Test func theAgentBalancersAboveAreCountedByTheLastPartOfTheProgramPath() {
+        let parents: [pid_t: pid_t] = [50: 40, 40: 30, 30: 20, 20: 10, 10: 1]
+        let files: [pid_t: String] = [
+            40: "/a/agent-balancer", 30: "/bin/sh", 20: "/Users/x/other/agent-balancer",
+            10: "/a/agent-balancer-old",
+        ]
+        func count(
+            _ parent: @escaping (pid_t) -> pid_t? = { parents[$0] },
+            _ file: @escaping (pid_t) -> String? = { files[$0] }
+        ) -> Int {
+            ConsentCaller.agentBalancersAbove(of: 50, parent: parent, file: file)
+        }
+        // A copy in another place counts; a longer name does not.
+        #expect(count() == 2)
+        #expect(ConsentCaller.agentBalancersAbove(of: 1) == 0)
+        // A parent that cannot be read ends the walk and counts what it saw, with no failure.
+        #expect(count({ $0 == 30 ? nil : parents[$0] }) == 1)
+        #expect(count({ parents[$0] }, { $0 == 20 ? nil : files[$0] }) == 1)
+        // A chain with no end is counted as far as the walk goes.
+        #expect(count({ $0 + 1 }, { _ in "/a/agent-balancer" }) == 64)
     }
 
     // MARK: A change made from a plan the record has moved past

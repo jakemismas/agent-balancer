@@ -23,6 +23,11 @@ public struct CodexLimit: Equatable, Sendable {
         return nil
     }
 
+    /// The spelling the events and the Claude path use for a window.
+    static func eventWindow(_ name: String) -> String {
+        name == WindowName.sevenDay ? "weekly" : name == WindowName.fiveHour ? "fiveHour" : name
+    }
+
     /// Appends `limited` when `limit` is set and the last event of the account is not already a
     /// hit, and `limit_cleared` when it is nil and the last event is a hit. Best effort: a busy
     /// history lock or a file the writer refuses records nothing and never fails the run.
@@ -61,14 +66,15 @@ public struct CodexLimit: Equatable, Sendable {
                     try log.append(
                         [
                             draft(
-                                EventType.limited, limit.window, limit.resetsAt,
+                                EventType.limited, limit.window.map(eventWindow), limit.resetsAt,
                                 "Limited until \(Picker.shortTime(limit.resetsAt)).")
                         ], now: now)
                 } else if limit == nil, hit {
                     try log.append(
                         [
                             draft(
-                                EventType.limitCleared, last?.window, last?.resetsAt,
+                                EventType.limitCleared, last?.window.map(eventWindow),
+                                last?.resetsAt,
                                 "Limit cleared.")
                         ], now: now)
                 }

@@ -92,6 +92,36 @@ import Testing
         #expect(cli.expectPrivateModes().isEmpty)
     }
 
+    /// The rebuild after the save can wait a long time for the history lock, and a chat that
+    /// opens meanwhile must not wait behind the pick lock for it.
+    @Test func itLetsTheLaunchLockGoBeforeTheRebuildWaits() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try stage(cli, earlier: 2)
+        #expect(try cli.run(["signin-check"]).status == 0)
+        let sign = try #require(try row(cli)["signIn"] as? [String: Any])
+        let ends = try #require(sign["endsAt"] as? String)
+        let writer = NoFollowWriter(root: ToolContext(home: cli.home, ambient: [:]).dataRoot)
+        let history = try #require(
+            try writer.acquireLock(folders: Layout.locksFolders, name: "history.lock", wait: 0))
+        let child = try TestChild(
+            cli.exe, ["signin-noted", "main", "--ends-at", ends],
+            env: ["HOME": cli.home.path, "PATH": "/usr/bin:/bin"], in: cli.home,
+            input: .bytes(Data()))
+        var saved = false
+        for _ in 0..<200 where !saved {
+            saved = cli.read("state/signin-notices.json").contains("\"main\":\"\(ends)\"")
+            if !saved { usleep(50_000) }
+        }
+        #expect(saved)
+        let pick = try writer.acquireLock(
+            folders: Layout.locksFolders, name: Layout.pickLockName, wait: 1)
+        #expect(pick != nil)
+        pick?.release()
+        history.release()
+        #expect(try child.finish().status == 0)
+    }
+
     @Test func itRunsNoClaudeAndNeedsNoTerminalOrChatShellBypass() throws {
         let cli = try setUp()
         defer { cli.cleanup() }
@@ -207,6 +237,19 @@ import Testing
         #expect(try note(cli).status == 0)
         let renoted = try #require(try row(cli)["signIn"] as? [String: Any])
         #expect(renoted["notifiedEndsAt"] as? String == renoted["endsAt"] as? String)
+    }
+
+    @Test func anOlderEndNotedAfterALaterOneNeverLowersTheRecordInEitherOrder() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let older = "2027-01-07T02:29:01Z"
+        let newer = "2027-01-09T02:29:01Z"
+        #expect(try cli.run(["signin-noted", "main", "--ends-at", older]).status == 0)
+        #expect(try cli.run(["signin-noted", "main", "--ends-at", newer]).status == 0)
+        #expect(cli.read(recordPath).contains("\"main\":\"\(newer)\""))
+        #expect(try cli.run(["signin-noted", "main", "--ends-at", older]).status == 0)
+        #expect(cli.read(recordPath).contains("\"main\":\"\(newer)\""))
+        #expect(!cli.read(recordPath).contains(older))
     }
 
     @Test func aRemovedAccountLeavesNoEntry() throws {

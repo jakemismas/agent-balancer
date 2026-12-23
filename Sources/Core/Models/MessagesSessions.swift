@@ -5,7 +5,7 @@ extension Messages {
     public static let nothingChanged = "Nothing was changed."
 
     private static func quoted(_ label: String) -> String {
-        "'\(Display.safe(label, limit: 32))'"
+        "'\(Display.typed(label, limit: 32))'"
     }
 
     public static func noFolderAccount(_ label: String) -> String {
@@ -131,13 +131,18 @@ extension Messages {
     /// One that counts for another account, or for none, only may run on this one.
     public static func sessionsLive(_ label: String, _ live: [LiveSession]) -> String {
         let items = live.map(sessionItem).joined(separator: ", ")
+        // A usage check runs as a session that is not a background one, and ends by itself.
+        let check =
+            live.contains { !$0.background }
+            ? " If you know of no such chat, a usage check may be running. Try again in a moment."
+            : ""
         guard live.allSatisfy({ $0.folderLabel == label }) else {
             return
-                "The tool cannot show that these sessions run on another account than \(quoted(label)): \(items). Accounts that share sessions are listed together. End them, then try again. \(nothingChanged)"
+                "The tool cannot show that these sessions run on another account than \(quoted(label)): \(items). Accounts that share sessions are listed together. End them, then try again.\(check) \(nothingChanged)"
         }
         return live.count == 1
-            ? "\(quoted(label)) has a live session: \(items). End it, then try again. \(nothingChanged)"
-            : "\(quoted(label)) has \(live.count) live sessions: \(items). End them, then try again. \(nothingChanged)"
+            ? "\(quoted(label)) has a live session: \(items). End it, then try again.\(check) \(nothingChanged)"
+            : "\(quoted(label)) has \(live.count) live sessions: \(items). End them, then try again.\(check) \(nothingChanged)"
     }
 
     private static func sessionItem(_ session: LiveSession) -> String {
@@ -169,24 +174,60 @@ extension Messages {
         "The `sessions` of \(quoted(label)) is not a folder the tool can set aside. Move it away, then try again. \(nothingChanged)"
     }
 
+    /// What `verify`, `doctor` and the refusals say of a `sessions` link that is not the one the
+    /// tool listed: where it is and that its chats share what it leads to. With `replaced`,
+    /// links.json still lists the tool's own link, whose place it took.
+    public static func sessionsLinkNotListed(_ label: String, replaced: Bool) -> String {
+        let place = NoFollowWriter.place(
+            FolderPaths.folders(label: label) + [SessionsLink.folderName])
+        let link =
+            replaced
+            ? "a link, but not the one the tool made" : "a link that links.json does not list"
+        return
+            "`\(place)` is \(link), so the tool left it. The chats of \(quoted(label)) share the sessions it leads to."
+    }
+
     /// Why `off` cannot end the sharing of an account whose link no list names. With `replaced`,
     /// links.json still lists the tool's own link, whose place it took, so a second `off` can
     /// finish.
     public static func sessionsLinkUnlisted(_ label: String, replaced: Bool) -> String {
-        let place = NoFollowWriter.place(
-            FolderPaths.folders(label: label) + [SessionsLink.folderName])
-        let (link, steps) =
+        let steps =
             replaced
-            ? (
-                "a link, but not the one the tool made",
-                "delete the link yourself, then run `agent-balancer share-sessions \(Display.safe(label, limit: 32)) off` again to finish"
-            ) : ("a link that links.json does not list", "then delete the link yourself")
+            ? "delete the link yourself, then run `agent-balancer share-sessions \(Display.safe(label, limit: 32)) off` again to finish"
+            : "then delete the link yourself"
         return
-            "`\(place)` is \(link), so the tool left it. The chats of \(quoted(label)) share the sessions it leads to. End those chats, \(steps). \(nothingChanged)"
+            "\(sessionsLinkNotListed(label, replaced: replaced)) End those chats, \(steps). \(nothingChanged)"
+    }
+
+    /// Why `on` cannot set aside a `sessions` that is a link the tool did not make.
+    static func sessionsLinkInTheWay(_ label: String, replaced: Bool) -> String {
+        "\(sessionsLinkNotListed(label, replaced: replaced)) Delete the link yourself, then try again. \(nothingChanged)"
     }
 
     static func sessionsLinkStays(_ label: String) -> String {
         "The `sessions` link of \(quoted(label)) could not be taken out. If the account folder is locked, unlock it, then try again. \(nothingChanged)"
+    }
+
+    /// What `unlink` and `uninstall` say before they ask, when a chat runs on an account whose
+    /// links go: it loses the shared hooks, rules and instructions at once. `place` names the
+    /// account, or is nil for `uninstall`, which covers every account that has links.
+    public static func chatsLoseLinks(
+        place: String?, running: Int, unsure: Bool, unreadable: Bool
+    ) -> String? {
+        guard running > 0 || unsure || unreadable else { return nil }
+        let account =
+            place.map(quoted)
+            ?? (running > 1
+                ? "accounts whose links this removes" : "an account whose links this removes")
+        let loses = "your hooks, permission rules and instructions as soon as this runs"
+        if running == 0 {
+            let why = unreadable ? ", because some session records cannot be read" : ""
+            return "A chat may run on \(account)\(why). It would lose \(loses). End it first."
+        }
+        let more = unsure || unreadable ? " Another chat may run too." : ""
+        return running == 1
+            ? "1 chat runs on \(account). It loses \(loses). End it first.\(more)"
+            : "\(running) chats run on \(account). They lose \(loses). End them first.\(more)"
     }
 
     // MARK: A change that stopped part way

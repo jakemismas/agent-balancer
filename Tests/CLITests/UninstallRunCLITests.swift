@@ -46,15 +46,20 @@ extension PersonCommandsCLITests {
         #expect(listing.contains("\n  launch files a session record still names: 1 or more\n"))
         #expect(
             listing.contains(
-                "Some session records could not be read, so every launch file is kept as a tombstone."
+                "Some session records could not be read, so every launch file is kept with no token in it."
             ))
+        #expect(
+            listing.contains(
+                "is kept with no token in it: overwritten with a tombstone or, for an account with no token file, left as a pick wrote it, and kept with its folders."
+            ))
+        #expect(!listing.contains("is overwritten with a tombstone that holds no token"))
         #expect(!listing.contains(secret) && !listing.contains("/l-"))
 
         let done = try cli.run(["uninstall"], stdin: "uninstall\n")
         #expect(done.status == 0, "\(output(done.stderr))")
         #expect(
             output(done.stdout).contains(
-                "Kept 1 launch files as tombstones. They hold no token, and a rerun of `agent-balancer uninstall` deletes them once nothing names them and 10 minutes have passed since this run."
+                "Kept 1 launch file, as a tombstone or as a pick wrote it. It holds no token, and a rerun of `agent-balancer uninstall` deletes it once nothing names it and 10 minutes have passed since this run."
             ))
         #expect(!output(done.stdout).contains(secret))
         #expect(
@@ -63,6 +68,14 @@ extension PersonCommandsCLITests {
         #expect(
             !FileManager.default.fileExists(
                 atPath: cli.dataRoot.appendingPathComponent("locks").path))
+    }
+
+    @Test func theHelpOfUninstallNamesTheChatsThatStay() throws {
+        let cli = try setUp(token: Canary.realShapeToken())
+        defer { cli.cleanup() }
+        let help = try LeakMatrixTests.help(["uninstall"]).split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        #expect(help.contains("Account folders, their chats and logins stay."), "\(help)")
     }
 
     @Test func uninstallShowsAPlainCountWhenEveryRecordCanBeRead() throws {
@@ -77,7 +90,7 @@ extension PersonCommandsCLITests {
         #expect(!listing.contains("other letter case"))
         #expect(
             listing.contains(
-                "\nAccount folders, every login and anything the tool did not make stay where they are. The data folder goes too when nothing is left in it.\n"
+                "\nAccount folders with their chats, every login and anything the tool did not make stay where they are. The data folder goes too when nothing is left in it.\n"
             ))
     }
 
@@ -103,11 +116,14 @@ extension PersonCommandsCLITests {
         let out = try cli.run(["uninstall"], stdin: "uninstall\n")
         #expect(out.status == 0, "\(output(out.stderr))")
         #expect(output(out.stdout).contains("\n  links: 3 listed, \(3 - gone) still in place\n"))
-        #expect(output(out.stdout).contains("Removed \(3 - gone) links. Kept \(gone) listed paths"))
+        #expect(
+            output(out.stdout).contains(
+                "Removed \(3 - gone) links. Kept \(gone) listed \(linkGone ? "path that is" : "paths that are") no longer"
+            ))
         // What the person agrees to names the one thing of theirs that moves.
         #expect(
             output(out.stdout).contains(
-                "\nAccounts whose own sessions folder goes back to its place, since their sharing ends: 1.\nAccount folders, every login and anything else the tool did not make stay where they are."
+                "\nAccounts whose own sessions folder goes back to its place, since their sharing ends: 1.\nAccount folders with their chats, every login and anything else the tool did not make stay where they are."
             ), "\(output(out.stdout))")
         #expect(!output(out.stdout).contains("earlier sessions folders"))
         #expect(try suite.hasOwnSessions(cli))
@@ -172,7 +188,7 @@ extension PersonCommandsCLITests {
         let listing = output(try cli.run(["uninstall"], stdin: "no\n").stdout)
         #expect(
             listing.contains(
-                "\nThe lease file could not be read, so every launch file is kept as a tombstone.\n"
+                "\nThe lease file could not be read, so every launch file is kept with no token in it.\n"
             ))
         #expect(!listing.contains("Some session records could not be read"))
     }
@@ -251,7 +267,7 @@ extension PersonCommandsCLITests {
         let shown = output(out.stdout)
         // The listing came before the session started; the removal read the records again.
         #expect(shown.contains("\n  launch files a session record still names: 0\n"))
-        #expect(shown.contains("Kept 1 launch files as tombstones."))
+        #expect(shown.contains("Kept 1 launch file, as a tombstone or as a pick wrote it."))
         let kept = try #require(
             JSONSerialization.jsonObject(with: Data(contentsOf: launch)) as? [String: Any])
         #expect((kept["env"] as? [String: String])?[ProtectedEnv.tokenVariable] == "invalid")
@@ -273,8 +289,33 @@ extension PersonCommandsCLITests {
         // The run deleted the config, so a rerun reads no window of 5 minutes.
         #expect(
             output(done.stdout).contains(
-                "Kept 1 launch files as tombstones. They hold no token, and a rerun of `agent-balancer uninstall` deletes them once nothing names them and 10 minutes have passed since this run."
+                "Kept 1 launch file, as a tombstone or as a pick wrote it. It holds no token, and a rerun of `agent-balancer uninstall` deletes it once nothing names it and 10 minutes have passed since this run."
             ))
+    }
+
+    @Test func uninstallEndsWithTheRerunBeforeTheBrewStepWhileLaunchFilesAreKept() throws {
+        let cli = try setUp(token: Canary.realShapeToken())
+        defer { cli.cleanup() }
+        _ = try cli.run(["run", "--print-command", "pool-a"])
+        let done = try cli.run(["uninstall"], stdin: "uninstall\n")
+        #expect(done.status == 0, "\(output(done.stderr))")
+        let last = try #require(output(done.stdout).split(separator: "\n").last)
+        #expect(
+            last
+                == "Wait 10 minutes, run `agent-balancer uninstall` again, then delete the app from Applications and run `brew uninstall agent-balancer`."
+        )
+    }
+
+    @Test func uninstallKeepsItsPlainClosingLineWhenNoLaunchFileIsKept() throws {
+        let cli = try setUp(token: Canary.realShapeToken())
+        defer { cli.cleanup() }
+        let done = try cli.run(["uninstall"], stdin: "uninstall\n")
+        #expect(done.status == 0, "\(output(done.stderr))")
+        let last = try #require(output(done.stdout).split(separator: "\n").last)
+        #expect(
+            last
+                == "Next, delete the app from Applications and run `brew uninstall agent-balancer`."
+        )
     }
 
     @Test func uninstallRefusesADataFolderThatIsALinkOrNotPrivateInsteadOfNothingToRemove() throws {
@@ -502,7 +543,7 @@ extension PersonCommandsCLITests {
         #expect(done.status == 0, "\(output(done.stderr))")
         #expect(
             output(done.stdout).contains(
-                "Kept 1 temporary files in `~/.agent-balancer/state/` that a save may still be using. Quit the menu bar app, then run `agent-balancer uninstall` again in a minute to delete them. One dated ahead of the clock goes only on a run a minute or more after that date."
+                "Kept 1 temporary file in `~/.agent-balancer/state/` that a save may still be using. Quit the menu bar app, then run `agent-balancer uninstall` again in a minute to delete it. One dated ahead of the clock goes only on a run a minute or more after that date."
             ))
         #expect(!output(done.stdout).contains("entries alone"))
         #expect(FileManager.default.fileExists(atPath: temporary.path))
@@ -511,7 +552,7 @@ extension PersonCommandsCLITests {
             [.modificationDate: Date().addingTimeInterval(-120)], ofItemAtPath: temporary.path)
         let later = try cli.run(["uninstall"], stdin: "uninstall\n")
         #expect(later.status == 0, "\(output(later.stderr))")
-        #expect(!output(later.stdout).contains("Kept 1 temporary files"))
+        #expect(!output(later.stdout).contains("Kept 1 temporary file"))
         #expect(!FileManager.default.fileExists(atPath: temporary.path))
         #expect(!FileManager.default.fileExists(atPath: cli.dataRoot.path))
     }

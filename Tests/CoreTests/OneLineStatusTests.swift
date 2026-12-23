@@ -24,10 +24,13 @@ import Testing
             + #""weekly": { "usedPercent": \#(weekly), "source": "probe" }\#(fiveHour ?? "") }"#
     }
 
-    static func snapshot(next: String?, rows: [String] = []) throws -> StatusSnapshot {
+    static func snapshot(next: String?, rows: [String] = [], generatedAt: String? = nil)
+        throws -> StatusSnapshot
+    {
         let tail = next.map { #", "next": \#($0)"# } ?? ""
+        let stamp = generatedAt.map { #", "generatedAt": "\#($0)""# } ?? ""
         let text =
-            #"{ "schemaVersion": 1, "accounts": [ \#(rows.joined(separator: ", ")) ]\#(tail) }"#
+            #"{ "schemaVersion": 1, "accounts": [ \#(rows.joined(separator: ", ")) ]\#(tail)\#(stamp) }"#
         guard case .loaded(let snapshot) = StatusSnapshot.parse(Data(text.utf8)) else {
             throw Unparsed()
         }
@@ -35,7 +38,14 @@ import Testing
     }
 
     static func line(next: String?, rows: [String] = []) throws -> String {
-        try OneLineStatus.text(.loaded(snapshot(next: next, rows: rows)))
+        try OneLineStatus.text(.loaded(snapshot(next: next, rows: rows)), now: Date())
+    }
+
+    /// The line for a status saved at `savedAt`, read at `now`.
+    static func line(savedAt: String, now: Date) throws -> String {
+        let rows = [Self.row("main", weekly: "41", five: "18")]
+        let status = try snapshot(next: next("main", nil), rows: rows, generatedAt: savedAt)
+        return try OneLineStatus.text(.loaded(status), now: now)
     }
 
     static func refusal(_ body: () throws -> String) -> String? {
@@ -47,6 +57,18 @@ import Testing
         } catch {
             return "\(error)"
         }
+    }
+
+    @Test func aLineFromAnOldStatusSaysHowOldItIs() throws {
+        let saved = "2026-12-14T12:00:00Z"
+        let base = try #require(SnapshotDates.parse(saved))
+        let plain = "next: main week 41.0% 5h 18.0% | next for fable: none"
+        #expect(
+            try Self.line(savedAt: saved, now: base.addingTimeInterval(26 * 3_600))
+                == plain + " | 26 h old")
+        #expect(try Self.line(savedAt: saved, now: base.addingTimeInterval(119 * 60)) == plain)
+        #expect(try Self.line(savedAt: saved, now: base.addingTimeInterval(7_200)) == plain)
+        #expect(try Self.line(savedAt: saved, now: base.addingTimeInterval(-3_600)) == plain)
     }
 
     @Test func theLineNamesBothNextAccountsAndTheUseOfTheFirst() throws {
@@ -147,14 +169,15 @@ import Testing
 
     @Test func eachStatusTheLineCannotShowSaysWhatToRun() throws {
         #expect(
-            Self.refusal { try OneLineStatus.text(.missing) }
+            Self.refusal { try OneLineStatus.text(.missing, now: Date()) }
                 == "No status is saved yet. Run agent-balancer status to save one.")
         #expect(
-            Self.refusal { try OneLineStatus.text(.newerSchema(2)) }
+            Self.refusal { try OneLineStatus.text(.newerSchema(2), now: Date()) }
                 == "The status file is newer than this tool reads. Update agent-balancer.")
         #expect(
             Self.refusal {
-                try OneLineStatus.text(.unreadable("The status file could not be read."))
+                try OneLineStatus.text(
+                    .unreadable("The status file could not be read."), now: Date())
             }
                 == "The status file could not be read. Run agent-balancer status to save it again.")
         #expect(

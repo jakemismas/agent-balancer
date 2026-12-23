@@ -13,7 +13,9 @@ import Testing
         ["config", "set", "refresh.backgroundMinutes", "30"], ["link", "pool-a"],
         ["unlink", "pool-a"], ["verify", "pool-a"], ["refresh"], ["pick", "--json"],
         ["status", "--cached"], ["events"], ["history"], ["add", "pool-b"], ["login", "pool-a"],
-        ["remove", "pool-a"], ["run", "--print-command", "pool-a"], ["uninstall"],
+        ["remove", "pool-a"], ["run", "--print-command", "pool-a"],
+        ["run", "--report-limit", "pool-a"],
+        ["uninstall"],
         ["share-sessions", "pool-a", "on"],
     ]
 

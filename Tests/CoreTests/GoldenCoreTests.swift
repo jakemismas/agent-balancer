@@ -84,7 +84,8 @@ import Testing
         let built = StatusBuilder.build(
             config: Config(accounts: accounts), readings: readings, previous: CurrentFile(),
             observations: StatusObservations(), sessions: .empty, tokens: [:],
-            launchExists: { _ in true }, launchUnchecked: { _ in false }, now: now)
+            launchExists: { _ in true }, launchUnchecked: { _ in false }, now: now,
+            settingsFile: statusFileShown)
         let data = try StatusDocument.encoder().encode(built.document)
         check("status", String(decoding: data, as: UTF8.self) + "\n")
     }

@@ -40,6 +40,23 @@ import Testing
         #expect(fast == full, "\(note)")
     }
 
+    /// Lines before the time a reading was dropped count for nothing, in both reads.
+    @Test func linesBeforeTheDropAreLeftOutByBothReads() {
+        let from = now.addingTimeInterval(-9 * Self.day)
+        let lines = [
+            encoded(ago: 20 * Self.day, five: true), encoded(ago: 12 * Self.day, five: true),
+            encoded(ago: 8.5 * Self.day), encoded(ago: 3 * Self.day),
+            encoded(ago: 9 * Self.day + 0.4).replacingOccurrences(of: "Z\"", with: "+00:00\""),
+        ]
+        let bytes = data(lines)
+        let fast = FiveHourSuggestion.evaluate(account: account, data: bytes, now: now, from: from)
+        let full = FiveHourSuggestion.evaluate(
+            account: account, lines: ReadingHistory.parse(bytes).lines, now: now, from: from)
+        #expect(fast == full)
+        #expect(fast?.since == now.addingTimeInterval(-8.5 * Self.day))
+        #expect(FiveHourSuggestion.evaluate(account: account, data: bytes, now: now) == nil)
+    }
+
     @Test func gridOfHistoriesGivesTheFullParsesAnswer() {
         let spans: [TimeInterval] = [
             0, 6 * Self.day, 7 * Self.day - 1, 7 * Self.day, 7 * Self.day + 1, 20 * Self.day,

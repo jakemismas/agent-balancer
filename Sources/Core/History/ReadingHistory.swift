@@ -66,7 +66,8 @@ public struct HistoryAppend: Equatable, Sendable {
     public var dropped: Int
 }
 
-/// The readings over time. The status rebuild is the only writer and holds the history lock.
+/// The readings over time. The status rebuild writes it under the history lock, and so does a check
+/// that notes a reply it refused for lacking a 5-hour window (`NoLimitDetection.note`).
 public struct ReadingHistory: Sendable {
     /// At least this long between two lines of one account unless its state changed.
     public static let minimumGap: TimeInterval = 900
@@ -110,6 +111,53 @@ public struct ReadingHistory: Sendable {
         return (lines, cut, unreadable)
     }
 
+    /// Calls `visit` for each non-empty line of `data`, newest first, with the decoded line or nil
+    /// when it does not parse. The walk ends when `visit` returns true.
+    static func walkBack(_ data: Data, visit: (HistoryLine?) -> Bool) {
+        let decoder = EventLog.decoder()
+        data.withUnsafeBytes { whole in
+            var end = whole.count
+            while end > 0 {
+                var start = end
+                while start > 0 && whole[start - 1] != 0x0A { start -= 1 }
+                defer { end = max(0, start - 1) }
+                guard end > start else { continue }
+                let decoded = try? BoundedJSON.decode(
+                    HistoryLine.self,
+                    from: Data(
+                        String(
+                            decoding: UnsafeRawBufferPointer(rebasing: whole[start..<end]),
+                            as: UTF8.self
+                        ).utf8), using: decoder)
+                if visit(decoded?.isSound == true ? decoded : nil) { return }
+            }
+        }
+    }
+
+    /// The newest line of `accountKey` in `data`, found from the end. `decoded` counts the lines
+    /// decoded on the way.
+    static func lastLine(accountKey: String, data: Data?, decoded: inout Int) -> HistoryLine? {
+        guard let data, !data.isEmpty else { return nil }
+        var found: HistoryLine?
+        var count = 0
+        walkBack(data) { line in
+            count += 1
+            guard let line, line.accountKey == accountKey else { return false }
+            found = line
+            return true
+        }
+        decoded = count
+        return found
+    }
+
+    /// `lastLine` over the label's file.
+    func lastLine(label: String, accountKey: String, decoded: inout Int) throws -> HistoryLine? {
+        guard ConfigValidator.isValidLabel(label) else { return nil }
+        let data = try reader.read(
+            folders: Self.folders, name: Self.fileName(label), limit: Self.readLimit)
+        return Self.lastLine(accountKey: accountKey, data: data, decoded: &decoded)
+    }
+
     /// Appends one line to a label's file, unless the file's last line already holds the same
     /// reading for the same account, so a rebuild that runs again after a failed step never
     /// writes a line twice. A last line that does not parse is cut off first: the file is
@@ -133,7 +181,7 @@ public struct ReadingHistory: Sendable {
             try writer.put(whole + encoded, folders: Self.folders, name: name)
             return HistoryAppend(wrote: !repeated, dropped: parsed.unreadable)
         }
-        if !repeated { try writer.append(encoded, folders: Self.folders, name: name) }
+        if !repeated { try writer.append(encoded, folders: Self.folders, name: name, synced: true) }
         return HistoryAppend(wrote: !repeated, dropped: 0)
     }
 

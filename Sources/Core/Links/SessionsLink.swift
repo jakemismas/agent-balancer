@@ -133,7 +133,10 @@ public struct SessionsLink: Sendable {
             found = .ownFolder
         case .other:
             guard let entry = entry(for: label), hooks.isIntact(entry) else {
-                throw ToolError(Messages.sessionsInTheWay(label))
+                throw ToolError(
+                    hasOtherLink(label)
+                        ? Messages.sessionsLinkInTheWay(label, replaced: entry(for: label) != nil)
+                        : Messages.sessionsInTheWay(label))
             }
             found = .oldLink(entry)
         }
@@ -252,6 +255,14 @@ public struct SessionsLink: Sendable {
         return target != entry(for: label)?.target
     }
 
+    /// What `verify` and `doctor` say of a link that no list names, or nil. A refused folder says
+    /// so itself.
+    public func unlistedNote(_ label: String) -> String? {
+        guard hasOtherLink(label), FolderPaths.refusalIfAny(context: context, label: label) == nil
+        else { return nil }
+        return Messages.sessionsLinkNotListed(label, replaced: entry(for: label) != nil)
+    }
+
     /// Takes the listed link out, puts the newest folder set aside back when nothing has its
     /// place, and forgets the entry last. The caller holds the links lock and made the check of
     /// the live sessions.
@@ -325,7 +336,12 @@ public struct SessionsLink: Sendable {
     /// Code keeps a session's record by its path, so a folder that changes under a session loses it.
     public func requireIdle(_ label: String, _ sessions: SessionsSnapshot? = nil) throws {
         let found = sessions ?? SessionsReader.read(context: context)
-        guard found.clean else { throw ToolError(Messages.sessionRecordsUnclean) }
+        // The account's own records and the default folder's, which it shares or is about to.
+        guard found.isClean(for: label), found.isClean(for: nil), found.isJudged(for: label),
+            found.isJudged(for: nil)
+        else {
+            throw ToolError(Messages.sessionRecordsUnclean)
+        }
         try requireNoneLive(label, found)
     }
 
@@ -348,11 +364,30 @@ public struct SessionsLink: Sendable {
         guard live.isEmpty else { throw ToolError(Messages.sessionsLive(label, live)) }
     }
 
-    /// `requireIdle` for each account with a link in place, for `uninstall`, which a session
-    /// record it cannot read does not stop.
+    /// The line for chats that run on the accounts `labels` while their links go, or nil. A chat
+    /// that only may run there, or a record that cannot be read, says "may run". Nothing refuses.
+    public static func chatsLoseLinks(
+        _ labels: [String], _ sessions: SessionsSnapshot, named: Bool
+    ) -> String? {
+        let all = sessions.live + sessions.ended
+        let running = Set(all.filter { $0.folderLabel.map(labels.contains) ?? false }.map(\.id))
+        let unsure = all.contains { session in
+            !running.contains(session.id) && labels.contains { session.mayRun(on: $0) }
+        }
+        let unreadable = labels.contains { !sessions.isClean(for: $0) }
+        return Messages.chatsLoseLinks(
+            place: named ? labels.first : nil, running: running.count, unsure: unsure,
+            unreadable: unreadable)
+    }
+
+    /// `requireIdle` for each account with a link in place or a folder to put back, for
+    /// `uninstall`, which a session record it cannot read does not stop.
     func requireNoneLive(_ sessions: SessionsSnapshot) throws {
-        for entry in hooks.listedSessionsLinks() where hooks.isIntact(entry) {
-            if let label = owner(of: entry) { try requireNoneLive(label, sessions) }
+        for entry in hooks.listedSessionsLinks() {
+            guard let label = owner(of: entry),
+                hooks.isIntact(entry) || (try? folderToPutBack(label)) != nil
+            else { continue }
+            try requireNoneLive(label, sessions)
         }
     }
 

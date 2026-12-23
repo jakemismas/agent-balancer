@@ -31,7 +31,8 @@ import Testing
               "command": "agent-balancer config set lab no-limit five_hour" },
             """ : ""
         return """
-            { "label": "lab", "email": "lab@example.com", "role": "pool", "state": "ok",
+            { "label": "lab", "email": "lab@example.com", "role": "\(suggestion ? "main" : "pool")",
+              "state": "ok",
               \(sign) \(warn) \(hint)
               "weekly": { "usedPercent": 41, "resetsAt": "2026-11-12T02:00:00Z", "source": "probe" },
               "readingsAge": \(stale ? 20000 : 60), "inUse": { "count": 0, "sessions": [] } }
@@ -143,7 +144,8 @@ import Testing
         }
         let hinted = Self.height(
             try Self.row(Self.account(level: nil, suggestion: true, warning: false)))
-        #expect(hinted > plain && hinted - plain <= 40, "hint \(hinted - plain)")
+        // The hint is a help tag only, so it adds no height.
+        #expect(hinted == plain, "hint \(hinted - plain)")
     }
 
     @MainActor @Test func aSignInNoteWithNoCommandOffersNoStepsButton() throws {
@@ -154,16 +156,19 @@ import Testing
         #expect(open == note)
     }
 
-    @MainActor @Test func theHintDrawsItsLineAndItsCopyButtonThroughTheCopySeam() throws {
+    @MainActor @Test func theHintDrawsItsLineWithAHelpTagAndNoCopyButton() throws {
         let row = try AppSurfaceTests.source("RowView.swift")
         let folded = ColorSchemeTests.folded(row)
-        #expect(
-            folded.contains(
-                "CopyChip(text: hint.command, what: \"command\", copy: copy, outlined: true)"))
-        #expect(folded.contains(".accessibilityHint(hint.rowText)"))
-        #expect(folded.contains(#".help(model.fiveHourHint?.rowText ?? "")"#))
+        let line = try #require(
+            AppSurfaceTests.block(after: "private func fiveHourNote(", in: folded))
+        #expect(!line.contains("CopyChip("))
+        #expect(folded.contains(#".help(help ?? model.fiveHourHint?.rowHelp ?? "")"#))
         let model = try Self.row(Self.account(level: nil, suggestion: true, warning: false))
         #expect(model.fiveHourHint?.rowText == "No 5-hour limit seen since Nov 20")
+        #expect(
+            model.fiveHourHint?.rowHelp
+                == "No 5-hour limit seen since Nov 20. If the plan has none, set that in Manage accounts."
+        )
     }
 
     // MARK: Manage accounts

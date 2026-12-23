@@ -19,9 +19,11 @@ import Testing
     }
 
     /// The Show or Hide steps buttons a row draws, its sign-in line's included.
-    static func stepsButtons(_ model: RowModel, open: Bool) -> [ChromeButton] {
+    static func stepsButtons(
+        _ model: RowModel, open: Bool, say: @escaping (String) -> Void = { _ in }
+    ) -> [ChromeButton] {
         let row = RowView(
-            model: model, palette: Palette.of(.light), copy: { _ in }, stepsOpen: open)
+            model: model, palette: Palette.of(.light), copy: { _ in }, stepsOpen: open, say: say)
         var buttons = found(ChromeButton.self, in: row.body)
         for note in found(SignInNoteView.self, in: row.body) {
             buttons += found(ChromeButton.self, in: note.body)
@@ -87,6 +89,40 @@ import Testing
                     )
                 }
             }
+        }
+    }
+
+    /// Pressing the button tells VoiceOver what changed, in the new state's words; nothing is said
+    /// before the press, and a row drawn open says the steps are hidden.
+    @Test func pressingTheButtonSaysTheNewStateOfTheStepsForItsAccount() throws {
+        for level in ["notice", "warning", "error"] {
+            let model = try SignInRowLookTests.row(SignInRowLookTests.account(level: level))
+            let steps = try #require(model.signIn?.steps)
+            for open in [false, true] {
+                var said: [String] = []
+                let buttons = Self.stepsButtons(model, open: open) { said.append($0) }
+                let what = "\(level) \(open ? "open" : "closed")"
+                try #require(buttons.count == 1, Comment(rawValue: what))
+                #expect(said.isEmpty, Comment(rawValue: what))
+                buttons[0].action()
+                let words = open ? "Steps hidden for lab" : "3 steps shown for lab"
+                #expect(steps.steps.count == 3, Comment(rawValue: what))
+                #expect(said == [words], Comment(rawValue: what))
+            }
+        }
+        for open in [false, true] {
+            var said: [String] = []
+            let model = try #require(
+                try FiveHourMeterLookTests.models(
+                    FiveHourMeterLookTests.status([
+                        Self.errorAccount("pool-c", code: "login_rejected")
+                    ])
+                ).first)
+            let buttons = Self.stepsButtons(model, open: open) { said.append($0) }
+            try #require(buttons.count == 1)
+            buttons[0].action()
+            let tail = open ? "hidden for pool-c" : "shown for pool-c"
+            #expect(said.count == 1 && said[0].hasSuffix(tail))
         }
     }
 

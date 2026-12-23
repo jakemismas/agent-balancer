@@ -26,6 +26,7 @@ struct ConfigCommand: ParsableCommand {
             if config.antigravity.enabled {
                 print("\(AntigravitySettings.enabledKey): true (default false)")
             }
+            for line in ConfigCommand.settingLines(config) { print(line) }
             for name in config.tasks.keys.sorted() {
                 let engines = (config.tasks[name] ?? []).map { Display.safe($0) }
                 print("task.\(Display.safe(name)): \(engines.joined(separator: ", "))")
@@ -35,13 +36,19 @@ struct ConfigCommand: ParsableCommand {
                 print("  kind: \(Display.safe(a.kind))")
                 print("  role: \(Display.safe(a.role))")
                 if emails, let tier = a.expectedPlanTier { print("  plan: \(Display.safe(tier))") }
+                if emails,
+                    let seen = PlanChange.seen(
+                        for: a, in: PlanChange.lastCheck(of: a, context: context))
+                {
+                    print("  plan at the last sign-in check: \(Display.safe(seen))")
+                }
                 if emails, let email = a.email { print("  email: \(Display.safe(email))") }
                 if let ends = a.endsAt {
                     print("  ends: \(Display.safe(String(describing: ends)))")
                 }
                 if a.endingSoon == true { print("  ending-soon: true") }
-                if let names = a.noLimit {
-                    print("  no-limit: \(Display.safe(names.joined(separator: ", ")))")
+                if a.resolvedEngine == Engine.claude {
+                    print("  no-limit: \(NoLimitDetection.summary(of: a, context: context))")
                 }
                 if let reserve = a.reserve { print("  reserve: \(reserve.summary)") }
                 if a.resolvedEngine == Engine.claude {
@@ -54,15 +61,64 @@ struct ConfigCommand: ParsableCommand {
         }
     }
 
+    /// One line for each saved setting the lines of `show` leave out, with its default. They come
+    /// from the encoded registry, so a key added later is never forgotten.
+    static func settingLines(_ config: Config) -> [String] {
+        func sections(_ config: Config) -> [String: [String: Any]]? {
+            guard let data = try? JSONEncoder().encode(config) else { return nil }
+            let top = (try? BoundedJSON.object(data)) as? [String: Any]
+            return top?.compactMapValues { $0 as? [String: Any] }
+        }
+        func text(_ value: Any?) -> String {
+            switch value {
+            case let list as [Any]:
+                return list.isEmpty ? "none" : list.map { text($0) }.joined(separator: ", ")
+            case let number as NSNumber:
+                return CFGetTypeID(number) == CFBooleanGetTypeID()
+                    ? (number.boolValue ? "true" : "false") : number.stringValue
+            case let string as String: return Display.safe(string)
+            default: return "none"
+            }
+        }
+        let printed: Set<String> = [
+            "probe.safeMode", "refresh.backgroundMinutes", "menu.showFable",
+        ]
+        guard let saved = sections(config), let defaults = sections(Config(accounts: []))
+        else { return [] }
+        var lines: [String] = []
+        for section in [
+            "probe", "refresh", "fable", "picker", LaunchFiles.configKey, "history", "menu",
+        ] {
+            let values = saved[section] ?? [:]
+            for key in values.keys.sorted() where !printed.contains("\(section).\(key)") {
+                lines.append(
+                    "\(section).\(key): \(text(values[key])) (default \(text(defaults[section]?[key])))"
+                )
+            }
+        }
+        return lines
+    }
+
     struct Validate: ParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "validate", abstract: "Check the registry against the rules.")
 
         func run() throws {
             let context = try ToolContext.current()
-            _ = try ConfigStore(context: context).loadRequired()
+            let config = try ConfigStore(context: context).loadRequired()
+            if let problem = ConfigCommand.sharedKeyProblem(config) { throw ToolError(problem) }
             print("Config is valid.")
         }
+    }
+
+    /// Accounts that share an `accountKey`. Only `validate` and `doctor` look, because a check
+    /// in the loader would stop every command and every pick.
+    static func sharedKeyProblem(_ config: Config) -> String? {
+        for account in config.accounts {
+            let sharing = config.accounts.filter { $0.accountKey == account.accountKey }
+            if sharing.count > 1 { return Messages.accountKeyShared(sharing.map(\.label)) }
+        }
+        return nil
     }
 
     struct SetMain: ParsableCommand {
@@ -77,7 +133,10 @@ struct ConfigCommand: ParsableCommand {
             // Under the pick lock, so the role never changes while `remove` checks it and deletes.
             let config = try TokenAccounts.updateConfig(context: context, backup: true) { config in
                 guard let index = config.accounts.firstIndex(where: { $0.label == label }) else {
-                    throw ToolError("No account is labelled '\(Display.safe(label))'.")
+                    throw ToolError(Messages.noAccountLabelled(label))
+                }
+                guard config.accounts[index].resolvedEngine == Engine.claude else {
+                    throw ToolError(Messages.appliesOnlyToClaude("set-main"))
                 }
                 config.accounts[index].role = Role.main
                 if config.accounts[index].reserve == nil {
@@ -110,7 +169,7 @@ struct ConfigCommand: ParsableCommand {
             try Shared.requireOwnTerminal(context)
             try TokenAccounts.updateConfig(context: context, backup: true) { config in
                 guard let index = config.accounts.firstIndex(where: { $0.label == label }) else {
-                    throw ToolError("No account is labelled '\(Display.safe(label))'.")
+                    throw ToolError(Messages.noAccountLabelled(label))
                 }
                 config.accounts[index].role = Role.pool
                 config.accounts[index].reserve = nil
@@ -128,13 +187,21 @@ struct ConfigCommand: ParsableCommand {
                 config set <label> email|ends|ending-soon|label|no-limit <value>
                 config set <label> fable-launches true|false
                 config set <label> model-group <name>|none
+                config set <label> plan <plan>
                 config set refresh.backgroundMinutes <n>
                 config set menu.showFable true|false
                 config set antigravity.enabled true|false
                 config set task.<name> claude,codex
                 An account keeps one end marker: `ends <date>` clears ending-soon, `ending-soon
                 true` clears the date, and `ends none` clears both. `no-limit five_hour` says the
-                account's plan has no 5-hour limit; `no-limit none` takes it back.
+                account's plan has no 5-hour limit; `no-limit none` says it has one, so the tool
+                never guesses otherwise; `no-limit auto`, the default, lets the tool decide from
+                the readings of a pool account.
+                `plan <plan>` accepts a changed plan: name the plan of the last sign-in check, which
+                `config show --emails` prints beside the recorded one. The account expects that plan
+                from then on, and its stored reading is deleted, because the old plan gave it.
+                `plan none` forgets the recorded plan after a check that read no plan; the next
+                check that reads one records it.
                 `fable-launches true|false` says whether `pick` may give a Claude Code account a
                 Fable launch; with neither, the main account takes none and a pool account may.
                 Antigravity is not verified with a real account yet and is off until
@@ -146,17 +213,65 @@ struct ConfigCommand: ParsableCommand {
         @Argument(parsing: .remaining) var words: [String] = []
 
         func run() throws {
+            let started = Date()
             let context = try ToolContext.current()
             try Shared.requireOwnTerminal(context)
             var lines: [String] = []
             var observations = StatusObservations()
             // Under the pick lock like every registry writer, so an add, remove or role change
             // saved at the same moment is kept and a remove never sees a rename half way.
-            let changed = try TokenAccounts.changeAccount(context: context, label: words.first) {
-                config in
-                lines = try Self.change(words, in: &config)
+            var changed: TokenAccounts.AccountChange?
+            var planLocks: [FileLock] = []
+            var putBack: (() -> Bool)?
+            // An accepted plan waits for a long check of the account with no lock held, and only
+            // briefly under the pick lock, so the button answers in its own time and no launch
+            // waits behind it. The order stays the pick lock, then the probe lock.
+            let planEnds =
+                DispatchTime.now().uptimeNanoseconds
+                + UInt64(TokenAccounts.freeProbeLockWaitSeconds * 1e9)
+            while changed == nil {
+                do {
+                    changed = try TokenAccounts.changeAccount(
+                        context: context, label: words.first
+                    ) { config in
+                        let plan = words.count == 3 && words[1] == Self.plan
+                        let seen =
+                            plan
+                            ? config.account(words[0]).flatMap {
+                                PlanChange.lastCheck(of: $0, context: context)
+                            } : nil
+                        lines = try Self.change(words, in: &config, seen: seen)
+                        guard plan else { return }
+                        // One reading never lowers a stored use, so a reading of the old plan would
+                        // judge the new one until a second lower reading or the reset.
+                        planLocks = try TokenAccounts.takeProbeLocks(
+                            context: context, labels: [words[0]], config: config,
+                            wait: TokenAccounts.underPickProbeLockWaitSeconds)
+                        putBack = try ReadingStore(context: context).deleteBeforeChange(
+                            label: words[0])
+                        observations.readingDropped = [words[0]]
+                    }
+                } catch let error as ToolError
+                    where words.count == 3 && words[1] == Self.plan
+                    && error.message == TokenAccounts.probeLockBusy(words[0])
+                {
+                    let now = DispatchTime.now().uptimeNanoseconds
+                    guard now < planEnds,
+                        try TokenAccounts.probeLockFree(
+                            context: context, label: words[0],
+                            wait: Double(planEnds - now) / 1e9)
+                    else { throw error }
+                } catch {
+                    // A plan that was not saved leaves its reading where it was.
+                    if let putBack, putBack() { observations.readingDropped = [] }
+                    if !observations.readingDropped.isEmpty {
+                        Shared.rebuildStatus(context, observations: observations)
+                    }
+                    throw error
+                }
             }
-            for lock in changed.probeLocks { lock.release() }
+            guard let changed else { return }
+            for lock in planLocks + changed.probeLocks { lock.release() }
             let config = changed.config
             let signInChanged = changed.signInChanged != nil
             if let label = changed.signInChanged { observations.readingDropped = [label] }
@@ -165,17 +280,32 @@ struct ConfigCommand: ParsableCommand {
             defer { Shared.rebuildStatus(context, observations: observations) }
             // A rename saved with a step left over says so and exits 1.
             if let unfinished = changed.unfinished { throw ToolError(unfinished) }
-            // A new email is checked as `status` checks it, since no check of the old one counts.
+            // A new email is checked as `status` checks it, since no check of the old one counts, and
+            // an accepted plan is checked so that the row no longer shows the change.
             // Another engine's sign-in is its own program's, so Claude Code never checks it.
-            if words.count == 3, words[1] == "email", let account = config.account(words[0]),
+            if words.count == 3, ["email", Self.plan].contains(words[1]),
+                let account = config.account(words[0]),
                 account.resolvedEngine == Engine.claude,
                 let handler = AccountKinds.handler(for: account.kind)
             {
-                let check = handler.check(
-                    account: account, runner: ProviderSeam.make(context: context).runner,
-                    now: Date())
-                let observation = AuthObservation(check)
+                let began = Date()
+                // The menu ends this command at 120 seconds: 55 + 20 + 2 + 2 + 30 for the rebuild.
+                let end = CommandDeadline.end(
+                    context: context, started: started,
+                    seconds: CommandDeadline.signInCheckSeconds)
+                let check = ChildDeadline.within(until: end) {
+                    handler.check(
+                        account: account, runner: ProviderSeam.make(context: context).runner,
+                        now: began)
+                }
+                let observation = AuthObservation(check, now: began)
                 observations.auth[account.label] = observation
+                if let issue = observation.error {
+                    print(Shared.line(issue))
+                    if words[1] == "email", issue.code == .wrongAccount {
+                        print(LoginCommand.wrongEmail(account.label))
+                    }
+                }
                 // The first check that places the new sign-in fixes the plan it is expected to keep.
                 if signInChanged, account.expectedPlanTier == nil, observation.seen == .signedIn,
                     let tier = check.planTier
@@ -188,6 +318,7 @@ struct ConfigCommand: ParsableCommand {
 
         static let taskPrefix = "task."
         static let fableLaunches = "fable-launches"
+        static let plan = "plan"
 
         /// `task.<name> claude,codex`: the engines a task may use, in the person's order. `none`
         /// takes the task back.
@@ -220,8 +351,11 @@ struct ConfigCommand: ParsableCommand {
             return ["Task '\(name)' uses \(engines.joined(separator: ", "))."]
         }
 
-        /// Applies one change to `config` and returns the lines to print.
-        static func change(_ words: [String], in config: inout Config) throws -> [String] {
+        /// Applies one change to `config` and returns the lines to print. `seen` is what the last
+        /// checks of the account recorded, for a change of its plan.
+        static func change(
+            _ words: [String], in config: inout Config, seen: CurrentEntry? = nil
+        ) throws -> [String] {
             if words.count == 2, words[0] == "refresh.backgroundMinutes" {
                 guard let minutes = Int(words[1]), (1...ConfigLimits.spanMinutes).contains(minutes)
                 else {
@@ -260,36 +394,38 @@ struct ConfigCommand: ParsableCommand {
             ]
             guard words.count == 3, !globalKeys.contains(words[0]) else {
                 throw ToolError(
-                    "Usage: config set <label> email|ends|ending-soon|label|no-limit <value>, or config set <label> fable-launches true|false, or config set <label> model-group <name>|none, or config set refresh.backgroundMinutes <n>, or config set menu.showFable true|false, or config set antigravity.enabled true|false, or config set task.<name> claude,codex."
+                    "Usage: config set <label> email|ends|ending-soon|label|no-limit <value>, or config set <label> fable-launches true|false, or config set <label> model-group <name>|none, or config set <label> plan <plan>, or config set refresh.backgroundMinutes <n>, or config set menu.showFable true|false, or config set antigravity.enabled true|false, or config set task.<name> claude,codex."
                 )
             }
             let label = words[0]
             let field = words[1]
             let value = words[2]
             guard let index = config.accounts.firstIndex(where: { $0.label == label }) else {
-                throw ToolError("No account is labelled '\(Display.safe(label))'.")
+                throw ToolError(Messages.noAccountLabelled(label))
             }
             var account = config.accounts[index]
             var cleared: String?
             var forgotten: String?
             switch field {
             case "email":
-                guard value.contains("@"), !value.contains(" ") else {
-                    throw ToolError("That is not an email address.")
-                }
+                try AddCommand.requireUsableEmail(
+                    value, in: config, forLabel: label, engine: account.resolvedEngine)
                 let old = account
                 account.email = value
                 // A plan recorded for the old sign-in says nothing about the new one.
                 if TokenAccounts.changesSignIn(from: old, to: account) {
                     account.expectedPlanTier = nil
-                    if account.noLimit != nil { forgotten = "no-limit" }
+                    if account.noLimit != nil || account.detectNoLimit != nil {
+                        forgotten = "no-limit"
+                    }
                     account.noLimit = nil
+                    account.detectNoLimit = nil
                 }
             case "ends":
                 if value != "none" {
                     guard ConfigValidator.isTodayOrLater(value) else {
                         throw ToolError(
-                            "ends must be today or a later date like 2026-12-31, or none.")
+                            "ends must be YYYY-MM-DD, today or later, or none.")
                     }
                 }
                 if account.endingSoon == true { cleared = "ending-soon" }
@@ -310,7 +446,7 @@ struct ConfigCommand: ParsableCommand {
                 // A token account's files carry its label, so a rename would strand the token.
                 guard account.kind != Kind.token else {
                     throw ToolError(
-                        "A token account cannot be renamed. Run `agent-balancer remove \(Display.safe(label))`, then `agent-balancer add \(Display.safe(value))` and `agent-balancer login \(Display.safe(value))`."
+                        "A token account cannot be renamed. Run `agent-balancer remove \(Display.safe(label))`, then `agent-balancer add \(Display.typed(value))` and `agent-balancer login \(Display.typed(value))`."
                     )
                 }
                 // A rename would leave the folder, with its sign-in and links, under the old name.
@@ -321,11 +457,11 @@ struct ConfigCommand: ParsableCommand {
                 }
                 guard ConfigValidator.isValidLabel(value) else {
                     throw ToolError(
-                        "Label '\(Display.safe(value))' is not valid. Use 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit."
+                        "Label '\(Display.typed(value))' is not valid. Use 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit."
                     )
                 }
                 guard config.account(value) == nil || value == label else {
-                    throw ToolError("Label '\(Display.safe(value))' is already used.")
+                    throw ToolError("Label '\(Display.typed(value))' is already used.")
                 }
                 account.label = value
             case "model-group":
@@ -350,18 +486,32 @@ struct ConfigCommand: ParsableCommand {
                     throw ToolError("fable-launches must be true or false.")
                 }
                 account.fable = AccountFable(allowLaunches: value == "true")
-            case "no-limit":
+            case Self.plan:
                 if value == "none" {
+                    try PlanChange.requireNotRead(for: account, in: seen)
+                    account.expectedPlanTier = nil
+                } else {
+                    try PlanChange.requireSeen(value, for: account, in: seen)
+                    account.expectedPlanTier = value
+                }
+            case "no-limit":
+                // `none` is a key of its own, because the released 1.5.0 refuses an empty list.
+                if value == "auto" {
                     account.noLimit = nil
+                    account.detectNoLimit = nil
+                } else if value == "none" {
+                    account.noLimit = nil
+                    account.detectNoLimit = false
                 } else if WindowName.mayHaveNoLimit.contains(value) {
                     account.noLimit = [value]
+                    account.detectNoLimit = nil
                 } else {
                     let names = WindowName.mayHaveNoLimit.sorted().joined(separator: ", ")
-                    throw ToolError("no-limit must be \(names) or none.")
+                    throw ToolError("no-limit must be \(names), none or auto.")
                 }
             default:
                 throw ToolError(
-                    "Unknown field '\(Display.safe(field))'. Use email, ends, ending-soon, label, no-limit or fable-launches. An Antigravity account also takes model-group."
+                    "Unknown field '\(Display.typed(field))'. Use email, ends, ending-soon, label, no-limit or fable-launches. An Antigravity account also takes model-group. An account whose plan changed also takes plan."
                 )
             }
             config.accounts[index] = account
@@ -370,7 +520,18 @@ struct ConfigCommand: ParsableCommand {
                 lines.append("Also cleared \(cleared): an account keeps one end marker.")
             }
             if let forgotten {
-                lines.append("Also cleared \(forgotten): it was set for the old sign-in.")
+                lines.append(
+                    "Also cleared \(forgotten): it was set for the old sign-in. The tool decides it again from the readings of the new one."
+                )
+            }
+            if field == Self.plan, account.noLimit != nil || account.detectNoLimit != nil {
+                let safe = Display.safe(label)
+                let command = "agent-balancer config set \(safe) no-limit"
+                lines.append(
+                    account.noLimit != nil
+                        ? "no-limit is still set for '\(safe)'. If the new plan has a 5-hour limit, run `\(command) none`, or `no-limit auto` to let the tool decide from the readings."
+                        : "no-limit is still none for '\(safe)'. If the new plan has no 5-hour limit, run `\(command) auto` to let the tool decide from the readings."
+                )
             }
             return lines
         }

@@ -73,7 +73,9 @@ extension TokenAccountsCLITests {
         // The picks saved the settings verdict that `run` relies on.
         let run = try cli.run(["run", "lab", "--print-command"])
         #expect(run.status == 1)
-        #expect(String(decoding: run.stderr, as: UTF8.self).contains(Messages.probeLoginRejected))
+        #expect(
+            String(decoding: run.stderr, as: UTF8.self).contains(
+                Messages.folderLoginRejected("lab")))
         #expect(try tokenProbeRuns(cli, "lab") == probes)
     }
 
@@ -98,6 +100,8 @@ extension TokenAccountsCLITests {
             "limitedUntil", "lastReadingAt", "authError", "probeError", "planTier",
             "loginExpiresAt", "endedByPlan", "expiringNotified", "historyAt", "historySignature",
             "possibleDuplicateOf", "signInCheck", "emailDigest", "rejectedTokenStamp",
+            "probeErrorAt",
+            "newSignInAt", "adviceFrom",
         ]
         #expect(Set(entry.keys).isSubset(of: fields))
         // The durable record: its schema version and its records by label, as this version wrote.
@@ -338,6 +342,17 @@ extension TokenAccountsCLITests {
             try FileManager.default.removeItem(
                 at: cli.dataRoot.appendingPathComponent("state/current.json"))
             #expect(try labRejectionRecorded(cli))
+        }
+        // A new token whose first check fails for another reason shows no working check, so the
+        // rejection of the token it replaced stands.
+        try cli.fake("probe-for-lab.jsonl", try probeAnswer(cli, "no_event.jsonl"))
+        try cli.fake("setup-token.out", Canary.realShapeToken() + "\n")
+        #expect(try cli.run(["login", "lab"]).status == 1)
+        if statusFileGone {
+            try expectLabKeptOut(cli)
+        } else {
+            let shown = try row(cli, "lab")
+            #expect((shown["error"] as? [String: Any])?["code"] as? String == "login_rejected")
         }
         // A new token whose first check works ends it: the rejection was of a token now gone.
         try cli.fake("probe-for-lab.jsonl", working)

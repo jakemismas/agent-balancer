@@ -52,8 +52,12 @@ enum ClaudeSubcommands {
     /// file's account, token and hooks do not govern it.
     static let refusedOptions: [String] = [
         "--bare", "--safe-mode", "--restricted", "--setting-sources", "--cloud", "--environment",
-        "--desktop", "--teleport", "--remote", "--remote-control", "--rc",
+        "--desktop", "--teleport", "--remote",
     ]
+
+    /// Options that connect the session to claude.ai. No saved vendor page names `--rc`, or says
+    /// that such a session runs the account's hooks, so `run` leaves them out and says so.
+    static let remoteControlOptions: [String] = ["--remote-control", "--rc"]
 }
 
 /// `run`: the recipe of `pick` for a person who names the account (docs/ARCHITECTURE.md sections
@@ -106,18 +110,24 @@ extension PickService {
                 "Pass no --settings to run. It adds the account's own settings file itself.")
         }
         for option in arguments {
-            if ClaudeSubcommands.refusedOptions.contains(where: {
-                option == $0 || option.hasPrefix($0 + "=")
-            }) {
+            func named(_ list: [String]) -> Bool {
+                list.contains { option == $0 || option.hasPrefix($0 + "=") }
+            }
+            if named(ClaudeSubcommands.refusedOptions) {
                 throw ToolError(
                     "run keeps the account's hooks on, so it refuses '\(Display.safe(option, limit: 32))'."
+                )
+            }
+            if named(ClaudeSubcommands.remoteControlOptions) {
+                throw ToolError(
+                    "run does not start Remote Control with '\(Display.safe(option, limit: 32))': it connects the session to claude.ai, and run cannot show that the account's hooks and token still govern it there."
                 )
             }
         }
         // A leading global option moves the subcommand to a later operand, so every operand counts.
         if let verb = arguments.first(where: { ClaudeSubcommands.names.contains($0) }) {
             throw ToolError(
-                "run starts a session, and '\(verb)' is a claude command. Start with an option or a longer prompt."
+                "run starts a session, and '\(verb)' is a claude command. Start with an option or a longer prompt. For a chat with that name, write `--resume=\(Display.safe(verb, limit: 32))`."
             )
         }
     }
@@ -143,13 +153,19 @@ extension PickService {
         let config = try ConfigStore(context: context).loadRequired()
         guard ConfigValidator.isValidLabel(label),
             let account = config.account(label)
-        else { throw ToolError("No account is labelled '\(Display.safe(label, limit: 32))'.") }
+        else { throw ToolError(Messages.noAccountLabelled(label)) }
         switch account.resolvedEngine {
         case Engine.claude:
             try Self.checkRunArguments(arguments)
         case Engine.codex:
             // A launch takes no table arguments, and none from a person or a file.
             if !arguments.isEmpty {
+                // Plain `codex` would use the first account's sign-in, not this folder's.
+                if account.kind == Kind.folder {
+                    throw ToolError(
+                        "run starts Codex with no arguments. To pass any, run `agent-balancer run --print-command \(label)` and add them to the line it prints."
+                    )
+                }
                 throw ToolError(
                     "run starts Codex with no arguments. Start `codex` yourself to pass any.")
             }
@@ -163,12 +179,14 @@ extension PickService {
 
     /// The line to type in your own terminal, for a chat shell. It reads the config and nothing
     /// else: no token, no settings file, no lease, no launch file, no process.
-    public func chatShellLine(label: String, arguments: [String]) throws -> String {
+    public func chatShellLine(label: String, arguments: [String], reportLimit: Bool = false) throws
+        -> String
+    {
         _ = try checkedAccount(label: label, arguments: arguments)
         try Self.checkPrintableArguments(arguments)
         let rest =
             arguments.isEmpty ? "" : " -- " + arguments.map(Self.shellQuote).joined(separator: " ")
-        return "agent-balancer run \(label)" + rest
+        return "agent-balancer run \(label)" + (reportLimit ? " --report-limit" : "") + rest
     }
 
     /// `printOnly` is a typing caller: the line is typed in a terminal whose environment this tool
@@ -223,21 +241,29 @@ extension PickService {
         if let skip = preSkip(
             account, config: config, request: request,
             prefixlessReason: printOnly ? SessionFolder.prefixlessReason(context: context) : nil,
-            settingsIssue: seen.issue, carriesKey: seen.carriesKey, runner: runner,
+            settingsIssue: seen.issue, began: clock(), carriesKey: seen.carriesKey, runner: runner,
             observations: &observations)
         {
             if skip.code == .tokenMissing {
                 throw ToolError(missingText(label), code: .tokenMissing)
             }
             if skip.code == .loginRejected, account.kind == Kind.token {
-                throw ToolError(tokenRejectedText(), code: .loginRejected)
+                throw ToolError(tokenRejectedText(label), code: .loginRejected)
             }
             throw ToolError(skip.reason, code: skip.code)
         }
-        // The checks under the lock below come after this wait too, and a run stopped during it
-        // leaves no launch file and no lease.
+        // A run stopped during this wait leaves no launch file and no lease.
         let trust = printOnly ? nil : carryTrust(to: label, config: config)
         left = trust?.left
+
+        // The sign-in check can hang for minutes, so it runs before the pick lock and holds no
+        // other launch up. What it judged is checked again under the lock: the account must still
+        // be the one checked, which the registry check below covers.
+        if Kind.signInChecked.contains(account.kind),
+            let issue = Refresher.identityIssue(account: account, runner: runner, now: clock())
+        {
+            throw ToolError(issue.text, code: issue.code)
+        }
 
         let writer = NoFollowWriter(root: context.dataRoot)
         let lock = try PickLock.take(context: context, wait: lockWaitSeconds)
@@ -252,12 +278,7 @@ extension PickService {
         }
         // Another command may have recorded the token's rejection while this run waited.
         if account.kind == Kind.token, tokenRejectionStands(account) {
-            throw ToolError(tokenRejectedText(), code: .loginRejected)
-        }
-        if Kind.signInChecked.contains(account.kind),
-            let issue = Refresher.identityIssue(account: account, runner: runner, now: now)
-        {
-            throw ToolError(issue.text, code: issue.code)
+            throw ToolError(tokenRejectedText(label), code: .loginRejected)
         }
         // The settings or the folder's links may have changed while this run waited.
         let again = hooks.seenVerdict()
@@ -280,7 +301,7 @@ extension PickService {
             throw ToolError(missingText(label), code: .tokenMissing)
         }
         do {
-            leases.append(Lease(id: id, label: label, model: "default", at: now))
+            leases.append(Lease(id: id, label: label, model: "default", at: clock()))
             try leaseStore.save(leases)
         } catch {
             // The lease error comes first, then the launch file the cleanup could not delete.
@@ -324,9 +345,9 @@ extension PickService {
 
     /// What `run` says when a probe's rejection keeps a token account out: while the durable
     /// rejections cannot be read, that file's fix, since signing in again changes nothing then.
-    func tokenRejectedText() -> String {
+    func tokenRejectedText(_ label: String) -> String {
         StatusBuilder.tokenRejectionsUnreadable(context: context)
-            ? Messages.tokenRejectionsUnreadable : Messages.probeLoginRejected
+            ? Messages.tokenRejectionsUnreadable : Messages.folderLoginRejected(label)
     }
 
     /// Copies the current folder's trust to the account `label` before its session starts, and

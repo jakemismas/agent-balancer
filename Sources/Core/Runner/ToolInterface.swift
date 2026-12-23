@@ -6,7 +6,7 @@ import Foundation
 /// runs raises the number, and `needed` names the calls that need it.
 public enum ToolInterface {
     /// The interface this build of the tool speaks and this build of the app needs.
-    public static let current = 4
+    public static let current = 5
     /// The interface of a tool that prints no number: the calls the 1.3.0 rc1 app made.
     public static let unnumbered = 1
     /// The fix for an older tool: the tool's one install is Homebrew's formula.
@@ -15,11 +15,20 @@ public enum ToolInterface {
     /// What `agent-balancer --version` prints: the release, then the interface.
     public static var versionText: String { "\(Version.current)\ninterface \(current)" }
 
-    /// The interface a call needs: 4 for `share-sessions`; 3 for `pick --engine`, `pick --task`, `config set task.<name>`
+    /// The interface a call needs: 5 for `link` with `--dry-run` or `--plan-digest` and for
+    /// `config set <label> plan <plan>`; 4 for `share-sessions`; 3 for `pick --engine`, `pick --task`, `config set task.<name>`
     /// and `refresh --engine`; 2 for `signin-check`, `signin-noted` and `config set
     /// menu.showFable`, which came with it; and 1 for every other call the app runs.
     public static func needed(_ arguments: [String]) -> Int {
         switch arguments.first {
+        case "link"
+        where arguments.contains {
+            $0 == "--dry-run" || $0 == "--plan-digest" || $0.hasPrefix("--plan-digest=")
+        }:
+            return 5
+        case "config"
+        where arguments.count > 3 && arguments[1] == "set" && arguments[3] == "plan":
+            return 5
         case "share-sessions":
             return 4
         case "pick"
@@ -219,9 +228,10 @@ final class ToolCheckStore: @unchecked Sendable {
     private var file: ToolFile?
     private var version: ToolVersion?
 
-    /// Keeps the answer of a check of `file` at `path` and returns the answer that stands. A check
-    /// that judged nothing keeps the last answer while the same file is at the same path, so a
-    /// slow or failed `--version` forgets nothing; for a changed file it judges nothing.
+    /// Keeps the answer of a check of `file` at `path` and returns the answer that stands. The
+    /// next command asks again after an answer that judged nothing. Only a second check that
+    /// raced a first one and judged nothing returns the answer the first one just kept, for the
+    /// same file at the same path.
     @discardableResult
     func record(_ version: ToolVersion?, at path: String, file: ToolFile?) -> ToolVersion? {
         lock.lock()
@@ -232,6 +242,16 @@ final class ToolCheckStore: @unchecked Sendable {
         self.path = path
         self.file = file
         self.version = version
+        return version
+    }
+
+    /// The answer kept for `path` while the same file is still there: a check that judged
+    /// something. Nil for another file, for a file that cannot be read and after an answer that
+    /// judged nothing, so each of those is asked again.
+    func kept(at path: String, file: ToolFile?) -> ToolVersion? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard path == self.path, let file, file == self.file else { return nil }
         return version
     }
 

@@ -304,4 +304,31 @@ extension FolderAccountsCLITests {
         #expect(said(again.stdout).contains("Removed what was left of 'spare'."))
         #expect(try leases().filter { $0.label == "spare" }.isEmpty)
     }
+
+    /// The links and the sharing belong to the account that was there. When a token account takes
+    /// the label while the remove waits, its stop names no `link` command.
+    @Test func aLabelAnotherKindOfAccountTookMeanwhileGetsNoLinkSentence() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        let held = try #require(
+            try NoFollowWriter(root: cli.dataRoot).acquireLock(
+                folders: Layout.locksFolders, name: Layout.linksLockName, wait: 1))
+        let run = SignInRace.started(cli, ["remove", "spare"])
+        #expect(SignInRace.waitUntil { SignInRace.pickLockHeld(cli) })
+        // The remove holds the pick lock and waits for the links lock.
+        sleep(2)
+        let store = ConfigStore(context: context(cli))
+        var config = try store.loadRequired()
+        config.accounts.removeAll { $0.label == "spare" }
+        config.accounts.append(Account(label: "spare", kind: Kind.token, role: Role.pool))
+        try store.save(config)
+        held.release()
+        #expect(SignInRace.waitUntil { run.isDone })
+        let out = try #require(run.value)
+        let said = String(decoding: out.stderr, as: UTF8.self)
+        #expect(out.status == 1, "\(said)")
+        #expect(said.contains("is not the one this remove started with"), "\(said)")
+        #expect(!said.contains("agent-balancer link spare"), "\(said)")
+    }
 }

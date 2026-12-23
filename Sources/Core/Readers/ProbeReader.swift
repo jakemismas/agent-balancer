@@ -13,14 +13,31 @@ public enum ProbeReader {
     static let maxOtherWindows = WindowName.maxOthers
     static let authStatusCodes: Set<Int> = [401]
     static let authPhrases = [
-        "invalid api key", "please run /login", "authentication", "unauthorized",
-        "oauth token", "token has expired", "invalid bearer", "not logged in",
+        "invalid api key", "please run /login", "failed to authenticate", "unauthorized",
+        "oauth token revoked", "token has expired", "invalid bearer", "not logged in",
+        "login expired", "please login again",
     ]
     static let badUsage =
         "Check failed: the probe gave a usage value that is negative or not a number."
     static let badReset = "Check failed: the probe gave a reset time outside the window."
     static let noWeekly = "Check failed: the probe reply carried no weekly usage."
     static let noFiveHour = "Check failed: the probe reply carried no 5-hour usage."
+    static let noAnswer =
+        "Check failed: Claude Code got no answer from the service. Check the internet connection, a network sign-in page or the VPN."
+    static let renewalBusy =
+        "Check failed: another Claude Code process was renewing this sign-in. This is usually brief, and the next refresh tries again."
+    static let planRefused =
+        "Check failed: the service refuses this account's plan. It may have ended, or a payment may be due. Look at the billing page on claude.ai."
+    static let usageCredits =
+        "Check failed: the service wants usage credits for this request, which the plan does not include."
+    /// The parts of the three sentences Claude Code gives for a plan that ended, a payment that
+    /// is past due, or a plan without Claude Code, after the lowercase and plain apostrophe fold.
+    static let planPhrases = [
+        "plan has ended", "payment is past due", "isn't included in your plan",
+        "can't use your claude subscription", "can't use your organization",
+    ]
+    static let diskFull =
+        "Check failed: the disk that holds this account's Claude folder is full. Free space there; signing in again will not help."
 
     public static func parse(_ output: String, readAt: Date) -> ProbeReadResult {
         var windows: [String: WindowReading] = [:]
@@ -28,7 +45,7 @@ public enum ProbeReader {
         var sawEvent = false
         var sawJSON = false
         var namedFiveHour = false
-        var resultError: (auth: Bool, subtype: String)?
+        var resultError: (auth: Bool, subtype: String, status: Int?, text: String)?
 
         for line in output.split(separator: "\n", omittingEmptySubsequences: true) {
             guard line.first == "{", let data = line.data(using: .utf8),
@@ -76,10 +93,12 @@ public enum ProbeReader {
                 guard object["is_error"] as? Bool == true else { continue }
                 let status = object["api_error_status"] as? Int
                 let text = (object["result"] as? String)?.lowercased() ?? ""
+                // A phrase counts only when no other status answered: a 407 or a 502 names its own
+                // cause, whatever words its text holds.
                 let auth =
                     status.map(authStatusCodes.contains) == true
-                    || authPhrases.contains { text.contains($0) }
-                resultError = (auth, object["subtype"] as? String ?? "error")
+                    || (status == nil && authPhrases.contains { text.contains($0) })
+                resultError = (auth, object["subtype"] as? String ?? "error", status, text)
             default:
                 continue
             }
@@ -90,11 +109,7 @@ public enum ProbeReader {
         }
         guard sawEvent else {
             if let error = resultError {
-                return .failed(
-                    Issue(
-                        .checkFailed, .error,
-                        "Check failed: the probe ended with \(Display.safe(error.subtype, limit: 40))."
-                    ))
+                return .failed(Issue(.checkFailed, .error, failedRequestText(error)))
             }
             let why = sawJSON ? "carried no usage window" : "could not be read"
             return .failed(Issue(.checkFailed, .error, "Check failed: the probe reply \(why)."))
@@ -119,6 +134,26 @@ public enum ProbeReader {
                 weeklyUsedPercentAtRead: windows[WindowName.sevenDay]?.usedPercent)
         }
         return .reading(reading)
+    }
+
+    /// Fixed words for a result line that ended in error, never the result text, which can name
+    /// an organization or an account.
+    static func failedRequestText(
+        _ error: (auth: Bool, subtype: String, status: Int?, text: String)
+    ) -> String {
+        if error.text.contains("disk") && error.text.contains("is full") { return diskFull }
+        if error.text.contains("another claude code process") { return renewalBusy }
+        // The words, never the status alone: a proxy or a network block answers 403 as well.
+        let folded = error.text.replacingOccurrences(of: "\u{2019}", with: "'")
+        if planPhrases.contains(where: { folded.contains($0) }) { return planRefused }
+        if folded.contains("usage credits") || folded.contains("usage-credits") {
+            return usageCredits
+        }
+        if let status = error.status, (100...599).contains(status) {
+            return "Check failed: the service answered HTTP \(status)."
+        }
+        if error.subtype == "success" { return noAnswer }
+        return "Check failed: the probe ended with \(Display.safe(error.subtype, limit: 40))."
     }
 
     /// Two entries of one reply for one window, merged by the rule of docs/ARCHITECTURE.md section

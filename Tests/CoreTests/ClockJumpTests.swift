@@ -261,6 +261,39 @@ private final class Ended: @unchecked Sendable {
         #expect(!exists(old))
     }
 
+    @Test func aProbesOwnCleanupJudgesAgesAtTheNewestRecordedTime() throws {
+        let (t, config) = try home([main()])
+        let account = try #require(config.account("main"))
+        let first = Refresher(context: t.context, config: config).refresh(
+            account: account, force: true)
+        guard case .probed = first.status else {
+            Issue.record("expected a probe, got \(first.status)")
+            return
+        }
+        // What the tool recorded sits an hour behind the clock.
+        let back = Date().addingTimeInterval(-3_600)
+        let store = ReadingStore(context: t.context)
+        var reading = try #require(try store.load(label: "main"))
+        reading.readAt = back
+        try store.save(reading, label: "main")
+        // A folder whose probe ended: young at that time, an hour old by the clock.
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        let made = try writer.makeLockedScratchFolder(
+            parent: Layout.probeFolders, prefix: Layout.probeFolderPrefix, staleAfter: 3_600)
+        made.lock.release()
+        let young = t.context.dataRoot.appendingPathComponent("probe").appendingPathComponent(
+            made.name)
+        try FileManager.default.setAttributes(
+            [.modificationDate: back.addingTimeInterval(10)], ofItemAtPath: young.path)
+        let probed = Refresher(context: t.context, config: config).refresh(
+            account: account, force: true)
+        guard case .probed = probed.status else {
+            Issue.record("expected a probe, got \(probed.status)")
+            return
+        }
+        #expect(exists(young))
+    }
+
     @Test func upkeepHoldsTheFileOfALeaseOpenAtTheJudgedTime() throws {
         let t = try TestHome()
         let now = Date()

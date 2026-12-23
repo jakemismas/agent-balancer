@@ -746,6 +746,56 @@ extension FolderAccountsTests {
         #expect(unread(odd) == ["`.claude` of 'spare'"])
     }
 
+    @Test func aDamagedRecordHidesTheCountOnlyOfTheAccountsThatReadItsFolder() throws {
+        let (t, context) = try setUp(folders: ["spare", "alone"], extra: [login()])
+        defer { withExtendedLifetime(t) {} }
+        let main = context.defaultClaudeFolder
+        let alone = try accountFolder(context, "alone")
+        try session("main-1", in: main, heldBy: [main])
+        try FileManager.default.createDirectory(
+            at: alone.appendingPathComponent("sessions"), withIntermediateDirectories: true)
+        try Data("not json".utf8).write(
+            to: alone.appendingPathComponent("sessions/damaged.json"))
+        #expect(try counted(context) == ["main": ["main-1"], "spare": [], "alone": nil])
+        let found = SessionsReader.read(context: context)
+        #expect(!found.clean)
+        #expect(found.isClean(for: nil) && found.isClean(for: "spare"))
+        #expect(!found.isClean(for: "alone"))
+    }
+
+    @Test func aDamagedRecordOfTheDefaultFolderHidesItsGroupAndNoOtherAccount() throws {
+        let (t, context) = try setUp(folders: ["spare", "alone"], extra: [login()])
+        defer { withExtendedLifetime(t) {} }
+        let main = context.defaultClaudeFolder
+        try shareSessions(context, "spare")
+        try session("alone-1", in: try accountFolder(context, "alone"))
+        try Data("not json".utf8).write(
+            to: main.appendingPathComponent("sessions/damaged.json"))
+        #expect(try counted(context) == ["main": nil, "spare": nil, "alone": ["alone-1"]])
+        let found = SessionsReader.read(context: context)
+        #expect(!found.isClean(for: nil) && !found.isClean(for: "spare"))
+        #expect(found.isClean(for: "alone"))
+    }
+
+    /// The folder of a removed account can keep a link to the shared `sessions`. It holds no chat.
+    @Test func aFolderThatNoAccountOwnsHoldsNoChatOfTheSharedFolder() throws {
+        let (t, context) = try setUp(extra: [login()], settings: nil)
+        defer { withExtendedLifetime(t) {} }
+        let main = context.defaultClaudeFolder
+        let gone = try accountFolder(context, "gone")
+        try FileManager.default.createDirectory(at: gone, withIntermediateDirectories: true)
+        try session("2001", in: main, heldBy: [main, gone])
+        try FileManager.default.createSymbolicLink(
+            at: gone.appendingPathComponent("sessions"),
+            withDestinationURL: main.appendingPathComponent("sessions"))
+        #expect(try counted(context) == ["main": ["2001"], "spare": []])
+        let chat = t.context(ambient: ["CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_PID": "2001"])
+        #expect(SessionFolder.prefixlessReason(context: chat) == nil)
+        // A config that cannot be read keeps the old rule.
+        try Data("not json".utf8).write(to: context.dataRoot.appendingPathComponent("config.json"))
+        #expect(SessionFolder.prefixlessReason(context: chat) == Self.notConfirmed)
+    }
+
     // MARK: The chat folder check with a shared folder
 
     @Test func aChatInASharedFolderIsConfirmedOnlyWhenTheDefaultFolderAloneHoldsIt() throws {

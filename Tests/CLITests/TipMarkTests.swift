@@ -193,6 +193,80 @@ import Testing
         #expect(button.contains("Button<"), "\(button)")
     }
 
+    final class IdleWindow: NSWindow {
+        var key = false
+        override var isKeyWindow: Bool { key }
+    }
+
+    /// A window that is never key, as one is while another app is in front, around `view` laid out
+    /// at `size`. Nothing is ordered in.
+    static func idleWindow<V: View>(
+        around view: V, size: CGSize, key: Bool = false
+    ) -> (window: NSWindow, host: NSHostingView<V>) {
+        let host = NSHostingView(rootView: view)
+        let window = IdleWindow(
+            contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.key = key
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        return (window, host)
+    }
+
+    /// The view that takes a click at `point`, in the host's own coordinates.
+    static func hit(_ host: NSView, at point: NSPoint) -> NSView? {
+        host.hitTest(host.convert(point, to: host.superview))
+    }
+
+    /// A mouse-down event for a click at `point` of `window`, as the window hands it out.
+    static func click(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow) -> NSEvent
+    {
+        NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+            pressure: 1)!
+    }
+
+    /// With another app in front, the first click on the mark is the one that opens it: the view
+    /// under the click takes the first mouse and acts when the click is released over it. Any
+    /// other part of the window keeps what it did, and a key window's click goes to the button.
+    @Test func theMarkTakesTheFirstClickWhileTheWindowIsNotKey() throws {
+        let flag = Flag()
+        let shown = Binding(get: { flag.value }, set: { flag.value = $0 })
+        let rig = Self.idleWindow(
+            around: HStack { TipButton(text: Self.sample, palette: .light, shown: shown) }
+                .frame(width: 200, height: 100),
+            size: CGSize(width: 200, height: 100))
+        defer { rig.window.close() }
+        let centre = NSPoint(x: 100, y: 50)
+        let target = try #require(Self.hit(rig.host, at: centre) as? FirstClickView)
+        #expect(
+            target.acceptsFirstMouse(for: Self.click(.leftMouseDown, at: centre, in: rig.window)))
+        target.mouseDown(with: Self.click(.leftMouseDown, at: centre, in: rig.window))
+        #expect(flag.value == false)
+        target.mouseUp(with: Self.click(.leftMouseUp, at: centre, in: rig.window))
+        #expect(flag.value == true)
+        // A release away from the mark acts on nothing.
+        flag.value = false
+        target.mouseUp(with: Self.click(.leftMouseUp, at: NSPoint(x: 5, y: 5), in: rig.window))
+        #expect(flag.value == false)
+        // The rest of the window does not take the first click.
+        let corner = NSPoint(x: 5, y: 5)
+        #expect(Self.hit(rig.host, at: corner) is FirstClickView == false)
+        #expect(
+            rig.host.acceptsFirstMouse(for: Self.click(.leftMouseDown, at: corner, in: rig.window))
+                == false)
+        // A key window's click goes to the button, which toggles as before.
+        rig.window.close()
+        let key = Self.idleWindow(
+            around: HStack { TipButton(text: Self.sample, palette: .light, shown: shown) }
+                .frame(width: 200, height: 100),
+            size: CGSize(width: 200, height: 100), key: true)
+        defer { key.window.close() }
+        #expect(Self.hit(key.host, at: centre) is FirstClickView == false)
+    }
+
     @Test func aClickOpensThePopoverAndASecondClickClosesIt() throws {
         let flag = Flag()
         let shown = Binding(
@@ -301,9 +375,9 @@ import Testing
     @Test func theMarkDrawsAsBefore() throws {
         for mode in DangerButtonInkTests.modes {
             let palette = mode == "dark" ? Palette.dark : Palette.light
-            let before = Text("?").font(.ui(9, .bold)).foregroundStyle(palette.text2)
+            let before = Text("?").font(.ui(9, .bold)).foregroundStyle(palette.text1)
                 .frame(width: 14, height: 14)
-                .overlay(Circle().stroke(palette.text2, lineWidth: 1))
+                .overlay(Circle().stroke(palette.text1, lineWidth: 1))
             let old = try DangerButtonInkTests.drawn(before.padding(4), mode)
             let new = try DangerButtonInkTests.drawn(
                 TipMark(text: Self.sample, palette: palette).padding(4), mode)
@@ -463,9 +537,9 @@ import Testing
             try shown("fol-unlinked", .run)
                 == [
                     ManageTips.folderSignIn(email: "fol-unlinked@example.com"),
-                    ManageTips.sharedSettings(label: "fol-unlinked"),
+                    ManageTips.sharedSettings(repair: false),
                 ] + ends)
-        #expect(try shown("fol-ok", .run) == [ManageTips.sharedSettings(label: "fol-ok")] + ends)
+        #expect(try shown("fol-ok", .run) == [ManageTips.sharedLinked] + ends)
         #expect(try shown("main", .run).isEmpty)
     }
 

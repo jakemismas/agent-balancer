@@ -35,14 +35,16 @@ extension ManageViewModelTests {
         async throws
     {
         let fake = try Fake()
-        let vm = Self.model(fake)
+        let vm = Self.model(fake, timeout: MainActorWait.ceiling)
         vm.selection = "tok-ok"
+        fake.hold()
         let first = Task { await vm.run(.setEndingSoon(label: "tok-ok", on: true)) }
         await Self.waitUntilBusy(vm)
         #expect(vm.busy)
         vm.stepEndDate(label: "tok-ok", to: "2027-01-25")
         await vm.finishEndDate()
         #expect(vm.endDateEdit == EndDateEdit(label: "tok-ok", date: "2027-01-25"))
+        fake.release()
         #expect(await first.value)
         // The end that came while it ran is saved once it is done, with no later end.
         await Self.waitUntil(seconds: MainActorWait.ceiling) {
@@ -65,9 +67,9 @@ extension ManageViewModelTests {
         #expect(fake.calls() == ["config set fol-ok ending-soon true"])
     }
 
-    /// A step with no day is what the field reports when the picker raised a date typed before
-    /// today to its minimum: the edit is dropped, nothing is saved and the panel shows the stored
-    /// date again. A step for another account leaves this one's edit alone.
+    /// A step with no day is what the field reports while its text is no real day: the edit is
+    /// dropped, nothing is saved and the panel shows the stored date again. A step for another
+    /// account leaves this one's edit alone.
     @Test @MainActor func aStepWithNoDayDropsTheEditSoNothingIsSaved() async throws {
         let fake = try Fake()
         let vm = Self.model(fake)
@@ -91,8 +93,8 @@ extension ManageViewModelTests {
 
     /// Every day from three weeks before today to three weeks after, for an account whose stored
     /// end is a week out: an edit is saved exactly when its day is today or later and is not the
-    /// stored one. A day before today is all the picker's raised minimum can be once midnight has
-    /// passed, so it is dropped with no command and no new bar.
+    /// stored one. The field has no earliest day, so a day before today can be typed or left
+    /// behind once midnight has passed; it is dropped with no command and no new bar.
     @Test @MainActor func anEndSavesADayFromTodayOnThatDiffersFromTheStoredOne() async throws {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")

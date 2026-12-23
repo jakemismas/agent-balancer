@@ -81,6 +81,13 @@ import Testing
         }
     }
 
+    /// The seconds one sign-in check of a pick may take, all of them under its lock too, and the
+    /// seconds a pick waits for that lock.
+    static let limits: (check: Int, lock: Int) = {
+        let service = PickService(context: ToolContext(home: Support.root, ambient: [:]))
+        return (Int(service.signInCheckSeconds), Int(service.lockWaitSeconds))
+    }()
+
     @Test func theArchitectureSaysWhatPickReadsAgainUnderItsLockAndKeepsNoVerifyCache() throws {
         let rules = try Self.section(
             "docs/ARCHITECTURE.md", "### 7.2 Rules, in order", level: "###")
@@ -90,10 +97,41 @@ import Testing
             "The second read reads the settings file once and saves its verdict for `run`, as every read of that file does, then reads the link record again for each folder account not yet left out and checks that account's links as checks 1 and 2 of 5.7 do, by path and metadata only; it starts no child process.",
             "An edit made after `pick` answers and before the caller launches is not seen; `run` refuses on its stamped verdict instead.",
             "`run` checks that verdict, and a folder account's links, again once it holds the lock.",
+            "These checks run at the same time, at most \(Refresher.maxProbesAtOnce) at once. The pick waits for each one \(Self.limits.check) seconds,",
+            "Under the lock, it waits for all of them, and for the read of an account that went out of date in the wait (6.3), \(Self.limits.check) seconds together, well inside the \(Self.limits.lock) seconds another pick waits.",
+            "It does not end the program of a check it stopped waiting for,",
+            "A lease that is no longer open still adds it until its account has a reading newer than the lease:",
         ] {
             #expect(rules.contains(sentence), "\(sentence)")
         }
         #expect(PickerSettings().deadlineSeconds == 45)
+        // The waits of a pick fit in the timeout the callers are told to use. The longest way
+        // through is 45 + 30 + 10 seconds, and the wait for the status lock at its end, 5 seconds
+        // or, for a pick that found a sign-in rejected, 30, takes only what is left of the 90.
+        let waits =
+            "`pick` can refresh stale readings for up to 45 seconds, wait up to \(Self.limits.lock) seconds for the pick lock and then check sign-ins again for up to \(Self.limits.check) seconds. At its end it waits up to \(Int(PickService.statusLockWaitSeconds)) seconds for the status lock, or up to \(Int(StatusBuilder.lockWaitSeconds)) seconds when it found a sign-in rejected, and never past the \(Int(PickService.callerWaitSeconds)) seconds."
+        let before = Double(45 + Self.limits.lock + Self.limits.check)
+        #expect(PickService.callerWaitSeconds == 90)
+        #expect(before == 85)
+        for rejected in [false, true] {
+            let last = PickService.statusLockWait(spent: before, foundRejectedSignIn: rejected)
+            #expect(before + last == 90, "rejected \(rejected): \(last)")
+            // With time to spare, the wait is the whole of its own limit.
+            #expect(
+                PickService.statusLockWait(spent: 50, foundRejectedSignIn: rejected)
+                    == (rejected
+                        ? StatusBuilder.lockWaitSeconds : PickService.statusLockWaitSeconds)
+            )
+            // Past the 90 seconds nothing is waited for, and no spent time gives a longer sum.
+            #expect(PickService.statusLockWait(spent: 120, foundRejectedSignIn: rejected) == 0)
+            for spent in stride(from: 0.0, through: 120.0, by: 1) {
+                let wait = PickService.statusLockWait(spent: spent, foundRejectedSignIn: rejected)
+                #expect(spent + wait <= 90 || wait == 0, "\(spent) \(rejected)")
+            }
+        }
+        for doc in ["docs/CONTRACT.md", "docs/ORCHESTRATORS.md"] {
+            #expect(try Self.prose(doc).contains(waits), "\(doc)")
+        }
         let drift = try Self.section(
             "docs/ARCHITECTURE.md", "### 5.7 Drift checks that fail closed", level: "###")
         #expect(
@@ -145,5 +183,58 @@ import Testing
             #expect(!text.contains("`probe` or `estimate`"), "\(doc)")
             #expect(!text.contains("}`. `source` is one of `probe | estimate | none`"), "\(doc)")
         }
+    }
+
+    /// The first json block of section 10.2, parsed.
+    static func pickExample() throws -> [String: Any] {
+        let text = try String(
+            contentsOf: Support.root.appendingPathComponent("docs/ARCHITECTURE.md"),
+            encoding: .utf8)
+        let from = try #require(text.range(of: "### 10.2 `agent-balancer pick --json`"))
+        let rest = text[from.upperBound...]
+        let open = try #require(rest.range(of: "```json\n"))
+        let close = try #require(rest.range(of: "\n```", range: open.upperBound..<rest.endIndex))
+        let json = Data(rest[open.upperBound..<close.lowerBound].utf8)
+        return try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
+    }
+
+    /// The example pick of section 10.2 is what the picker writes for the same three accounts.
+    @Test(.localZone("America/Los_Angeles")) func theExampleOfAPickIsWhatThePickWrites() throws {
+        let example = try Self.pickExample()
+        let now = try #require(SnapshotDates.parse("2026-11-09T21:10:03Z"))
+        let resets = try #require(SnapshotDates.parse("2026-11-12T02:00:00Z"))
+        let week = WindowReading(usedPercent: 22, resetsAt: resets, readAt: now)
+        let five = WindowReading(
+            usedPercent: 5, resetsAt: now.addingTimeInterval(3_600), readAt: now)
+        let reading = Reading(
+            source: ReadingSource.probe, readAt: now,
+            windows: [WindowName.sevenDay: week, WindowName.fiveHour: five])
+        let main = Account(
+            label: "main", kind: Kind.login, role: Role.main, email: "main@example.com")
+        let poolA = Account(label: "pool-a", kind: Kind.token, role: Role.pool)
+        let poolB = Account(label: "pool-b", kind: Kind.folder, role: Role.pool)
+        let decision = Picker.decide(
+            inputs: [
+                PickInput(account: main, reading: reading),
+                PickInput(account: poolA, reading: reading),
+                PickInput(account: poolB, reading: nil, skip: "login rejected"),
+            ], config: Config(), model: .fable, openLeases: [:], now: now)
+        #expect(example["reason"] as? String == decision.reason)
+        let shown = try #require(example["candidates"] as? [[String: Any]])
+        #expect(
+            shown.map { "\($0["label"] ?? ""): \($0["reason"] ?? "")" }
+                == decision.candidates.map { "\($0.label): \($0.reason)" })
+        let args = try #require(example["args"] as? [String])
+        let file = try #require(args.last.map { URL(fileURLWithPath: $0).lastPathComponent })
+        #expect(LaunchFiles.isFileName(file), "\(file)")
+        let line = try #require(example["launchArgs"] as? String)
+        #expect(line.contains(file), "\(line)")
+    }
+
+    @Test func theEventExampleOfALoginRejectedRowIsTheTextTheToolWrites() throws {
+        let events = try Self.section(
+            "docs/ARCHITECTURE.md", "### 10.3 `agent-balancer events --json`", level: "###")
+        let text = Messages.folderLoginRejected("pool-b")
+        #expect(events.contains("\"text\": \"\(text)\""), "\(text)")
     }
 }

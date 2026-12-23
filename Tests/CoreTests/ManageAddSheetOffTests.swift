@@ -16,6 +16,7 @@ extension ManageViewModelTests {
         let vm = Self.model(fake)
         vm.windowOpened()
         vm.openAdd()
+        vm.add?.kind = Kind.token
         vm.add?.label = "spare"
         await vm.submitAdd()
         let failed = try #require(vm.add)
@@ -48,6 +49,7 @@ extension ManageViewModelTests {
         let vm = Self.model(fake)
         vm.windowOpened()
         vm.openAdd()
+        vm.add?.kind = Kind.token
         vm.add?.label = "spare"
         await vm.submitAdd()
         #expect(!FileManager.default.fileExists(atPath: fake.tool.path))
@@ -67,5 +69,25 @@ extension ManageViewModelTests {
         #expect(
             vm.addNote(try #require(vm.add))
                 == AddNote(text: "That label is already used.", isError: false))
+    }
+
+    @Test @MainActor func aNewLabelAfterAFailedRunShowsWhyAddIsOffNotTheOldError() async throws {
+        let fake = try Fake()
+        try fake.failOn("add spare")
+        let vm = Self.model(fake)
+        vm.openAdd()
+        vm.add?.kind = Kind.token
+        vm.add?.label = "spare"
+        await vm.submitAdd()
+        #expect(try #require(vm.add).error == "Could not save that.")
+        vm.add?.label = "Spare 2"
+        let edited = try #require(vm.add)
+        #expect(
+            vm.addNote(edited)
+                == AddNote(text: "Use lowercase letters, digits or hyphens.", isError: false))
+        // A label that is right again does not bring back the error about the old name.
+        vm.add?.label = "spare-2"
+        #expect(try #require(vm.add).error == nil)
+        #expect(vm.addNote(try #require(vm.add)) == nil)
     }
 }

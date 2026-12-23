@@ -50,7 +50,8 @@ import Testing
         return StatusBuilder.build(
             config: Config(accounts: [account()]), readings: [:], previous: CurrentFile(),
             observations: observations, sessions: .empty, tokens: [:],
-            launchExists: { _ in true }, now: now, notices: notices
+            launchExists: { _ in true }, now: now, notices: notices,
+            settingsFile: statusFileShown
         ).document.accounts[0]
     }
 
@@ -107,6 +108,24 @@ import Testing
         #expect(Set(record.load().keys) == ["main", "gone"])
         try record.record(label: "main", end: now.addingTimeInterval(Self.day), keeping: ["main"])
         #expect(Set(record.load().keys) == ["main"])
+    }
+
+    @Test func recordingKeepsTheLaterEndInEitherOrder() throws {
+        let (_, context) = try home()
+        let record = SignInNoticeRecord(context: context)
+        let older = now
+        let newer = now.addingTimeInterval(Self.day)
+        try record.record(label: "main", end: older, keeping: ["main"])
+        try record.record(label: "main", end: newer, keeping: ["main"])
+        #expect(record.load()["main"] == newer)
+        try record.drop(label: "main")
+        try record.record(label: "main", end: newer, keeping: ["main"])
+        try record.record(label: "main", end: older, keeping: ["main"])
+        #expect(record.load()["main"] == newer)
+        // An older end still drops the entries of labels the registry no longer holds.
+        try record.record(label: "gone", end: older, keeping: ["main", "gone"])
+        try record.record(label: "main", end: older, keeping: ["main"])
+        #expect(record.load() == ["main": newer])
     }
 
     @Test func dropAndMoveChangeOnlyTheNamedLabels() throws {
@@ -192,7 +211,8 @@ import Testing
         let row = StatusBuilder.build(
             config: Config(accounts: [account()]), readings: [:], previous: CurrentFile(),
             observations: StatusObservations(), sessions: .empty, tokens: [:],
-            launchExists: { _ in true }, now: now, notices: ["main": now]
+            launchExists: { _ in true }, now: now, notices: ["main": now],
+            settingsFile: statusFileShown
         ).document.accounts[0]
         #expect(row.signIn == nil)
     }
@@ -253,6 +273,28 @@ import Testing
         #expect(SignInNoticeRecord(context: context).load() == ["main": later])
     }
 
+    /// The person signs in again with a sign-in that ends sooner than the one noticed before: the
+    /// notice for the one the account has now is recorded, though its end is lower.
+    @Test func markingTheCurrentSignInRecordsItsEndEvenBelowTheStoredOne() throws {
+        let (_, context) = try home()
+        try check(context, days: 40)
+        let later = try #require(try StatusBuilder.rebuild(context: context)).accounts[0].signIn
+        let laterKey = later.flatMap { $0.latestEndsAt ?? $0.endsAt }
+        _ = try SignInNoticeRecord.markNoticed(
+            context: context, label: "main", endsAt: try #require(laterKey))
+        try check(context, days: 2)
+        let current = try #require(try StatusBuilder.rebuild(context: context)).accounts[0].signIn
+        let currentKey = current.flatMap { $0.latestEndsAt ?? $0.endsAt }
+        let end = try #require(currentKey)
+        let stored = try #require(laterKey)
+        #expect(end < stored)
+        let noted = try SignInNoticeRecord.markNoticed(
+            context: context, label: "main", endsAt: end)
+        #expect(SignInNoticeRecord(context: context).load() == ["main": noted])
+        let row = try #require(try StatusBuilder.rebuild(context: context)).accounts[0]
+        #expect(row.signIn?.notifiedEndsAt == noted)
+    }
+
     @Test func markingAnUnknownLabelThrowsAndRecordsNothing() throws {
         let (_, context) = try home(["main", "pool-a"])
         try check(context, days: 2)
@@ -261,7 +303,7 @@ import Testing
                 context: context, label: "nobody", endsAt: now)
             Issue.record("an unknown label was recorded")
         } catch let error as ToolError {
-            #expect(error.message == "No account is labelled 'nobody'.")
+            #expect(error.message == Messages.noAccountLabelled("nobody"))
         }
         #expect(SignInNoticeRecord(context: context).load().isEmpty)
         #expect(file(context).isEmpty)

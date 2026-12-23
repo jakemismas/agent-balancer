@@ -14,6 +14,7 @@ struct ManageWindowView: View {
     var openPage: ((URL) -> Void)?
     var announce: (String) -> Void = RefreshAnnouncer.post
     @Environment(\.openURL) private var openURL
+    let host = HostWindow()
 
     /// The size the window keeps at its smallest, as it was with the settings strip, whose room
     /// the body now has: the body and a three-line footer need 422 pt, 453 with the off line.
@@ -33,23 +34,42 @@ struct ManageWindowView: View {
         )
         .frame(minWidth: Self.minimumSize.width, minHeight: Self.minimumSize.height)
         .background(WindowDock(title: "Manage accounts", openSettings: openSettings))
+        .background(HostWindowReader(host: host))
         .sheet(
             isPresented: Binding(
                 get: { model.add != nil }, set: { if !$0 { model.closeAdd() } })
         ) {
-            AddSheetContent(
-                draft: Binding(get: { model.add ?? AddDraft() }, set: { model.add = $0 }),
-                problem: model.add.flatMap { model.addProblem($0) },
-                steps: model.add.map { model.addSteps($0) } ?? [], busy: model.busy,
-                tokenMode: model.settings.tokenSignIn,
-                actions: AddSheetActions(
-                    copy: copy, close: { model.closeAdd() },
-                    submit: { Task { await model.submitAdd() } },
-                    runStep: { step in Task { await model.runStep(step) } }),
-                note: model.add.flatMap { model.addNote($0) }
-            )
+            // A question asked from a step draws in place of the form, so no sheet opens over
+            // another.
+            Group {
+                if model.review != nil {
+                    reviewSheet
+                } else {
+                    AddSheetContent(
+                        draft: Binding(get: { model.add ?? AddDraft() }, set: { model.add = $0 }),
+                        problem: model.add.flatMap { model.addProblem($0) },
+                        steps: model.add.map { model.addSteps($0) } ?? [], busy: model.busy,
+                        tokenMode: model.settings.tokenSignIn,
+                        actions: AddSheetActions(
+                            copy: copy, close: { model.closeAdd() },
+                            submit: {
+                                handOnDate()
+                                Task { await model.submitAdd() }
+                            },
+                            runStep: { step in Task { await model.runStep(step) } }),
+                        note: model.add.flatMap { model.addNote($0) }
+                    )
+                }
+            }
             // Esc stays off while a command runs, like the Cancel button.
             .interactiveDismissDisabled(model.busy)
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { model.review != nil && model.add == nil },
+                set: { if !$0 { model.closeReview() } })
+        ) {
+            reviewSheet.interactiveDismissDisabled(model.busy)
         }
         .sheet(
             isPresented: Binding(
@@ -72,7 +92,7 @@ struct ManageWindowView: View {
             isPresented: Binding(
                 get: { model.sharing != nil }, set: { if !$0 { model.closeSharing() } })
         ) {
-            SharingSheetContent(
+            ConfirmSheetContent(
                 sheet: model.sharingSheet, canConfirm: model.isOn, busy: model.busy,
                 cancel: { model.closeSharing() },
                 confirm: { Task { await answer { await model.confirmSharing() } } }
@@ -87,6 +107,8 @@ struct ManageWindowView: View {
             guard let window = note.object as? NSWindow else { return }
             if (window.sheetParent ?? window).title == "Manage accounts" {
                 model.statusMayHaveChanged()
+                // A sheet is a window of its own, so its help tags need the flag too.
+                window.allowsToolTipsWhenApplicationIsInactive = true
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) {
@@ -97,7 +119,6 @@ struct ManageWindowView: View {
                 return
             }
             DispatchQueue.main.async {
-                (window as? ManageNSWindow)?.watchCalendar()
                 guard EndDateEditEnd.keyLeft(window) else { return }
                 EndDateEditEnd.handOn(window)
                 Task { await model.finishEndDate() }
@@ -113,13 +134,31 @@ struct ManageWindowView: View {
         if model.bar != before { announce(ManageContent.barSpoken(model.bar)) }
     }
 
+    /// Takes the keyboard from an end date field with digits still open, in the window or in the
+    /// sheet over it, so a click on another control finds the date the field shows.
+    private func handOnDate() {
+        guard let window = host.window else { return }
+        if let sheet = window.attachedSheet { EndDateEditEnd.handOn(sheet) }
+        EndDateEditEnd.handOn(window)
+    }
+
+    /// The question about linking or about the hooks, with the list the tool printed for it.
+    private var reviewSheet: some View {
+        ConfirmSheetContent(
+            sheet: model.reviewSheet, canConfirm: model.isOn, busy: model.busy,
+            cancel: { model.closeReview() },
+            confirm: { Task { await answer { await model.confirmReview() } } })
+    }
+
     private var removeEnabled: Bool { model.panel?.remove?.enabled ?? false }
 
-    private var actions: ManageActions {
+    var actions: ManageActions {
         ManageActions(
             copy: copy,
             select: { label in
-                // An end date edit under way is saved for the account it was made on.
+                // The digits still open go to the account they were typed for, then that edit is
+                // saved, and only then does the selection move.
+                handOnDate()
                 Task { await model.finishEndDate() }
                 model.selection = label
             },
@@ -129,9 +168,14 @@ struct ManageWindowView: View {
                 if let label = model.selection { Task { await model.signIn(label) } }
             },
             changeEnds: { choice in
-                if let label = model.selection {
-                    Task { await model.changeEnds(label: label, to: choice) }
+                handOnDate()
+                guard let label = model.selection else { return }
+                var choice = choice
+                // The choice replaces the edit, and a click on On keeps the day that was typed.
+                if let typed = model.dropEndDateEdit(label: label), case .on = choice {
+                    choice = .on(typed)
                 }
+                Task { await model.changeEnds(label: label, to: choice) }
             },
             stepEndDate: { date in
                 if let label = model.selection { model.stepEndDate(label: label, to: date) }
@@ -141,10 +185,11 @@ struct ManageWindowView: View {
             addMainRole: {
                 if let label = model.selection { Task { await model.addMainRole(label) } }
             },
-            setNoFiveHourLimit: {
-                if let label = model.selection { Task { await model.setNoFiveHourLimit(label) } }
-            },
             openSharing: { on in model.openSharing(on) },
+            openLink: {
+                if let label = model.selection { Task { await model.openLink(label) } }
+            },
+            openPlan: { model.openPlan() },
             revealedSignIn: { model.signInRevealed() })
     }
 }
@@ -189,12 +234,14 @@ final class LiveManageWindow: ManageWindowHandle {
     static let title = "Manage accounts"
     private let window: NSWindow
     private let closer: ManageWindowCloser
+    private let opening = OpeningZone()
 
     init(content: AnyView, closed: @escaping @MainActor @Sendable () -> Void) {
         closer = ManageWindowCloser(closed: closed)
-        // The end date picker reads this zone, the one the check and the pick use.
-        let content = AnyView(content.environment(\.timeZone, LocalTime.zone))
-        let controller = NSHostingController(rootView: content)
+        // The end date picker reads this zone, the one the check and the pick use, as the window
+        // opens.
+        let controller = NSHostingController(
+            rootView: ZonedContent(content: content, opening: opening))
         // The content's own minimum size becomes the window's, as a scene's content size did.
         controller.sizingOptions = [.minSize]
         window = ManageNSWindow(contentViewController: controller)
@@ -212,7 +259,33 @@ final class LiveManageWindow: ManageWindowHandle {
     var isVisible: Bool { window.isVisible }
     var isMiniaturized: Bool { window.isMiniaturized }
     func restore() { window.deminiaturize(nil) }
-    func bringToFront() { window.makeKeyAndOrderFront(nil) }
+    func bringToFront() {
+        // The zone changes only while the window is closed, never under an edit.
+        if !window.isVisible { opening.read() }
+        EndDateEditEnd.front(window) { $0.makeKeyAndOrderFront(nil) }
+    }
+}
+
+/// The time zone of the Mac as the window last opened. The app runs for days and keeps one
+/// window, so a zone read once at launch would stay after a trip, while the tool reads it anew.
+@MainActor @Observable
+final class OpeningZone {
+    private(set) var zone: TimeZone
+
+    init() { zone = LocalTime.zone }
+
+    func read() {
+        let now = LocalTime.zone
+        if now != zone { zone = now }
+    }
+}
+
+/// The window's content with the zone that was read when the window opened.
+struct ZonedContent: View {
+    let content: AnyView
+    let opening: OpeningZone
+
+    var body: some View { content.environment(\.timeZone, opening.zone) }
 }
 
 /// The window's delegate. Every close, by the close button, Command-W or a call, runs through
@@ -229,100 +302,81 @@ final class ManageWindowCloser: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         // The date picker hands on digits still being typed when it loses focus, not on a close.
         (notification.object as? NSWindow)?.makeFirstResponder(nil)
-        // A calendar that goes with the window must not hand key status to a closed window.
-        (notification.object as? ManageNSWindow)?.stopWatching()
         // Told one turn after the window has gone, so the opener can tell it from a newer open.
         Task { @MainActor [closed] in closed() }
     }
 }
 
 /// The Manage accounts window. It says which window holds key status, so the end of a date edit
-/// can tell the date picker's own calendar from anywhere else, and it takes key status back when
-/// that calendar goes and leaves it with no window: on macOS 14, Escape closed the calendar that
-/// way, and the window then drew its controls inactive and took no click until the app was
-/// switched away and back.
+/// can tell where key status went.
 final class ManageNSWindow: NSWindow {
     /// The window that holds key status now; a test gives its own.
     var keyHolder: @MainActor () -> NSWindow? = { NSApp.keyWindow }
-    /// Makes the window, or its sheet, key and main again; a test records the call instead.
-    var takeKey: @MainActor (NSWindow) -> Void = { window in
-        // Only while the app is active: switching back to it restores key status itself.
-        guard NSApp.isActive else { return }
-        // A closed or minimized window stays as it is.
-        guard window.isVisible else { return }
-        (window.sheetParent ?? window).makeMain()
-        window.makeKey()
-    }
-    /// The date picker's calendar while it holds key status this window gave it. The watch holds
-    /// it, so a calendar released as it goes still reads as gone a turn later.
-    private(set) var calendarWatched: NSWindow?
-    private var watching: [NSObjectProtocol] = []
+    /// Opens App Settings; set with the gear, so Command-comma reaches it from the keyboard.
+    var openSettings: (() -> Void)?
 
-    /// Called a turn after the window stops being key: when the picker's calendar took key status,
-    /// the window waits for it to give it up, close or hide.
-    func watchCalendar() {
-        stopWatching()
-        guard let holder = keyHolder(), EndDateEditEnd.isPickerCalendar(holder) else { return }
-        calendarWatched = holder
-        let center = NotificationCenter.default
-        for name in [
-            NSWindow.didResignKeyNotification, NSWindow.willCloseNotification,
-            NSWindow.didChangeOcclusionStateNotification,
-        ] {
-            watching.append(
-                center.addObserver(forName: name, object: holder, queue: .main) { [weak self] _ in
-                    // A turn later, once key status has landed.
-                    DispatchQueue.main.async { self?.calendarWent() }
-                })
+    /// Command-comma opens App Settings, as it opens Manage accounts from the menu. A shortcut on
+    /// the gear in the title bar is not heard there, so the window takes the key itself.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.type == .keyDown, flags == .command, event.charactersIgnoringModifiers == ",",
+            let openSettings
+        {
+            openSettings()
+            return true
         }
-    }
-
-    /// Once the calendar is off the screen, takes key status back when no window holds it or
-    /// the gone calendar still does; anywhere else it went stays.
-    func calendarWent() {
-        guard let calendar = calendarWatched, !calendar.isVisible else { return }
-        stopWatching()
-        let holder = keyHolder()
-        guard holder == nil || holder === calendar else { return }
-        takeKey(attachedSheet ?? self)
-    }
-
-    /// Ends the watch and lets the calendar go.
-    func stopWatching() {
-        for token in watching { NotificationCenter.default.removeObserver(token) }
-        watching = []
-        calendarWatched = nil
+        return super.performKeyEquivalent(with: event)
     }
 }
 
 /// How the Manage window stopping being key ends an edit of the end date. The picker hands on
 /// digits still being typed only when it loses focus, so the window takes focus from it, and the
-/// date it shows reaches the view model before the save. Its calendar opens in a panel of its own
-/// that takes key status while the date is still being edited, so key status passing there, or
-/// back, ends nothing.
+/// date it shows reaches the view model before the save.
 @MainActor
 enum EndDateEditEnd {
-    /// True when key status has gone to neither `window` nor the date picker's calendar.
+    /// True when key status has gone to something other than `window`.
     static func keyLeft(_ window: NSWindow) -> Bool {
         let holder = (window as? ManageNSWindow)?.keyHolder() ?? NSApp.keyWindow
-        guard let holder else { return true }
-        return holder !== window && !isPickerCalendar(holder)
+        return holder !== window
     }
 
-    /// The date picker's calendar: a panel, not a sheet, with date pickers of its own.
-    static func isPickerCalendar(_ window: NSWindow) -> Bool {
-        guard window is NSPanel, window.sheetParent == nil else { return false }
-        return holdsPicker(window.contentView?.superview ?? window.contentView)
-    }
-
-    private static func holdsPicker(_ view: NSView?) -> Bool {
-        guard let view else { return false }
-        return view is NSDatePicker || view.subviews.contains { holdsPicker($0) }
+    /// Puts the window in front with `order`. A window that was not open gives no control the
+    /// focus: macOS hands it to the date picker, and an arrow key would then change the date.
+    /// An open window is left alone, so an edit under way goes on.
+    static func front(_ window: NSWindow, order: (NSWindow) -> Void) {
+        let wasOpen = window.isVisible
+        order(window)
+        guard !wasOpen else { return }
+        handOn(window)
+        // The system may place the focus once more as the window settles.
+        DispatchQueue.main.async { handOn(window) }
     }
 
     /// Takes focus from the date picker, which hands on the date it shows as it goes.
     static func handOn(_ window: NSWindow) {
         if window.firstResponder is NSDatePicker { window.makeFirstResponder(nil) }
+    }
+}
+
+/// What the app does when it is asked to quit with an end date edit open: the digits still being
+/// typed are handed on, and the quit waits for that edit's save, up to a limit. With no edit open
+/// the quit goes on at once.
+@MainActor
+enum QuitSave {
+    static func reply(
+        model: ManageViewModel, windows: [NSWindow], limit: Duration = .seconds(10),
+        done: @escaping @MainActor () -> Void
+    ) -> NSApplication.TerminateReply {
+        for window in windows where window is ManageNSWindow {
+            if let sheet = window.attachedSheet { EndDateEditEnd.handOn(sheet) }
+            EndDateEditEnd.handOn(window)
+        }
+        guard model.endDateEdit != nil else { return .terminateNow }
+        Task {
+            await model.saveEndDateBeforeQuit(limit: limit)
+            done()
+        }
+        return .terminateLater
     }
 }
 
@@ -396,6 +450,36 @@ enum DockMode {
     }
 }
 
+/// The window the content is shown in, once it has one.
+@MainActor
+final class HostWindow {
+    weak var window: NSWindow?
+}
+
+/// Tells `host` the window of the view it sits in.
+private struct HostWindowReader: NSViewRepresentable {
+    let host: HostWindow
+
+    func makeNSView(context: Context) -> NSView { HostWindowView(host: host) }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+private final class HostWindowView: NSView {
+    private let host: HostWindow
+
+    init(host: HostWindow) {
+        self.host = host
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        MainActor.assumeIsolated { host.window = window }
+    }
+}
+
 /// Sets the window title and puts the tile icon in the title bar, and the App Settings gear at
 /// its trailing end when there is one, once per window. Both sit beside the title, so the title
 /// bar keeps its height.
@@ -408,6 +492,7 @@ struct WindowDock: NSViewRepresentable {
         DispatchQueue.main.async { [weak view] in
             guard let window = view?.window else { return }
             window.title = title
+            (window as? ManageNSWindow)?.openSettings = openSettings
             guard window.titlebarAccessoryViewControllers.isEmpty else { return }
             for accessory in Self.accessories(openSettings: openSettings) {
                 window.addTitlebarAccessoryViewController(accessory)

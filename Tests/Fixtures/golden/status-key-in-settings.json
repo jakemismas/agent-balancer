@@ -72,21 +72,25 @@
       ]
     }
   ],
-  "banner" : null,
+  "banner" : {
+    "code" : "key_in_settings",
+    "text" : "Every account is skipped: the default folder's settings choose the sign-in or the address. Run `agent-balancer doctor` in Terminal to see which setting to remove."
+  },
   "generatedAt" : "2026-11-09T21:10:00Z",
   "next" : {
     "all" : {
-      "label" : "main",
-      "reason" : "Soonest weekly reset: resets Wed 9:10 PM."
+      "label" : null,
+      "reason" : "No account has room. main: settings carry an API key or key helper"
     },
     "fable" : {
-      "label" : "main",
-      "reason" : "Soonest weekly reset: resets Wed 9:10 PM. Fable room guaranteed at 56% of cap."
+      "label" : null,
+      "reason" : "No account has room. main: settings carry an API key or key helper"
     }
   },
   "schemaVersion" : 1,
   "settings" : {
     "limitedAtPercent" : 95,
+    "maxReadingAgeMinutes" : 15,
     "showFable" : false
   }
 }

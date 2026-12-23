@@ -444,7 +444,7 @@ extension ManageViewModelTests {
         // Every error code a row can carry has a folder row, so a new code needs one too.
         let neverAnError: Set<StateCode> = [
             .limited, .fableLimited, .loginExpiring, .possibleDuplicate, .keyInSettings, .stale,
-            .launchFileMissing, .launchFileUnchecked, .sessionsLinkBroken,
+            .launchFileMissing, .launchFileUnchecked, .sessionsLinkBroken, .rulesNotShared,
         ]
         let folderCodes = Set(Self.folderRows.compactMap(\.code))
         for code in StateCode.allCases where !neverAnError.contains(code) {
@@ -536,7 +536,8 @@ extension ManageViewModelTests {
                 loggedIn: loggedIn, email: email, planTier: loggedIn ? "max_20x" : nil,
                 configDirectory: dir)
             return AuthObservation(
-                FolderKind.evaluate(status, account: account, folder: folder, now: Date()))
+                FolderKind.evaluate(status, account: account, folder: folder, now: Date()),
+                now: Date())
         }
         /// A rebuild with what one command saw, then the row's tier and what the window shows.
         func after(

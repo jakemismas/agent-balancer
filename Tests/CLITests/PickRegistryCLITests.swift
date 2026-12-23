@@ -201,6 +201,10 @@ import Testing
     }
 
     /// The launch files, the lease file and the pick log under the data folder.
+    static func exists(_ cli: CLIHome, _ name: String) -> Bool {
+        FileManager.default.fileExists(atPath: cli.dataRoot.appendingPathComponent(name).path)
+    }
+
     func decisionFiles(_ cli: CLIHome) -> [String] {
         let fm = FileManager.default
         let root = LaunchFiles.rootURL(context: SignInState.context(cli))
@@ -225,6 +229,74 @@ import Testing
         #expect(out.stdout.isEmpty)
         #expect(String(decoding: out.stderr, as: UTF8.self).contains(Messages.notSetUp))
         #expect(decisionFiles(cli) == [])
+        // A pick that stops for the missing registry makes no status lock and no log.
+        for name in ["locks/history.lock", "logs/agent-balancer.log"] {
+            #expect(!Self.exists(cli, name), "\(name)")
+        }
+    }
+
+    @Test func aPickAfterTheWholeDataFolderWentStopsAndMakesNoFolder() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        // As `uninstall` removes it.
+        try FileManager.default.removeItem(at: cli.dataRoot)
+        let out = try cli.run(["pick", "--json"])
+        #expect(out.status == 1)
+        #expect(out.stdout.isEmpty)
+        #expect(String(decoding: out.stderr, as: UTF8.self).contains(Messages.notSetUp))
+        #expect(!FileManager.default.fileExists(atPath: cli.dataRoot.path))
+    }
+
+    @Test func aPickWhoseRegistryWentDuringItsSignInCheckMakesNoLockAndNoLog() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try storeFresh(cli, now: Date())
+        // As `uninstall` removes it, while the first sign-in check of the pick is held.
+        try cli.fake("hold-auth", "")
+        let pick = SignInRace.started(cli, ["pick", "--json"])
+        #expect(SignInRace.waitUntil { SignInRace.faked(cli, "held-auth") })
+        try FileManager.default.moveItem(
+            at: cli.dataRoot.appendingPathComponent("config.json"),
+            to: cli.home.appendingPathComponent("config-moved.json"))
+        try cli.fake("go-auth", "")
+        #expect(SignInRace.waitUntil { pick.isDone })
+        let out = try #require(pick.value)
+        #expect(out.status == 1)
+        #expect(String(decoding: out.stderr, as: UTF8.self).contains(Messages.notSetUp))
+        for name in ["locks/pick.lock", "locks/history.lock", "logs/agent-balancer.log"] {
+            #expect(!Self.exists(cli, name), "\(name)")
+        }
+    }
+
+    @Test func aRunWithNoRegistrySavedStopsWithTheSetupTextAndStartsNothing() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try FileManager.default.removeItem(at: cli.dataRoot.appendingPathComponent("config.json"))
+        for arguments in [["run", "main"], ["run", "--print-command", "main"]] {
+            let out = try cli.run(arguments)
+            #expect(out.status == 1, "\(arguments)")
+            #expect(out.stdout.isEmpty, "\(arguments)")
+            #expect(
+                String(decoding: out.stderr, as: UTF8.self) == "Error: " + Messages.notSetUp + "\n",
+                "\(arguments)")
+        }
+        #expect(cli.fakeRecord("args.log").isEmpty)
+    }
+
+    static let brokenConfig =
+        "~/.agent-balancer/config.json is not valid JSON. Fix the file. "
+        + Messages.configBackupAdvice
+
+    @Test func everyCommandThatReadsABrokenConfigNamesItsFileAndTheBackups() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try Data("{".utf8).write(to: cli.dataRoot.appendingPathComponent("config.json"))
+        for args in [["pick"], ["doctor"], ["status"], ["config", "validate"], ["refresh"]] {
+            let out = try cli.run(args)
+            let shown = String(decoding: out.stderr + out.stdout, as: UTF8.self)
+            #expect(out.status == 1, "\(args)")
+            #expect(shown.contains(Self.brokenConfig), "\(args): \(shown)")
+        }
     }
 
     @Test func aPickThatCannotReadTheRegistryOnceItHoldsTheLockStopsWithItsText() throws {
@@ -237,7 +309,7 @@ import Testing
         #expect(out.status == 1)
         #expect(out.stdout.isEmpty)
         let text = String(decoding: out.stderr, as: UTF8.self)
-        #expect(text.contains("config.json is not valid JSON."))
+        #expect(text.contains(Self.brokenConfig))
         #expect(decisionFiles(cli) == [])
         // The same text a pick gives when the registry is that way at its start.
         let later = try cli.run(["pick", "--json"])

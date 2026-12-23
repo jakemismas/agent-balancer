@@ -103,6 +103,22 @@ import Testing
         }
     }
 
+    /// A name of capitals, digits and underscores prints whole to 128 characters, the 65th and
+    /// the 128th included, and is cut after that; another shape never prints as it is.
+    @Test func aHooksOffNameIsShownWholeUpTo128Characters() {
+        let real = "CLAUDE_CODE_DISABLE_PERMISSION_PROMPT_NOTIFY_HOOKS"
+        #expect(ProtectedEnv.displayName(real) == real)
+        for length in [65, 128] {
+            let name = "CLAUDE_CODE_" + String(repeating: "X", count: length - 12)
+            #expect(ProtectedEnv.displayName(name) == name, "\(length)")
+        }
+        let long = "CLAUDE_CODE_" + String(repeating: "X", count: 129 - 12)
+        #expect(ProtectedEnv.displayName(long) == String(long.prefix(128)) + "...")
+        #expect(
+            ProtectedEnv.displayName("claude_code_" + String(repeating: "x", count: 70)).count < 70)
+        #expect(ProtectedEnv.displayName("ANTHROPIC_\u{1B}]0;x") == "ANTHROPIC_\\u{1b}]0;x")
+    }
+
     @Test func everySettingsSourceTheProgramReadsCountsAsHooksOff() {
         for name in [
             "CLAUDE_CODE_MANAGED_SETTINGS_PATH", "CLAUDE_CODE_REMOTE_SETTINGS_PATH",
@@ -176,8 +192,17 @@ import Testing
             passProxyEnv: false)
         #expect(
             Set(env.keys) == ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR"])
-        #expect(env["PATH"]!.hasPrefix(claudeDir.path + ":/opt/homebrew/bin"))
+        #expect(env["PATH"]!.hasPrefix(claudeDir.path + ":/usr/bin"))
         #expect(env["HOME"] == home.path)
+    }
+
+    @Test func theProbePathPutsTheSystemFoldersAheadOfHomebrewsAndTheProgramFolderFirst() {
+        let env = ChildEnvironment.probe(
+            context: context([:]), programFolder: claudeDir, configDir: nil, passProxyEnv: false)
+        #expect(
+            env["PATH"]
+                == claudeDir.path
+                + ":/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin")
     }
 
     @Test func proxyNamesPassOnlyWhenAsked() {

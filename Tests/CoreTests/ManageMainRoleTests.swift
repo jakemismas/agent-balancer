@@ -74,12 +74,14 @@ extension ManageViewModelTests {
     /// While a command runs the button is off and a click runs nothing; it is on again after.
     @Test @MainActor func addMainRoleIsOffWhileACommandRuns() async throws {
         let fake = try Fake()
-        let vm = Self.model(fake)
+        let vm = Self.model(fake, timeout: MainActorWait.ceiling)
         vm.selection = "tok-ok"
+        fake.hold()
         let change = Task { await vm.addMainRole("tok-ok") }
         await Self.waitUntilBusy(vm)
         #expect(vm.busy && vm.panel?.addMainRole == AddMainRoleControl(enabled: false))
         await vm.addMainRole("fol-ok")
+        fake.release()
         await change.value
         #expect(fake.calls() == ["config set-main tok-ok"])
         #expect(vm.panel?.addMainRole == AddMainRoleControl(enabled: true))

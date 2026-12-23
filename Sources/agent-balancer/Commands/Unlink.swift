@@ -23,7 +23,7 @@ struct UnlinkCommand: ParsableCommand {
         let link = SessionsLink(context: context)
         let sharing = link.entry(for: label)
         if sharing != nil { try link.requireIdle(label) }
-        let listed = shown.entries + (sharing.map { [$0] } ?? [])
+        let listed = shown.entries + (shown.rules.map { [$0] } ?? []) + (sharing.map { [$0] } ?? [])
         print("Links listed for '\(Display.safe(label, limit: 32))': \(listed.count)")
         for entry in listed {
             let name = Display.safe(
@@ -32,11 +32,24 @@ struct UnlinkCommand: ParsableCommand {
                 "  \(name): \(hooks.isIntact(entry) ? "a link made by this tool" : "not the recorded link, it stays")"
             )
         }
+        if listed.contains(where: hooks.isIntact),
+            let line = SessionsLink.chatsLoseLinks(
+                [label], SessionsReader.read(context: context), named: true)
+        {
+            print(line)
+        }
         guard Shared.ask("Type the label (\(label)) to remove them: ") == label else {
             throw ToolError("Not confirmed. Nothing was changed.")
         }
-        let result = try Linker.removeLinks(
-            context: context, label: label, expecting: shown, sharing: sharing)
+        let result: (removed: Int, kept: Int)
+        do {
+            result = try Linker.removeLinks(
+                context: context, label: label, expecting: shown, sharing: sharing)
+        } catch {
+            // The links may be gone though their record was not saved, so the status must say so.
+            Shared.rebuildStatus(context)
+            throw error
+        }
         print(
             "Removed \(result.removed) links. Left \(result.kept) paths that are not the recorded link."
         )

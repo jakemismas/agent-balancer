@@ -20,11 +20,25 @@ struct LeaseFile: Codable {
     var leases: [Lease]
 }
 
-/// `state/leases.json`. Callers hold `locks/pick.lock` while they load and save.
+/// The leases the last `LeaseStore.current` left out because they are older than its
+/// `leaseMinutes`, and the time it judged them at.
+private final class EndedLeases: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: (leases: [Lease], at: Date) = ([], .distantPast)
+    var value: (leases: [Lease], at: Date) {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}
+
+/// `state/leases.json`. Callers hold `locks/pick.lock` while they load and save. A store that saves
+/// is the one that loaded: `save` keeps the ended leases a pick still counts (`counted`), which
+/// `current` left out of its answer.
 public struct LeaseStore: Sendable {
     public let context: ToolContext
     private let reader: NoFollowReader
     private let writer: NoFollowWriter
+    private let ended = EndedLeases()
 
     public init(context: ToolContext) {
         self.context = context
@@ -48,7 +62,24 @@ public struct LeaseStore: Sendable {
                 "state/leases.json cannot be read, so the open picks are unknown. Fix or remove it, then try again."
             )
         }
+        let span = Double(leaseMinutes) * 60
+        ended.value = (
+            file.leases.filter {
+                now.timeIntervalSince($0.at) >= span && ConfigValidator.isValidLabel($0.label)
+            }, now
+        )
         return Self.openOnes(file.leases, now: now, leaseMinutes: leaseMinutes)
+    }
+
+    /// The leases a pick counts against their accounts: `open`, and each one the last `current`
+    /// left out as ended that is no older than its account's stored `reading`, because that reading
+    /// cannot show what its launch used. Only picks count those; an ended lease holds no launch
+    /// file.
+    func counted(_ open: [Lease], reading: (String) -> Reading?) -> [Lease] {
+        open
+            + ended.value.leases.filter { lease in
+                reading(lease.label).map { lease.at >= $0.readAt } ?? false
+            }
     }
 
     /// The open leases as `current` reads them, or nil when the lease file is there but cannot be
@@ -88,8 +119,24 @@ public struct LeaseStore: Sendable {
         }
     }
 
+    /// Saves `leases`, with the ended ones the last `current` left out for as long as a reading can
+    /// count, so a caller that knows only the open leases loses none that a pick still counts.
     public func save(_ leases: [Lease]) throws {
-        let file = LeaseFile(schemaVersion: 1, leases: leases)
+        let (left, at) = ended.value
+        var kept: [Lease] = []
+        if !left.isEmpty {
+            let config = try? ConfigStore(context: context).load()
+            let picker = config?.picker ?? PickerSettings()
+            // A pick reads a Claude account again, but not one of another engine.
+            let minutes = (config?.accounts ?? []).filter { $0.resolvedEngine != Engine.claude }
+                .compactMap {
+                    EngineTable.spec(for: $0.resolvedEngine)?.pickAgeMinutes(
+                        readingMaxMinutes: picker.maxReadingAgeMinutes)
+                }.max()
+            let span = Double(max(minutes ?? 0, picker.maxReadingAgeMinutes)) * 60
+            kept = left.filter { at.timeIntervalSince($0.at) < span }
+        }
+        let file = LeaseFile(schemaVersion: 1, leases: kept + leases)
         let data = try Reading.encoder().encode(file) + Data([0x0A])
         try writer.put(data, folders: Layout.stateFolders, name: Layout.leasesName)
     }

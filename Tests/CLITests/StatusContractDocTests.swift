@@ -9,7 +9,8 @@ import Testing
     /// The prefixes of the fields the contract's table documents.
     static let documented = [
         "settings", "accounts[].windows", "accounts[].signIn",
-        "accounts[].fiveHourSuggestion",
+        "accounts[].fiveHourSuggestion", "accounts[].noLimitDetected",
+        "accounts[].noLimitDetectedSince",
     ]
 
     /// The paths of the table's first column, as written, such as `accounts[].signIn.level`.

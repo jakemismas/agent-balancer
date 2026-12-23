@@ -111,7 +111,7 @@ extension FolderAccountsCLITests {
         let said = text(out.stderr)
         #expect(
             said.contains(
-                "'main' is not a token or folder account. Sign in to it with `claude`, then run `agent-balancer refresh`."
+                "'main' is not a token or folder account. Sign in to it with `claude auth login`, then run `agent-balancer refresh`."
             ))
         #expect(namedCommand(said) == ["refresh"])
     }
@@ -132,7 +132,7 @@ extension FolderAccountsCLITests {
         #expect(loginText.code == .loginRejected && folderText.code == .loginRejected)
         #expect(
             loginText.text
-                == "Login rejected. Run `claude` and sign in again, then run `agent-balancer refresh`."
+                == "Login rejected. Run `claude auth login` and sign in again, then run `agent-balancer refresh`."
         )
         #expect(namedCommand(loginText.text) == ["refresh"])
         #expect(namedCommand(folderText.text) == ["login", "spare"])
@@ -147,7 +147,7 @@ extension FolderAccountsCLITests {
             "`refresh` (for each `login` and `folder` account whose reading did not fail, every time it runs)",
             "`login` for a folder account",
             "When a row's `login_rejected` error names an `agent-balancer` command, it is one of these, to run once the account is signed in again: `refresh`, or `login <label>` for a `folder` account, which signs the folder in itself.",
-            "`doctor` shows each sign-in but records no check.",
+            "`status` (not `status --cached`), `doctor`, `pick`,",
         ] {
             #expect(contract.contains(phrase), "\(phrase)")
         }

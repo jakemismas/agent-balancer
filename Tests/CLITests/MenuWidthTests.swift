@@ -143,7 +143,7 @@ import Testing
         return Palette(
             accent: p.accent, accentFill: p.accentFill, onAccent: p.onAccent,
             onAccentSoft: p.onAccentSoft, track: Palette.rgb(0x0000FF), warn: p.warn,
-            crit: p.crit, good: p.good, triangleMark: p.triangleMark,
+            crit: p.crit, good: p.good, markInk: p.markInk,
             selectedRing: p.selectedRing, badgeBg: p.badgeBg, badgeMainBg: p.badgeMainBg,
             badgeMainInk: p.badgeMainInk, endsBg: p.endsBg)
     }()
@@ -190,5 +190,43 @@ import Testing
             #expect(end == expected, "\(meter.valueText): the bar ends at \(end), not \(expected)")
         }
         #expect(ends.count == 1, "\(ends)")
+    }
+
+    /// The lines a text breaks into at a width, in the problem text's font.
+    static func lines(_ text: String, width: CGFloat) -> [String] {
+        let attributed = NSAttributedString(
+            string: text, attributes: [.font: NSFont.systemFont(ofSize: 11.5)])
+        let setter = CTFramesetterCreateWithAttributedString(attributed)
+        let frame = CTFramesetterCreateFrame(
+            setter, CFRange(location: 0, length: 0),
+            CGPath(rect: CGRect(x: 0, y: 0, width: width, height: 10_000), transform: nil), nil)
+        let lines = CTFrameGetLines(frame) as! [CTLine]
+        return lines.map {
+            let range = CTLineGetStringRange($0)
+            return (text as NSString).substring(
+                with: NSRange(location: range.location, length: range.length))
+        }
+    }
+
+    /// The command name never breaks at its hyphen in a row's problem text, at any width, while the
+    /// words the row copies and selects keep the real hyphen.
+    @Test func aRowsProblemTextNeverBreaksTheCommandNameAtItsHyphen() {
+        let sentences = [
+            Messages.folderLoginRejected("spare-b"),
+            "This account's folder is logged out. Run agent-balancer login spare-b in Terminal.",
+        ]
+        for sentence in sentences {
+            let shown = RowView.problemText(sentence)
+            var broken: [Double] = []
+            for width in stride(from: 120.0, through: 330.0, by: 1.0) {
+                for line in Self.lines(shown, width: CGFloat(width))
+                where line.trimmingCharacters(in: .whitespaces).hasSuffix("agent-") {
+                    broken.append(width)
+                }
+            }
+            #expect(broken.isEmpty, "breaks at the hyphen at widths \(broken)")
+            #expect(shown.replacingOccurrences(of: "\u{2011}", with: "-") == sentence)
+        }
+        #expect(RowView.problemText("Nothing to change.") == "Nothing to change.")
     }
 }

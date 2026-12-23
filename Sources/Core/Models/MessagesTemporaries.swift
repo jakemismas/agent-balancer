@@ -81,7 +81,8 @@ extension Messages {
     /// own so that no cleanup removes it while the probe runs; an inherited entry that keeps the
     /// new folder from being opened stops the lock.
     static func probeFolderNotLocked(_ place: String) -> String {
-        "Refused `\(place)`: a probe folder made in it cannot be locked, so another command could remove it while its probe runs. Run `chmod -N \(place)` in Terminal."
+        "Refused `\(place)`: a probe folder made in it cannot be locked, so another command could remove it while its probe runs. "
+            + unlockingFirst(place, then: "`chmod -N \(place)` in Terminal.")
     }
 
     /// The commands that let the tool delete the writer's temporary files in the folder `place`:
@@ -101,8 +102,14 @@ extension Messages {
 
     /// What a command says about a lock file of the tool's that `lstat` cannot check, such as
     /// one whose access list denies the user `readattr`.
-    static func lockFileUnchecked(_ place: String) -> String {
-        fileRefused("`\(place)`", place, .unchecked, "open the lock file")
+    /// With `openedAsFile`, the open that refused to follow a link had opened a regular file, so
+    /// it is no link and plain `chmod -N` acts on it.
+    static func lockFileUnchecked(_ place: String, openedAsFile: Bool = false) -> String {
+        guard openedAsFile else {
+            return fileRefused("`\(place)`", place, .unchecked, "open the lock file")
+        }
+        return
+            "Refused `\(place)`: it cannot be checked, so the tool cannot tell whether it can open the lock file. Run `chmod -N \(place)` in Terminal."
     }
 
     /// What a command says about a lock file of the tool's that does not open for writing.

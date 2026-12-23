@@ -119,13 +119,22 @@ enum ChildProcess {
     /// cannot break off survives that signal, so it is left running and read as a timeout rather
     /// than hold the command, or the MCP server, for good.
     static let killWait: TimeInterval = 2
+    /// Seconds a child gets between the terminate signal and the kill signal. Every program but
+    /// `claude` ends within this.
+    static let terminateGrace: TimeInterval = 2
+    /// The same for a `claude` that answers a probe or a sign-in check: it can be renewing the
+    /// sign-in, which takes up to 30 seconds and is saved only at the end, and one killed before
+    /// that leaves the account signed out.
+    static let signInGrace: TimeInterval = 20
 
-    /// `killSignal` is the kill signal; tests give one a child survives, as a stuck child does.
+    /// `grace` is the wait between the two end signals. `killSignal` is the kill signal; tests
+    /// give one a child survives, as a stuck child does.
     static func run(
         executable exe: URL, program: String, arguments: [String],
         environment env: [String: String],
         workingDirectory: URL, timeout: TimeInterval, outputCap: Int, inheritInput: Bool,
-        rawOutput: ((Data) -> Void)?, killSignal: Int32 = SIGKILL
+        rawOutput: ((_ stdout: Data, _ stderr: Data) -> Void)?,
+        grace: TimeInterval = terminateGrace, killSignal: Int32 = SIGKILL
     ) throws -> RunOutput {
         // Past the shared end, no child starts; the result reads as a timeout.
         let timeout = ChildDeadline.allowed(timeout)
@@ -170,7 +179,10 @@ enum ChildProcess {
         } catch {
             outPipe.fileHandleForReading.readabilityHandler = nil
             errPipe.fileHandleForReading.readabilityHandler = nil
-            throw ToolError("Could not start \(program).", code: .checkFailed)
+            throw ToolError(
+                Messages.couldNotStart(
+                    program, path: exe.path, reason: error.localizedDescription),
+                code: .checkFailed)
         }
         if !inheritInput { try? inPipe.fileHandleForWriting.close() }
 
@@ -179,7 +191,7 @@ enum ChildProcess {
         if finished.wait(timeout: .now() + timeout) == .timedOut {
             timedOut = true
             proc.terminate()
-            if finished.wait(timeout: .now() + 2) == .timedOut {
+            if finished.wait(timeout: .now() + grace) == .timedOut {
                 kill(proc.processIdentifier, killSignal)
                 _ = finished.wait(timeout: .now() + killWait)
             }
@@ -192,7 +204,7 @@ enum ChildProcess {
 
         let (outData, outOver) = outCapture.snapshot()
         let (errData, errOver) = errCapture.snapshot()
-        rawOutput?(outData + errData)
+        rawOutput?(outData, errData)
         return RunOutput(
             status: timedOut ? -1 : proc.terminationStatus,
             stdout: Scrubber.tokenPass(outData),

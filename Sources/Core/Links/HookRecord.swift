@@ -15,14 +15,28 @@ public struct HookEntry: Codable, Hashable, Comparable, Sendable {
         (a.event, a.matcher, a.fingerprint) < (b.event, b.matcher, b.fingerprint)
     }
 
-    /// Event, matcher and the first 12 characters of the hash: safe to print.
+    /// Event, matcher and 12 characters of a hash over the event, the matcher and the fingerprint:
+    /// safe to print. Neither the event nor the matcher is cut, and the matcher keeps its long
+    /// tool names, so two different entries never read the same.
     public var summary: String {
-        "\(Self.printable(event)) [\(matcher.isEmpty ? "*" : Self.printable(matcher))] "
-            + Self.printable(String(fingerprint.prefix(12)))
+        let shown = matcher.isEmpty ? "*" : Self.printable(matcher)
+        let digest = HookRecord.sha256(
+            (try? JSONEncoder().encode([event, matcher, fingerprint])) ?? Data())
+        return "\(Self.printable(event)) [\(shown)] \(digest.prefix(12))"
     }
 
     private static func printable(_ text: String) -> String {
-        Display.safe(Scrubber.scrubText(text))
+        Display.safe(Scrubber.personalPass(hidePrefixes(text)), limit: Int.max)
+    }
+
+    /// A tool name is no secret however long it is, so only the known token prefixes go.
+    private static func hidePrefixes(_ text: String) -> String {
+        let pattern =
+            "(?:"
+            + Scrubber.secretPrefixes.map(NSRegularExpression.escapedPattern(for:))
+            .joined(separator: "|") + ")[A-Za-z0-9_-]*"
+        return text.replacingOccurrences(
+            of: pattern, with: Scrubber.redacted, options: .regularExpression)
     }
 
     /// The shape of both hashes as `HookRecord` writes them: 64 lowercase hex digits.
@@ -119,6 +133,9 @@ struct HookRecordFile: Codable, Equatable {
     /// The sessions link of each folder account that shares its sessions (`SessionsLink`). Apart
     /// from `links`, so an account without one is still fully linked.
     var sessionsLinks: [LinkEntry]?
+    /// The rules link of each folder account that has one. Apart from `links`, so an account
+    /// without it is still fully linked, and a version that does not know it ignores it.
+    var rulesLinks: [LinkEntry]?
 }
 
 extension HookRecordFile {
@@ -131,6 +148,7 @@ extension HookRecordFile {
         links = try c.decodeIfPresent([LinkEntry].self, forKey: .links)
         linkedLabels = try c.decodeIfPresent([String].self, forKey: .linkedLabels)
         sessionsLinks = (try? c.decodeIfPresent([LinkEntry].self, forKey: .sessionsLinks)) ?? nil
+        rulesLinks = (try? c.decodeIfPresent([LinkEntry].self, forKey: .rulesLinks)) ?? nil
     }
 }
 
@@ -143,6 +161,9 @@ public enum SharedItems {
     }
 
     public static let settingsName = "settings.json"
+    /// The personal rules folder. It is no item of `all`: an account without its link is still
+    /// fully linked, since every account that was linked before it counted would read as broken.
+    public static let rulesName = "rules"
     public static let all: [Item] = [
         Item(name: settingsName, isFolder: false), Item(name: "CLAUDE.md", isFolder: false),
         Item(name: "skills", isFolder: true), Item(name: "agents", isFolder: true),
@@ -176,15 +197,18 @@ public struct HookRecord: Sendable {
 
     // MARK: Parsing
 
+    static let hooksNotObject = "settings.json hooks is not an object."
+
     /// The read rule allows hook entries, the flag, `apiKeyHelper`'s presence and `env` names only.
     public static func parse(_ data: Data) throws -> SettingsFacts {
         guard let object = try BoundedJSON.object(data) as? [String: Any] else {
             throw ToolError("settings.json is not a JSON object.")
         }
+        try SettingsShape.check(data)
         var entries = Set<HookEntry>()
         if let raw = object["hooks"] {
             guard let events = raw as? [String: Any] else {
-                throw ToolError("settings.json hooks is not an object.")
+                throw ToolError(Self.hooksNotObject)
             }
             for (event, groups) in events {
                 guard let list = groups as? [Any] else {
@@ -254,24 +278,116 @@ public struct HookRecord: Sendable {
     /// throws. When the file's stamp is the same before and after the read, the outcome is saved
     /// as the verdict that `run` uses in place of reading the file (`seenVerdict`). No other code
     /// opens the file.
-    public func readSettings() throws -> SettingsFacts {
+    public func readSettings() throws -> SettingsFacts { try readAndSave().facts }
+
+    /// `readSettings`, with why the verdict could not be saved, or nil. Only `run` and `link` feel
+    /// that, so the commands that read the file for their own sake ignore it, and `doctor` says it.
+    public func readAndSave() throws -> (facts: SettingsFacts, saveFailure: String?) {
         let url = context.defaultClaudeFolder.appendingPathComponent("settings.json")
         let before = try? SettingsStamp.take(url)
         let outcome: Result<SettingsFacts, Error>
+        var cause: SettingsProblem?
         do {
+            if let problem = Self.problem(of: url) {
+                throw ToolError(problem.text(file: Self.settingsShown(context)))
+            }
             if let data = try NoFollowReader.readOutside(url) {
                 outcome = .success(try Self.parse(data))
             } else {
                 outcome = .success(.empty)
             }
         } catch {
-            outcome = .failure(error)
+            cause = Self.kind(of: url, error: error)
+            outcome = .failure(ToolError(Self.unreadableText(error, context: context)))
         }
+        var saveFailure: String?
         if let before, before == (try? SettingsStamp.take(url)) {
-            saveVerdict(stamp: before, facts: try? outcome.get())
+            saveFailure = saveVerdict(stamp: before, facts: try? outcome.get(), cause: cause)
         }
-        return try outcome.get()
+        return (try outcome.get(), saveFailure)
     }
+
+    /// Why the default folder's settings file cannot be read. Each kind has one text, which every
+    /// command that names the state of the file gives.
+    enum SettingsProblem: String {
+        case goesNowhere, notAFile, notOpened, folderNotSearched, tooLarge, hooksShape, unreadable
+
+        func text(file: String) -> String {
+            switch self {
+            case .goesNowhere: return Messages.settingsLinkGoesNowhere
+            case .notAFile: return Messages.settingsNotAFile
+            case .notOpened: return Messages.settingsNotOpened(file: file)
+            case .folderNotSearched:
+                return Messages.settingsFolderNotSearched(
+                    file: file,
+                    folder: Display.safe((file as NSString).deletingLastPathComponent, limit: 200))
+            case .tooLarge: return Messages.settingsTooLarge(file: file)
+            case .hooksShape: return Messages.settingsHooksShape(file: file)
+            case .unreadable: return Messages.settingsUnreadable(file: file)
+            }
+        }
+
+        /// A settings file that goes nowhere or is not a file, which no repair can fix.
+        var isPathProblem: Bool { self == .goesNowhere || self == .notAFile }
+    }
+
+    /// `isPathProblem` for a kind as `currentState` gives it.
+    public static func isPathProblem(kind: String?) -> Bool {
+        kind.flatMap(SettingsProblem.init(rawValue:))?.isPathProblem ?? false
+    }
+
+    /// `isPathProblem` for a refusal text as `currentState` gives it.
+    static func isPathProblem(text: String?) -> Bool {
+        text == Messages.settingsLinkGoesNowhere || text == Messages.settingsNotAFile
+    }
+
+    /// The path-level problem with the settings file, or nil when it is a file that can be opened
+    /// or plainly missing, as a fresh Claude Code home has none. A file that does not parse is
+    /// no path problem.
+    static func problem(of url: URL) -> SettingsProblem? {
+        var entry = stat()
+        guard lstat(url.path, &entry) == 0 else {
+            guard errno == EACCES else { return nil }
+            // A folder without search rights hides the file, which no chmod of the file clears.
+            return access(url.deletingLastPathComponent().path, X_OK) != 0
+                ? .folderNotSearched : .notOpened
+        }
+        var target = stat()
+        guard stat(url.path, &target) == 0 else {
+            let isLink = (entry.st_mode & S_IFMT) == S_IFLNK
+            return isLink && [ENOENT, ELOOP, ENOTDIR].contains(errno) ? .goesNowhere : .notOpened
+        }
+        guard (target.st_mode & S_IFMT) == S_IFREG else { return .notAFile }
+        return access(url.path, R_OK) == 0 ? nil : .notOpened
+    }
+
+    /// The cause of a settings file that cannot be read: a path problem first, then a file over the
+    /// size limit, a `hooks` key of the wrong shape, and otherwise one that does not parse.
+    static func kind(
+        of url: URL, error: Error? = nil, storedProblem: String? = nil
+    ) -> SettingsProblem {
+        if let problem = problem(of: url) { return problem }
+        var st = stat()
+        if stat(url.path, &st) == 0, st.st_size > NoFollowReader.defaultLimit { return .tooLarge }
+        if (error as? ToolError)?.message == hooksNotObject { return .hooksShape }
+        return storedProblem == SettingsProblem.hooksShape.rawValue ? .hooksShape : .unreadable
+    }
+
+    /// The text for the default folder's settings file when it cannot be read, by its cause.
+    public static func unreadableText(_ error: Error, context: ToolContext) -> String {
+        let url = context.defaultClaudeFolder.appendingPathComponent("settings.json")
+        return kind(of: url, error: error).text(file: settingsShown(context))
+    }
+
+    /// The refusal for a link whose target lies in the default folder when that folder cannot be
+    /// searched.
+    func defaultFolderNotSearchedText() -> String {
+        Messages.defaultFolderNotSearched(context.display(context.defaultClaudeFolder))
+    }
+
+    /// Reads the settings again for the hook record, which `link --accept-source-change` checks
+    /// under the links lock. No other caller uses it, and the safety scan names the files that may.
+    public func readAgain() throws -> SettingsFacts { try readSettings() }
 
     // MARK: The settings verdict
 
@@ -290,21 +406,34 @@ public struct HookRecord: Sendable {
         var carriesKey: Bool
         /// What switches hooks off. A verdict saved before this was kept has none.
         var hooksOff: HooksOff? = nil
+        /// The cause of an unreadable file, when the file's path gives none, such as a `hooks` key
+        /// of the wrong shape. An older reader ignores it.
+        var problem: String? = nil
     }
 
-    func saveVerdict(stamp: SettingsStamp, facts: SettingsFacts?) {
+    /// Saves the verdict. A failure leaves the older one, which no longer matches the file, so
+    /// `run` refuses; the text of the failure is returned.
+    @discardableResult
+    func saveVerdict(stamp: SettingsStamp, facts: SettingsFacts?, cause: SettingsProblem? = nil)
+        -> String?
+    {
         let file = VerdictFile(
             schemaVersion: VerdictFile.verdictSchema, stamp: stamp, readable: facts != nil,
             hooks: facts?.hooks ?? [],
             disableAllHooks: facts?.hooksOff ?? false, carriesKey: facts?.carriesKey ?? false,
-            hooksOff: facts?.hooksOffCause
+            hooksOff: facts?.hooksOffCause,
+            problem: facts == nil && cause == .hooksShape ? cause?.rawValue : nil
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        guard var data = try? encoder.encode(file) else { return }
+        guard var data = try? encoder.encode(file) else { return nil }
         data.append(0x0A)
-        // A failed save leaves the older verdict, which no longer matches the file, so `run` refuses.
-        try? writer.put(data, folders: Layout.stateFolders, name: Layout.settingsSeenName)
+        do {
+            try writer.put(data, folders: Layout.stateFolders, name: Layout.settingsSeenName)
+            return nil
+        } catch {
+            return ToolError.text(of: error)
+        }
     }
 
     /// What `run` may take from the settings of the default folder: a reason to refuse, or the key
@@ -316,6 +445,8 @@ public struct HookRecord: Sendable {
         public var stamp: SettingsStamp? = nil
         /// What switches hooks off, set when that is why the verdict refuses.
         public var hooksOff: HooksOff? = nil
+        /// The hooks the verdict holds, set only when the verdict passes. A plan digest covers them.
+        public var hooks: [HookEntry] = []
     }
 
     /// The verdict a reader saved, valid only while the file's stamp is unchanged. A missing,
@@ -325,8 +456,14 @@ public struct HookRecord: Sendable {
     /// or is not a file, refuses with a text that names that fix, since running `doctor` alone
     /// cannot clear it.
     public func seenVerdict() -> SeenSettings {
-        let stale = SeenSettings(issue: Messages.settingsNotChecked, carriesKey: false)
         let url = context.defaultClaudeFolder.appendingPathComponent("settings.json")
+        // A file that cannot be opened has one cause, which every command names the same way.
+        let stale =
+            Self.problem(of: url) == .notOpened
+            ? SeenSettings(
+                issue: SettingsProblem.notOpened.text(file: Self.settingsShown(context)),
+                carriesKey: false)
+            : SeenSettings(issue: Messages.settingsNotChecked, carriesKey: false)
         guard let stamp = try? SettingsStamp.take(url) else {
             // Only a link makes the path present while what it names cannot be checked.
             if let path = try? FileStamp.take(url.path, followLinks: false), path.present,
@@ -346,13 +483,19 @@ public struct HookRecord: Sendable {
             let data = try? reader.read(
                 folders: Layout.stateFolders, name: Layout.settingsSeenName),
             let file = try? BoundedJSON.decode(VerdictFile.self, from: data, using: JSONDecoder()),
-            file.schemaVersion == VerdictFile.verdictSchema, file.readable, file.stamp == stamp,
+            file.schemaVersion == VerdictFile.verdictSchema, file.stamp.isSameFile(as: stamp),
             file.hooks.allSatisfy({
                 HookEntry.isHash($0.fingerprint) && HookEntry.isHash($0.commandHash)
             }),
             // Hooks that are off must come with what switches them off, so the text can name it.
             file.disableAllHooks == (file.hooksOff != nil), file.hooksOff?.isSound ?? true
         else { return stale }
+        guard file.readable else {
+            return SeenSettings(
+                issue: Self.kind(of: url, storedProblem: file.problem).text(
+                    file: Self.settingsShown(context)),
+                carriesKey: false)
+        }
         // Hooks that are off never match the record, and recording them again cannot clear it.
         if let cause = file.hooksOff {
             return SeenSettings(
@@ -367,7 +510,8 @@ public struct HookRecord: Sendable {
         case .changed:
             return SeenSettings(issue: Messages.settingsChanged, carriesKey: file.carriesKey)
         case .matches:
-            return SeenSettings(issue: nil, carriesKey: file.carriesKey, stamp: stamp)
+            return SeenSettings(
+                issue: nil, carriesKey: file.carriesKey, stamp: stamp, hooks: file.hooks)
         }
     }
 
@@ -395,12 +539,13 @@ public struct HookRecord: Sendable {
         var links: [LinkEntry]?
         var linkedLabels: [String]?
         var sessionsLinks: [LinkEntry]?
+        var rulesLinks: [LinkEntry]?
         var defaultFolder: DefaultFolderRecord?
         /// True when a `defaultFolder` value is present and does not decode.
         var defaultFolderUnreadable = false
 
         enum CodingKeys: String, CodingKey {
-            case schemaVersion, links, linkedLabels, sessionsLinks, defaultFolder
+            case schemaVersion, links, linkedLabels, sessionsLinks, rulesLinks, defaultFolder
         }
 
         init(from decoder: Decoder) throws {
@@ -409,6 +554,7 @@ public struct HookRecord: Sendable {
             links = try c.decodeIfPresent([LinkEntry].self, forKey: .links)
             linkedLabels = try c.decodeIfPresent([String].self, forKey: .linkedLabels)
             sessionsLinks = try c.decodeIfPresent([LinkEntry].self, forKey: .sessionsLinks)
+            rulesLinks = (try? c.decodeIfPresent([LinkEntry].self, forKey: .rulesLinks)) ?? nil
             if c.contains(.defaultFolder), !(try c.decodeNil(forKey: .defaultFolder)) {
                 do {
                     let record = try c.decode(DefaultFolderRecord.self, forKey: .defaultFolder)
@@ -431,7 +577,7 @@ public struct HookRecord: Sendable {
     }
 
     private static let unreadableText =
-        "links.json cannot be read, so nothing was saved and the file is unchanged. Move links.json aside, run `agent-balancer link --accept-source-change` to record the hooks again, then run `agent-balancer link <label>` again for each folder account. Also end the chats of each account that shares its sessions, then delete the `sessions` link in its folder, because the tool no longer knows that link. If an earlier folder is kept beside it as `\(SessionsLink.asideName)`, rename that folder to `sessions`."
+        "links.json cannot be read, so nothing was saved and the file is unchanged. Move links.json aside, run `agent-balancer link --accept-source-change` to record the hooks again, then run `agent-balancer link <label>` again for each folder account. Also end the chats of each account that shares its sessions, then delete the `sessions` link in its folder, because the tool no longer knows that link. If earlier folders are kept beside it as `\(SessionsLink.asideName)`, `\(SessionsLink.asideName)-2` and so on, rename the one with the highest number, which is the newest, to `sessions`."
 
     private static let unreadableDefaultText =
         "The hook record in links.json cannot be read, so nothing was saved and the file is unchanged. Run `agent-balancer link --accept-source-change` to record the hooks again. The links stay listed."
@@ -477,13 +623,18 @@ public struct HookRecord: Sendable {
 
     /// With `ifRecordIs`, writes only while the default folder's record is still the one the
     /// person was shown the difference against (nil inside the value means no record).
-    public func record(_ facts: SettingsFacts, ifRecordIs expected: HookRecordSnapshot?) throws {
+    /// `confirming` runs under the same lock, after that check and before anything is written.
+    public func record(
+        _ facts: SettingsFacts, ifRecordIs expected: HookRecordSnapshot?,
+        confirming: (() throws -> Void)? = nil
+    ) throws {
         try locked {
             if let expected, loadFile()?.defaultFolder != expected.value {
                 throw ToolError(
                     "The hook record changed after you were shown the difference, so nothing was recorded. Run `agent-balancer link --accept-source-change` again."
                 )
             }
+            try confirming?()
             let old = try kept(replacingDefault: true)
             try saveFile(
                 HookRecordFile(
@@ -491,7 +642,7 @@ public struct HookRecord: Sendable {
                     defaultFolder: DefaultFolderRecord(
                         disableAllHooks: facts.hooksOff, hooks: facts.hooks),
                     links: old.links, linkedLabels: old.linkedLabels,
-                    sessionsLinks: old.sessionsLinks))
+                    sessionsLinks: old.sessionsLinks, rulesLinks: old.rulesLinks))
         }
     }
 
@@ -513,10 +664,30 @@ public struct HookRecord: Sendable {
         let others = (old.links ?? []).filter { location(of: $0)?.folders[1] != label }
         var labels = (old.linkedLabels ?? []).filter { $0 != label }
         if linked { labels.append(label) }
+        // An account that is forgotten takes its rules link out of the list with the rest.
+        let rules =
+            linked || !entries.isEmpty
+            ? old.rulesLinks
+            : (old.rulesLinks ?? []).filter { location(of: $0)?.folders[1] != label }
         try saveFile(
             HookRecordFile(
                 schemaVersion: 1, defaultFolder: old.defaultFolder, links: others + entries,
-                linkedLabels: labels.sorted(), sessionsLinks: old.sessionsLinks))
+                linkedLabels: labels.sorted(), sessionsLinks: old.sessionsLinks,
+                rulesLinks: rules?.isEmpty == true ? nil : rules))
+    }
+
+    /// Lists `entry` as the account's rules link, or none with nil, and keeps the rest of the
+    /// file. The caller holds the links lock.
+    func saveRulesLinkHeld(label: String, entry: LinkEntry?) throws {
+        let old = try kept()
+        let all =
+            (old.rulesLinks ?? []).filter { location(of: $0)?.folders[1] != label }
+            + (entry.map { [$0] } ?? [])
+        try saveFile(
+            HookRecordFile(
+                schemaVersion: 1, defaultFolder: old.defaultFolder, links: old.links,
+                linkedLabels: old.linkedLabels, sessionsLinks: old.sessionsLinks,
+                rulesLinks: all.isEmpty ? nil : all))
     }
 
     /// Lists `entry` as the account's sessions link, or none with nil, and keeps the rest of the
@@ -529,7 +700,8 @@ public struct HookRecord: Sendable {
         try saveFile(
             HookRecordFile(
                 schemaVersion: 1, defaultFolder: old.defaultFolder, links: old.links,
-                linkedLabels: old.linkedLabels, sessionsLinks: all.isEmpty ? nil : all))
+                linkedLabels: old.linkedLabels, sessionsLinks: all.isEmpty ? nil : all,
+                rulesLinks: old.rulesLinks))
     }
 
     /// What `links.json` holds for one folder account: its listed links and whether it is marked
@@ -537,10 +709,13 @@ public struct HookRecord: Sendable {
     public struct LinkState: Equatable, Sendable {
         public var entries: [LinkEntry]
         public var linked: Bool
+        /// The account's rules link, which no failure ever rests on.
+        public var rules: LinkEntry?
     }
 
     public func linkState(for label: String) -> LinkState {
-        LinkState(entries: entries(for: label), linked: isLinked(label))
+        LinkState(
+            entries: entries(for: label), linked: isLinked(label), rules: rulesEntry(for: label))
     }
 
     static func changedMeanwhileText(_ label: String) -> String {
@@ -551,13 +726,14 @@ public struct HookRecord: Sendable {
     /// person approved a change against. Otherwise nothing runs and nothing is written. The lock
     /// is not held while a person is asked, only from this check to the final save.
     public func changeLinks<T>(
-        label: String, expecting expected: LinkState,
+        label: String, expecting expected: LinkState?,
         _ body: (_ save: (_ entries: [LinkEntry], _ linked: Bool) throws -> Void) throws -> T
     ) throws -> T {
         try locked {
             // Before anything else runs.
             try requireReadable()
-            guard linkState(for: label) == expected else {
+            // Without a state, the body works the plan out again under this lock.
+            if let expected, linkState(for: label) != expected {
                 throw ToolError(Self.changedMeanwhileText(label))
             }
             return try body { entries, linked in
@@ -589,21 +765,41 @@ public struct HookRecord: Sendable {
         listedLinks().filter { location(of: $0)?.folders[1] == label }
     }
 
+    /// The rules link listed for one folder account, or nil.
+    public func rulesEntry(for label: String) -> LinkEntry? {
+        listedRulesLinks().first { location(of: $0)?.folders[1] == label }
+    }
+
     /// The first shared source that exists in the default folder (by `lstat`, nothing opened) while
-    /// the folder account's list has no link for it, or nil.
+    /// the folder account's list has no link for it, or nil. A source that `lstat` cannot check
+    /// counts as there: only a missing one is gone.
     public func firstUnlinkedSource(for label: String) -> String? {
         let listed = Set(
             entries(for: label).map { URL(fileURLWithPath: $0.path).lastPathComponent })
         return SharedItems.all.first { item in
             var st = stat()
             let path = context.defaultClaudeFolder.appendingPathComponent(item.name).path
-            return !listed.contains(item.name) && lstat(path, &st) == 0
+            guard !listed.contains(item.name) else { return false }
+            if lstat(path, &st) == 0 { return true }
+            return errno != ENOENT && errno != ENOTDIR
         }?.name
+    }
+
+    /// Whether the default folder has a `rules` folder that `link` could link, by `lstat` and the
+    /// resolver `link` uses, nothing opened.
+    var defaultHasRules: Bool { defaultRulesTarget != nil }
+
+    /// Where the default folder's `rules` resolves, or nil when it has none to link.
+    var defaultRulesTarget: String? {
+        Linker.resolve(
+            context.defaultClaudeFolder.appendingPathComponent(SharedItems.rulesName),
+            isFolder: true
+        ).target
     }
 
     /// What the default folder's item of a listed link says against the link's recorded target,
     /// by `lstat` and the resolver `link` uses, nothing opened: nil when the item is gone or
-    /// resolves to that target.
+    /// resolves to that target, or to the same file as the account's link leads to.
     public func defaultItemVerdict(_ entry: LinkEntry, isFolder: Bool) -> FolderVerdict? {
         let name = URL(fileURLWithPath: entry.path).lastPathComponent
         let source = context.defaultClaudeFolder.appendingPathComponent(name)
@@ -617,7 +813,13 @@ public struct HookRecord: Sendable {
         guard let target = Linker.resolve(source, isFolder: isFolder).target else {
             return .unresolved(name)
         }
-        return target == entry.target ? nil : .olderTarget(name)
+        if target == entry.target { return nil }
+        // A default item moved and linked back leads, through the account's link, to the same file.
+        if let real = realpath(entry.path, nil) {
+            defer { free(real) }
+            if String(cString: real) == target { return nil }
+        }
+        return .olderTarget(name)
     }
 
     /// True when the folder account's list holds the shared settings link.
@@ -654,7 +856,7 @@ public struct HookRecord: Sendable {
     }
 
     /// What the default folder's settings show now against the record: the refusal text, its kind
-    /// (`missing` or `changed`), whether the settings carry a key and what switches hooks off.
+    /// (`missing`, `changed` or `unreadable`), whether the settings carry a key and what switches hooks off.
     /// Names only.
     public func currentState() -> (
         issue: String?, kind: String?, carriesKey: Bool, hooksOff: HooksOff?
@@ -664,15 +866,23 @@ public struct HookRecord: Sendable {
             let seen = observation(facts)
             return (issue(for: facts), seen.issue, seen.carriesKey, seen.hooksOff)
         } catch {
-            return ("settings.json could not be read or parsed.", "changed", false, nil)
+            return (
+                (error as? ToolError)?.message
+                    ?? Messages.settingsUnreadable(file: Self.settingsShown(context)),
+                observation(nil).issue, false, nil
+            )
         }
     }
 
     /// What a reader passes to the status rebuild for the settings it read: the record status
     /// (`missing`, `changed` or nil), the key flag and what switches hooks off. Settings that
-    /// could not be read, `nil`, pass as changed.
+    /// could not be read, `nil`, pass as unreadable.
     public func observation(_ facts: SettingsFacts?) -> SettingsObservation {
-        guard let facts else { return SettingsObservation(issue: "changed", carriesKey: false) }
+        guard let facts else {
+            let url = context.defaultClaudeFolder.appendingPathComponent("settings.json")
+            let kind = Self.kind(of: url, storedProblem: storedVerdictProblem(of: url))
+            return SettingsObservation(issue: kind.rawValue, carriesKey: false)
+        }
         let kind: String?
         switch status(current: facts) {
         case .missing: kind = "missing"
@@ -681,6 +891,18 @@ public struct HookRecord: Sendable {
         }
         return SettingsObservation(
             issue: kind, carriesKey: facts.carriesKey, hooksOff: facts.hooksOffCause)
+    }
+
+    /// The cause that the saved verdict holds for the file as it stands now, or nil when the
+    /// verdict is missing, is for another stamp or holds no cause.
+    private func storedVerdictProblem(of url: URL) -> String? {
+        guard let stamp = try? SettingsStamp.take(url),
+            let data = try? reader.read(
+                folders: Layout.stateFolders, name: Layout.settingsSeenName),
+            let file = try? BoundedJSON.decode(VerdictFile.self, from: data, using: JSONDecoder()),
+            !file.readable, file.stamp.isSameFile(as: stamp)
+        else { return nil }
+        return file.problem
     }
 
     /// The refusal text for `facts` against the record, or nil when they match. Hooks that are
@@ -734,24 +956,27 @@ public struct HookRecord: Sendable {
     /// The sessions links `links.json` lists, or none when that list is missing or unreadable.
     func listedSessionsLinks() -> [LinkEntry] { loadFile()?.sessionsLinks ?? [] }
 
-    /// Where a listed link sits as folders under the data folder, or nil when it is not directly
-    /// inside `accounts/<label>/.claude/`. Nothing outside the data folder is ever named. A path
-    /// with an empty, `.` or `..` segment is not resolved: it names no location.
+    /// The rules links `links.json` lists, or none when that list is missing or unreadable.
+    func listedRulesLinks() -> [LinkEntry] { loadFile()?.rulesLinks ?? [] }
+
+    /// Where a listed link sits as folders under the data folder, or nil when its last five parts
+    /// are not `<data folder name>/accounts/<label>/.claude/<name>`. What stands above them does
+    /// not count, so a home folder that has another name after a move still owns its links. The
+    /// place named is always under today's data folder. A path with an empty, `.` or `..` segment
+    /// is not resolved: it names no location.
     func location(of entry: LinkEntry) -> (folders: [String], name: String)? {
         let written = entry.path.split(separator: "/", omittingEmptySubsequences: false)
         guard entry.path.hasPrefix("/"),
             !written.dropFirst().contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
         else { return nil }
-        let root = context.dataRoot.standardizedFileURL.pathComponents
         let parts = URL(fileURLWithPath: entry.path).standardizedFileURL.pathComponents
-        guard parts.count == root.count + 4, Array(parts.prefix(root.count)) == root else {
-            return nil
-        }
-        let rest = Array(parts.suffix(4))
-        guard rest[0] == FolderPaths.accountsFolderName, ConfigValidator.isValidLabel(rest[1]),
-            rest[2] == FolderPaths.innerFolderName
+        guard parts.count >= 5 else { return nil }
+        let rest = Array(parts.suffix(5))
+        guard rest[0] == context.dataRoot.lastPathComponent,
+            rest[1] == FolderPaths.accountsFolderName, ConfigValidator.isValidLabel(rest[2]),
+            rest[3] == FolderPaths.innerFolderName
         else { return nil }
-        return (Array(rest.prefix(3)), rest[3])
+        return (Array(rest[1...3]), rest[4])
     }
 
     /// Whether a listed link is still a symlink with the recorded target.
@@ -766,7 +991,7 @@ public struct HookRecord: Sendable {
     public func removeListedLinks() -> (removed: Int, kept: Int) {
         var removed = 0
         var kept = 0
-        for entry in listedLinks() {
+        for entry in listedLinks() + listedRulesLinks() {
             guard let spot = location(of: entry),
                 (try? writer.removeLink(
                     folders: spot.folders, name: spot.name, target: entry.target)) == true

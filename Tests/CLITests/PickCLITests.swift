@@ -225,14 +225,16 @@ import Testing
             #expect(held.status == 2, "\(role)")
             #expect(
                 try object(held)["reason"] as? String
-                    == "No account has room. main: stale reading, refresh failed", "\(role)")
+                    == "No account could be checked. main: stale reading, refresh failed: the reply had no 5-hour usage",
+                "\(role)")
             // A rename takes the reading along, window and all.
             #expect(try cli.run(["config", "set", "main", "label", "primary"]).status == 0)
             let moved = try cli.run(["pick", "--json", "--dry-run"])
             #expect(moved.status == 2, "\(role)")
             #expect(
                 try object(moved)["reason"] as? String
-                    == "No account has room. primary: stale reading, refresh failed", "\(role)")
+                    == "No account could be checked. primary: stale reading, refresh failed: the reply had no 5-hour usage",
+                "\(role)")
             #expect(try store.load(label: "main") == nil, "\(role)")
             #expect(try store.load(label: "primary")?.fiveHour != nil, "\(role)")
             // An email change deletes it, so the next reply, which has no window, is stored.
@@ -377,6 +379,21 @@ import Testing
     }
 
     /// The value after `key: ` on its own line of the text form.
+    @Test func aRefusalThatNamesSixAccountsWithOpenPicksPrintsEveryOneOfThem() throws {
+        let labels = ["a", "b", "c", "d", "e", "f"]
+        let cli = try setUp(labels.map { Account(label: $0, kind: Kind.token, role: Role.pool) })
+        defer { cli.cleanup() }
+        for label in labels { try saveToken(cli, label) }
+        try SignInSwitch.reply(cli, week: 0.88, now: Date())
+        // Each first pick takes one account and leaves its open pick, which fills that account.
+        for _ in labels { #expect(try cli.run(["pick", "--json"]).status == 0) }
+        let out = try cli.run(["pick"])
+        #expect(out.status == 2)
+        let reason = try #require(Self.textField(out, "reason"))
+        #expect(reason.contains(" f: Only 2.0%"), "\(reason)")
+        #expect(!reason.hasSuffix("..."), "\(reason)")
+    }
+
     static func textField(_ out: Support.Output, _ key: String) -> String? {
         String(decoding: out.stdout, as: UTF8.self)
             .split(separator: "\n", omittingEmptySubsequences: false)
@@ -465,6 +482,83 @@ import Testing
         let lease = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
         let file = try LaunchFiles.fileURL(context: context, label: "main", leaseId: lease)
         #expect(path == file.path && path.contains(" "))
+    }
+}
+
+extension PickCLITests {
+    /// The file locked with `chflags uchg`, as Finder's Locked box does.
+    @Test func aLockedLeaseFileIsNamedWithTheCommandThatEndsIt() throws {
+        let cli = try setUp([login()])
+        defer { cli.cleanup() }
+        #expect(try cli.run(["pick", "--json", "--model", "sonnet"]).status == 0)
+        let leases = cli.dataRoot.appendingPathComponent("state/leases.json").path
+        #expect(chflags(leases, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(leases, 0) }
+        let out = try cli.run(["pick", "--json", "--model", "sonnet"])
+        let said = String(decoding: out.stderr, as: UTF8.self)
+        #expect(out.status == 1)
+        #expect(said.contains("`~/.agent-balancer/state/leases.json`"), "\(said)")
+        #expect(said.contains("chflags nouchg ~/.agent-balancer/state/leases.json"), "\(said)")
+    }
+}
+
+extension PickCLITests {
+    @Test func doctorNamesALeaseFileThatStopsEveryPick() throws {
+        let cli = try setUp([login()])
+        defer { cli.cleanup() }
+        let said = { (out: Support.Output) in String(decoding: out.stdout, as: UTF8.self) }
+        let before = try cli.run(["doctor"])
+        #expect(before.status == 0, "\(said(before))")
+        #expect(try cli.run(["pick", "--json", "--model", "sonnet"]).status == 0)
+        let path = cli.dataRoot.appendingPathComponent("state/leases.json")
+        let good = try Data(contentsOf: path)
+        #expect(!good.isEmpty)
+        let elsewhere = cli.home.appendingPathComponent("elsewhere.json")
+        try good.write(to: elsewhere)
+        let shapes: [(String, () throws -> Void)] = [
+            ("half a file", { try good.prefix(good.count / 2).write(to: path) }),
+            ("an empty file", { try Data().write(to: path) }),
+            (
+                "schemaVersion 2",
+                {
+                    let text = String(decoding: good, as: UTF8.self)
+                    try Data(
+                        text.replacingOccurrences(
+                            of: "\"schemaVersion\":1", with: "\"schemaVersion\":2"
+                        )
+                        .replacingOccurrences(
+                            of: "\"schemaVersion\" : 1", with: "\"schemaVersion\" : 2"
+                        ).utf8
+                    ).write(to: path)
+                }
+            ),
+            (
+                "a folder",
+                {
+                    try FileManager.default.createDirectory(
+                        at: path, withIntermediateDirectories: false)
+                }
+            ),
+            (
+                "a link",
+                {
+                    try FileManager.default.createSymbolicLink(
+                        at: path, withDestinationURL: elsewhere)
+                }
+            ),
+        ]
+        for (shape, damage) in shapes {
+            try? FileManager.default.removeItem(at: path)
+            try damage()
+            let pick = try cli.run(["pick", "--json", "--model", "sonnet"])
+            #expect(pick.status == 1, "\(shape)")
+            let doctor = try cli.run(["doctor"])
+            #expect(doctor.status == 1, "\(shape): \(said(doctor))")
+            #expect(said(doctor).contains(Messages.leasesUnreadable), "\(shape)")
+            #expect(!said(doctor).contains(cli.home.path), "\(shape)")
+        }
+        try? FileManager.default.removeItem(at: path)
+        #expect(try cli.run(["doctor"]).status == 0)
     }
 }
 

@@ -55,20 +55,34 @@ state and is slower. Never parse the menu bar app or the log files.
    - Starting `claude` from a program, with the answer of a `--caller launcher` pick: start it with
      your own environment minus every name in `unsetEnv` and each name of the protected families
      your environment holds (every `ANTHROPIC_*` name, every `CLAUDE_CODE_*` name but
-     `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`, and every
-     `CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*`
-     name), plus every entry of `env`, and put `args` after your own flags, as an argument array.
-     Without the second kept name, "Rewind code" fails in an editor's chat. When your environment
-     has no `USER`, set it to your user name: without it, Claude Code calls a signed-in account
-     signed out.
+     `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING` and, for an editor's
+     chat, `CLAUDE_CODE_ENTRYPOINT` with the exact value `claude-vscode`, and every `CLAUDE_BG_*`,
+     `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name), plus every
+     entry of `env`, and put `args` after your own flags, as an argument array. Without the second
+     kept name, "Rewind code" fails in an editor's chat. When your environment has no `USER`, or an
+     empty one, set it to your user name: without it, Claude Code calls a signed-in account signed
+     out.
+   - `CLAUDE_CODE_ENTRYPOINT`: remove it from a worker of your own, also when `unsetEnv` does not
+     name it. The shell of an editor's chat can hand it down, and Claude Code then records the
+     worker as an editor's chat. Keep it only in a chat that you start for the editor. Your own
+     value decides there: keep `claude-vscode` even when `unsetEnv` names the variable. Without it,
+     Claude Code records the chat as if a script had started it, and the Claude Code documentation
+     says that the session picker leaves such a chat out. With it, the managed settings of an
+     organization may not load in the chat, as in a chat that the editor starts by itself.
 5. One pick is for one launch, within a few minutes. If you did not launch, do nothing about it
    and pick again. Use `--exclude <label>` for a label your own check refused or one that just
-   hit a limit.
+   hit a limit. After a limit hit, leave the label out of every pick until the reset time that the
+   worker's message names. Some plans have a limit for Opus or Sonnet alone, and `pick` cannot see
+   it. When a worker stops with `You've hit your Opus limit`, leave that label out for this model
+   until the reset time in the message.
 
 ## Rules
 
 - Pass your own settings to `pick --settings '<json>'`. Never pass `--settings` to `claude`
-  yourself. The recipe already adds the one `--settings` the session needs.
+  yourself. The recipe already adds the one `--settings` the session needs. Only `env` and
+  `crossSessionInbound` can pass, and `crossSessionInbound` only when the user added it to
+  `launch.settingsKeys`. A name inside `env` passes only when the user listed it under
+  `launch.envNames`, which starts empty. Any other key is refused with exit 1.
 - Never branch on the account `kind`. The recipe is the same for every account.
 - Never open, copy, print or keep a launch file, and never read anything under
   `~/.agent-balancer/`.
@@ -79,11 +93,16 @@ state and is slower. Never parse the menu bar app or the log files.
 - Information is not authority: decide a launch from `pick`, never from `status`, `events` or
   `history`.
 - Run `agent-balancer events --json --after <cursor>` to learn what changed. Keep the `cursor`
-  from each answer. If `gap` is true or `recordId` is new, read `status --json --cached` once and
+  from each answer. While `more` is true, call again at once with the new cursor before you use
+  the events. If `gap` is true or `recordId` is new, read `status --json --cached` once and
   carry on from the new cursor. An event can come more than once: read each one as the state it
   reports, never as a count. After a failed save an event can also be missing, and a label's last
   event and `status --json --cached` can disagree; either can be behind, and only `pick` decides.
 - Never run `agent-balancer run`, `uninstall`, `remove`, `login`, `link` or `share-sessions`. They
   are for the user's own terminal. In a chat shell `run` only prints the line for the user to type.
+- A script outside a chat shell may start its program with `agent-balancer run <label>
+  --report-limit -- <arguments>`. It prints one `limit:` line on standard error and exits 75 when
+  the account hit a limit. On 75, pick again for the next task with that label excluded; judge the
+  cut-off task yourself, because `run` never restarts it or moves it.
 
 The full contract is in `docs/CONTRACT.md` of the agent-balancer repository.

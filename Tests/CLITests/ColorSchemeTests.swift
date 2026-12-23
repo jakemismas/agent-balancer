@@ -108,7 +108,7 @@ struct RGBA: CustomStringConvertible {
     /// no tint, glass, border, hover or field token is left.
     static let expectedTokens: Set<String> = [
         "accent", "accentFill", "onAccent", "onAccentSoft", "track", "warn", "crit", "good",
-        "triangleMark", "selectedRing", "badgeBg", "badgeMainBg", "badgeMainInk", "endsBg",
+        "markInk", "selectedRing", "badgeBg", "badgeMainBg", "badgeMainInk", "endsBg",
     ]
 
     /// The tokens in the accent's family, so the amber warning is never held to them.
@@ -319,7 +319,7 @@ struct RGBA: CustomStringConvertible {
         let shared = [
             ("accent", "accent"), ("accent-fill", "accentFill"), ("on-accent", "onAccent"),
             ("on-accent-soft", "onAccentSoft"), ("track", "track"), ("warn", "warn"),
-            ("crit", "crit"), ("good", "good"), ("triangle-mark", "triangleMark"),
+            ("crit", "crit"), ("good", "good"), ("triangle-mark", "markInk"),
             ("selected-ring", "selectedRing"), ("badge-bg", "badgeBg"),
             ("badge-main-bg", "badgeMainBg"), ("badge-main-ink", "badgeMainInk"),
             ("ends-bg", "endsBg"),
@@ -341,6 +341,64 @@ struct RGBA: CustomStringConvertible {
         let text = try String(
             contentsOf: Support.root.appendingPathComponent("design/render.html"), encoding: .utf8)
         #expect(!text.contains("gradient"), "the design reference draws a gradient")
+        // The app draws a window the reading holds also with no-limit set, so the page says so.
+        #expect(!text.contains("hidden for an account set to no-limit"))
+        #expect(!text.contains("indexOf(\"five_hour\")"))
+        #expect(text.contains("shown while the last reading holds one"))
+        #expect(text.contains("its colors and the layouts of the menu and the windows are kept up"))
+    }
+
+    /// The design page carries the 1.3.0 look: its sizes and words are the app's own, read from
+    /// the source, so a change of one there fails here until the page follows.
+    @Test func theDesignReferenceShowsTheManageWindowSettingsSetupMenuAndMotion() throws {
+        let page = try String(
+            contentsOf: Support.root.appendingPathComponent("design/render.html"), encoding: .utf8)
+        let metrics = try AppSurfaceTests.source("PanelView.swift")
+        let width = try #require(metrics.firstMatch(of: /static let width: CGFloat = (\d+)/))
+        let value = try #require(metrics.firstMatch(of: /static let valueColumn: CGFloat = (\d+)/))
+        let name = try #require(metrics.firstMatch(of: /static let nameColumn: CGFloat = (\d+)/))
+        // The menu at its width, every bar between one name column and one value column.
+        #expect(page.contains("width: \(width.output.1)px; border-radius: 15px;"))
+        #expect(page.contains("grid-template-columns: \(name.output.1)px 1fr \(value.output.1)px;"))
+        // The actions are one section: no separator inside it, no Open at login or usage item.
+        let opened = try #require(page.range(of: "<div class=\"acts\" role=\"menu\">"))
+        let closed = try #require(
+            page.range(of: "\n      </div>\n", range: opened.upperBound..<page.endIndex))
+        let actions = String(page[opened.upperBound..<closed.lowerBound])
+        #expect(!actions.contains("class=\"sep\""))
+        #expect(!actions.contains("Open at login") && !actions.contains("Open usage page"))
+        for item in ["Refresh now", "Add account", "Manage accounts", "Quit agent-balancer"] {
+            #expect(actions.contains(item), "\(item)")
+        }
+        // The Manage window: titled groups on one background, the usage button, the gear.
+        for group in ["Account", "Usage", "Sign-in", "Warnings", "Details"] {
+            #expect(page.contains("<h3>\(group)</h3>"), "\(group)")
+        }
+        let usage = try AppSurfaceTests.source("Manage/ManageContent.swift")
+        let button = try #require(usage.firstMatch(of: /static let title = "(Open usage page)"/))
+        #expect(page.contains(">\(button.output.1)</button>"))
+        #expect(page.contains("aria-label=\"App settings\""))
+        #expect(page.contains("aria-label=\"App Settings\""))
+        #expect(page.contains("Show Fable meter") && page.contains("Open at login"))
+        // The setup, in the menu and in Manage accounts, in the words of the model.
+        let setup = try String(
+            contentsOf: Support.root.appendingPathComponent(
+                "Sources/Core/ViewModels/SetupChecklist.swift"), encoding: .utf8)
+        for line in ["title = \"(.+?)\"", "registerStep = \"(.+?)\""] {
+            let words = try #require(setup.firstMatch(of: try Regex(line)))
+            let text = try #require(words.output[1].substring)
+            #expect(page.components(separatedBy: String(text)).count - 1 >= 2, "\(text)")
+        }
+        // The refresh motion and its Reduce Motion form, with the app's own durations.
+        let motion = try AppSurfaceTests.source("ChangeMotion.swift")
+        for (constant, words) in [
+            ("barSeconds", "0.6 seconds"), ("numberSeconds", "0.5 seconds"),
+            ("revealSeconds", "0.55 seconds"), ("crossFadeSeconds", "0.25 seconds"),
+        ] {
+            #expect(motion.contains("static let \(constant) = \(words.dropLast(8))"), "\(constant)")
+            #expect(page.contains(words), "\(words)")
+        }
+        #expect(page.contains("Reduce Motion on"))
     }
 
     /// The app's source files other than the icon, which keeps its tile gradient, and the README
@@ -413,7 +471,7 @@ struct RGBA: CustomStringConvertible {
     /// change's check. The words beside them take the label colors.
     @Test func theStatusColorsDrawOnlyMarks() throws {
         let marks: [Regex<Substring>] = [
-            /\.foregroundStyle\(palette\.triangleMark, kind == \.warning \? palette\.warn : palette\.crit\)$/,
+            /\.foregroundStyle\(palette\.markInk, kind == \.warning \? palette\.warn : palette\.crit\)$/,
             /Circle\(\)\.fill\(/, /case \.(?:warn|crit): palette\.(?:warn|crit)$/,
             /Text\("\\u\{2713\}"\)\.font\(\.ui\(11, \.bold\)\)\.foregroundStyle\(palette\.good\)$/,
         ]

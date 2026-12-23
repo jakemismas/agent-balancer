@@ -30,6 +30,8 @@ import Testing
         try #require(JSONSerialization.jsonObject(with: out.stdout) as? [String: Any])
     }
 
+    func stderrText(_ out: Support.Output) -> String { String(decoding: out.stderr, as: UTF8.self) }
+
     func rows(_ out: Support.Output) throws -> [[String: Any]] {
         try #require(object(out)["accounts"] as? [[String: Any]])
     }
@@ -42,6 +44,53 @@ import Testing
         let data = try #require(cli.read("state/status.json").data(using: .utf8))
         let doc = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         return try #require(doc["generatedAt"] as? String)
+    }
+
+    /// A status read right after several picks says what a pick would do now.
+    @Test func nextCountsTheOpenPicksAndNotEndedOnes() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let context = ToolContext(home: cli.home, ambient: [:])
+        let at = Date()
+        try ReadingStore(context: context).save(
+            Reading(
+                readAt: at,
+                windows: [
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: 45.6, resetsAt: at.addingTimeInterval(86_400), readAt: at),
+                    WindowName.fiveHour: WindowReading(
+                        usedPercent: 5, resetsAt: at.addingTimeInterval(9_000), readAt: at),
+                ]), label: "main")
+        func nextLabel() throws -> String? {
+            let document = try #require(try StatusBuilder.rebuild(context: context))
+            return document.next.all.label
+        }
+        #expect(try nextLabel() == "main")
+        let leases = LeaseStore(context: context)
+        func opened(ago: TimeInterval) -> [Lease] {
+            (0..<9).map {
+                Lease(
+                    id: "id\($0)", label: "main", model: "other",
+                    at: Date().addingTimeInterval(-ago))
+            }
+        }
+        try leases.save(opened(ago: 5))
+        #expect(try nextLabel() == nil)
+        // Picks older than the lease time no longer count.
+        try leases.save(opened(ago: 3_600))
+        #expect(try nextLabel() == "main")
+    }
+
+    @Test func statusAndDoctorNameTheNextStepWhenNoAccountIsSetUp() throws {
+        let cli = try setUp([])
+        defer { cli.cleanup() }
+        let status = try cli.run(["status"])
+        #expect(status.status == 0)
+        let shown = String(decoding: status.stdout, as: UTF8.self)
+        #expect(shown.contains(Messages.noAccountsSetUp), Comment(rawValue: shown))
+        #expect(Messages.noAccountsSetUp.contains("agent-balancer add <label>"))
+        let doctor = String(decoding: try cli.run(["doctor"]).stdout, as: UTF8.self)
+        #expect(doctor.contains(Messages.noAccountsSetUp), Comment(rawValue: doctor))
     }
 
     // MARK: status
@@ -330,6 +379,30 @@ import Testing
         #expect(try limitsCleared() == 1 && fableProbes() == 2)
     }
 
+    @Test func theLimitLineOfAPassedLimitSaysItWasNotReadSince() {
+        let until = Date(timeIntervalSince1970: 1_000_000)
+        let words = { (now: Date) in MenuFormat.limitEnd("Mon 1:00 PM", until: until, now: now) }
+        #expect(words(until.addingTimeInterval(-1)) == "until Mon 1:00 PM")
+        #expect(words(until.addingTimeInterval(1_800)) == "reset Mon 1:00 PM, not read since")
+    }
+
+    /// The status a probe's reply carries marks nothing: only the use of the weekly and 5-hour
+    /// windows, against `limitedAtPercent`, makes an account limited.
+    @Test func aProbeStatusOfRejectedMarksNoAccountLimited() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let now = Int(Date().timeIntervalSince1970)
+        try cli.fake(
+            "probe.jsonl",
+            "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"rejected\","
+                + "\"unifiedWindows\":{\"five_hour\":{\"utilization\":0.1,\"resetsAt\":\(now + 3_600)},"
+                + "\"seven_day\":{\"utilization\":0.2,\"resetsAt\":\(now + 3 * 86_400)}}}}\n")
+        #expect(try cli.run(["refresh"]).status == 0)
+        let row = try #require(try rows(try cli.run(["status", "--json", "--cached"])).first)
+        #expect(row["state"] as? String == "ok")
+        #expect(row["limited"] is NSNull || row["limited"] == nil)
+    }
+
     /// A launcher reads `kind` from the cached form, which starts no child process.
     @Test func theCachedStatusCarriesTheKindOfEveryAccount() throws {
         let kinds = ["main": "login", "pool-a": "token", "spare": "folder"]
@@ -462,9 +535,83 @@ import Testing
         let text = String(decoding: out.stdout, as: UTF8.self)
         #expect(!text.contains("accountKey") && !text.contains("main@example.com"))
         let unknown = try cli.run(["history", "--json", "--label", "nobody"])
-        #expect(try rows(unknown).isEmpty)
+        #expect(unknown.status == 1 && unknown.stdout.isEmpty)
         #expect(try cli.run(["history", "--json", "--limit", "0"]).status == 1)
         #expect(try cli.run(["events", "--json", "--label", "Bad Label"]).status == 1)
+    }
+
+    @Test func aLabelThatNoAccountHoldsIsRefusedByHistoryAndEventsWithTheNextStep() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        _ = try cli.run(["refresh"])
+        let refusal =
+            "Error: No account is labelled 'nosuch'. Run `agent-balancer status` to see the labels.\n"
+        for args in [
+            ["history", "--label", "nosuch"], ["history", "--json", "--label", "nosuch"],
+            ["events", "--label", "nosuch"], ["events", "--json", "--label", "nosuch"],
+        ] {
+            let out = try cli.run(args)
+            #expect(out.status == 1 && out.stdout.isEmpty, "\(args)")
+            #expect(stderrText(out) == refusal, "\(args)")
+        }
+        // The label of an account in the registry stays readable, with or without events.
+        #expect(try cli.run(["events", "--label", "main"]).status == 0)
+        #expect(try cli.run(["history", "--label", "main"]).status == 0)
+    }
+
+    @Test func aLabelThatNoAccountHoldsIsRefusedByRunAndConfigSetWithTheNextStep() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        _ = try cli.run(["refresh"])
+        let refusal =
+            "Error: No account is labelled 'nosuch'. Run `agent-balancer status` to see the labels.\n"
+        for args in [
+            ["run", "nosuch"], ["config", "set", "nosuch", "ends", "2027-01-01"],
+        ] {
+            let out = try cli.run(args)
+            #expect(out.status == 1 && out.stdout.isEmpty, "\(args)")
+            #expect(stderrText(out) == refusal, "\(args)")
+        }
+    }
+
+    @Test func aRemovedAccountsOldEventsStayReadableByLabel() throws {
+        let token = Account(
+            label: "pool-a", kind: Kind.token, role: Role.pool, email: "note@example.com")
+        let cli = try setUp([login(), token])
+        defer { cli.cleanup() }
+        _ = try cli.run(["refresh"])
+        #expect(try cli.run(["remove", "pool-a"]).status == 0)
+        let all = try object(try cli.run(["events", "--json"]))
+        let known = (all["events"] as? [[String: Any]] ?? []).contains {
+            $0["label"] as? String == "pool-a"
+        }
+        let out = try cli.run(["events", "--json", "--label", "pool-a"])
+        #expect(known, "the removal leaves an event for its label")
+        #expect(out.status == 0, "\(stderrText(out))")
+    }
+
+    @Test func anEventTypeThatDoesNotExistIsRefusedWithTheTypesThatDo() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        for args in [["events", "--type", "bogus"], ["events", "--json", "--type", "Limited"]] {
+            let out = try cli.run(args)
+            #expect(out.status == 1 && out.stdout.isEmpty, "\(args)")
+            #expect(
+                stderrText(out)
+                    == "Error: --type must be one of: limited, limit_cleared, error, recovered, login_expiring, account_added, account_removed, token_replaced.\n",
+                "\(args)")
+        }
+        #expect(try cli.run(["events", "--type", "limited"]).status == 0)
+    }
+
+    @Test func historyAndEventsRefuseWithTheSetupTextWhenSetupHasNotRun() throws {
+        let cli = try CLIHome()
+        defer { cli.cleanup() }
+        for args in [["history"], ["history", "--json"], ["events"], ["events", "--json"]] {
+            let out = try cli.run(args)
+            #expect(out.status == 1 && out.stdout.isEmpty, "\(args)")
+            #expect(stderrText(out) == "Error: " + Messages.notSetUp + "\n", "\(args)")
+        }
     }
 
     @Test func eventsBeforeAnyRebuildIsAnEmptyUnnamedRecord() throws {
@@ -744,6 +891,55 @@ final class Counter: @unchecked Sendable {
         #expect(!cli.read("state/current.json").contains("]0;x"))
     }
 
+    /// A token typed in the place of a label is never printed back by a command that refuses it.
+    @Test func aTokenTypedInThePlaceOfALabelIsNeverPrintedBack() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let token = Canary.realShapeToken()
+        let prefix = String(token.prefix(20))
+        let calls: [[String]] = [
+            ["login", token], ["logout", token], ["refresh", "--label", token],
+            ["init", "--label", token], ["run", token], ["trust", "ensure", token],
+            ["link", token],
+            ["unlink", token], ["verify", token], ["share-sessions", token, "on"],
+            ["signin-noted", token, "--ends-at", "2026-12-31T00:00:00Z"],
+            ["pick", "--task", token],
+        ]
+        for arguments in calls {
+            let out = try cli.run(arguments)
+            let said = text(out) + String(decoding: out.stderr, as: UTF8.self)
+            #expect(!said.contains(prefix), "\(arguments.first ?? ""): printed the token back")
+            #expect(out.status != 0, "\(arguments.first ?? "")")
+        }
+    }
+
+    /// The text form says what the JSON answer's `gap` and `more` say, so a caller that reads on
+    /// from its cursor is not told "No events." for a record that started over.
+    @Test func theTextOfEventsSaysWhenEventsAreMissingAndWhenMoreFollow() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let state = cli.dataRoot.appendingPathComponent("state")
+        try FileManager.default.createDirectory(
+            at: state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var record =
+            "{\"createdAt\":\"2026-11-09T21:00:00Z\",\"header\":true,\"recordId\":\"r-x\"}\n"
+        for seq in 1...3 {
+            record +=
+                "{\"accountKey\":\"k\",\"at\":\"2026-11-09T21:0\(seq):00Z\",\"label\":\"main\","
+                + "\"seq\":\(seq),\"text\":\"Account added.\",\"type\":\"account_added\"}\n"
+        }
+        let file = state.appendingPathComponent("events.jsonl")
+        try record.write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        let missing = text(try cli.run(["events", "--after", "120"]))
+        #expect(missing.contains(Messages.eventsGap), "\(missing)")
+        #expect(!missing.contains("No events."), "\(missing)")
+        let more = text(try cli.run(["events", "--limit", "1"]))
+        #expect(more.contains(Messages.eventsMore(cursor: 1)), "\(more)")
+        let all = text(try cli.run(["events"]))
+        #expect(!all.contains(Messages.eventsGap) && !all.contains("More events follow"), "\(all)")
+    }
+
     @Test func eventsAndHistoryTextNeverCarryAStoredControlCharacter() throws {
         let cli = try setUp()
         defer { cli.cleanup() }
@@ -768,7 +964,23 @@ final class Counter: @unchecked Sendable {
         let histJson = try cli.run(["history", "--json"])
         #expect(plain(hist) && plain(histJson))
         #expect(!text(histJson).contains("[2J"))
-        #expect(text(hist).contains("main: 1 readings"))
+        #expect(text(hist).contains("main: 1 reading"))
+    }
+
+    @Test func anEmailWithAHiddenCharacterIsNeverRawInTheStatus() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let context = ToolContext(home: cli.home, ambient: [:])
+        var config = try ConfigStore(context: context).loadRequired()
+        config.accounts[0].email = "ma\u{200B}in@example.com"
+        try ConfigStore(context: context).save(config)
+        _ = try cli.run(["refresh"])
+        let cached = try cli.run(["status", "--json", "--cached"])
+        let file = try Data(contentsOf: cli.dataRoot.appendingPathComponent("state/status.json"))
+        for data in [cached.stdout, file] {
+            #expect(!String(decoding: data, as: UTF8.self).contains("\u{200B}"))
+            #expect(String(decoding: data, as: UTF8.self).contains("ma"))
+        }
     }
 
     @Test func aBadRecordIdInTheEventsHeaderIsNeverPrinted() throws {

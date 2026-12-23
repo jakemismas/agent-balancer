@@ -27,8 +27,8 @@ import Testing
 
         static let fine = "echo \"Done: $1\"\nexit 0"
         static let older = "1.3.0"
-        static let current = "1.3.0\ninterface 4"
-        static let later = "1.4.0\ninterface 4"
+        static let current = "1.3.0\ninterface 5"
+        static let later = "1.4.0\ninterface 5"
         /// What the 1.3.0 rc1 tool prints for `config set menu.showFable true`.
         static let rc1Usage =
             "Error: Usage: config set <label> email|ends|ending-soon|label|no-limit <value>, or config set refresh.backgroundMinutes <n>."
@@ -140,7 +140,7 @@ import Testing
         "The command line tool is out of date. Update it to use every feature: brew upgrade agent-balancer"
     /// The small line for a 1.3.0 tool that prints no interface: this build's release on the app's
     /// side, so a release bump keeps these.
-    static let olderDetail = "Tool 1.3.0 (interface 1), app \(Version.current) (interface 4)."
+    static let olderDetail = "Tool 1.3.0 (interface 1), app \(Version.current) (interface 5)."
     /// The one line a current tool's refusal shows where a screen shows text only.
     static let rejectionText =
         "The command line tool did not accept this command. Run agent-balancer doctor in Terminal for details."
@@ -178,7 +178,7 @@ import Testing
         }
         #expect(ToolVersion(release: "1.3.0", interface: nil).speaks == 1)
         #expect(ToolVersion(release: "1.3.0", interface: 7).speaks == 7)
-        #expect(ToolVersion.app == ToolVersion(release: Version.current, interface: 4))
+        #expect(ToolVersion.app == ToolVersion(release: Version.current, interface: 5))
     }
 
     /// Every way to write the interface line: a form the app can read gives its number, one it
@@ -252,13 +252,19 @@ import Testing
             .setEnds(label: label, date: day), .setEndingSoon(label: label, on: true),
             .setEndingSoon(label: label, on: false), .login(label: label),
             .loginBrowser(label: label), .setShowFable(true), .setShowFable(false),
-            .setMain(label: label), .setNoFiveHourLimit(label: label),
+            .setMain(label: label),
             .shareSessions(label: label, on: true), .shareSessions(label: label, on: false),
+            .checkSettings, .shareSettings(label: label, digest: nil),
+            .shareSettings(label: label, digest: String(repeating: "ab", count: 32)),
+            .acceptHooks(digest: nil),
+            .acceptHooks(digest: String(repeating: "ab", count: 32)),
+            .acceptPlan(label: label, plan: "max_5x"),
         ]
         for command in all {
             switch command {
             case .add, .removeAccount, .setEnds, .setEndingSoon, .login, .loginBrowser,
-                .setShowFable, .setMain, .setNoFiveHourLimit, .shareSessions:
+                .setShowFable, .setMain, .shareSessions, .checkSettings,
+                .shareSettings, .acceptHooks, .acceptPlan:
                 break
             }
         }
@@ -290,8 +296,17 @@ import Testing
     /// The call interface 4 added: a folder account starts or stops sharing its sessions.
     static func cameWithInterface4(_ call: [String]) -> Bool { call.first == "share-sessions" }
 
+    /// The calls interface 5 added: the digest of a `link` dry run, applying a plan by its digest,
+    /// and accepting a changed plan with `config set <label> plan`.
+    static func cameWithInterface5(_ call: [String]) -> Bool {
+        (call.first == "link"
+            && (call.contains("--dry-run") || call.contains { $0.hasPrefix("--plan-digest") }))
+            || (call.count == 5 && call[0] == "config" && call[1] == "set" && call[3] == "plan")
+    }
+
     /// The interface a call came with, worked out apart from the rule under test.
     static func cameWith(_ call: [String]) -> Int {
+        if cameWithInterface5(call) { return 5 }
         if cameWithInterface4(call) { return 4 }
         return cameWithInterface3(call) ? 3 : cameWithInterface2(call) ? 2 : 1
     }
@@ -313,7 +328,23 @@ import Testing
         for call in [["share-sessions", "lab", "on"], ["share-sessions", "lab", "off"]] {
             #expect(ToolInterface.needed(call) == Self.cameWith(call), "\(call)")
         }
-        #expect(ToolInterface.needed(["share-sessions"]) == ToolInterface.current)
+        #expect(ToolInterface.needed(["share-sessions"]) == 4)
+        // An older tool prints no digest and does not know the option.
+        let digest = String(repeating: "a", count: 64)
+        for call in [
+            ["link", "lab", "--dry-run"], ["link", "--repair", "lab", "--dry-run"],
+            ["link", "--accept-source-change", "--dry-run"],
+            ["link", "--accept-source-change", "--all", "--dry-run"],
+            ["link", "lab", "--plan-digest", digest], ["link", "lab", "--plan-digest=\(digest)"],
+            ["link", "--accept-source-change", "--plan-digest", digest],
+            ["config", "set", "lab", "plan", "max_5x"],
+        ] {
+            #expect(ToolInterface.needed(call) == 5, "\(call)")
+            #expect(ToolInterface.needed(call) == Self.cameWith(call), "\(call)")
+        }
+        for call in [["link", "lab"], ["link", "--accept-source-change"], ["unlink", "lab"]] {
+            #expect(ToolInterface.needed(call) == 1, "\(call)")
+        }
         // Shapes next to them still need only interface 1.
         for call in [
             ["config", "set", "lab", "ends", "none"],
@@ -324,7 +355,7 @@ import Testing
             let expected = call == ["config", "set", "menu.showFable"] ? 2 : 1
             #expect(ToolInterface.needed(call) == expected, "\(call)")
         }
-        #expect(ToolInterface.versionText == "\(Version.current)\ninterface 4")
+        #expect(ToolInterface.versionText == "\(Version.current)\ninterface 5")
     }
 
     /// The app runs the tool only through these calls: a call added to a view model without a
@@ -362,6 +393,8 @@ import Testing
         let speaks = interface ?? 1
         for call in Self.appCalls() {
             let before = tool.calls().count
+            // The first call asks the tool its version; the file is unchanged for the others.
+            let asked = before == 0 ? ["--version"] : []
             let needed = Self.cameWith(call)
             if needed > speaks {
                 do {
@@ -375,14 +408,14 @@ import Testing
                         of: "(interface 1)", with: "(interface \(speaks))")
                     #expect(error.detail == detail, "\(call)")
                 }
-                // Asked its version, and nothing else.
-                #expect(Array(tool.calls().dropFirst(before)) == ["--version"], "\(call)")
+                // Asked its version once, and nothing else.
+                #expect(Array(tool.calls().dropFirst(before)) == asked, "\(call)")
             } else {
                 let out = try runner.run(call, timeout: 30)
                 #expect(out.status == 0 && out.stdout == "Done: \(call[0])\n", "\(call)")
                 #expect(
-                    Array(tool.calls().dropFirst(before))
-                        == ["--version", call.joined(separator: " ")], "\(call)")
+                    Array(tool.calls().dropFirst(before)) == asked + [call.joined(separator: " ")],
+                    "\(call)")
             }
         }
         // Only a tool below this app's interface is ever shown the notice.
@@ -434,8 +467,8 @@ import Testing
             (nil, nil), ("Fine", nil),
             (FakeTool.older, ToolVersion(release: "1.3.0", interface: nil)),
             ("1.3.0\ninterface 1", ToolVersion(release: "1.3.0", interface: 1)),
-            (FakeTool.current, ToolVersion(release: "1.3.0", interface: 4)),
-            (FakeTool.later, ToolVersion(release: "1.4.0", interface: 4)),
+            (FakeTool.current, ToolVersion(release: "1.3.0", interface: 5)),
+            (FakeTool.later, ToolVersion(release: "1.4.0", interface: 5)),
         ]
         for (body, own) in answers {
             for (answer, version) in versions {
@@ -499,7 +532,7 @@ import Testing
             ToolVersion(release: "1.2.0", interface: 1),
             ToolVersion(release: "1.3.0-rc2", interface: 1),
             ToolVersion(release: "1.3.0", interface: 2),
-            ToolVersion(release: "1.4.0", interface: 4),
+            ToolVersion(release: "1.4.0", interface: 5),
         ]
         for tool in tools {
             let mismatch = ToolMismatch(tool: tool)
@@ -510,7 +543,7 @@ import Testing
             if let tool {
                 #expect(
                     mismatch.detail
-                        == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 4)."
+                        == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 5)."
                 )
             } else {
                 #expect(mismatch.detail == nil)
@@ -538,7 +571,7 @@ import Testing
         let tools: [ToolVersion?] = [
             nil, ToolVersion(release: "1.3.0", interface: 2),
             ToolVersion(release: "1.3.0-rc2", interface: 2),
-            ToolVersion(release: "1.4.0", interface: 4),
+            ToolVersion(release: "1.4.0", interface: 5),
             ToolVersion(release: "2.0.0", interface: 9999),
         ]
         for tool in tools {
@@ -552,7 +585,7 @@ import Testing
             if let tool {
                 #expect(
                     rejection.detail
-                        == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 4)."
+                        == "Tool \(tool.release) (interface \(tool.speaks)), app \(Version.current) (interface 5)."
                 )
             } else {
                 #expect(rejection.detail == nil)
@@ -641,7 +674,7 @@ import Testing
     @Test func aCheckThatJudgesNothingKeepsTheLastAnswerForTheSameFile() throws {
         let verdicts: [(String, ToolVersion)] = [
             (FakeTool.older, ToolVersion(release: "1.3.0", interface: nil)),
-            (FakeTool.current, ToolVersion(release: "1.3.0", interface: 4)),
+            (FakeTool.current, ToolVersion(release: "1.3.0", interface: 5)),
         ]
         for (answer, verdict) in verdicts {
             let tool = try FakeTool(version: nil)
@@ -734,14 +767,95 @@ import Testing
         // An upgrade puts a new file at the path; the next call asks again and runs.
         try tool.install(version: FakeTool.current, body: FakeTool.fine)
         #expect(try runner.run(["signin-check"], timeout: 30).status == 0)
-        #expect(runner.version(at: tool.exe) == ToolVersion(release: "1.3.0", interface: 4))
+        #expect(runner.version(at: tool.exe) == ToolVersion(release: "1.3.0", interface: 5))
         #expect(runner.olderTool(at: tool.exe) == nil)
         // A copy of the runner reads the same answer.
         let copy = runner
-        #expect(copy.version(at: tool.exe) == ToolVersion(release: "1.3.0", interface: 4))
+        #expect(copy.version(at: tool.exe) == ToolVersion(release: "1.3.0", interface: 5))
         // And a downgrade is seen before the next command, which is then not run.
         try tool.install(version: FakeTool.older, body: FakeTool.fine)
         #expect(throws: ToolMismatch.self) { _ = try runner.run(["signin-noted", "lab"]) }
         #expect(tool.calls().last == "--version")
+    }
+
+    static func versionStarts(_ tool: FakeTool) -> Int {
+        tool.calls().filter { $0 == "--version" }.count
+    }
+
+    /// Ten commands against one unchanged tool start `--version` once, and so do the checks
+    /// between them.
+    @Test func tenCommandsAgainstOneUnchangedToolStartItsVersionOnce() throws {
+        let tool = try FakeTool(version: FakeTool.current)
+        let runner = tool.runner
+        for _ in 0..<10 { #expect(try runner.run(["signin-check"], timeout: 30).status == 0) }
+        #expect(runner.checkTool() == ToolVersion(release: "1.3.0", interface: 5))
+        #expect(Self.versionStarts(tool) == 1)
+        #expect(tool.calls().filter { $0 == "signin-check" }.count == 10)
+        // A copy of the runner shares the answer, and an out-of-date tool is kept as well.
+        let copy = runner
+        #expect(copy.checkTool() == runner.version(at: tool.exe))
+        #expect(Self.versionStarts(tool) == 1)
+        let old = try FakeTool(version: FakeTool.older)
+        let oldRunner = old.runner
+        for _ in 0..<3 {
+            #expect(throws: ToolMismatch.self) { _ = try oldRunner.run(["signin-check"]) }
+        }
+        #expect(Self.versionStarts(old) == 1)
+    }
+
+    /// A tool file that is replaced is asked again at once, on the next command or the next
+    /// check: a new file at the path, a copy over the old one and a link that now points
+    /// elsewhere.
+    @Test func aReplacedToolIsAskedAgainOnTheNextCommandOrCheck() throws {
+        let tool = try FakeTool(version: FakeTool.current)
+        let runner = tool.runner
+        let current = ToolVersion(release: "1.3.0", interface: 5)
+        let older = ToolVersion(release: "1.3.0", interface: nil)
+        #expect(try runner.run(["signin-check"], timeout: 30).status == 0)
+        #expect(Self.versionStarts(tool) == 1)
+        try tool.install(version: FakeTool.older, body: FakeTool.fine)
+        #expect(runner.checkTool() == older)
+        #expect(Self.versionStarts(tool) == 2)
+        try tool.install(version: FakeTool.current, body: FakeTool.fine)
+        #expect(try runner.run(["signin-check"], timeout: 30).status == 0)
+        #expect(runner.version(at: tool.exe) == current)
+        #expect(Self.versionStarts(tool) == 3)
+        // A copy over the file keeps its inode and changes its size and time.
+        try tool.overwrite(version: FakeTool.older, body: FakeTool.fine + "\n# longer")
+        #expect(runner.checkTool() == older)
+        #expect(Self.versionStarts(tool) == 4)
+        // A link that moves to another file, as an upgrade of a package does.
+        let other = try FakeTool(version: FakeTool.current)
+        let link = tool.home.appendingPathComponent("bin/link-to-tool")
+        try FileManager.default.createDirectory(
+            at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: tool.exe)
+        let linked = CLIRunner(
+            context: tool.context, candidates: [link], versionWait: MainActorWait.ceiling)
+        #expect(linked.checkTool() == older)
+        try FileManager.default.removeItem(at: link)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: other.exe)
+        #expect(linked.checkTool() == current)
+        #expect(Self.versionStarts(other) == 1)
+    }
+
+    /// An answer that judged nothing, failed or without a release, is not kept as the current
+    /// answer: the next command asks again until one judges, and then it stops asking.
+    @Test func anAnswerThatJudgedNothingIsAskedAgainUntilOneJudges() throws {
+        let tool = try FakeTool(version: nil)
+        try tool.install(version: nil, body: tool.flagged(FakeTool.current))
+        let runner = tool.runner
+        try tool.set("fail", true)
+        for _ in 0..<3 { #expect(try runner.run(["signin-check"], timeout: 30).status == 0) }
+        #expect(Self.versionStarts(tool) == 3)
+        #expect(runner.version(at: tool.exe) == nil)
+        try tool.set("fail", false)
+        try tool.set("garbage", true)
+        #expect(try runner.run(["signin-check"], timeout: 30).status == 0)
+        #expect(Self.versionStarts(tool) == 4)
+        try tool.set("garbage", false)
+        for _ in 0..<3 { #expect(try runner.run(["signin-check"], timeout: 30).status == 0) }
+        #expect(Self.versionStarts(tool) == 5)
+        #expect(runner.version(at: tool.exe) == ToolVersion(release: "1.3.0", interface: 5))
     }
 }

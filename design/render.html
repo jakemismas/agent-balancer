@@ -116,7 +116,7 @@
   .clock { padding: 0 6px 0 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
   .panel {
-    position: absolute; top: 31px; right: 168px; width: 404px; border-radius: 15px;
+    position: absolute; top: 31px; right: 168px; width: 425px; border-radius: 15px;
     background: var(--panel-bg); box-shadow: var(--panel-shadow);
     color: var(--text-1); padding: 10px 6px 6px; max-height: 920px; overflow: auto;
   }
@@ -130,10 +130,11 @@
 
   .next { margin: 0 8px 6px; }
   .next .hd { display: flex; align-items: center; height: 22px; color: var(--text-2); font-size: 12px; font-weight: 600; }
-  .next .r { display: flex; align-items: center; gap: 8px; height: 22px; font-size: 13px; }
-  .next .r .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .next .r .d { color: var(--text-2); white-space: nowrap; }
-  .next .r.none .t { color: var(--text-2); }
+  .next .r { display: flex; align-items: center; gap: 7px; height: 22px; font-size: 13px; }
+  .next .r .m { flex: none; white-space: nowrap; }
+  .next .r .a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+  .next .r .a b { font-weight: 600; }
+  .next .r.none .a { color: var(--text-2); }
   .reserve-note { margin: 0 16px 6px; font-size: 11px; color: var(--text-2); }
   .reserve-note b { color: var(--text-1); font-weight: 600; }
 
@@ -149,7 +150,7 @@
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
   .r1 .email { color: var(--text-2); font-size: 11px; margin-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .meta { font-size: 10.5px; color: var(--text-2); margin: 4px 0 0 72px; }
-  .mrow { display: grid; grid-template-columns: 64px 1fr 124px; align-items: center; gap: 8px; margin-top: 4px; }
+  .mrow { display: grid; grid-template-columns: 64px 1fr 127px; align-items: center; gap: 8px; margin-top: 4px; }
   .mrow .mk { font-size: 11px; color: var(--text-2); }
   .mrow .mv { font-size: 11px; color: var(--text-1); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .mrow .mv.est { color: var(--text-2); }
@@ -216,14 +217,41 @@
   .acct[aria-selected="true"] .badge { background: rgba(255, 255, 255, 0.12); color: var(--on-accent); }
   .side .grow { flex: 1; min-height: 14px; }
   .pm { display: flex; border-top: 1px solid var(--sep); margin: 0 -6px; }
+  .pm button[disabled] { opacity: 0.45; cursor: default; }
   .pm button { width: 32px; height: 26px; border: 0; border-right: 1px solid var(--sep); background: transparent; color: var(--text-1); font-size: 16px; line-height: 1; cursor: pointer; }
   
   .detail { padding: 14px 18px 12px; min-width: 0; }
   .d-head { display: flex; align-items: center; gap: 7px; }
   .d-head .label { font-size: 16px; font-weight: 650; }
   .d-email { color: var(--text-2); font-size: 12px; margin: 1px 0 10px; }
-  .grp { border-top: 1px solid var(--sep); padding: 9px 0 10px; }
-  .grp h3 { margin: 0 0 5px; font-size: 11px; font-weight: 600; color: var(--text-2); }
+  .grp { padding: 8px 0 6px; }
+  .grp h3 { margin: 0 0 5px; font-size: 12px; font-weight: 700; color: var(--text-1); }
+  .grp .mrow { grid-template-columns: 104px 1fr 190px; margin: 0 0 4px; }
+  .kv { display: grid; grid-template-columns: 104px 1fr; gap: 3px 8px; align-items: baseline; }
+  .kv .k { color: var(--text-2); font-size: 12px; }
+  .kv .v { min-width: 0; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .d-head .spacer { flex: 1; }
+  .d-head .usage { display: inline-flex; align-items: center; gap: 6px; }
+  .gear { position: absolute; right: 10px; top: 7px; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+  .gear:hover, .gear.on { color: var(--text-1); background: var(--menubar-pressed); }
+  .win.small { flex: 0 0 320px; }
+  .win.small .win-bar .lights { top: 13px; }
+  .cb { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+  .cb .box { width: 13px; height: 13px; border-radius: 3px; border: 1px solid var(--text-2); flex: none; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; line-height: 1; color: var(--on-accent); }
+  .cb .box.on { background: var(--accent-fill); border-color: transparent; }
+  .cb-note { font-size: 11px; color: var(--text-2); margin: 2px 0 9px 20px; }
+  .set { padding: 0 0 6px; }
+  .setup .sh { font-size: 12px; font-weight: 700; color: var(--text-1); margin: 0 0 4px; }
+  .setup .st1 { font-size: 13px; margin: 0 0 4px; }
+  .setup .cmd { display: flex; align-items: center; gap: 8px; }
+  .setup .cmd .mono { flex: 1; min-width: 0; }
+  .panel.flat { position: static; width: 425px; max-height: none; flex: none; }
+  .panel.flat .setup { margin: 0 14px 8px; }
+  .win .side .none { padding: 6px 8px; color: var(--text-2); font-size: 12px; }
+  .motion { max-width: 920px; font-size: 12.5px; }
+  .motion h3 { margin: 14px 0 4px; font-size: 12px; font-weight: 700; }
+  .motion ul { margin: 0 0 6px; padding-left: 18px; }
+  .motion li { margin: 2px 0; }
   .ln { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .ln .spacer { flex: 1; }
   .ln .st { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--good); }
@@ -291,7 +319,7 @@
 <div class="page">
   <div class="page-head">
     <h1>agent-balancer render</h1>
-    <p>Look-first mock of the menu bar app with its dropdown open, then the Manage accounts window. Mock data uses labels and example.com addresses.</p>
+    <p>Hand-made mock of the menu bar app with its dropdown open, then the Manage accounts window, App Settings, the setup and the refresh motion. Mock data uses labels and example.com addresses. This page is a reference, not the app: its colors and the layouts of the menu and the windows are kept up to date with the app by hand, and the pictures in design/screenshots are written from the running app.</p>
     <div class="seg" role="group" aria-label="Appearance">
       <button type="button" data-set-theme="light" aria-pressed="true">Light</button>
       <button type="button" data-set-theme="dark" aria-pressed="false">Dark</button>
@@ -334,29 +362,29 @@
       <div class="sep"></div>
       <div class="acts" role="menu">
         <div class="act" role="menuitem" tabindex="0">Refresh now<span class="sc">&#8984;R</span></div>
+        <div class="act" role="menuitem" tabindex="0">Add account&#8230;<span class="sc">&#8984;N</span></div>
         <div class="act" role="menuitem" tabindex="0">Manage accounts&#8230;<span class="sc">&#8984;,</span></div>
-        <div class="act" role="menuitem" tabindex="0">Open usage page<span class="sc">&#8599;</span></div>
-        <div class="sep"></div>
-        <div class="act" role="menuitemcheckbox" aria-checked="true" tabindex="0">Open at login<span class="sc">&#10003;</span></div>
         <div class="act" role="menuitem" tabindex="0">Quit agent-balancer<span class="sc">&#8984;Q</span></div>
       </div>
     </div>
 
     <div class="legend">
-      <b>Reading the meters.</b> 5 hours: use in the five-hour window, hidden for an account set to no-limit five_hour. All models: weekly use.
+      <b>Reading the meters.</b> 5 hours: use in the five-hour window, shown while the last reading holds one; in its place the row says No 5-hour limit for an account with that setting, or No 5-hour use reported. All models: weekly use.
       Fable, shown only when the Fable setting is on: weekly Fable use, read once a day. With no Fable reading, the dashed span is what might already be used and the label states the most that may be used.
+      The panel is 425 points wide. Each meter is its name in a 64-point column, the bar, and a 127-point percentage column, so every bar ends at one x. The menu ends in one section of actions; Open at login lives in App Settings and Open usage page in each account's heading in Manage accounts.
     </div>
   </section>
 
   <section class="manage" id="manage-tokens" aria-label="Manage accounts window mock, token account">
     <h2>Manage accounts: token account</h2>
-    <p class="sub">One window. The right side shows the panel for the selected account's kind.</p>
+    <p class="sub">One window on one background: the account list on the left with the copper selection fill, the selected account's panel on the right in titled groups, with no boxes of their own.</p>
     <div class="desk2">
       <div class="win" role="dialog" aria-label="Manage accounts, token-file version">
         <div class="win-bar">
           <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
           <img src="icons/splitter-tile-color.svg" alt="">
           <span>Manage accounts</span>
+          <button class="gear" type="button" aria-label="App settings" title="App settings"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.5 L9.2 3 L11 2.5 L11.6 4.4 L13.5 4.6 L13 6.4 L14.5 7.6 L13.2 8.9 L14 10.6 L12.2 11.2 L11.9 13 L10 12.8 L9 14.4 L8 13.2 L7 14.4 L6 12.8 L4.1 13 L3.8 11.2 L2 10.6 L2.8 8.9 L1.5 7.6 L3 6.4 L2.5 4.6 L4.4 4.4 L5 2.5 L6.8 3 Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></button>
         </div>
         <div class="win-body">
           <div class="side" role="listbox" aria-label="Accounts">
@@ -369,26 +397,51 @@
             <div class="pm"><button type="button" aria-label="Add account" title="Add account">+</button><button type="button" aria-label="Remove account" title="Remove account">&#8722;</button></div>
           </div>
           <div class="detail">
-            <div class="d-head"><span class="label">spare-b</span><span class="badge">pool</span></div>
-            <div class="d-email">spare-b@example.com<span class="tip" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">Typed when you added it. A token cannot report its email, so this is not checked.</span></span></div>
-
+            <div class="d-head"><span class="label">spare-b</span><span class="badge">pool</span><span class="spacer"></span><span class="usage"><button class="btn small" type="button">Open usage page</button><span class="tip right" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">Opens claude.ai's usage page for the account signed in to your browser.</span></span></span></div>
+            <div class="grp">
+              <h3>Account</h3>
+              <div class="kv">
+                <span class="k">Label</span><span class="v">spare-b</span>
+                <span class="k">Kind</span><span class="v">Token, a sign-in token that lasts a year</span>
+                <span class="k">Role</span><span class="v">Pool</span>
+                <span class="k">Email</span><span class="v">spare-b@example.com<span class="tip" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">Typed when you added it. A token cannot report its email, so this is not checked.</span></span></span>
+                <span class="k">Plan</span><span class="v">Not reported for a token</span>
+              </div>
+            </div>
+            <div class="grp">
+              <h3>Usage</h3>
+              <div class="kv">
+                <span class="k">5 hours</span><span class="v">No reading yet</span>
+                <span class="k">Weekly all models</span><span class="v">No reading yet</span>
+                <span class="k">Limited</span><span class="v">No</span>
+                <span class="k">In use</span><span class="v">None</span>
+                <span class="k">Last checked</span><span class="v">Not checked yet</span>
+              </div>
+            </div>
             <div class="grp">
               <h3>Sign-in</h3>
-              <div class="ln"><span class="st out"></span><span>Signed out at 12:40 PM</span><span class="tip show" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">Opens your browser for a new one-year token. Sign in as spare-b@example.com.</span></span><span class="spacer"></span><button class="btn primary" type="button">Sign in again&#8230;</button></div>
+              <div class="ln"><span class="st out"></span><span>Signed out at 12:40 PM</span><span class="tip show" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">Opens your browser for a new one-year token. Sign in as spare-b@example.com.</span></span><span class="spacer"></span><button class="btn small" type="button">Sign in&#8230;</button></div>
+              <div class="kv">
+                <span class="k">Expires</span><span class="v">Mar 2, 2027, estimated<span class="tip" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">Saved in ~/.agent-balancer/tokens/spare-b.json. Only you can read it.</span></span></span>
+                <span class="k">Warning level</span><span class="v">Error: signed out</span>
+                <span class="k">Fix</span><span class="v"><span class="mono">agent-balancer login spare-b</span><button class="btn small" type="button">Copy</button></span>
+              </div>
             </div>
-
             <div class="grp">
-              <h3>Token</h3>
-              <div class="ln"><span>Expires Mar 2, 2027</span><span class="tip" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">Saved in ~/.agent-balancer/tokens/spare-b.json. Only you can read it.</span></span></div>
+              <h3>Warnings</h3>
+              <div class="kv">
+                <span class="k">Warnings</span><span class="v">None</span>
+              </div>
             </div>
-
             <div class="grp">
-              <h3>Ends</h3>
+              <h3>Details</h3>
               <div class="radio"><span class="rb"></span><span>Never</span></div>
-              <div class="radio"><span class="rb on"></span><span>Soon, date unknown</span><span class="tip" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">Used up first unless it has no 5-hour reading. Treated as ended once its plan drops.</span></span></div>
+              <div class="radio"><span class="rb on"></span><span>Soon, date unknown</span><span class="tip" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">Used up first, once its 5-hour use is known or No 5-hour limit is on. Treated as ended once its plan drops.</span></span></div>
               <div class="radio"><span class="rb"></span><span>On</span><span class="field off">Nov 16, 2026</span></div>
+              <div class="kv">
+                <span class="k">No 5-hour limit</span><span class="v">Off</span>
+              </div>
             </div>
-
             <div class="grp" style="padding-bottom:2px">
               <div class="ln"><span class="spacer"></span><button class="btn danger" type="button">Remove account&#8230;</button></div>
             </div>
@@ -423,56 +476,79 @@
 
   <section class="manage" id="manage-folders" aria-label="Manage accounts window mock, folder account">
     <h2>Manage accounts: folder account</h2>
-    <p class="sub">The same window with a folder account selected; its panel has the extra sign-in and folder groups.</p>
+    <p class="sub">The same window with a folder account selected. Both panels are one column in the same five titled groups on the window background, Account, Usage, Sign-in, Warnings and Details, then Remove; the heading ends with the Open usage page button, and the gear at the end of the title bar opens App Settings.</p>
     <div class="desk2">
       <div class="win" role="dialog" aria-label="Manage accounts, folder account">
         <div class="win-bar">
           <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
           <img src="icons/splitter-tile-color.svg" alt="">
           <span>Manage accounts</span>
+          <button class="gear" type="button" aria-label="App settings" title="App settings"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.5 L9.2 3 L11 2.5 L11.6 4.4 L13.5 4.6 L13 6.4 L14.5 7.6 L13.2 8.9 L14 10.6 L12.2 11.2 L11.9 13 L10 12.8 L9 14.4 L8 13.2 L7 14.4 L6 12.8 L4.1 13 L3.8 11.2 L2 10.6 L2.8 8.9 L1.5 7.6 L3 6.4 L2.5 4.6 L4.4 4.4 L5 2.5 L6.8 3 Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></button>
         </div>
         <div class="win-body">
           <div class="side" role="listbox" aria-label="Accounts">
             <div class="acct" role="option" aria-selected="false"><span class="st"></span><div><div class="nm">main</div><div class="sb">Signed in</div></div><span class="badge main">main</span></div>
             <div class="acct" role="option" aria-selected="false"><span class="st"></span><div><div class="nm">personal</div><div class="sb">Signed in</div></div></div>
-            <div class="acct" role="option" aria-selected="false"><span class="st"></span><div><div class="nm">lab</div><div class="sb">Signed in</div></div></div>
+            <div class="acct" role="option" aria-selected="true"><span class="st"></span><div><div class="nm">lab</div><div class="sb">Signed in</div></div></div>
             <div class="acct" role="option" aria-selected="false"><span class="st"></span><div><div class="nm">spare-a</div><div class="sb">Signed in · ends Nov 16</div></div></div>
-            <div class="acct" role="option" aria-selected="true"><span class="st out"></span><div><div class="nm">spare-b</div><div class="sb">Signed out · ending soon</div></div></div>
+            <div class="acct" role="option" aria-selected="false"><span class="st out"></span><div><div class="nm">spare-b</div><div class="sb">Signed out · ending soon</div></div></div>
             <div class="grow"></div>
             <div class="pm"><button type="button" aria-label="Add account" title="Add account">+</button><button type="button" aria-label="Remove account" title="Remove account">&#8722;</button></div>
           </div>
           <div class="detail">
-            <div class="d-head"><span class="label">spare-b</span><span class="badge">pool</span></div>
-            <div class="d-email">spare-b@example.com · Ultra</div>
-
+            <div class="d-head"><span class="label">lab</span><span class="badge">pool</span><span class="spacer"></span><span class="usage"><button class="btn small" type="button">Open usage page</button><span class="tip right" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">Opens claude.ai's usage page for the account signed in to your browser.</span></span></span></div>
+            <div class="grp">
+              <h3>Account</h3>
+              <div class="kv">
+                <span class="k">Label</span><span class="v">lab</span>
+                <span class="k">Kind</span><span class="v">Folder, a full sign-in in its own folder</span>
+                <span class="k">Role</span><span class="v">Pool<button class="btn small" type="button">Add main role</button></span>
+                <span class="k">Email</span><span class="v">lab@example.com</span>
+                <span class="k">Plan</span><span class="v">Ultra</span>
+              </div>
+            </div>
+            <div class="grp">
+              <h3>Usage</h3>
+<div class="mrow"><span class="mk">5 hours</span><div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="6" aria-label="5 hours, 6 percent used"><div class="fill " style="width:6%"></div></div><span class="mv">6% used, resets Tue 7:00 PM</span></div>
+<div class="mrow"><span class="mk">All models</span><div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="22" aria-label="All models, 22 percent used"><div class="fill " style="width:22%"></div></div><span class="mv">22% used, resets Thu 9:00 PM</span></div>
+              <div class="kv">
+                <span class="k">Limited</span><span class="v">No</span>
+                <span class="k">In use</span><span class="v">2 sessions: qa-2, build-2</span>
+                <span class="k">Last checked</span><span class="v">1:11 PM</span>
+              </div>
+            </div>
             <div class="grp">
               <h3>Sign-in</h3>
-              <div class="ln"><span class="st out"></span><span>Signed out since today, 12:40 PM</span><span class="tip show" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">Opens your browser. Sign in as spare-b@example.com.</span></span><span class="spacer"></span><button class="btn primary" type="button">Sign in again&#8230;</button></div>
+              <div class="kv">
+                <span class="k">State</span><span class="v"><span class="st"></span>Signed in</span>
+                <span class="k">Expires</span><span class="v">Not documented</span>
+                <span class="k">Warning level</span><span class="v">None</span>
+                <span class="k">Shared settings</span><span class="v">Linked, checked 2 min ago<span class="tip" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">This account uses the settings of your default Claude Code folder and follows later changes to them.</span></span></span>
+                <span class="k">Shared sessions</span><span class="v">Off<button class="btn small" type="button">Share sessions</button></span>
+              </div>
             </div>
-
             <div class="grp">
-              <h3>Folder</h3>
-              <div class="ln"><span class="mono path">~/.agent-balancer/accounts/spare-b/.claude</span><button class="btn small" type="button">Copy</button></div>
+              <h3>Warnings</h3>
+              <div class="kv">
+                <span class="k">Warnings</span><span class="v">None</span>
+              </div>
             </div>
-
             <div class="grp">
-              <h3>Shared settings</h3>
-              <div class="ln"><span class="st"></span><span>Linked · checked 2 min ago</span><span class="tip" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">Approve linking in Terminal: <span class="mono">agent-balancer link spare-b</span></span></span></div>
-            </div>
-
-            <div class="grp">
-              <h3>Ends</h3>
-              <div class="radio"><span class="rb"></span><span>Never</span></div>
-              <div class="radio"><span class="rb on"></span><span>Soon, date unknown</span><span class="tip" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">Used up first unless it has no 5-hour reading. Treated as ended once its plan drops.</span></span></div>
+              <h3>Details</h3>
+              <div class="radio"><span class="rb on"></span><span>Never</span></div>
+              <div class="radio"><span class="rb"></span><span>Soon, date unknown</span><span class="tip" tabindex="0" aria-label="More info">?<span class="tipbox" role="tooltip">Used up first, once its 5-hour use is known or No 5-hour limit is on. Treated as ended once its plan drops.</span></span></div>
               <div class="radio"><span class="rb"></span><span>On</span><span class="field off">Nov 16, 2026</span></div>
+              <div class="kv">
+                <span class="k">No 5-hour limit</span><span class="v">Off</span>
+                <span class="k">Folder</span><span class="v"><span class="mono path">~/.agent-balancer/accounts/lab/.claude</span><button class="btn small" type="button">Copy</button></span>
+              </div>
             </div>
-
             <div class="grp" style="padding-bottom:2px">
               <div class="ln"><span class="spacer"></span><button class="btn danger" type="button">Remove account&#8230;</button></div>
             </div>
           </div>
         </div>
-        <div class="win-foot"><span class="ok">&#10003;</span><span>Last change, 1:12 PM:</span><span class="mono path" style="flex:1">agent-balancer config set spare-b ending-soon true</span></div>
+        <div class="win-foot"><span class="ok">&#10003;</span><span>Last change, 1:12 PM:</span><span class="mono path" style="flex:1">agent-balancer config set lab ending-soon false</span></div>
       </div>
 
       <div class="sheets">
@@ -486,7 +562,7 @@
           </div>
           <div class="steps">
             <div class="step"><span class="n done">&#10003;</span><div>Create the folder<div class="d mono">agent-balancer add spare --email spare@example.com</div></div><span></span></div>
-            <div class="step"><span class="n">2</span><div>Share settings, in Terminal<div class="d mono">agent-balancer link spare</div></div><button class="btn small" type="button">Copy</button></div>
+            <div class="step"><span class="n">2</span><div>Share settings</div><button class="btn small" type="button">Share settings</button></div>
             <div class="step"><span class="n">3</span><div>Sign in</div><button class="btn small" type="button" disabled>Sign in&#8230;</button></div>
           </div>
           <div class="btns"><button class="btn" type="button">Close</button><button class="btn primary" type="button" disabled>Create folder</button></div>
@@ -502,6 +578,109 @@
         </div>
       </div>
     </div>
+  </section>
+
+  <section class="manage" id="manage-setup" aria-label="Setup checklist mock">
+    <h2>Setup: no account registered yet</h2>
+    <p class="sub">While no account is registered, the menu shows the setup in place of the accounts, and Manage accounts shows the same setup as the one titled group of its detail pane, with no account listed beside it. The plus button is off until <span class="mono">config.json</span> exists. An account that is not registered yet is no error, so the setup draws no status mark and no warning or error color.</p>
+    <div class="desk2">
+      <div class="panel flat" role="dialog" aria-label="agent-balancer, setup">
+        <div class="p-head">
+          <img src="icons/splitter-tile-color.svg" alt="">
+          <span class="title">agent-balancer</span>
+          <span class="spacer"></span>
+          <button class="icon-btn" type="button" aria-label="Refresh now" title="Refresh now">
+            <svg width="14" height="14" viewBox="0 0 14 14"><path d="M11.6 5.2 A5 5 0 1 0 12 8.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M12.4 1.8 V5.4 H8.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+        <div class="sep"></div>
+        <div class="setup">
+          <div class="sh">Set up agent-balancer</div>
+          <p class="st1">Register the signed-in account</p>
+          <div class="cmd"><span class="mono">agent-balancer init</span><button class="btn small" type="button">Copy</button></div>
+        </div>
+        <div class="sep"></div>
+        <div class="acts" role="menu">
+          <div class="act" role="menuitem" tabindex="0">Refresh now<span class="sc">&#8984;R</span></div>
+          <div class="act" role="menuitem" tabindex="0">Add account&#8230;<span class="sc">&#8984;N</span></div>
+          <div class="act" role="menuitem" tabindex="0">Manage accounts&#8230;<span class="sc">&#8984;,</span></div>
+          <div class="act" role="menuitem" tabindex="0">Quit agent-balancer<span class="sc">&#8984;Q</span></div>
+        </div>
+      </div>
+
+      <div class="win" role="dialog" aria-label="Manage accounts, setup">
+        <div class="win-bar">
+          <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+          <img src="icons/splitter-tile-color.svg" alt="">
+          <span>Manage accounts</span>
+<button class="gear" type="button" aria-label="App settings" title="App settings"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.5 L9.2 3 L11 2.5 L11.6 4.4 L13.5 4.6 L13 6.4 L14.5 7.6 L13.2 8.9 L14 10.6 L12.2 11.2 L11.9 13 L10 12.8 L9 14.4 L8 13.2 L7 14.4 L6 12.8 L4.1 13 L3.8 11.2 L2 10.6 L2.8 8.9 L1.5 7.6 L3 6.4 L2.5 4.6 L4.4 4.4 L5 2.5 L6.8 3 Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></button>
+        </div>
+        <div class="win-body">
+          <div class="side" role="listbox" aria-label="Accounts">
+            <div class="none">No accounts yet</div>
+            <div class="grow"></div>
+            <div class="pm"><button type="button" aria-label="Add account" title="Add account" disabled>+</button><button type="button" aria-label="Remove account" title="Remove account" disabled>&#8722;</button></div>
+          </div>
+          <div class="detail">
+            <div class="grp setup">
+              <h3>Set up agent-balancer</h3>
+              <p class="st1">Register the signed-in account</p>
+              <div class="cmd"><span class="mono">agent-balancer init</span><button class="btn small" type="button">Copy</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="manage" id="manage-settings" aria-label="App Settings mock">
+    <h2>App Settings</h2>
+    <p class="sub">The gear at the trailing end of the Manage accounts title bar opens one small window, App Settings, over the center of Manage accounts; Command-comma opens it while Manage accounts is key. It is titled and closable only, 320 points wide, and closes when Manage accounts closes. Each checkbox applies at once, and the line under it says why its last change failed.</p>
+    <div class="desk2">
+      <div class="win" role="dialog" aria-label="Manage accounts, title bar">
+        <div class="win-bar">
+          <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+          <img src="icons/splitter-tile-color.svg" alt="">
+          <span>Manage accounts</span>
+<button class="gear on" type="button" aria-label="App settings" title="App settings"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.5 L9.2 3 L11 2.5 L11.6 4.4 L13.5 4.6 L13 6.4 L14.5 7.6 L13.2 8.9 L14 10.6 L12.2 11.2 L11.9 13 L10 12.8 L9 14.4 L8 13.2 L7 14.4 L6 12.8 L4.1 13 L3.8 11.2 L2 10.6 L2.8 8.9 L1.5 7.6 L3 6.4 L2.5 4.6 L4.4 4.4 L5 2.5 L6.8 3 Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></button>
+        </div>
+        <div class="win-foot"><span>The gear opens App Settings. Its tip reads "App settings".</span></div>
+      </div>
+
+      <div class="win small" role="dialog" aria-label="App Settings">
+        <div class="win-bar">
+          <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>App Settings</span>
+        </div>
+        <div class="detail set">
+          <div class="cb"><span class="box on">&#10003;</span><span>Show Fable meter</span></div>
+          <div class="cb-note">&nbsp;</div>
+          <div class="cb"><span class="box"></span><span>Open at login</span></div>
+          <div class="cb-note">Approve Open at login in System Settings.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="manage motion" id="manage-motion" aria-label="Refresh motion note">
+    <h2>Refresh motion</h2>
+    <p class="sub">What moves when a refresh runs, and what moves instead with Reduce Motion on.</p>
+    <h3>Motion on</h3>
+    <ul>
+      <li>The refresh arrow in the menu's title turns once a second while a refresh runs, and finishes its turn upright.</li>
+      <li>While the menu is on screen, each changed bar slides to its new length over 0.6 seconds, and each changed percentage and reset time rolls to its new words over 0.5 seconds.</li>
+      <li>The changed row sharpens from a 6-point blur at 60% opacity over 0.55 seconds, without changing its size.</li>
+    </ul>
+    <h3>Reduce Motion on</h3>
+    <ul>
+      <li>The refresh arrow stays still and pulses its opacity down to 35% while a refresh runs.</li>
+      <li>Each changed bar and value cross-fades in place over 0.25 seconds, with no movement and no blur. A bar and a percentage keep their old and new drawings in two layers whose opacity swaps.</li>
+    </ul>
+    <h3>Both</h3>
+    <ul>
+      <li>Rows and values that did not change stay still. A change that arrives while the menu is closed draws at once and does not move when the menu opens.</li>
+      <li>Refresh now and a timed refresh animate alike, and the motion adds nothing to what VoiceOver says.</li>
+    </ul>
   </section>
 
 </div>
@@ -538,7 +717,7 @@
         fable: { usedPercent: null, guaranteedLeftPercentOfCap: 0.0, possibleLeftPercentOfCap: 78.0, source: "estimate" },
         inUse: { count: 0, sessions: [] }, endsAt: "2026-11-16", reserve: null },
       { label: "spare-b", email: "spare-b@example.com", kind: "pool", state: "error",
-        error: { code: "login_rejected", text: "This account's folder is logged out. Run agent-balancer login spare-b in Terminal." },
+        error: { code: "login_rejected", text: "Login rejected. Sign in again in Terminal; if it will not sign in, the plan has ended." },
         warnings: [], weekly: null, fable: null, inUse: { count: 0, sessions: [] }, endsAt: null, endingSoon: true, reserve: null }
     ]
   };
@@ -583,8 +762,10 @@
 
   function fiveHourMeter(acct) {
     const f = acct.fiveHour;
-    if (!f || f.usedPercent === null || f.usedPercent === undefined) return "";
-    if ((acct.noLimit || []).indexOf("five_hour") >= 0) return "";
+    if (!f || f.usedPercent === null || f.usedPercent === undefined) {
+      const none = (acct.noLimit || []).includes('five_hour') ? "No 5-hour limit" : "No 5-hour use reported";
+      return '<div class="mrow"><span class="mk">5 hours</span><span class="mv est" style="grid-column: 2 / 4; text-align: left">' + none + '</span></div>';
+    }
     const sev = toneOf(f.usedPercent);
     const label = acct.label + ", 5 hours, " + pct(f.usedPercent) + " used, resets " + whenShort(f.resetsAt);
     return '<div class="mrow"><span class="mk">5 hours</span>' +
@@ -639,7 +820,7 @@
     } else {
       const five = fiveHourMeter(acct);
       const fable = MOCK.settings.showFable && acct.fable ? fableMeter(acct) : "";
-      const resets = five && acct.fiveHour.resetsAt
+      const resets = acct.fiveHour && acct.fiveHour.usedPercent != null && acct.fiveHour.resetsAt
         ? "5 hours resets " + whenShort(acct.fiveHour.resetsAt) + " &middot; All models resets " + when(acct.weekly.resetsAt)
         : "Resets " + when(acct.weekly.resetsAt);
       body = five + weeklyMeter(acct) + fable + '<div class="meta">' + resets + '</div>';
@@ -653,9 +834,9 @@
   // One row per pick; one row when one account is next for both; one plain row when neither has one.
   function nextRows(p) {
     const a = p.all.label, f = p.fable.label, none = "No account has room";
-    if (!a && !f) return [[none, "", false]];
-    if (a && a === f) return [[a, "All models and Fable", true]];
-    return [[a || none, "All models", !!a], [f || none, "Fable", !!f]];
+    if (!a && !f) return [["", none, false]];
+    if (a && a === f) return [["All models and Fable", a, true]];
+    return [["All models", a || none, !!a], ["Fable", f || none, !!f]];
   }
 
   function render(data) {
@@ -666,7 +847,7 @@
     if (p) {
       next.style.display = "";
       next.innerHTML = '<div class="hd">Next launch</div>' + nextRows(p).map((r) =>
-        '<div class="r' + (r[2] ? '' : ' none') + '"><span class="t">' + esc(r[0]) + '</span><span class="d">' + esc(r[1]) + '</span></div>').join("");
+        '<div class="r' + (r[2] ? '' : ' none') + '">' + (r[0] ? '<span class="m">' + esc(r[0]) + '</span>' : '') + '<span class="a">' + (r[2] ? 'Account: <b>' + esc(r[1]) + '</b>' : esc(r[1])) + '</span></div>').join("");
     } else {
       next.style.display = "none";
     }

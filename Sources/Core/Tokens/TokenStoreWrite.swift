@@ -45,13 +45,6 @@ extension TokenStore {
             folders: TokenPaths.folders)
     }
 
-    /// How many temporary files the writer left in `tokens/`. Names only; nothing is opened.
-    static func writerLeftoverCount(context: ToolContext) -> Int {
-        (try? NoFollowWriter(root: context.dataRoot).leftoverTemporaries(
-            folders: TokenPaths.folders
-        ).count) ?? 0
-    }
-
     /// Whether `name` is the name `TokenPaths.fileName` gives a label, `<label>.json`.
     static func isTokenFileName(_ name: String) -> Bool {
         name.hasSuffix(".json") && ConfigValidator.isValidLabel(String(name.dropLast(5)))
@@ -248,6 +241,23 @@ extension TokenStore {
                 folders: TokenPaths.folders, name: name)
         else { return false }
         return info.isRegularFile && info.ownedByUser
+    }
+
+    /// What `remove` says when the name of the token file holds a link or another entry that is
+    /// not a token file of the user's: the tool never opens or deletes it, so it stays until the
+    /// person deletes it, and `add` refuses the label until then.
+    public static func notAFileText(label: String) -> String {
+        let safe = Display.safe(label, limit: 32)
+        return
+            "`\(typedFile(label: safe))` is a link or another entry that is not a token file of yours, so the tool never opens or deletes it. Delete it yourself in Terminal, and `agent-balancer add \(safe)` works again."
+    }
+
+    /// Whether the name of the token file of `label` holds something that is not a token file of
+    /// the user's, such as a link. Names and `lstat` only.
+    public static func holdsNoTokenFileButAnEntry(context: ToolContext, label: String) -> Bool {
+        guard let facts = try? TokenPaths.facts(context: context, label: label), facts.exists
+        else { return false }
+        return !(facts.isRegularFile && facts.ownedByUser)
     }
 
     /// What `remove` stops with when the token folder is a real folder of the user's that cannot

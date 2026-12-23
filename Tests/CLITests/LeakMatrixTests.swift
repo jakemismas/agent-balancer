@@ -153,10 +153,14 @@ struct MatrixRun: Sendable {
             "config set": [
                 MatrixRun(args: ["config", "set", "refresh.backgroundMinutes", "30"]),
                 MatrixRun(args: ["config", "set", "ag", "model-group", "Gemini models"]),
+                // The plan named is never the planted one, so a refusal that named it would show.
+                MatrixRun(args: ["config", "set", "main", "plan", "pro"], before: [["status"]]),
             ],
             "link": [
                 MatrixRun(args: ["link", "spare"]),
                 MatrixRun(args: ["link", "--dry-run", "spare"]),
+                MatrixRun(args: ["link", "--accept-source-change", "--dry-run"]),
+                MatrixRun(args: ["link", "--repair", "--dry-run", "spare"]),
             ],
             "unlink": [MatrixRun(args: ["unlink", "spare"])],
             "verify": [MatrixRun(args: ["verify", "spare"]), MatrixRun(args: ["verify", "cx"])],
@@ -213,6 +217,7 @@ struct MatrixRun: Sendable {
                 MatrixRun(args: ["run", "--print-command", "main"]),
                 MatrixRun(args: ["run", "main"]), MatrixRun(args: ["run", "cx"]),
                 MatrixRun(args: ["run", "cfx"]),
+                MatrixRun(args: ["run", "main", "--report-limit"]),
                 // A reader saves the settings verdict first, so this one copies trust and starts.
                 MatrixRun(args: ["run", "main"], before: [["doctor"]], trusting: "spare"),
             ],
@@ -449,6 +454,10 @@ struct MatrixRun: Sendable {
         _ = try cli.run(["add", "tok"], env: env)
         _ = try cli.run(["login", "tok", "--paste"], env: env, stdin: token + "\n")
         _ = try cli.run(["add", "spare", "--kind", "folder"], env: env)
+        // Trust is asked only of a folder whose settings are shared.
+        let hooks = HookRecord(context: context)
+        try hooks.record(try hooks.readSettings())
+        _ = try cli.runOnTerminal(["link", "spare"], env: env, typing: "spare\n")
         _ = try cli.run(["add", "cx", "--engine", "codex"], env: env)
         _ = try cli.run(["add", "cfx", "--engine", "codex", "--kind", "folder"], env: env)
         try EngineHomes.plant([folderSignIn(canaries)], under: cli.home)
@@ -866,6 +875,27 @@ struct MatrixRun: Sendable {
             let planted = try Self.plants(channel, canaries: canaries, seeded: cli, env: env)
             #expect(planted, "the matrix does not plant \(channel)")
         }
+    }
+
+    /// A probe that fails with no answer shows nothing of the child's error. Its text names the
+    /// organization and must reach no output and no file.
+    @Test func aFailedProbeShowsNoOrganizationNameFromTheChildsError() throws {
+        let canaries = LeakMatrix.canaries()
+        let env = Self.environment(canaries)
+        let cli = try Self.seed(canaries)
+        defer { cli.cleanup() }
+        try Self.plantReplies(cli, canaries, .matching)
+        let org = LeakMatrix.named(canaries, "org-name").value
+        try cli.fake("probe.jsonl", "{\"type\":\"system\",\"subtype\":\"init\"}\n")
+        try cli.fake("probe.exit", "1")
+        try cli.fake(
+            "stderr.txt", "Request failed. Organization \(org) is over its limit.\nmore\n")
+        let out = try cli.run(["refresh", "--force"], env: env)
+        #expect(out.status != 64)
+        #expect(!cli.fakeRecord("cwd.log").isEmpty, "the probe never ran")
+        let found = LeakMatrix.findings(
+            Self.places(cli, out), canaries: canaries, command: "refresh", label: "failed probe")
+        #expect(found.isEmpty, "\(found.map { LeakMask.masked($0, canaries) })")
     }
 
     @Test func theSetupTokenAndNoiseRunsReachTheirChannels() throws {

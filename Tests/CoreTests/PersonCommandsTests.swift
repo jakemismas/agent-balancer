@@ -190,7 +190,8 @@ import Testing
             service.clock = Self.clockRecordingARejection(
                 of: "pool-a", context: t.context, recorded: recorded)
             #expect(
-                throws: ToolError(Messages.probeLoginRejected, code: .loginRejected), "\(printOnly)"
+                throws: ToolError(Messages.folderLoginRejected("pool-a"), code: .loginRejected),
+                "\(printOnly)"
             ) {
                 try service.prepareRun(label: "pool-a", arguments: [], printOnly: printOnly)
             }
@@ -413,6 +414,11 @@ import Testing
         #expect(DoctorChecks.describe(age: 3 * 86_400 + 10) == "3 days")
         #expect(DoctorChecks.describe(age: 3 * 3600) == "3 hours")
         #expect(DoctorChecks.describe(age: 5) == "under a minute")
+        #expect(DoctorChecks.describe(age: 60) == "1 minute")
+        #expect(DoctorChecks.describe(age: 600) == "10 minutes")
+        #expect(Display.count(1, "launch file") == "1 launch file")
+        #expect(Display.count(0, "launch file") == "0 launch files")
+        #expect(Display.count(2, "launch file") == "2 launch files")
         let empty = try TestHome()
         #expect(DoctorChecks.launchFiles(context: empty.context, snapshot: .empty).count == 0)
     }

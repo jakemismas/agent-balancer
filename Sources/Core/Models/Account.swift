@@ -45,6 +45,15 @@ public struct Reserve: Codable, Equatable, Sendable {
         self.allowAbove90 = allowAbove90
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        points = try c.decode([ReservePoint].self, forKey: .points)
+        marginPercent =
+            try c.decodeIfPresent(Int.self, forKey: .marginPercent)
+            ?? Reserve.standard.marginPercent
+        allowAbove90 = try c.decodeIfPresent(Bool.self, forKey: .allowAbove90)
+    }
+
     /// 5 days 50, 2 days 90, margin 5.
     public static let standard = Reserve(
         points: [
@@ -84,6 +93,11 @@ public struct Account: Codable, Equatable, Sendable {
     public var tokenCreatedAt: String?
     /// Usage windows, by their reading names, that the user says this plan has no limit on.
     public var noLimit: [String]?
+    /// False says the person ran `no-limit none`: the plan has the 5-hour limit and the tool must
+    /// not guess otherwise. Absent or true leaves the decision to the tool (`NoLimitDetection`).
+    /// A separate key, because the released 1.5.0 refuses an empty `noLimit` list and keeps keys
+    /// it does not know.
+    public var detectNoLimit: Bool? = nil
     /// The engine of the account; absent means `claude`.
     public var engine: String? = nil
     /// True once the person confirmed at `add` that an Antigravity account is their own free
@@ -94,6 +108,10 @@ public struct Account: Codable, Equatable, Sendable {
     public var modelGroup: String? = nil
 
     public var resolvedEngine: String { Engine.resolved(engine) }
+
+    /// Whether the tool may decide from the readings that the plan has no 5-hour limit: the
+    /// person set neither `no-limit five_hour` nor `no-limit none`. The list wins over the flag.
+    public var toolDecidesNoLimit: Bool { noLimit == nil && detectNoLimit != false }
 
     /// Whether a pick may give the account a Fable launch (section 7.2 rule 4). With no `fable`
     /// key, the main account takes none and a pool account may.

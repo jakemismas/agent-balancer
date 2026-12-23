@@ -17,13 +17,16 @@ enum RefreshMotion {
         }
     }
 
-    /// What VoiceOver hears when the state changes: a start, an end, or a failure.
-    static func announcement(from old: RefreshState, to new: RefreshState) -> String? {
+    /// What VoiceOver hears when the state changes: a start, an end, or a failure. `kept` marks an
+    /// end that went back to an older failure because one engine's click worked.
+    static func announcement(from old: RefreshState, to new: RefreshState, kept: Bool = false)
+        -> String?
+    {
         switch (old, new) {
         case (.running, .running): return nil
         case (_, .running): return "Refreshing"
         case (.running, .idle): return "Updated"
-        case (.running, .failed), (.running, .rejected): return "Refresh failed"
+        case (.running, .failed), (.running, .rejected): return kept ? "Updated" : "Refresh failed"
         default: return nil
         }
     }

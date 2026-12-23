@@ -109,6 +109,40 @@ import Testing
         _ = try service.prepareRun(label: "main", arguments: [])
     }
 
+    /// The saved verdict for the settings file's stamp after `change` moved a field of both stamps.
+    private func verdictAfter(
+        _ change: (inout FileStamp) -> Void
+    ) throws -> (TestHome, PickService) {
+        let (t, service) = try setUp(settings: hookBody)
+        var stamp = try SettingsStamp.take(settingsURL(t))
+        change(&stamp.link)
+        change(&stamp.target)
+        HookRecord(context: t.context).saveVerdict(
+            stamp: stamp, facts: try HookRecord.parse(Data(hookBody.utf8)))
+        return (t, service)
+    }
+
+    @Test func aMovedDeviceNumberAloneStillLetsRunProceed() throws {
+        let (t, service) = try verdictAfter { $0.device += 1 }
+        #expect(HookRecord(context: t.context).seenVerdict().issue == nil)
+        _ = try service.prepareRun(label: "main", arguments: [])
+    }
+
+    @Test func aMovedInodeSizeOrTimeStillRefuses() throws {
+        let changes: [(inout FileStamp) -> Void] = [
+            { $0.inode += 1 }, { $0.size += 1 }, { $0.mtimeNanos += 1 }, { $0.mtimeSeconds += 1 },
+            { $0.ctimeNanos += 1 }, { $0.ctimeSeconds += 1 },
+        ]
+        for change in changes {
+            let (t, service) = try verdictAfter { stamp in
+                stamp.device += 1
+                change(&stamp)
+            }
+            #expect(HookRecord(context: t.context).seenVerdict().issue != nil)
+            refuses(service, t, code: .settingsChanged)
+        }
+    }
+
     @Test func aSameSizeEditWithTheModificationTimePutBackStillRefuses() throws {
         let (t, service) = try setUp(settings: #"{"a":1}"#)
         let url = settingsURL(t)
@@ -192,8 +226,8 @@ import Testing
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(
             at: url, withDestinationURL: t.home.appendingPathComponent("gone.json"))
-        // A reader sees a missing file as no settings and saves that, but the path is not usable.
-        _ = try hooks.readSettings()
+        // A reader refuses a link that goes nowhere, and the path is not usable either way.
+        #expect(throws: ToolError.self) { try hooks.readSettings() }
         refuses(service, t, code: .settingsChanged)
     }
 

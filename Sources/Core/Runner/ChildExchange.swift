@@ -201,7 +201,10 @@ enum ChildExchange {
         } catch {
             outPipe.fileHandleForReading.readabilityHandler = nil
             errPipe.fileHandleForReading.readabilityHandler = nil
-            throw ToolError("Could not start \(program).", code: .checkFailed)
+            throw ToolError(
+                Messages.couldNotStart(
+                    program, path: exe.path, reason: error.localizedDescription),
+                code: .checkFailed)
         }
         defer { ChildRegistry.shared.forget(proc) }
 

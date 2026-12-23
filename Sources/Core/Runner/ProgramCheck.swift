@@ -32,7 +32,7 @@ struct ProgramCheck: Sendable {
             guard facts.isRegularFile else { return nil }
             guard facts.ownerIsUserOrRoot, !facts.writableByOthers, facts.isExecutable else {
                 throw ToolError(
-                    "Refused \(shown): it must be an executable owned by you or root and not writable by others.",
+                    Messages.programRefused(shown, fix: programFix(facts)),
                     code: .checkFailed)
             }
             guard !facts.listLetsOthersChange else {
@@ -59,6 +59,20 @@ struct ProgramCheck: Sendable {
         }
         return clearSentence(
             facts.realPath, facts.identity, ownerIsUser: facts.ownerIsUser, unlocking: flags.user)
+    }
+
+    /// The sentence for a refused binary: the write off when group or others can write it, and the
+    /// execute bit on when it has none and the user owns it. A foreign owner gets neither.
+    func programFix(_ facts: FileFacts) -> String? {
+        var parts: [String] = []
+        if facts.writableByOthers, let fix = modeFix(facts) { parts.append(fix) }
+        if !facts.isExecutable, facts.ownerIsUser, !(facts.flags?.system ?? false) {
+            parts.append(
+                fixSentence(
+                    "chmod u+x", facts.realPath, ownerIsUser: true,
+                    unlocking: facts.flags?.user ?? []))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     /// The sentence that takes group and others' write off the folder `facts` describe:
@@ -217,12 +231,6 @@ struct ProgramCheck: Sendable {
             return
                 "A flag on it may keep its list from being changed, and the chflags command cannot read it to clear that flag."
         }
-    }
-
-    /// The `chmod -N` that clears the access list at `path`, as a person types it, with `sudo`
-    /// first when root owns the entry.
-    func clearCommand(_ path: String, ownerIsUser: Bool) -> String {
-        (ownerIsUser ? "" : "sudo ") + "chmod -N " + typed(path)
     }
 
     /// The home folder's path as written, as Foundation standardizes it and as its real path,

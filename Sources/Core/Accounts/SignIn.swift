@@ -107,13 +107,24 @@ public enum SignIn {
             level: level.rawValue, command: level == .ok ? nil : command(kind: kind, label: label))
     }
 
+    /// The zone a sign-in's first end is shown in. The date of Claude Code's text line is a day,
+    /// stored as 00:00 UTC, so it reads as that day everywhere; any other end is an instant.
+    public static func firstEndZone(_ source: String?) -> TimeZone {
+        source == SignInEndsSource.authText.rawValue ? TimeFormat.utc : LocalTime.zone
+    }
+
+    /// The day of a sign-in's first end, such as "Jan 16".
+    static func firstEndDay(_ end: Date, source: String?) -> String {
+        TimeFormat.string(end, "MMM d", in: firstEndZone(source))
+    }
+
     /// The text of a row's `login_expiring` warning, or nil at level ok.
     public static func warningText(_ status: SignInStatus, now: Date) -> String? {
         switch SignInLevel(rawValue: status.level) ?? .ok {
         case .ok: return nil
         case .notice, .warning:
             guard let ends = status.endsAt else { return nil }
-            return "Login expires \(LoginKind.shortDate(ends))."
+            return "Login expires \(firstEndDay(ends, source: status.endsSource))."
         case .error:
             guard let end = status.latestEndsAt ?? status.endsAt else { return nil }
             return now >= end ? "Login ended \(LoginKind.shortDate(end))." : "Login ended."

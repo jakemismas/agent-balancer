@@ -7,13 +7,12 @@ import Testing
 @testable import Core
 
 /// An end date edit, however it ends, saves exactly the date the field shows, and nothing when
-/// that is the picker's clamp: a date typed before today, a part year among them, which the
-/// picker raises to its minimum. The picker hands on digits still being typed only when it loses
-/// focus, at a key that completes a part, or about a second after the last key, so every route
-/// that ends the edit takes focus from it first. These tests type into the real picker of the
-/// real window content, in the app's own window type, never ordered in or made key, end the edit
-/// by each route (a close, focus moving to another control, the window no longer key), and read
-/// the commands a fake agent-balancer received.
+/// that is before today: a part year among them. The picker hands on digits still being typed
+/// only when it loses focus, at a key that completes a part, or about a second after the last
+/// key, so every route that ends the edit takes focus from it first. These tests type into the
+/// real picker of the real window content, in the app's own window type, never ordered in or
+/// made key, end the edit by each route (a close, focus moving to another control, the window
+/// no longer key), and read the commands a fake agent-balancer received.
 @MainActor
 @Suite(.serialized) struct ManageCloseSavesDateTests {
     nonisolated static let label = "pool-a"
@@ -27,7 +26,9 @@ import Testing
         let log: URL
         let tool: URL
 
-        init(start: String) throws {
+        init(
+            start: String, second: Bool = false, failing: Bool = false, loginSeconds: Int = 1
+        ) throws {
             root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("ab-close-date-\(UUID().uuidString)")
             log = root.appendingPathComponent("calls.log")
@@ -44,13 +45,19 @@ import Testing
                 at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
             let status = state.appendingPathComponent("status.json")
             let template = root.appendingPathComponent("status.template")
-            try Self.status(ends: "ENDS_AT").write(to: template, atomically: true, encoding: .utf8)
-            try Self.status(ends: start).write(to: status, atomically: true, encoding: .utf8)
+            try Self.status(ends: "ENDS_AT", second: second).write(
+                to: template, atomically: true, encoding: .utf8)
+            try Self.status(ends: start, second: second).write(
+                to: status, atomically: true, encoding: .utf8)
             let script = """
                 #!/bin/sh
                 echo "$*" >> "\(log.path)"
                 if [ "$1" = "login" ]; then
-                  /bin/sleep 1
+                  /bin/sleep \(loginSeconds)
+                fi
+                if [ "$1" = "config" ] && [ "\(failing ? "fail" : "ok")" = "fail" ]; then
+                  echo "Refused: $5" >&2
+                  exit 1
                 fi
                 if [ "$1 $2 $4" = "config set ends" ]; then
                   /usr/bin/sed "s/ENDS_AT/$5/" "\(template.path)" > "\(status.path).new"
@@ -69,16 +76,23 @@ import Testing
 
         deinit { try? FileManager.default.removeItem(at: root) }
 
-        static func status(ends: String) -> String {
-            """
-            { "schemaVersion": 1, "generatedAt": "2026-11-09T21:10:00Z", "banner": null,
-              "accounts": [
-                { "label": "\(ManageCloseSavesDateTests.label)", "email": "pool-a@example.com",
-                  "role": "pool", "kind": "token", "state": "ok",
-                  "loginExpiresAt": "2041-10-27T10:00:00Z", "loginExpiresSource": "estimate",
-                  "endsAt": "\(ends)" }
-              ] }
-            """
+        static func status(ends: String, second: Bool = false) -> String {
+            let other =
+                second
+                ? """
+                , { "label": "pool-b", "email": "pool-b@example.com",
+                    "role": "pool", "kind": "token", "state": "ok",
+                    "loginExpiresAt": "2041-10-27T10:00:00Z", "loginExpiresSource": "estimate" }
+                """ : ""
+            return """
+                { "schemaVersion": 1, "generatedAt": "2026-11-09T21:10:00Z", "banner": null,
+                  "accounts": [
+                    { "label": "\(ManageCloseSavesDateTests.label)", "email": "pool-a@example.com",
+                      "role": "pool", "kind": "token", "state": "ok",
+                      "loginExpiresAt": "2041-10-27T10:00:00Z", "loginExpiresSource": "estimate",
+                      "endsAt": "\(ends)" }\(other)
+                  ] }
+                """
         }
 
         var context: ToolContext { ToolContext(home: root, ambient: [:]) }
@@ -168,8 +182,11 @@ import Testing
         let place: Place
         var made: [OffScreenWindow] = []
 
-        init(start: String = ManageCloseSavesDateTests.start, place: Place = Place()) throws {
-            home = try Home(start: start)
+        init(
+            start: String = ManageCloseSavesDateTests.start, place: Place = Place(),
+            failing: Bool = false, loginSeconds: Int = 1
+        ) throws {
+            home = try Home(start: start, failing: failing, loginSeconds: loginSeconds)
             self.place = place
             let context = home.context
             model = ManageViewModel(
@@ -212,21 +229,29 @@ import Testing
 
         /// Types `keys` into the picker as key presses, the way the keyboard reaches it.
         func press(_ keys: String, into picker: NSDatePicker) {
+            for event in Self.keyEvents(keys, windowNumber: window.windowNumber) {
+                picker.keyDown(with: event)
+            }
+        }
+
+        static func keyEvents(_ keys: String, windowNumber: Int) -> [NSEvent] {
             let codes: [Character: UInt16] = [
                 "0": 29, "1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28,
-                "9": 25, "/": 44, "\t": 48, "\u{7f}": 51, "\u{F701}": 125,
+                "9": 25, "/": 44, "\t": 48, "\u{7f}": 51, "\u{F700}": 126, "\u{F701}": 125,
             ]
+            var events: [NSEvent] = []
             for key in keys {
-                let arrow = key == "\u{F701}"
+                let arrow = key == "\u{F701}" || key == "\u{F700}"
                 let event = NSEvent.keyEvent(
                     with: .keyDown, location: .zero,
                     modifierFlags: arrow ? [.numericPad, .function] : [],
                     timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, characters: String(key),
+                    windowNumber: windowNumber, context: nil, characters: String(key),
                     charactersIgnoringModifiers: String(key), isARepeat: false,
                     keyCode: codes[key] ?? 0)
-                if let event { picker.keyDown(with: event) }
+                if let event { events.append(event) }
             }
+            return events
         }
 
         /// Waits for the save the route starts and for its command to finish, then checks the
@@ -307,9 +332,8 @@ import Testing
     /// One entry of the grid: the account's date, the keys typed after the picker takes focus on
     /// its first part, the date the picker has handed on as they are typed, the one it has handed
     /// on once its own second has passed when that differs, and the date the field shows when the
-    /// edit ends, which is the one saved. `saved` is nil when that is the picker's clamp, or a
-    /// part was emptied: nothing is saved, and the field shows its own date, or today when that
-    /// date is already past.
+    /// edit ends, which is the one saved. `saved` is nil when that day is before today, or a
+    /// part was emptied: nothing is saved, and the field shows its own date.
     struct Entry {
         let name: String
         var start = ManageCloseSavesDateTests.start
@@ -317,10 +341,10 @@ import Testing
         var before: String?
         var paused: String??
         var saved: String?
-        var shows: String?
     }
 
     static let down = "\u{F701}"
+    static let up = "\u{F700}"
 
     /// The grid for a month-first locale. Days that depend on today are worked out in `place`.
     static func entries(_ place: Place) -> [Entry] {
@@ -338,17 +362,18 @@ import Testing
             Entry(
                 name: "today in full", keys: todayKeys, before: today,
                 saved: today >= host ? today : nil),
-            // A whole year before today, which the picker raises to its minimum at once.
-            Entry(name: "whole year before today", keys: "\t\t2025"),
-            Entry(name: "part year 2", keys: "\t\t2"),
-            Entry(name: "part year 20", keys: "\t\t20"),
-            Entry(name: "part year 27", keys: "\t\t27"),
-            Entry(name: "part year 204", keys: "\t\t204"),
+            // A whole year before today is handed on as it is and refused at the end of the edit.
+            Entry(name: "whole year before today", keys: "\t\t2025", before: "2025-06-15"),
+            Entry(name: "part year 2", keys: "\t\t2", paused: "0002-06-15"),
+            Entry(name: "part year 20", keys: "\t\t20", paused: "0020-06-15"),
+            Entry(name: "part year 27", keys: "\t\t27", paused: "0027-06-15"),
+            Entry(name: "part year 204", keys: "\t\t204", paused: "0204-06-15"),
             Entry(name: "part month", keys: "1", paused: "2040-01-15", saved: "2040-01-15"),
-            // January of this year is before today, so the picker raises it, from February on.
+            // January of this year is before today, so it is held but saved nothing, from
+            // February on.
             Entry(
                 name: "part month before today", start: "\(year)-12-31", keys: "1",
-                paused: january31 < today ? nil : january31,
+                paused: january31,
                 saved: january31 < today ? nil : january31),
             Entry(name: "month 01", keys: "01", paused: "2040-01-15", saved: "2040-01-15"),
             Entry(name: "part day", keys: "\t3", paused: "2040-06-03", saved: "2040-06-03"),
@@ -365,12 +390,24 @@ import Testing
                 name: "12/01", keys: "12/01", before: "2040-12-15", paused: "2040-12-01",
                 saved: "2040-12-01"),
             // Saved is the date the field shows once the edit ends. Delete drops the last digit,
-            // which the picker hands on only when it loses focus; a part emptied it fills back in
-            // from its own date.
+            // which the picker hands on only when it loses focus. A part left empty is no date:
+            // the picker would fill it back in from its own date, so the edit saves nothing and
+            // the field shows the stored date, until a digit goes into the part again.
             Entry(name: "one Delete in the month 6", keys: "\u{7f}"),
             Entry(
                 name: "whole month then emptied day", keys: "12\t\u{7f}\u{7f}",
-                before: "2040-12-15", saved: "2040-12-15"),
+                before: "2040-12-15"),
+            Entry(
+                name: "emptied day then a digit", keys: "12\t\u{7f}\u{7f}4",
+                before: "2040-12-04", saved: "2040-12-04"),
+            Entry(
+                name: "emptied day then an arrow", keys: "12\t\u{7f}\u{7f}\(up)",
+                before: "2040-12-16", saved: "2040-12-16"),
+            Entry(
+                name: "whole day then emptied day", keys: "\t12\u{7f}\u{7f}", before: "2040-06-12"),
+            Entry(
+                name: "whole month then emptied year", keys: "12\t\t\u{7f}\u{7f}\u{7f}\u{7f}",
+                before: "2040-12-15"),
             Entry(
                 name: "one Delete in the month 12", start: "2040-12-15", keys: "\u{7f}",
                 saved: "2040-01-15"),
@@ -384,13 +421,13 @@ import Testing
             // The month was handed on whole; the year then raised drops the whole edit.
             Entry(
                 name: "whole month then part year", keys: "12\t\t20", before: "2040-12-15",
-                paused: .some(nil)),
+                paused: "0020-12-15"),
             // Stepped back to the stored date, which is not saved again.
             Entry(
                 name: "back to the stored date", keys: "12" + String(repeating: down, count: 6),
                 before: "2040-06-15"),
-            // A date already past opens on today, the picker's minimum.
-            Entry(name: "already past", start: past, keys: "", shows: today),
+            // A date already past stays in the field as it is, and nothing is saved.
+            Entry(name: "already past", start: past, keys: ""),
         ]
     }
 
@@ -409,7 +446,23 @@ import Testing
             name: "2041 6 1", keys: "2041\t6\t1", before: "2041-06-15", paused: "2041-06-01",
             saved: "2041-06-01"),
         Entry(name: "whole month", keys: "\t12", before: "2040-12-15", saved: "2040-12-15"),
-        Entry(name: "part year 20", keys: "20"),
+        Entry(name: "part year 20", keys: "20", paused: "0020-06-15"),
+        Entry(
+            name: "emptied day after a whole month", keys: "\t12\t\u{7f}\u{7f}",
+            before: "2040-12-15"),
+        Entry(
+            name: "emptied month after a whole year", keys: "2041\t\u{7f}\u{7f}",
+            before: "2041-06-15"),
+    ]
+
+    /// Regions that put the day first: an emptied month after a whole day saves nothing, with the
+    /// month written with one digit or two.
+    static let dayFirstEntries: [Entry] = [
+        Entry(
+            name: "emptied month after a whole day", keys: "12\t\u{7f}\u{7f}", before: "2040-06-12"),
+        Entry(
+            name: "emptied month then a digit", keys: "12\t\u{7f}\u{7f}3", before: "2040-03-12",
+            saved: "2040-03-12"),
     ]
 
     static func edit(_ date: String?) -> EndDateEdit? {
@@ -528,7 +581,7 @@ import Testing
             #expect(!(rig.window.firstResponder is NSDatePicker), "\(note)")
         }
         #expect(rig.model.panel?.ends == .on(entry.saved ?? entry.start), "\(note)")
-        await rig.expectShown(entry.saved ?? entry.shows ?? entry.start, by: picker, note)
+        await rig.expectShown(entry.saved ?? entry.start, by: picker, note)
         #expect(!rig.window.isVisible, "\(note): on screen")
         // A second end, here a close, has nothing left to save.
         let calls = rig.home.calls()
@@ -557,7 +610,7 @@ import Testing
             Route.allCases.flatMap { route in
                 names.map { Check(name: $0, route: route, place: place) }
             })
-        #expect(ran.count == 145)
+        #expect(ran.count == 165)
     }
 
     @Test func yearFirstRegionsSaveTheDateTheFieldShows() async throws {
@@ -573,7 +626,58 @@ import Testing
             }
         }
         let ran = await Self.run(checks)
-        #expect(ran.count == 90)
+        #expect(ran.count == 120)
+    }
+
+    @Test func dayFirstRegionsSaveNothingForAnEmptiedMonth() async throws {
+        var checks: [Check] = []
+        for locale in ["en_GB", "de_DE"] {
+            let place = Place(locale: locale)
+            for route in Route.allCases {
+                checks += Self.dayFirstEntries.map {
+                    Check(
+                        name: $0.name, route: route, place: place,
+                        list: { _ in Self.dayFirstEntries })
+                }
+            }
+        }
+        let ran = await Self.run(checks)
+        #expect(ran.count == 20)
+    }
+
+    /// Today picked in the calendar arrives as the start of today. It is a day like any other, and
+    /// each way of ending the edit saves it once.
+    @Test func todayPickedAsTheStartOfTheDayIsSavedByEachRoute() async throws {
+        let place = Place()
+        for route in Route.allCases {
+            await Self.clearOfMidnight(place)
+            let note = "\(route)"
+            let rig = try Rig()
+            let picker = try await rig.openOnPicker()
+            let today = place.today()
+            #expect(rig.window.makeFirstResponder(picker), "\(note)")
+            picker.dateValue = place.calendar.startOfDay(for: Date())
+            picker.sendAction(picker.action, to: picker.target)
+            #expect(rig.model.endDateEdit == Self.edit(today), "\(note): as picked")
+            route.run(rig)
+            await Rig.wait(seconds: 10) { !(rig.window.firstResponder is NSDatePicker) }
+            await rig.waitForCalls(["config set \(Self.label) ends \(today)"], note)
+            await rig.expectShown(today, by: picker, note)
+        }
+    }
+
+    /// A January date typed in December saves as typed: the month alone lands before today on the
+    /// way, and the field must not raise it.
+    @Test func aWholeDateTypedInFieldOrderSavesWhenAPartLiesBeforeToday() async throws {
+        let place = Place()
+        await Self.clearOfMidnight(place)
+        let year = place.calendar.component(.year, from: Date())
+        let rig = try Rig(start: "\(year)-12-31")
+        let picker = try await rig.openOnPicker()
+        #expect(rig.window.makeFirstResponder(picker))
+        rig.press("1/31/\(year + 1)", into: picker)
+        rig.window.performClose(nil)
+        await rig.waitForCalls(["config set \(Self.label) ends \(year + 1)-01-31"])
     }
 
     /// The field's dates sit at noon in the picker's own zone, so the day saved is the day shown
@@ -652,26 +756,23 @@ import Testing
         }
     }
 
-    /// The date picker's calendar opens in a panel of its own that takes key status while the
-    /// date is still being edited, so key status going there, or back to the window, ends
-    /// nothing. Anywhere else ends the edit: a tip's popover, a sheet, another app.
-    @Test func keyStatusGoingToThePickersOwnCalendarEndsNothing() async throws {
+    /// Key status coming back to the window ends nothing, and going to a tip's popover, a sheet or
+    /// another window ends the edit with the date the field shows.
+    @Test func keyStatusGoingAnywhereButBackToTheWindowEndsTheEdit() async throws {
         let rig = try Rig()
         let picker = try await rig.openOnPicker()
         #expect(rig.window.makeFirstResponder(picker))
         rig.press("12", into: picker)
-        for holder in [Self.panel(holdingPicker: true), rig.window] {
-            rig.window.keyHolder = { holder }
-            NotificationCenter.default.post(
-                name: NSWindow.didResignKeyNotification, object: rig.window)
-            await Rig.wait(seconds: 0.5) { !(rig.window.firstResponder is NSDatePicker) }
-            #expect(rig.window.firstResponder === picker, "\(holder)")
-            #expect(rig.home.calls().isEmpty && !rig.model.busy, "\(holder)")
-        }
+        rig.window.keyHolder = { rig.window }
+        NotificationCenter.default.post(
+            name: NSWindow.didResignKeyNotification, object: rig.window)
+        await Rig.wait(seconds: 0.5) { !(rig.window.firstResponder is NSDatePicker) }
+        #expect(rig.window.firstResponder === picker)
+        #expect(rig.home.calls().isEmpty && !rig.model.busy)
         // A day still being typed, well inside the picker's own second, is handed on and saved.
         rig.press("\t1", into: picker)
         #expect(rig.model.endDateEdit == Self.edit("2040-12-15"))
-        let popover = Self.panel(holdingPicker: false)
+        let popover = Self.panel()
         rig.window.keyHolder = { popover }
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: rig.window)
         await rig.waitForCalls(["config set \(Self.label) ends 2040-12-01"])
@@ -684,42 +785,44 @@ import Testing
         override var sheetParent: NSWindow? { parentSheetWindow }
     }
 
-    static func panel(holdingPicker: Bool, sheetOf parent: NSWindow? = nil) -> NSPanel {
+    static func panel(sheetOf parent: NSWindow? = nil) -> NSPanel {
         let panel = SheetPanel(
             contentRect: NSRect(x: 0, y: 0, width: 240, height: 200), styleMask: [.titled],
             backing: .buffered, defer: true)
         panel.parentSheetWindow = parent
         panel.isReleasedWhenClosed = false
-        let inner = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 160))
-        panel.contentView?.addSubview(inner)
-        if holdingPicker { inner.addSubview(NSDatePicker()) }
         return panel
     }
 
-    /// Only a panel that is no sheet and holds a date picker counts as the picker's calendar.
-    @Test func theCalendarIsAPanelWithADatePickerThatIsNoSheet() throws {
-        let owner = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled],
-            backing: .buffered, defer: true)
-        owner.isReleasedWhenClosed = false
-        let plain = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled],
-            backing: .buffered, defer: true)
-        plain.isReleasedWhenClosed = false
-        plain.contentView?.addSubview(NSDatePicker())
-        #expect(EndDateEditEnd.isPickerCalendar(Self.panel(holdingPicker: true)))
-        #expect(!EndDateEditEnd.isPickerCalendar(Self.panel(holdingPicker: false)))
-        #expect(!EndDateEditEnd.isPickerCalendar(Self.panel(holdingPicker: true, sheetOf: owner)))
-        #expect(!EndDateEditEnd.isPickerCalendar(plain))
-        // With no window key, as when another app takes key status, the edit ends.
+    /// The Add sheet is a window of its own: when it becomes key it shows help tags while the app
+    /// is inactive too, as the Manage accounts window does. A window of no account of the app's
+    /// is left as it is.
+    @Test func aSheetOfTheManageWindowShowsHelpTagsWhileTheAppIsInactive() async throws {
+        let rig = try Rig()
+        _ = try await rig.openOnPicker()
+        let sheet = Self.panel(sheetOf: rig.window)
+        let stranger = Self.panel()
+        #expect(!sheet.allowsToolTipsWhenApplicationIsInactive)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: stranger)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: sheet)
+        await Rig.wait(seconds: 10) { sheet.allowsToolTipsWhenApplicationIsInactive }
+        #expect(sheet.allowsToolTipsWhenApplicationIsInactive, "the sheet")
+        #expect(!stranger.allowsToolTipsWhenApplicationIsInactive, "another window")
+    }
+
+    /// Key status that goes to no window, a popover, a sheet or another window has left the window.
+    @Test func keyStatusHasLeftTheWindowWhereverElseItIs() {
         let manage = ManageNSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled],
             backing: .buffered, defer: true)
         manage.isReleasedWhenClosed = false
+        let other = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled],
+            backing: .buffered, defer: true)
+        other.isReleasedWhenClosed = false
         for (holder, left) in [
-            (nil, true), (manage, false), (Self.panel(holdingPicker: true), false),
-            (Self.panel(holdingPicker: false), true),
-            (Self.panel(holdingPicker: true, sheetOf: manage), true), (plain, true),
+            (nil, true), (manage, false), (Self.panel(), true), (Self.panel(sheetOf: manage), true),
+            (other, true),
         ] as [(NSWindow?, Bool)] {
             manage.keyHolder = { holder }
             #expect(EndDateEditEnd.keyLeft(manage) == left, "\(String(describing: holder))")
@@ -727,9 +830,8 @@ import Testing
     }
 
     /// The field's days sit at noon in its own zone and read back as the same day, every day of
-    /// three years in zones far from UTC and zones whose clock change skips midnight; the start of
-    /// a day counts as the picker's raised minimum exactly when that day is not after today.
-    @Test func theFieldsDaysSitAtNoonAndOnlyAStartNotAfterTodayIsRaised() throws {
+    /// three years in zones far from UTC and zones whose clock change skips midnight.
+    @Test func theFieldsDaysSitAtNoon() throws {
         let zones = [
             "America/Los_Angeles", "Pacific/Kiritimati", "Etc/GMT+12", "America/Santiago",
             "Atlantic/Azores", "Asia/Beirut",
@@ -741,7 +843,6 @@ import Testing
             #expect(days.calendar.identifier == .gregorian)
             let now = try #require(
                 calendar.date(from: DateComponents(year: 2040, month: 6, day: 15, hour: 15)))
-            let today = place.iso(now)
             var probe = try #require(
                 calendar.date(from: DateComponents(year: 2039, month: 1, day: 1, hour: 12)))
             var counted = 0
@@ -750,17 +851,11 @@ import Testing
                 let noon = try #require(days.noon(iso), "\(name) \(iso)")
                 #expect(place.iso(noon) == iso && days.iso(noon) == iso, "\(name) \(iso)")
                 #expect(calendar.component(.hour, from: noon) == 12, "\(name) \(iso)")
-                #expect(!days.isRaised(noon, now: now), "\(name) \(iso)")
-                let first = calendar.startOfDay(for: noon)
-                #expect(days.isRaised(first, now: now) == (iso <= today), "\(name) \(iso)")
-                #expect(!days.isRaised(first.addingTimeInterval(1), now: now), "\(name) \(iso)")
-                #expect(!days.isRaised(first.addingTimeInterval(-1), now: now), "\(name) \(iso)")
                 probe = try #require(calendar.date(byAdding: .day, value: 1, to: noon))
                 counted += 1
             }
             #expect(counted > 1000)
-            #expect(days.minimum(now: now) == calendar.startOfDay(for: now))
-            #expect(days.noon(of: now) == days.noon(today))
+            #expect(days.noon(of: now) == days.noon(place.iso(now)))
         }
         let days = EndDateDays(timeZone: .gmt)
         for bad in [
@@ -802,7 +897,421 @@ import Testing
         #expect(rig.model.endDateEdit == nil && !rig.model.isOpen)
     }
 
-    @Test func everyRouteHandsOnTheDateShownAndOnlyTheClampIsRefused() throws {
+    // MARK: Quitting with an end date being typed
+
+    /// What a quit does: the reply it gives, whether it was told to go on, and the calls the tool
+    /// had seen when it was.
+    struct Quit {
+        var reply: NSApplication.TerminateReply
+        var ready: @MainActor () -> [String]?
+    }
+
+    @MainActor static func quit(_ rig: Rig, limit: Duration = .seconds(10)) -> Quit {
+        final class Seen { var calls: [String]? }
+        let seen = Seen()
+        let reply = QuitSave.reply(model: rig.model, windows: [rig.window], limit: limit) {
+            seen.calls = rig.home.calls()
+        }
+        return Quit(reply: reply, ready: { seen.calls })
+    }
+
+    @Test func aQuitWithAWholeDateTypedSavesItOnceAndGoesOnAfterTheSave() async throws {
+        let rig = try Rig()
+        let picker = try await rig.openOnPicker()
+        #expect(rig.window.makeFirstResponder(picker))
+        rig.press("12", into: picker)
+        let quit = Self.quit(rig)
+        #expect(quit.reply == .terminateLater)
+        await Rig.wait(seconds: 60) { quit.ready() != nil }
+        let command = "config set \(Self.label) ends 2040-12-15"
+        #expect(quit.ready() == [command])
+        #expect(rig.model.endDateEdit == nil && !rig.model.busy)
+        // The edit's own end, which the hand-on queued, saves nothing more.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(rig.home.calls() == [command])
+    }
+
+    @Test func aQuitWithAPartTypedYearOrAPastDateSavesNothingAndGoesOn() async throws {
+        for keys in ["\t\t20", "\t\t2025", "\u{7f}\u{7f}"] {
+            let rig = try Rig()
+            let picker = try await rig.openOnPicker()
+            #expect(rig.window.makeFirstResponder(picker))
+            rig.press(keys, into: picker)
+            let quit = Self.quit(rig)
+            if quit.reply == .terminateLater { await Rig.wait(seconds: 60) { quit.ready() != nil } }
+            #expect(quit.reply == .terminateNow || quit.ready() == [], "\(keys.unicodeScalars)")
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(rig.home.calls().isEmpty && rig.model.endDateEdit == nil)
+        }
+    }
+
+    @Test func aQuitWithNoEditOpenGoesOnAtOnce() async throws {
+        let rig = try Rig()
+        let picker = try await rig.openOnPicker()
+        #expect(Self.quit(rig).reply == .terminateNow)
+        #expect(rig.window.makeFirstResponder(picker))
+        // Focus in the field with nothing typed is no edit either.
+        let quit = Self.quit(rig)
+        #expect(quit.reply == .terminateNow && quit.ready() == nil)
+        #expect(rig.home.calls().isEmpty)
+    }
+
+    @Test func aQuitWhileACommandRunsWaitsForItAndThenSaves() async throws {
+        let rig = try Rig()
+        let picker = try await rig.openOnPicker()
+        #expect(rig.window.makeFirstResponder(picker))
+        rig.press("12\t1", into: picker)
+        let command = Task { await rig.model.run(.login(label: Self.label)) }
+        await Rig.wait(seconds: 15) { rig.model.busy }
+        #expect(rig.model.busy)
+        let quit = Self.quit(rig)
+        #expect(quit.reply == .terminateLater)
+        #expect(quit.ready() == nil, "the quit waits for the command")
+        await Rig.wait(seconds: 60) { quit.ready() != nil }
+        #expect(
+            quit.ready() == ["login \(Self.label)", "config set \(Self.label) ends 2040-12-01"])
+        #expect(await command.value)
+    }
+
+    @Test func aQuitGivesUpWhenTheCommandOutlastsTheLimit() async throws {
+        // The limit and the bounds leave room for a machine several times slower.
+        let rig = try Rig(loginSeconds: 5)
+        let picker = try await rig.openOnPicker()
+        #expect(rig.window.makeFirstResponder(picker))
+        rig.press("12\t1", into: picker)
+        let command = Task { await rig.model.run(.login(label: Self.label)) }
+        await Rig.wait(seconds: 15) { rig.model.busy }
+        let started = ContinuousClock.now
+        let quit = Self.quit(rig, limit: .seconds(1))
+        #expect(quit.reply == .terminateLater)
+        await Rig.wait(seconds: 60) { quit.ready() != nil }
+        #expect(quit.ready() == ["login \(Self.label)"], "the quit went on before the save")
+        #expect(rig.model.busy, "the command still ran")
+        #expect(ContinuousClock.now - started < .seconds(4))
+        #expect(await command.value)
+    }
+
+    @Test func aSaveThatFailsDoesNotBlockTheQuit() async throws {
+        let rig = try Rig(failing: true)
+        let picker = try await rig.openOnPicker()
+        #expect(rig.window.makeFirstResponder(picker))
+        rig.press("12", into: picker)
+        let started = ContinuousClock.now
+        let quit = Self.quit(rig)
+        #expect(quit.reply == .terminateLater)
+        await Rig.wait(seconds: 60) { quit.ready() != nil }
+        #expect(ContinuousClock.now - started < .seconds(5), "the quit did not wait out its limit")
+        #expect(quit.ready() == ["config set \(Self.label) ends 2040-12-15"])
+        #expect(rig.model.bar?.ok == false)
+    }
+
+    @Test func theAppAsksTheQuitHookBeforeItQuits() throws {
+        let app = try AppSurfaceTests.source("AppModel.swift")
+        let hook = try #require(
+            AppSurfaceTests.block(after: "func applicationShouldTerminate(_ sender", in: app))
+        #expect(hook.contains("QuitSave.reply(model: model.manage"))
+        #expect(hook.contains("sender.reply(toApplicationShouldTerminate: true)"))
+    }
+
+    /// An edit that ends on an emptied part while a command runs saves nothing once the command
+    /// is done, and the field shows the stored date.
+    @Test func anEmptiedPartLeftWhileACommandRunsSavesNothingWhenTheCommandEnds() async throws {
+        let rig = try Rig()
+        let picker = try await rig.openOnPicker()
+        #expect(rig.window.makeFirstResponder(picker))
+        rig.press("12\t\u{7f}\u{7f}", into: picker)
+        let command = Task { await rig.model.run(.login(label: Self.label)) }
+        await Rig.wait(seconds: 15) { rig.model.busy }
+        #expect(rig.model.busy)
+        rig.window.performClose(nil)
+        #expect(await command.value)
+        await Rig.wait(seconds: 60) { !rig.model.busy && rig.model.endDateEdit == nil }
+        // Time for a wrong save to start.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(rig.home.calls() == ["login \(Self.label)"])
+        #expect(rig.model.endDateEdit == nil)
+        await rig.expectShown(Self.start, by: picker)
+    }
+
+    // MARK: The field with arrows and no calendar
+
+    /// The panel's content on its own, so a test can press what a click on a row or a choice
+    /// presses, in a window of the app's own type that is never ordered in.
+    @MainActor final class ViewRig {
+        let home: Home
+        let model: ManageViewModel
+        let view: ManageWindowView
+        let window: ManageNSWindow
+
+        init() throws {
+            home = try Home(start: ManageCloseSavesDateTests.start, second: true)
+            let context = home.context
+            model = ManageViewModel(
+                context: context, runner: CLIRunner(context: context, candidates: [home.tool]))
+            view = ManageWindowView(model: model, copy: { _ in })
+            window = ManageNSWindow(contentViewController: NSHostingController(rootView: view))
+            window.keyHolder = { nil }
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.isReleasedWhenClosed = false
+            window.setContentSize(NSSize(width: 720, height: 900))
+            window.setFrameOrigin(NSPoint(x: -6000, y: -6000))
+        }
+
+        func openOnPicker() async throws -> NSDatePicker {
+            model.windowOpened()
+            model.selection = ManageCloseSavesDateTests.label
+            var found: NSDatePicker?
+            await Rig.wait(seconds: 30) {
+                window.contentView?.layoutSubtreeIfNeeded()
+                found = window.contentView.flatMap { Rig.picker(in: $0) }
+                return found != nil
+            }
+            return try #require(found)
+        }
+
+        func waitForCalls(_ expected: [String]) async {
+            await Rig.wait(seconds: 30) { model.busy || model.bar != nil }
+            await Rig.wait(seconds: 60) { !model.busy && home.calls() == expected }
+            #expect(home.calls() == expected, "bar: \(model.bar?.text ?? "none")")
+        }
+
+        func press(_ keys: String, into picker: NSDatePicker) {
+            let keyed = Rig.keyEvents(keys, windowNumber: window.windowNumber)
+            for event in keyed { picker.keyDown(with: event) }
+        }
+    }
+
+    /// Opens no calendar on a click, after a step or when it turns on again, in the panel and in
+    /// the Add sheet, and keeps its arrows.
+    @Test func theFieldHasArrowsAndOpensNoCalendar() async throws {
+        let rig = try Rig()
+        let picker = try await rig.openOnPicker()
+        #expect(picker.datePickerStyle == .textFieldAndStepper)
+        #expect(!picker.presentsCalendarOverlay, "after opening")
+        #expect(rig.window.makeFirstResponder(picker))
+        rig.press("\u{F700}", into: picker)
+        #expect(!picker.presentsCalendarOverlay, "after a step")
+        #expect(picker.accessibilityLabel() == "End date")
+        let command = Task { await rig.model.run(.login(label: Self.label)) }
+        await Rig.wait(seconds: 15) { rig.model.busy }
+        await Rig.wait(seconds: 15) {
+            rig.window.contentView?.layoutSubtreeIfNeeded()
+            return !picker.isEnabled
+        }
+        #expect(!picker.isEnabled, "turned off while a command runs")
+        _ = await command.value
+        await Rig.wait(seconds: 15) {
+            rig.window.contentView?.layoutSubtreeIfNeeded()
+            return picker.isEnabled
+        }
+        #expect(picker.isEnabled)
+        #expect(!picker.presentsCalendarOverlay, "turned off and on")
+
+        var draft = AddDraft(endDate: Place().today())
+        draft.end = .on(draft.endDate)
+        let sheet = NSHostingController(
+            rootView: AddSheetContent(
+                draft: .constant(draft), problem: nil, steps: [], busy: false, tokenMode: .run,
+                actions: AddSheetActions()))
+        let host = NSWindow(contentViewController: sheet)
+        host.isReleasedWhenClosed = false
+        host.setFrameOrigin(NSPoint(x: -6000, y: -6000))
+        var found: NSDatePicker?
+        await Rig.wait(seconds: 30) {
+            host.contentView?.layoutSubtreeIfNeeded()
+            found = host.contentView.flatMap { Rig.picker(in: $0) }
+            return found != nil
+        }
+        let inSheet = try #require(found)
+        #expect(!inSheet.presentsCalendarOverlay, "in the Add sheet")
+        #expect(inSheet.datePickerStyle == .textFieldAndStepper)
+    }
+
+    /// The field has no earliest day, so no step is a picker's raise to a minimum that the view
+    /// model would have to tell from a typed day: a day before today is refused by the view model
+    /// alone, and today saves.
+    @Test func theFieldHasNoEarliestDayAndTheModelRefusesADayBeforeToday() async throws {
+        let rig = try Rig()
+        let picker = try await rig.openOnPicker()
+        #expect(picker.minDate == nil && picker.maxDate == nil, "in the panel")
+        let place = Place()
+        await Self.clearOfMidnight(place)
+        for (name, day, saved) in [
+            ("yesterday", place.day(-1), false), ("today", place.today(), true),
+        ] {
+            let stepped = EndDateDays(timeZone: place.zone).noon(day)
+            #expect(rig.window.makeFirstResponder(picker), "\(name)")
+            picker.dateValue = stepped ?? Date()
+            picker.sendAction(picker.action, to: picker.target)
+            #expect(rig.model.endDateEdit == Self.edit(day), "\(name)")
+            await rig.model.finishEndDate()
+            if saved {
+                await rig.waitForCalls(["config set \(Self.label) ends \(day)"], "\(name)")
+            } else {
+                #expect(rig.home.calls().isEmpty && rig.model.endDateEdit == nil, "\(name)")
+            }
+        }
+        var draft = AddDraft(endDate: place.today())
+        draft.end = .on(draft.endDate)
+        let sheet = NSHostingController(
+            rootView: AddSheetContent(
+                draft: .constant(draft), problem: nil, steps: [], busy: false, tokenMode: .run,
+                actions: AddSheetActions()))
+        let host = NSWindow(contentViewController: sheet)
+        host.isReleasedWhenClosed = false
+        host.setFrameOrigin(NSPoint(x: -6000, y: -6000))
+        var found: NSDatePicker?
+        await Rig.wait(seconds: 30) {
+            host.contentView?.layoutSubtreeIfNeeded()
+            found = host.contentView.flatMap { Rig.picker(in: $0) }
+            return found != nil
+        }
+        let inSheet = try #require(found)
+        #expect(inSheet.minDate == nil && inSheet.maxDate == nil, "in the Add sheet")
+    }
+
+    /// An arrow clicked with no focus in the field takes the focus, so each way of ending the
+    /// edit saves it once, with no help from the window.
+    @Test func aStepWithNoFocusIsSavedWhenFocusLeavesTheField() async throws {
+        let rig = try Rig()
+        let picker = try await rig.openOnPicker()
+        #expect(!(rig.window.firstResponder is NSDatePicker))
+        picker.dateValue =
+            place().calendar.date(
+                from: DateComponents(year: 2041, month: 1, day: 5, hour: 12)) ?? Date()
+        picker.sendAction(picker.action, to: picker.target)
+        #expect(rig.window.firstResponder === picker)
+        #expect(rig.model.endDateEdit == Self.edit("2041-01-05"))
+        _ = rig.window.makeFirstResponder(rig.made[0].other)
+        await rig.waitForCalls(["config set \(Self.label) ends 2041-01-05"])
+    }
+
+    func place() -> Place { Place() }
+
+    /// A command that starts while digits are open takes none of them away: the field hands them
+    /// on as it is turned off, before it shows the stored date, and the command's end saves them.
+    @Test func aCommandThatStartsWhileDigitsAreOpenLosesNoneOfThem() async throws {
+        let rig = try Rig()
+        let picker = try await rig.openOnPicker()
+        #expect(rig.window.makeFirstResponder(picker))
+        rig.press("12\t1", into: picker)
+        let command = Task { await rig.model.run(.login(label: Self.label)) }
+        await Rig.wait(seconds: 15) { rig.model.busy }
+        await Rig.wait(seconds: 15) {
+            rig.window.contentView?.layoutSubtreeIfNeeded()
+            return !(rig.window.firstResponder is NSDatePicker)
+        }
+        #expect(rig.model.endDateEdit == Self.edit("2040-12-01"))
+        #expect(await command.value)
+        await Rig.wait(seconds: 60) { rig.home.calls().count == 2 && !rig.model.busy }
+        #expect(
+            rig.home.calls() == ["login \(Self.label)", "config set \(Self.label) ends 2040-12-01"])
+    }
+
+    /// The window draws again while someone types. That must not drop the digits still open.
+    @Test func aRedrawBetweenTheDigitsOfAMonthKeepsTheFirstDigit() async throws {
+        let rig = try Rig()
+        let picker = try await rig.openOnPicker()
+        #expect(rig.window.makeFirstResponder(picker))
+        rig.press("1", into: picker)
+        rig.model.endsDate = "2040-06-20"
+        for _ in 0..<5 {
+            rig.window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        rig.press("2", into: picker)
+        rig.window.performClose(nil)
+        await rig.waitForCalls(["config set \(Self.label) ends 2040-12-15"])
+    }
+
+    /// A click on a row hands on the open digits before the selection moves, so the date is saved
+    /// for the account it was typed for, and the other account gets nothing.
+    @Test func aClickOnARowSavesTheOpenDigitsForTheAccountTheyWereTypedFor() async throws {
+        let rig = try ViewRig()
+        let picker = try await rig.openOnPicker()
+        #expect(rig.window.makeFirstResponder(picker))
+        rig.press("12\t1", into: picker)
+        rig.view.actions.select("pool-b")
+        #expect(rig.model.selection == "pool-b")
+        await rig.waitForCalls(["config set \(Self.label) ends 2040-12-01"])
+    }
+
+    /// A choice made within the picker's second replaces the edit and is not overwritten by the
+    /// digits still open.
+    @Test func aChoiceMadeWhileDigitsAreOpenIsNotOverwrittenByThem() async throws {
+        let rig = try ViewRig()
+        let picker = try await rig.openOnPicker()
+        #expect(rig.window.makeFirstResponder(picker))
+        rig.press("12\t1", into: picker)
+        rig.view.actions.changeEnds(.never)
+        await rig.waitForCalls(["config set \(Self.label) ends none"])
+        try await Task.sleep(for: .milliseconds(1500))
+        rig.window.makeFirstResponder(nil)
+        await rig.waitForCalls(["config set \(Self.label) ends none"])
+        #expect(rig.model.endDateEdit == nil)
+    }
+
+    /// A click on On while digits are open keeps the day that was typed, not the day drawn before.
+    @Test func aClickOnOnWhileDigitsAreOpenKeepsTheDayThatWasTyped() async throws {
+        let rig = try ViewRig()
+        let picker = try await rig.openOnPicker()
+        #expect(rig.window.makeFirstResponder(picker))
+        rig.press("12\t1", into: picker)
+        rig.view.actions.changeEnds(.on(Self.start))
+        await rig.waitForCalls(["config set \(Self.label) ends 2040-12-01"])
+    }
+
+    /// The Add sheet sends the day the field shows: the digits still open are handed on first.
+    @Test func theAddSheetHandsOnTheOpenDigitsBeforeItSubmits() throws {
+        let window = try AppSurfaceTests.source("Manage/ManageWindow.swift")
+        let submit = try #require(AppSurfaceTests.block(after: "submit:", in: window))
+        let hand = try #require(submit.range(of: "handOnDate()"))
+        let send = try #require(submit.range(of: "model.submitAdd()"))
+        #expect(hand.lowerBound < send.lowerBound)
+        let select = try #require(AppSurfaceTests.block(after: "select:", in: window))
+        let first = try #require(select.range(of: "handOnDate()"))
+        let move = try #require(select.range(of: "model.selection = label"))
+        #expect(first.lowerBound < move.lowerBound)
+    }
+
+    /// The zone the field reads is the Mac's as the window opens, not as the app started, and
+    /// the window reads it on each opening only.
+    @Test func theFieldReadsTheZoneAsTheWindowOpens() async throws {
+        let first = try #require(TimeZone(identifier: "America/New_York"))
+        let second = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let opening = LocalTime.$taskZone.withValue(first) { OpeningZone() }
+        let content = AnyView(
+            EndDateField(iso: .constant(Self.start), enabled: true, changed: { _ in }))
+        let window = NSWindow(
+            contentViewController: NSHostingController(
+                rootView: ZonedContent(content: content, opening: opening)))
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(NSPoint(x: -6000, y: -6000))
+        func shownZone() async -> String? {
+            var found: NSDatePicker?
+            await Rig.wait(seconds: 30) {
+                window.contentView?.layoutSubtreeIfNeeded()
+                found = window.contentView.flatMap { Rig.picker(in: $0) }
+                return found != nil
+            }
+            await Rig.wait(seconds: 5) { found?.timeZone?.identifier == opening.zone.identifier }
+            return found?.timeZone?.identifier
+        }
+        #expect(await shownZone() == first.identifier)
+        // The zone changes while the window is closed, and the next opening reads it.
+        LocalTime.$taskZone.withValue(second) { opening.read() }
+        #expect(await shownZone() == second.identifier)
+        let live = try AppSurfaceTests.source("Manage/ManageWindow.swift")
+        let real = try #require(
+            AppSurfaceTests.block(after: "final class LiveManageWindow", in: live))
+        let front = try #require(AppSurfaceTests.block(after: "func bringToFront()", in: real))
+        let read = try #require(front.range(of: "if !window.isVisible { opening.read() }"))
+        let order = try #require(front.range(of: "EndDateEditEnd.front(window)"))
+        #expect(read.lowerBound < order.lowerBound)
+        #expect(live.contains("ZonedContent(content: content, opening: opening)"))
+    }
+
+    @Test func everyRouteHandsOnTheDateShown() throws {
         let window = try AppSurfaceTests.source("Manage/ManageWindow.swift")
         let real = try #require(
             AppSurfaceTests.block(after: "final class LiveManageWindow", in: window))
@@ -839,13 +1348,11 @@ import Testing
         let content = try AppSurfaceTests.source("Manage/ManageContent.swift")
         let field = try #require(
             AppSurfaceTests.block(after: "struct EndDateField: View", in: content))
-        #expect(field.contains("in: days.minimum(now: Date())..."))
-        #expect(field.contains("get: { days.noon(iso) ?? days.noon(of: Date()) }"))
-        let set = try #require(AppSurfaceTests.block(after: "set:", in: field))
-        let raised = try #require(set.range(of: "guard !days.isRaised($0, now: Date()) else {"))
-        let refused = try #require(set.range(of: "changed(\"\")"))
-        let shown = try #require(set.range(of: "changed(text)"))
-        #expect(raised.lowerBound < refused.lowerBound && refused.lowerBound < shown.lowerBound)
-        #expect(set.contains("refused += 1"))
+        // No earliest day, no raised date: every step the picker reports is a day.
+        #expect(!field.contains("in: days.minimum"))
+        #expect(!field.contains("isRaised"))
+        #expect(field.contains("date: days.noon(iso) ?? days.noon(of: Date())"))
+        let step = try #require(AppSurfaceTests.block(after: "private func step(", in: field))
+        #expect(step.contains("changed(text)"))
     }
 }

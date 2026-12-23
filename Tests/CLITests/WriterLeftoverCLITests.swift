@@ -219,6 +219,32 @@ extension PersonCommandsCLITests {
         }
     }
 
+    @Test func aRefreshWhoseUpkeepCannotRunStillNamesALeftoverItCannotCheck() throws {
+        for inTokenFolder in [true, false] {
+            let cli = try setUp(token: Canary.realShapeToken())
+            try cli.fakeProbe("ok.jsonl")
+            #expect(try cli.run(["run", "--print-command", "pool-a"]).status == 0)
+            let temporary = try leftTemporary(
+                cli, inTokenFolder: inTokenFolder, name: ".tmp-0123456789abcdef")
+            // An access list entry that denies the owner the attributes keeps `lstat` out.
+            try denyOwnerOf(temporary, "readattr")
+            defer {
+                _ = try? runChmod(["-N", temporary.path])
+                cli.cleanup()
+            }
+            try Data("not json".utf8).write(
+                to: cli.dataRoot.appendingPathComponent("state/leases.json"))
+            let refresh = try cli.run(["refresh"])
+            #expect(refresh.status == 0, "\(inTokenFolder)")
+            let place = inTokenFolder ? Self.tokenPlace : Self.poolAPlace
+            let shown = said(refresh.stdout)
+            #expect(
+                shown.contains(
+                    "\nWarning: " + Self.temporaryStuck(place, temporary.lastPathComponent)
+                        + "\n"), "\(inTokenFolder) \(shown)")
+        }
+    }
+
     @Test func aRefreshWhoseUpkeepCannotRunSaysWhyAndNamesEachTemporaryThatMayHoldAToken() throws {
         let cli = try setUp(token: Canary.realShapeToken())
         defer { cli.cleanup() }
@@ -266,5 +292,34 @@ extension PersonCommandsCLITests {
         #expect(!said(again.stdout).contains("upkeep did not run"))
         #expect(!said(again.stdout).contains("temporary file"))
         #expect(!FileManager.default.fileExists(atPath: temporary.path))
+    }
+
+    @Test func aRefreshWhoseUpkeepCannotRunNamesATemporaryItCannotDelete()
+        throws
+    {
+        for inTokenFolder in [true, false] {
+            let name = inTokenFolder ? "token folder" : "launch folder"
+            let cli = try setUp(token: Canary.realShapeToken())
+            defer { cli.cleanup() }
+            try cli.fakeProbe("ok.jsonl")
+            #expect(try cli.run(["run", "--print-command", "pool-a"]).status == 0, "\(name)")
+            let temporary = try leftTemporary(
+                cli, inTokenFolder: inTokenFolder, name: ".tmp-0123456789abcdef")
+            let folder = temporary.deletingLastPathComponent()
+            defer { letEntriesGo(in: folder) }
+            #expect(try runNamedCapturing(["chflags", "uappnd", folder.path]).status == 0)
+            try Data("not json".utf8).write(
+                to: cli.dataRoot.appendingPathComponent("state/leases.json"))
+            let refresh = try cli.run(["refresh"])
+            #expect(refresh.status == 0, "\(name)")
+            let place = inTokenFolder ? Self.tokenPlace : Self.poolAPlace
+            let shown = said(refresh.stdout)
+            #expect(shown.contains("upkeep did not run"), "\(name) \(shown)")
+            #expect(
+                shown.contains(
+                    "\nWarning: " + Self.temporaryStuck(place, temporary.lastPathComponent)
+                        + "\n"), "\(name) \(shown)")
+            #expect(FileManager.default.fileExists(atPath: temporary.path), "\(name)")
+        }
     }
 }

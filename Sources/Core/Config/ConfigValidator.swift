@@ -6,9 +6,11 @@ public enum ConfigValidator {
     }
 
     /// An address that is safe as one argument: no leading hyphen, space, quote or control
-    /// character. `login --browser` passes only such an email to claude.
+    /// character, but an apostrophe after the first character, since a real address has one and
+    /// `login --browser` hands the address over as one argument, never through a shell. A command
+    /// shown for typing quotes it (`ManageCommand.display`).
     public static func isPlainEmail(_ text: String) -> Bool {
-        let pattern = #"\A[A-Za-z0-9._%+][A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\z"#
+        let pattern = #"\A[A-Za-z0-9._%+][A-Za-z0-9._%+'-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\z"#
         return text.range(of: pattern, options: .regularExpression) != nil
     }
 

@@ -73,7 +73,7 @@ public struct CallerSettings: Sendable {
             for (key, inner) in object {
                 if forbiddenNestedKeys.contains(key) {
                     throw ToolError(
-                        "The caller settings use the key '\(Display.safe(key, limit: 64))', which is never allowed."
+                        "The caller settings use the key '\(Display.typed(key, limit: 64))', which is never allowed."
                     )
                 }
                 try checkNested(inner, depth: depth + 1)
@@ -102,8 +102,12 @@ public struct CallerSettings: Sendable {
         try checkNested(object)
         for key in object.keys.sorted()
         where !launch.settingsKeys.contains(key) || !isAllowedSettingsKey(key) {
+            let shown = Display.typed(key, limit: 64)
+            // A key that no list can ever allow gets no advice to list it.
             throw ToolError(
-                "The caller settings use the key '\(Display.safe(key, limit: 64))', which is not in launch.settingsKeys."
+                isAllowedSettingsKey(key)
+                    ? "The caller settings use the key '\(shown)', which is not in launch.settingsKeys."
+                    : "The caller settings use the key '\(shown)', which is never allowed. A caller can pass only env and crossSessionInbound."
             )
         }
         if let inbound = object["crossSessionInbound"], !(inbound is String) {
@@ -114,7 +118,7 @@ public struct CallerSettings: Sendable {
                 throw ToolError("The caller settings key 'env' is not an object.")
             }
             for name in env.keys.sorted() {
-                let shown = Display.safe(name, limit: 64)
+                let shown = Display.typed(name, limit: 64)
                 guard name.range(of: envNamePattern, options: .regularExpression) != nil else {
                     throw ToolError("The caller settings env name '\(shown)' is not valid.")
                 }

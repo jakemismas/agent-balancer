@@ -84,25 +84,45 @@ public enum TokenAccounts {
         return Double(probe + fable) + 60
     }
 
+    /// What a command says when a label's probe lock stays held past its wait.
+    public static func probeLockBusy(_ label: String) -> String {
+        "A check of '\(Display.safe(label))' is still running, so nothing was changed. Try again in a moment."
+    }
+
+    /// Seconds a command that must answer a menu button waits for a probe lock with no other
+    /// lock held, and seconds it waits for one while it holds the pick lock.
+    public static let freeProbeLockWaitSeconds: TimeInterval = 20
+    public static let underPickProbeLockWaitSeconds: TimeInterval = 1
+
+    /// Waits up to `wait` seconds for the probe lock of `label` while holding no lock, and lets it
+    /// go at once. It says whether the lock was free at the end of the wait.
+    public static func probeLockFree(context: ToolContext, label: String, wait: TimeInterval)
+        throws -> Bool
+    {
+        let lock = try NoFollowWriter(root: context.dataRoot).acquireLock(
+            folders: Layout.locksFolders, name: Layout.lockName(label), wait: wait)
+        lock?.release()
+        return lock != nil
+    }
+
     /// The probe lock of each of `labels`, taken in name order, for a command that changes which
     /// sign-in a label stands for, while it holds the pick lock. A refresh holds a label's probe
     /// lock from its registry check to its saved reading, so with these held no probe of the old
     /// sign-in saves a reading after the change, and one that waited checks the registry anew.
-    public static func takeProbeLocks(context: ToolContext, labels: [String], config: Config?)
-        throws -> [FileLock]
-    {
+    /// `wait` is the seconds to wait for each lock, by default the longest a refresh holds one.
+    public static func takeProbeLocks(
+        context: ToolContext, labels: [String], config: Config?, wait: TimeInterval? = nil
+    ) throws -> [FileLock] {
         let writer = NoFollowWriter(root: context.dataRoot)
         var held: [FileLock] = []
         for label in Set(labels).sorted() {
             guard
                 let lock = try writer.acquireLock(
                     folders: Layout.locksFolders, name: Layout.lockName(label),
-                    wait: probeLockWait(config))
+                    wait: wait ?? probeLockWait(config))
             else {
                 for lock in held { lock.release() }
-                throw ToolError(
-                    "A check of '\(Display.safe(label))' is still running, so nothing was changed. Try again in a moment."
-                )
+                throw ToolError(probeLockBusy(label))
             }
             held.append(lock)
         }
@@ -131,18 +151,18 @@ public enum TokenAccounts {
     /// token.
     static func install(
         context: ToolContext, label: String, token: String, snapshot: SessionsSnapshot? = nil,
-        requireAccount: Bool = false
+        requireAccount: Bool = false, accountKey: String? = nil
     ) throws -> Installed {
         try NoFollowWriter.run(context.dataRoot, savePlan(context: context, label: label)) {
             try installSteps(
                 context: context, label: label, token: token, snapshot: snapshot,
-                requireAccount: requireAccount)
+                requireAccount: requireAccount, accountKey: accountKey)
         }
     }
 
     private static func installSteps(
         context: ToolContext, label: String, token: String, snapshot: SessionsSnapshot?,
-        requireAccount: Bool
+        requireAccount: Bool, accountKey: String?
     ) throws -> Installed {
         guard TokenStore.isPlausible(token) else {
             throw ToolError("The token does not have a usable shape.")
@@ -158,6 +178,10 @@ public enum TokenAccounts {
         if requireAccount {
             guard config?.account(label)?.kind == Kind.token else {
                 throw ToolError(Messages.accountGoneTokenNotSaved(label))
+            }
+            // A `remove` and an `add` while the person signed in made the label another account.
+            if let accountKey, config?.account(label)?.accountKey != accountKey {
+                throw ToolError(Messages.accountChangedTokenNotSaved(label))
             }
         }
         let probeLocks = try takeProbeLocks(context: context, labels: [label], config: config)
@@ -336,7 +360,7 @@ public enum TokenAccounts {
     public static func removeFiles(
         context: ToolContext, label: String,
         leaseMinutes: Int = PickerSettings().leaseMinutes, snapshot: SessionsSnapshot? = nil,
-        keepsRecentPicks: Bool = true, before: () throws -> Void = {},
+        before: () throws -> Void = {},
         hasAccount: () -> Bool = { false }, finish: () throws -> Void = {}
     ) throws -> Removed {
         let lock = try takeLock(context)
@@ -368,9 +392,8 @@ public enum TokenAccounts {
             throw ToolError.adding("Nothing was deleted.", to: error)
         }
         try before()
-        // A recent pick's file is kept as a tombstone so its session can still start. A folder
-        // account's files hold no token, so its remove drops them and the leases together.
-        let open = keepsRecentPicks ? Set(recent.map(\.id)) : []
+        // A recent pick's file is kept, as a tombstone for a token, so its session can still start.
+        let open = Set(recent.map(\.id))
         let launch = try LaunchFiles.removeAll(
             context: context, label: label,
             snapshot: snapshot ?? SessionsReader.read(context: context), leased: open,
@@ -391,7 +414,8 @@ public enum TokenAccounts {
             kept: kept)
         guard
             try LaunchFiles.filesHoldingAToken(
-                context: context, label: label, othersLeased: others) == 0
+                context: context, label: label, othersLeased: others,
+                picksOfATokenFreeLabelHoldNone: true) == 0
         else {
             throw ToolError(LaunchFiles.notClearedForRemoveText(label: label, kept: kept))
         }
@@ -445,7 +469,8 @@ public enum TokenAccounts {
             throw error
         }
         return Removed(
-            tokenFile: token, launchFiles: launch.deleted, launchFilesKept: launch.tombstoned,
+            tokenFile: token, launchFiles: launch.deleted,
+            launchFilesKept: launch.tombstoned + launch.keptAsWritten,
             otherPicksLeft: launch.othersKept, launchEntriesSkipped: launch.skipped,
             temporariesLeft: temporaries + launch.temporariesLeft)
     }
@@ -553,13 +578,12 @@ public enum TokenAccounts {
     /// before a rerun. A refused registry save keeps the account with its leases; a lease save
     /// that fails after the save throws `LeasesKept`, with the account already removed.
     public static func removeAccount(
-        context: ToolContext, label: String, config: Config, keepsRecentPicks: Bool = true,
+        context: ToolContext, label: String, config: Config,
         before: (Config?) throws -> Void = { _ in }
     ) throws -> Removed {
         var checkedKey: String?
         return try removeFiles(
             context: context, label: label, leaseMinutes: config.picker.leaseMinutes,
-            keepsRecentPicks: keepsRecentPicks,
             before: {
                 let fresh = try ConfigStore(context: context).load()
                 try before(fresh)
@@ -723,6 +747,7 @@ public enum TokenAccounts {
         var saved = false
         var unfinished: String?
         var notTakenBack: [String] = []
+        var putBack: (() -> Bool)?
         do {
             let config = try updateConfig(context: context, backup: true) { config in
                 let before = config.accounts.first { $0.label == label }
@@ -747,7 +772,8 @@ public enum TokenAccounts {
                     probeLocks = try takeProbeLocks(
                         context: context, labels: [before.label], config: config)
                     // A reading taken for the old email would judge the new sign-in.
-                    try ReadingStore(context: context).deleteBeforeChange(label: before.label)
+                    putBack = try ReadingStore(context: context).deleteBeforeChange(
+                        label: before.label)
                     dropped = before.label
                     signInChanged = before.label
                 } else if after.label != before.label {
@@ -780,6 +806,8 @@ public enum TokenAccounts {
                 }
             } notSaved: {
                 notTakenBack = move?.step.undo() ?? []
+                // A save that fails changes nothing, so the reading stays too.
+                if let putBack, putBack() { dropped = nil }
             }
             return AccountChange(
                 config: config, probeLocks: probeLocks, signInChanged: signInChanged,

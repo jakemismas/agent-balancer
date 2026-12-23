@@ -52,7 +52,9 @@ extension TokenAccountsCLITests {
         #expect(lab.eligible == false && lab.reason == "login rejected")
         let run = try cli.run(["run", "lab", "--print-command"])
         #expect(run.status == 1)
-        #expect(String(decoding: run.stderr, as: UTF8.self).contains(Messages.probeLoginRejected))
+        #expect(
+            String(decoding: run.stderr, as: UTF8.self).contains(
+                Messages.folderLoginRejected("lab")))
         #expect(try tokenProbeRuns(cli, "lab") == probes)
         // The Fable probe whose result the status did not record stays due: the next refresh
         // runs it.
@@ -218,7 +220,9 @@ extension TokenAccountsCLITests {
         #expect(error?["code"] as? String == "login_rejected")
         let run = try cli.run(["run", "main", "--print-command"])
         #expect(run.status == 1)
-        #expect(String(decoding: run.stderr, as: UTF8.self).contains(Messages.probeLoginRejected))
+        #expect(
+            String(decoding: run.stderr, as: UTF8.self).contains(
+                Messages.folderLoginRejected("main")))
     }
 }
 

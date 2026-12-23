@@ -1,8 +1,10 @@
 CLAUDE.md
 .claude/
+.claude-working/
 .vscode/
 .DS_Store
 .slice-build-state.json
 .build/
+.swiftpm/
 build/
 *.xcuserstate

@@ -172,6 +172,80 @@ import Testing
         #expect(seen.printed.contains("AFTER-OK"), "\(seen.printed)")
     }
 
+    /// A session that counts each interrupt it gets, goes on after the first, and ends on the
+    /// second, within 60 seconds.
+    static let endsOnTheSecondInterrupt = """
+        ps -o pgid= -p $$ | tr -d ' ' > "$HOME/.ab-fake/session-group"
+        : > "$HOME/.ab-fake/ints.log"
+        trap 'echo INT >> "$HOME/.ab-fake/ints.log"' INT
+        printf 'READY\\n'
+        i=0
+        while [ $i -lt 600 ] && [ "$(grep -c INT "$HOME/.ab-fake/ints.log")" -lt 2 ]; do
+          sleep 0.1; i=$((i + 1))
+        done
+        """
+
+    /// Two interrupts one after the other while the program runs, then the program ends: with the
+    /// option the one line of the report is on the terminal, without it none; the status is the
+    /// program's either way, and the terminal is the shell's again.
+    @Test(arguments: [" --report-limit", ""])
+    func twoInterruptsReachTheProgramAndTheTerminalComesBack(option: String) throws {
+        let cli = try LimitReportCLITests().setUp(
+            exit: 5, session: Self.endsOnTheSecondInterrupt)
+        defer { cli.cleanup() }
+        let keys = Pipe()
+        defer {
+            try? keys.fileHandleForWriting.close()
+            try? keys.fileHandleForReading.close()
+        }
+        let shell = """
+            "$1" run main\(option)
+            echo "EXIT=$?"
+            stty -echo && stty echo && echo AFTER-OK
+            """
+        guard let (child, _) = try startedSession(cli, shell: shell, keys: keys) else { return }
+        let fd = keys.fileHandleForWriting.fileDescriptor
+        for count in 1...2 {
+            _ = Support.feed(Data("\u{3}".utf8), to: fd)
+            let seen = child.pump(until: .now.advanced(by: .seconds(Self.bound))) {
+                cli.fakeRecord("ints.log").split(separator: "\n").count >= count
+            }
+            #expect(seen, "interrupt \(count) never reached the program")
+        }
+        do {
+            let out = try child.finish(within: 2 * Self.bound)
+            let shown = text(out.stdout)
+            #expect(cli.fakeRecord("ints.log") == "INT\nINT\n", "\(shown)")
+            #expect(shown.contains("EXIT=5"), "\(option): \(shown)")
+            #expect(shown.contains("AFTER-OK"), "\(option): \(shown)")
+            let reports = shown.components(separatedBy: "limit:").count - 1
+            #expect(reports == (option.isEmpty ? 0 : 1), "\(option): \(shown)")
+            if !option.isEmpty { #expect(shown.contains("limit: none main (program exit 5)")) }
+            #expect((LimitReportCLITests().probes(cli) > 0) == !option.isEmpty)
+        } catch let timedOut as TestChild.TimedOut {
+            stopSession(cli)
+            Issue.record("\(timedOut)")
+        }
+    }
+
+    /// With input from a pipe or a file the session gets no terminal, but Ctrl-C still reaches it
+    /// once and the tool keeps its status. The shell above ignores the interrupt, so it outlives it.
+    @Test(arguments: ["printf x | \"$1\" run main", "\"$1\" run main < /dev/null"])
+    func ctrlCReachesASessionWithPipedInput(line: String) throws {
+        let cli = try setUp(session: Self.countsInterrupts, exit: 5)
+        defer { cli.cleanup() }
+        let seen = try underTerminal(
+            cli, shell: "trap : INT\n\(line)\necho \"EXIT=$?\"\necho DONE", waitFor: "READY",
+            typing: "\u{3}")
+        #expect(seen.ended, "\(line): \(seen.printed)")
+        #expect(cli.fakeRecord("ints.log") == "INT\n", "\(line)")
+        #expect(seen.printed.contains("EXIT=5"), "\(line): \(seen.printed)")
+        let group =
+            pid_t(cli.fakeRecord("session-group").trimmingCharacters(in: .whitespacesAndNewlines))
+            ?? 0
+        #expect(group > 1 && kill(-group, 0) == -1 && errno == ESRCH, "\(line): the group lives")
+    }
+
     @Test(arguments: [("TERM", 143), ("INT", 130), ("HUP", 129)])
     func theToolsOwnSignalTakesTheTerminalBackThenEndsTheTool(name: String, status: Int) throws {
         let cli = try setUp(session: Self.signalsTheTool)
@@ -184,19 +258,25 @@ import Testing
         #expect(seen.printed.contains("AFTER-OK"), "\(name): \(seen.printed)")
     }
 
-    /// Ctrl-Z stops the session, not the tool, as the docs say; once the session continues, `run`
-    /// ends with its status and the shell has the terminal back.
-    @Test func ctrlZStopsTheSessionNotTheToolUntilTheSessionContinues() throws {
-        let cli = try setUp(session: Self.waitsForGo)
-        defer { cli.cleanup() }
-        let keys = Pipe()
-        defer {
-            try? keys.fileHandleForWriting.close()
-            try? keys.fileHandleForReading.close()
-        }
+    /// The script of an interactive shell, which controls jobs: it stops at the tool's stop and
+    /// takes the tool back with `fg`. A non-interactive shell does not return from a stopped job.
+    static let jobControl = """
+        "$1" run main
+        echo "STOPPED=$?"
+        : > "$HOME/.ab-fake/go"
+        fg
+        echo "EXIT=$?"
+        """
+
+    /// Starts `shell` under a terminal and waits until the session shows READY. Nil, after the
+    /// test recorded why, when it never did.
+    func startedSession(
+        _ cli: CLIHome, shell: String, interactive: Bool = false, keys: Pipe
+    ) throws -> (child: TestChild, group: pid_t)? {
+        let program = interactive ? ["/bin/bash", "-i"] : ["/bin/sh"]
         let child = try TestChild(
             URL(fileURLWithPath: "/usr/bin/script"),
-            ["-q", "/dev/null", "/bin/sh", "-c", Self.wrapper, "sh", cli.exe.path],
+            ["-q", "/dev/null"] + program + ["-c", shell, "sh", cli.exe.path],
             env: ["HOME": cli.home.path, "PATH": "/usr/bin:/bin"],
             input: .handle(keys.fileHandleForReading))
         let ready = Data("READY".utf8)
@@ -211,16 +291,61 @@ import Testing
             child.stop()
             stopSession(cli)
             Issue.record("The session never showed READY: \(text(child.stdout))")
+            return nil
+        }
+        return (child, group)
+    }
+
+    /// With a shell that controls jobs, Ctrl-Z gives the prompt back with the tool stopped, and `fg`
+    /// goes on with the session and ends with its status.
+    @Test func ctrlZGivesThePromptBackAndFgGoesOn() throws {
+        let cli = try setUp(session: Self.waitsForGo, exit: 3)
+        defer { cli.cleanup() }
+        let keys = Pipe()
+        defer {
+            try? keys.fileHandleForWriting.close()
+            try? keys.fileHandleForReading.close()
+        }
+        guard
+            let (child, _) = try startedSession(
+                cli, shell: Self.jobControl, interactive: true, keys: keys)
+        else {
             return
         }
         _ = Support.feed(Data("\u{1A}".utf8), to: keys.fileHandleForWriting.fileDescriptor)
-        let stopped = Self.waitUntilStopped(group)
-        // The tool keeps waiting: it neither stopped nor printed its status.
-        child.pump(until: .now.advanced(by: .seconds(1)))
-        #expect(stopped)
+        let stopped = Data("STOPPED=146".utf8)
+        child.pump(until: .now.advanced(by: .seconds(Self.bound))) {
+            child.stdout.range(of: stopped) != nil || !child.stdoutOpen
+        }
+        #expect(child.stdout.range(of: stopped) != nil, "\(text(child.stdout))")
+        do {
+            let out = try child.finish(within: 3 * Self.bound)
+            let shown = text(out.stdout)
+            #expect(shown.contains("CONTINUED") && shown.contains("EXIT=3"), "\(shown)")
+        } catch let timedOut as TestChild.TimedOut {
+            stopSession(cli)
+            Issue.record("\(timedOut)")
+        }
+    }
+
+    /// With no shell above that controls jobs, nobody could continue a stopped session, so the tool
+    /// continues it at once: Ctrl-Z changes nothing, and `run` ends with the session's status.
+    @Test func ctrlZWithoutJobControlLeavesTheSessionRunning() throws {
+        let cli = try setUp(session: Self.waitsForGo)
+        defer { cli.cleanup() }
+        let keys = Pipe()
+        defer {
+            try? keys.fileHandleForWriting.close()
+            try? keys.fileHandleForReading.close()
+        }
+        guard let (child, group) = try startedSession(cli, shell: Self.wrapper, keys: keys) else {
+            return
+        }
+        _ = Support.feed(Data("\u{1A}".utf8), to: keys.fileHandleForWriting.fileDescriptor)
+        child.pump(until: .now.advanced(by: .seconds(2)))
+        #expect(!Self.isStopped(group), "the session stayed stopped")
         #expect(!text(child.stdout).contains("EXIT="), "\(text(child.stdout))")
         try cli.fake("go", "")
-        kill(-group, SIGCONT)
         do {
             let out = try child.finish(within: 3 * Self.bound)
             let shown = text(out.stdout)
@@ -232,21 +357,27 @@ import Testing
         }
     }
 
-    /// True once the leader of `group` shows as stopped, within the bound.
-    static func waitUntilStopped(_ group: pid_t) -> Bool {
-        let end = ContinuousClock.now.advanced(by: .seconds(bound))
-        while ContinuousClock.now < end {
-            let ps = try? TestChild(
-                URL(fileURLWithPath: "/bin/ps"), ["-o", "stat=", "-p", "\(group)"], env: [:],
-                input: .bytes(Data()))
-            if let out = try? ps?.finish(within: 10),
-                String(decoding: out.stdout, as: UTF8.self).contains("T")
-            {
-                return true
-            }
-            usleep(100_000)
-        }
-        return false
+    /// True when the leader of `group` shows as stopped now.
+    static func isStopped(_ group: pid_t) -> Bool {
+        let ps = try? TestChild(
+            URL(fileURLWithPath: "/bin/ps"), ["-o", "stat=", "-p", "\(group)"], env: [:],
+            input: .bytes(Data()))
+        guard let out = try? ps?.finish(within: 10) else { return false }
+        return String(decoding: out.stdout, as: UTF8.self).contains("T")
+    }
+
+    /// A session writes its own file mask.
+    static let writesItsMask = """
+        umask > "$HOME/.ab-fake/umask"
+        """
+
+    @Test func aSessionKeepsThePersonsFileMask() throws {
+        let cli = try setUp(session: Self.writesItsMask)
+        defer { cli.cleanup() }
+        let seen = try underTerminal(
+            cli, shell: "umask 022\n\"$1\" run main\necho \"EXIT=$?\"", waitFor: nil, typing: "")
+        #expect(seen.ended && seen.printed.contains("EXIT=0"), "\(seen.printed)")
+        #expect(cli.fakeRecord("umask") == "0022\n")
     }
 
     @Test func theDocsSayHowRunHandsOverTheTerminalAndWhatCtrlZDoes() throws {
@@ -260,14 +391,14 @@ import Testing
         for phrase in [
             "the program's process group becomes the terminal's foreground group as soon as it starts",
             "When the program ends, `agent-balancer` takes the terminal back before it prints or exits;",
-            "With input from a pipe or a file, or with `agent-balancer` in the background, the start is as before.",
-            "Ctrl-Z stops the program, not `agent-balancer`, so the shell does not get the terminal back until the program continues,",
+            "With input from a pipe or a file, or with `agent-balancer` in the background, the start is as before, except that a Ctrl-C or Ctrl-\\ that reaches `agent-balancer` is sent on to the program,",
+            "Ctrl-Z stops the program, and `agent-balancer` stops with it when a shell that controls jobs is above it, so the shell gets the terminal back and typing fg goes on with the program.",
         ] {
             #expect(contract.contains(phrase), "\(phrase)")
         }
         #expect(
             try doc("GUIDE.md").contains(
-                "and `agent-balancer run` takes the terminal back when the session ends. Ctrl-Z stops the session alone"
+                "and `agent-balancer run` takes the terminal back when the session ends. Ctrl-Z gives you the prompt back, and typing fg goes on with the session"
             ))
         #expect(
             try doc("ARCHITECTURE.md").contains(

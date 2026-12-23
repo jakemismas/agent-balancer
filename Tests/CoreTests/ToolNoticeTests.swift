@@ -10,8 +10,18 @@ extension ToolInterfaceTests {
     static let notice = BannerModel(
         text: "The command line tool is out of date. Update it to use every feature:",
         command: "brew upgrade agent-balancer",
-        detail: "Tool 1.3.0 (interface 1), app \(Version.current) (interface 4).")
+        detail: "Tool 1.3.0 (interface 1), app \(Version.current) (interface 5).")
     static let now = ManageViewModelTests.now
+
+    /// The window tests' accounts with a weekly reading on each readable one, so the menu's launch
+    /// refresh has nothing to read and a test that counts the tool's calls sees only its own.
+    static let readStatus = ManageViewModelTests.accountsJson
+        .replacingOccurrences(of: ", \"weekly\": null", with: "")
+        .replacingOccurrences(
+            of: "\"state\": \"ok\"",
+            with:
+                "\"state\": \"ok\", \"weekly\": { \"usedPercent\": 10, \"resetsAt\": \"2030-01-01T00:00:00Z\", \"source\": \"probe\" }"
+        )
 
     @MainActor static func waitFor(_ seconds: Double, _ condition: () -> Bool) async -> Bool {
         let end = Date().addingTimeInterval(seconds)
@@ -28,7 +38,7 @@ extension ToolInterfaceTests {
     {
         let controller = MenuController(
             context: tool.context, runner: runner ?? tool.runner, clock: { Self.now })
-        controller.fileWait = { try? await Task.sleep(for: .seconds(3600)) }
+        controller.fileWait = { _ in try? await Task.sleep(for: .seconds(3600)) }
         return controller
     }
 
@@ -64,7 +74,7 @@ extension ToolInterfaceTests {
     {
         let tool = try FakeTool(version: FakeTool.older)
         // Fresh, so no refresh runs at launch and the only call is the check.
-        try tool.status()
+        try tool.status(Self.readStatus)
         let controller = Self.menuWithoutFileReads(tool)
         #expect(controller.screen.notice == nil)
         controller.start()
@@ -94,7 +104,7 @@ extension ToolInterfaceTests {
     /// the window's, and opening the window runs none.
     @Test @MainActor func noCheckRunsOnTheMainThread() async throws {
         let tool = try FakeTool(version: FakeTool.older)
-        try tool.status()
+        try tool.status(Self.readStatus)
         let threads = Threads()
         let runner = CLIRunner(
             context: tool.context, candidates: [tool.exe], checking: { threads.record() },
@@ -122,14 +132,39 @@ extension ToolInterfaceTests {
         await controller.checkTool()
         #expect(controller.screen.notice == nil)
         await controller.checkSignInsIfDue()
-        #expect(tool.calls() == ["--version", "--version", "signin-check"])
+        #expect(tool.calls() == ["--version", "signin-check"])
         #expect(controller.screen.notice == nil)
+    }
+
+    /// The out-of-date notice returns when the old tool is put back and clears when the current
+    /// one is, at the next command, with no relaunch and the answer kept between them.
+    @Test @MainActor func theNoticeClearsAndReturnsAsTheToolFileIsSwapped() async throws {
+        let tool = try FakeTool(version: FakeTool.current)
+        try tool.status(Self.readStatus)
+        let runner = tool.runner
+        let controller = Self.menuWithoutFileReads(tool, runner: runner)
+        await controller.checkTool()
+        #expect(controller.screen.notice == nil)
+        for (version, shown) in [
+            (FakeTool.older, true), (FakeTool.current, false), (FakeTool.older, true),
+            (FakeTool.current, false),
+        ] {
+            try tool.install(version: version, body: FakeTool.fine)
+            await controller.refreshNow()
+            controller.reload()
+            #expect((controller.screen.notice != nil) == shown, "\(version)")
+        }
+        // A command against the unchanged tool asks nothing more.
+        let before = tool.calls().filter { $0 == "--version" }.count
+        await controller.refreshNow()
+        await controller.refreshNow()
+        #expect(tool.calls().filter { $0 == "--version" }.count == before)
     }
 
     /// A tool at a later interface than the app's lacks nothing the app runs: no notice, every
     /// call runs, and an answer shaped like usage text is a rejection, never a mismatch.
     @Test @MainActor func aLaterToolIsNeverToldToUpdate() async throws {
-        for later in ["1.4.0\ninterface 4", "1.3.0\ninterface 9999", "2.0.0\nInterface: 4"] {
+        for later in ["1.4.0\ninterface 5", "1.3.0\ninterface 9999", "2.0.0\nInterface: 5"] {
             let tool = try FakeTool(
                 version: later, body: "echo '\(FakeTool.rc1Usage)' >&2\nexit 1")
             try tool.status()
@@ -233,7 +268,7 @@ extension ToolInterfaceTests {
         let runner = tool.runner
         let vm = ManageViewModel(context: tool.context, runner: runner, clock: { Self.now })
         vm.windowOpened()
-        let rejection = ToolRejection(tool: ToolVersion(release: "1.3.0", interface: 4))
+        let rejection = ToolRejection(tool: ToolVersion(release: "1.3.0", interface: 5))
         await vm.setShowFable(true)
         #expect(vm.fableRejection == rejection && vm.fableError == Self.rejectionText)
         await Self.checkOffMain(runner)
@@ -256,6 +291,44 @@ extension ToolInterfaceTests {
             ))
         vm.statusMayHaveChanged()
         #expect(vm.showFable && vm.fableRejection == nil && vm.fableError == nil)
+        vm.windowClosed()
+    }
+
+    /// Once the tool works again, any command that goes through ends the old refusal.
+    @Test @MainActor func aCommandThatWorksEndsTheOldRejectionOfTheSetting() async throws {
+        let usage = "echo '\(FakeTool.rc1Usage)' >&2\nexit 1"
+        let tool = try FakeTool(version: FakeTool.current, body: usage)
+        try tool.status()
+        let vm = ManageViewModel(context: tool.context, runner: tool.runner, clock: { Self.now })
+        vm.windowOpened()
+        await vm.setShowFable(true)
+        #expect(vm.fableRejection != nil && vm.fableError != nil)
+        try tool.install(version: FakeTool.current, body: FakeTool.fine)
+        #expect(await vm.run(.setEndingSoon(label: "tok-ok", on: true)) == true)
+        #expect(vm.fableRejection == nil && vm.fableError == nil)
+        vm.windowClosed()
+    }
+
+    /// Opening App Settings asks the model to drop a standing refusal. It touches nothing else:
+    /// not the line of an ordinary failure, and not a model with no refusal.
+    @Test @MainActor func clearingTheStandingRejectionDropsTheRefusalAndNothingElse() async throws {
+        let usage = "echo '\(FakeTool.rc1Usage)' >&2\nexit 1"
+        let tool = try FakeTool(version: FakeTool.current, body: usage)
+        try tool.status()
+        let vm = ManageViewModel(context: tool.context, runner: tool.runner, clock: { Self.now })
+        vm.windowOpened()
+        vm.clearStandingRejection()
+        #expect(vm.fableRejection == nil && vm.fableError == nil)
+        await vm.setShowFable(true)
+        #expect(vm.fableRejection != nil && vm.fableError != nil)
+        vm.clearStandingRejection()
+        #expect(vm.fableRejection == nil && vm.fableError == nil)
+        try tool.install(version: FakeTool.current, body: "echo 'disk full' >&2\nexit 1")
+        await vm.setShowFable(true)
+        let line = vm.fableError
+        #expect(vm.fableRejection == nil && line != nil)
+        vm.clearStandingRejection()
+        #expect(vm.fableError == line)
         vm.windowClosed()
     }
 
@@ -290,7 +363,7 @@ extension ToolInterfaceTests {
         await controller.checkSignInsIfDue()
         #expect(tool.calls() == ["--version"])
         await controller.refreshNow()
-        #expect(tool.calls() == ["--version", "--version", "refresh"])
+        #expect(tool.calls() == ["--version", "refresh"])
         #expect(controller.refreshState == .idle)
         // The check before those calls puts the notice on the screen.
         #expect(controller.screen.notice == Self.notice)
@@ -369,10 +442,10 @@ extension ToolInterfaceTests {
             let ok = await vm.run(command)
             let ran = Array(tool.calls().dropFirst(count))
             if Self.cameWith(arguments) > 1 {
-                #expect(!ok && ran == ["--version"], "\(command)")
+                #expect(!ok && ran.isEmpty, "\(command)")
                 #expect(vm.bar?.text == Self.mismatchText, "\(command)")
             } else {
-                #expect(ok && ran == ["--version", arguments.joined(separator: " ")], "\(command)")
+                #expect(ok && ran == [arguments.joined(separator: " ")], "\(command)")
             }
             #expect(vm.olderTool.map { MenuBuilder.toolNotice($0) } == Self.notice, "\(command)")
         }
@@ -382,11 +455,11 @@ extension ToolInterfaceTests {
         let tool = try FakeTool(version: FakeTool.current)
         try tool.status()
         let runner = tool.runner
-        #expect(await Self.checkOffMain(runner) == ToolVersion(release: "1.3.0", interface: 4))
+        #expect(await Self.checkOffMain(runner) == ToolVersion(release: "1.3.0", interface: 5))
         let vm = ManageViewModel(context: tool.context, runner: runner, clock: { Self.now })
         #expect(vm.olderTool == nil && !vm.fableNeedsNewerTool)
         await vm.setShowFable(true)
-        #expect(tool.calls() == ["--version", "--version", "config set menu.showFable true"])
+        #expect(tool.calls() == ["--version", "config set menu.showFable true"])
         #expect(vm.bar?.ok == true)
     }
 
@@ -473,7 +546,7 @@ extension ToolInterfaceTests {
 
     @Test @MainActor func theWindowReadsTheMenusCheckThroughOneRunner() async throws {
         let tool = try FakeTool(version: FakeTool.older)
-        try tool.status()
+        try tool.status(Self.readStatus)
         let runner = tool.runner
         let menu = Self.menuWithoutFileReads(tool, runner: runner)
         let vm = ManageViewModel(context: tool.context, runner: runner, clock: { Self.now })

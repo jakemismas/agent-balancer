@@ -7,6 +7,10 @@ public enum TokenPaths {
     /// The folder under the data folder, as folder names for the no-follow reader and writer.
     public static let folders = [folderName]
 
+    /// The plan target of a step that only opens the token folder. Other modules take the folder
+    /// through this, so the folder's path list stays inside `Tokens`.
+    public static let openTarget = NoFollowWriter.Target.folder(folders, [.open])
+
     public static func fileName(label: String) throws -> String {
         guard ConfigValidator.isValidLabel(label) else {
             throw ToolError("Label is not valid.")

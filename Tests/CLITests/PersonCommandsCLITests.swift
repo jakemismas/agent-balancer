@@ -77,11 +77,13 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         let rows = try #require(document["accounts"] as? [[String: Any]])
         let row = try #require(rows.first { $0["label"] as? String == "pool-a" })
         let error = try #require(row["error"] as? [String: Any])
-        #expect(error["text"] as? String == Messages.probeLoginRejected)
+        #expect(error["text"] as? String == Messages.folderLoginRejected("pool-a"))
         for args in [["run", "pool-a"], ["run", "--print-command", "pool-a"]] {
             let out = try cli.run(args)
             #expect(out.status == 1, "\(args)")
-            #expect(text(out.stderr).contains("Error: \(Messages.probeLoginRejected)"), "\(args)")
+            #expect(
+                text(out.stderr).contains("Error: \(Messages.folderLoginRejected("pool-a"))"),
+                "\(args)")
         }
         #expect(launchFiles(cli).isEmpty)
     }
@@ -234,7 +236,8 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
     }
 
     @Test func runRefusesAfterASettingsEditUntilAReaderRecordsItAgain() throws {
-        let cli = try setUp()
+        // The token account holds a token, so `doctor` has no error of its own to exit 1 for.
+        let cli = try setUp(token: Canary.realShapeToken())
         defer { cli.cleanup() }
         try cli.settings("{}")
         let stale = try cli.run(["run", "--print-command", "main"])
@@ -285,9 +288,26 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(out.status == 1)
         #expect(text(out.stderr).contains("Login rejected."))
         // A login account's refusal gives its own next step, not a token probe's text.
-        #expect(text(out.stderr).contains("Run `claude` and sign in again"))
+        #expect(text(out.stderr).contains("Run `claude auth login` and sign in again"))
         #expect(!text(out.stderr).contains(Messages.probeLoginRejected))
         #expect(!cli.fakeRecord("args.log").contains("--settings"))
+    }
+
+    /// A label that no account holds would exclude nothing, so the pick names it as `history` and
+    /// `events` do, and a label that is not valid keeps its own text.
+    @Test func pickRefusesAnExcludedLabelThatNoAccountHolds() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let none = try cli.run(["pick", "--dry-run", "--exclude", "nosuch"])
+        #expect(none.status == 1)
+        #expect(
+            text(none.stderr).contains(Messages.noAccountLabelled("nosuch")), "\(text(none.stderr))"
+        )
+        let bad = try cli.run(["pick", "--dry-run", "--exclude", "No Such"])
+        #expect(bad.status != 0)
+        #expect(text(bad.stderr).contains("--exclude needs a valid account label."))
+        let held = try cli.run(["pick", "--dry-run", "--exclude", "pool-a"])
+        #expect(!text(held.stderr).contains("No account is labelled"), "\(text(held.stderr))")
     }
 
     // MARK: uninstall

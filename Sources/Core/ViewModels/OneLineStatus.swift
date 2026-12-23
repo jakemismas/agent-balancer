@@ -8,7 +8,7 @@ public enum OneLineStatus {
     static let saveAgain = "Run agent-balancer status to save it again."
 
     /// The line for the saved status `load`, or a `ToolError` that says why there is none.
-    public static func text(_ load: StatusLoad) throws -> String {
+    public static func text(_ load: StatusLoad, now: Date) throws -> String {
         switch load {
         case .missing:
             throw ToolError("No status is saved yet. Run agent-balancer status to save one.")
@@ -18,11 +18,14 @@ public enum OneLineStatus {
         case .unreadable(let why):
             throw ToolError(why + " " + saveAgain)
         case .loaded(let snapshot):
-            return try text(snapshot)
+            return try text(snapshot, now: now)
         }
     }
 
-    static func text(_ snapshot: StatusSnapshot) throws -> String {
+    /// A status older than this many seconds gets its age at the end of the line.
+    static let oldAfterSeconds = 7_200
+
+    static func text(_ snapshot: StatusSnapshot, now: Date) throws -> String {
         guard let next = snapshot.next else { throw ToolError(wrongField + " " + saveAgain) }
         var line = "next: " + (try shown(next.all.label))
         if let label = next.all.label {
@@ -31,7 +34,9 @@ public enum OneLineStatus {
                 " week " + percent(row?.weekly?.usedPercent) + " 5h "
                 + percent(row?.fiveHour?.usedPercent)
         }
-        return line + " | next for fable: " + (try shown(next.fable.label))
+        line += " | next for fable: " + (try shown(next.fable.label))
+        let age = MenuBuilder.trueAge(stored: 0, now: now, generatedAt: snapshot.generatedAt) ?? 0
+        return age > oldAfterSeconds ? line + " | \(age / 3_600) h old" : line
     }
 
     /// Only a label the tool could have made is shown, so an edited status file cannot put an

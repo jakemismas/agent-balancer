@@ -282,7 +282,8 @@ import Testing
             Self.codex(
                 "cx", resetsIn: soon,
                 unavailable: Self.unavailable("version_untested", "agent-balancer doctor")),
-            Self.codex("cx", resetsIn: soon, readBefore: 7_081),
+            // A Codex row's bound is the pick's 75 minutes: 4381 plus the file's 120 is one second past.
+            Self.codex("cx", resetsIn: soon, readBefore: 4_381),
         ]
         for row in codexOut {
             let a = try #require(Self.screen(Self.status([Self.claude("main")], codex: [row])))
@@ -292,7 +293,7 @@ import Testing
             Self.screen(
                 Self.status(
                     [Self.claude("main")],
-                    codex: [Self.codex("cx", resetsIn: soon, readBefore: 7_080)]
+                    codex: [Self.codex("cx", resetsIn: soon, readBefore: 4_380)]
                 )))
         #expect(Self.named(codexIn.expiring) == ["Codex cx"])
     }
@@ -674,11 +675,41 @@ import Testing
         #expect(try ages(Self.now) == ["Read 3 min ago", "Read 12 min ago"])
     }
 
+    /// A row of another engine goes stale at the age a pick refuses it, not at twice the refresh
+    /// interval: 75 minutes with the defaults, and the status's own `maxReadingAgeMinutes` moves
+    /// it. A Claude row keeps its own bound of 120 minutes.
+    @Test func aRowOfAnotherEngineGoesStaleWhereAPickRefusesIt() throws {
+        func dimmed(_ text: String) throws -> [Bool] {
+            try #require(Self.screen(text, now: Self.written)).sections.flatMap(\.rows).map(
+                \.dimmed)
+        }
+        func status(_ readBefore: TimeInterval, settings: String? = nil) -> String {
+            let text = Self.status(
+                [Self.claude("main", age: 80 * 60)],
+                codex: [Self.codex("cx", readBefore: readBefore)])
+            guard let settings else { return text }
+            return text.replacingOccurrences(
+                of: #""settings": { "showFable": false }"#, with: settings)
+        }
+        // Claude at 80 minutes is fresh in both; Codex turns stale just past 75 minutes.
+        #expect(try dimmed(status(74 * 60)) == [false, false])
+        #expect(try dimmed(status(76 * 60)) == [false, true])
+        let wider = #""settings": { "showFable": false, "maxReadingAgeMinutes": 30 }"#
+        #expect(try dimmed(status(76 * 60, settings: wider)) == [false, false])
+        #expect(try dimmed(status(91 * 60, settings: wider)) == [false, true])
+        // A value outside the setting's range reads as the default of 15.
+        let odd = #""settings": { "showFable": false, "maxReadingAgeMinutes": 0 }"#
+        #expect(try dimmed(status(76 * 60, settings: odd)) == [false, true])
+        #expect(SnapshotSettings.readingMaxMinutes(nil) == 15)
+        #expect(SnapshotSettings.readingMaxMinutes(10_081) == 15)
+    }
+
     /// A status written at `written` with one Claude row of this stored age, which expires late,
     /// and one Codex row read at `read` whose weekly window resets at `resets`.
     static func timed(written: String, claudeAge: Int, read: String, resets: String) -> String {
         """
         { "schemaVersion": 1, "generatedAt": "\(written)", "banner": null,
+          "settings": { "maxReadingAgeMinutes": 60 },
           "next": { "all": { "label": "main", "reason": "r" }, "fable": { "label": null, "reason": "r" } },
           "accounts": [ { "label": "main", "role": "main", "kind": "login", "state": "ok",
             "weekly": { "usedPercent": 90, "resetsAt": "2026-11-20T00:00:00Z", "source": "probe" },

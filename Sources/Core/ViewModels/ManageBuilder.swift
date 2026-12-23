@@ -103,6 +103,14 @@ public enum ManageBuilder {
             return .notConfirmed
         }
         let linked = a.linked == true
+        // A check that placed the expected sign-in proves it as the plan does, and Claude Code
+        // reports no plan for some sign-ins. A row with a code could hide a doubt since, so
+        // only one with none counts.
+        if linked, a.planTier == nil, a.signInCheck == SignInSeen.signedIn.rawValue,
+            a.error == nil, a.state == "ok" || a.state == "limited"
+        {
+            return .signedIn
+        }
         if linked, a.planTier != nil, a.signInCheck != SignInSeen.signedOut.rawValue {
             switch (a.state, a.error?.code) {
             case ("ok", nil), ("limited", nil), ("ended", "account_ended"?),
@@ -135,19 +143,17 @@ public enum ManageBuilder {
         state == .signedOut || state == .notSignedIn
     }
 
-    /// The window sets no-limit for five hours only where the status advises it and only on a pool
-    /// account: on a main account the setting lifts the guard on its 5-hour use, so that stays a
-    /// typed command.
-    static func offersNoFiveHourLimit(_ a: AccountSnapshot) -> Bool {
-        a.role == Role.pool && MenuBuilder.fiveHourHint(a) != nil
-    }
-
-    /// Why `login --browser` would refuse a folder whatever its sign-in: an expected email it
-    /// cannot pass to claude. Nil when nothing stops it.
+    /// Why `login --browser` would never lead anywhere for a folder: no email to confirm the
+    /// sign-in against, or an expected email it cannot pass to claude. Nil when nothing stops it.
     static func signInBlocked(_ a: AccountSnapshot) -> String? {
-        guard let email = a.email, !ConfigValidator.isPlainEmail(email) else { return nil }
+        guard let email = a.email else { return noEmailRecordedText }
+        guard !ConfigValidator.isPlainEmail(email) else { return nil }
         return MenuBuilder.plain(Messages.emailNotPlain(a.label))
     }
+
+    /// The check's text for a folder with no email, without its title.
+    static let noEmailRecordedText = MenuBuilder.text(
+        MenuBuilder.plain(Messages.emailNotRecorded), under: "Check failed")
 
     /// The text for a folder whose last sign-in check saw a sign-in it could not place.
     static let notPlacedText =
@@ -186,9 +192,16 @@ public enum ManageBuilder {
             let text = a.error?.code == code ? a.error?.text : nil
             return ErrorModel(
                 title: MenuBuilder.title(for: code),
-                text: withEnd(MenuBuilder.plain(text ?? Messages.wrongAccount)),
+                text: withEnd(
+                    MenuBuilder.plain(
+                        text ?? Messages.wrongAccount(a.label, kind: a.kind ?? Kind.login))),
                 steps: windowSteps(code: code, label: a.label, kind: a.kind))
         case .notConfirmed, .ended:
+            if folder, a.email == nil, let e = a.error, e.text == Messages.emailNotRecorded {
+                return ErrorModel(
+                    title: MenuBuilder.title(for: e.code), text: withEnd(noEmailRecordedText),
+                    steps: StepsModel(steps: [], command: emailCommand(a.label)))
+            }
             if folder, a.signInCheck == SignInSeen.notConfirmed.rawValue {
                 let noEmail = a.error?.text == Messages.signInEmailMissing
                 return ErrorModel(
@@ -209,12 +222,21 @@ public enum ManageBuilder {
                 title: MenuBuilder.title(for: e.code), text: MenuBuilder.plain(e.text),
                 steps: StepsModel(steps: [], command: nil))
         case .signedIn, .signedOut, .notSignedIn:
-            guard folder, a.state == "ended", let e = a.error else { return nil }
+            // A signed-in row in error says why no pick takes it, and the row's own text is the
+            // only place the window has for that.
+            guard let e = a.error,
+                (folder && a.state == "ended") || (state == .signedIn && a.state == "error")
+            else { return nil }
+            // The button answers what the tool's text asks for in a terminal.
+            let text = e.text == Messages.planChanged ? planChangedText : e.text
             return ErrorModel(
-                title: MenuBuilder.title(for: e.code), text: MenuBuilder.plain(e.text),
+                title: MenuBuilder.title(for: e.code), text: MenuBuilder.plain(text),
                 steps: StepsModel(steps: [], command: nil))
         }
     }
+
+    static let planChangedText =
+        Messages.planDiffers + " Press Accept new plan if the new plan is right."
 
     /// An ended row's own `account_ended` text, display-safe.
     static func endedNote(_ a: AccountSnapshot) -> String {
@@ -371,7 +393,7 @@ public enum ManageBuilder {
     public static func panel(
         _ a: AccountSnapshot, settings: ManageSettings, now: Date, checked: Date?,
         canAct: Bool = true, folderPath: String? = nil,
-        limitedAt: Double = SnapshotSettings.defaultLimitedAtPercent
+        limitedAt: Double = SnapshotSettings.defaultLimitedAtPercent, planOffer: PlanOffer? = nil
     ) -> ManagePanel {
         let kind = panelKind(a)
         let state = signInState(a)
@@ -390,10 +412,16 @@ public enum ManageBuilder {
             label: Display.safe(label), kind: kind, roleBadge: isMain ? "main" : "pool",
             isMain: isMain, emailTip: nil, signInText: "", signedIn: state == .signedIn,
             signInTip: nil, signIn: nil, problem: nil, tokenTip: nil,
-            folderPath: nil, sharedText: nil, sharedOK: false, sharedTip: nil, linkCommand: nil,
+            folderPath: nil, sharedText: nil, sharedOK: false, sharedTip: nil, linkButton: nil,
             ends: ends, canChangeEnds: kind != .login && canAct,
             endingSoonTip: ManageTips.endingSoon, endsOnTip: ManageTips.endsOn, remove: nil)
         panel.account = accountRows(a, kind: kind)
+        if let planOffer {
+            panel.account.plan.value =
+                Display.safe(planOffer.recorded, limit: 64) + ", now "
+                + Display.safe(planOffer.seen, limit: 64)
+            panel.acceptPlan = canAct
+        }
         panel.addMainRole = a.role == Role.pool ? AddMainRoleControl(enabled: canAct) : nil
         let noLimit = MenuBuilder.noFiveHourLimitIsSet(a)
         panel.noGuardCommand =
@@ -402,7 +430,7 @@ public enum ManageBuilder {
         panel.clearMainCommand = isMain ? terminalCommand("config clear-main", label) : nil
         panel.reserve = isMain ? reserveRow(a) : nil
         panel.usage = usage(a, now: now, limitedAt: limitedAt)
-        panel.limited = limitedRow(a, now: now)
+        panel.limited = limitedRow(a, now: now, limitedAt: limitedAt)
         panel.inUse = inUseRow(a)
         panel.lastChecked = lastChecked(a, checked: checked, now: now)
         panel.expires = expires(a)
@@ -411,7 +439,9 @@ public enum ManageBuilder {
         panel.warnings = warningRows(a)
         panel.endsText = endsText(ends)
         panel.noLimit = DetailRow(
-            name: "No 5-hour limit", value: noLimit ? "On" : "Off")
+            name: "No 5-hour limit",
+            value: noLimit
+                ? "On" : MenuBuilder.noFiveHourLimitDetectedSince(a) != nil ? "Detected" : "Off")
 
         let signedOut = signedOutText(kind, since: a.stateSince, now: now)
         switch state {
@@ -423,11 +453,15 @@ public enum ManageBuilder {
         case .signedIn: panel.signInText = "Signed in"
         }
         panel.problem = problem(a, state: state)
+        // A red problem beside "None" would contradict itself, so the row says its state in red.
+        if panel.problem != nil, panel.warningLevel == nil {
+            panel.warning.value = panel.signInText
+            panel.warningLevel = .error
+        }
         if let warning = a.warnings.first(where: { $0.code == "login_expiring" }) {
             panel.expiring = MenuBuilder.signIn(a, text: MenuBuilder.plain(warning.text))
         }
         panel.fiveHour = MenuBuilder.fiveHourHint(a)
-        panel.setNoFiveHourLimit = offersNoFiveHourLimit(a) ? canAct : nil
 
         switch kind {
         case .login:
@@ -444,9 +478,14 @@ public enum ManageBuilder {
             panel.folderPath = folderPath
             let linked = a.linked == true
             panel.sharedOK = linked
-            panel.linkCommand = linked ? nil : terminalCommand("link", label)
-            if panel.linkCommand != nil || linked {
-                panel.sharedTip = ManageTips.sharedSettings(label: label)
+            // A link that broke is made good again only by `--repair`, which the button runs.
+            let broken = !linked && a.error?.code == "settings_changed"
+            if !linked {
+                panel.linkButton = ConfirmSheet.linkButton(repair: broken)
+                panel.linkButtonEnabled = canAct
+                panel.sharedTip = ManageTips.sharedSettings(repair: broken)
+            } else {
+                panel.sharedTip = ManageTips.sharedLinked
             }
             if linked {
                 let when = checked.map {
@@ -454,10 +493,12 @@ public enum ManageBuilder {
                 }
                 panel.sharedText = "Linked" + (when ?? "")
             } else {
-                panel.sharedText = "Not linked"
+                panel.sharedText = broken ? "Link broken" : "Not linked"
             }
             panel.sharedSessions = sharedSessions(a, canAct: canAct)
-            if offersSignIn(state), let blocked = signInBlocked(a) {
+            // An email that cannot be passed also reads as another account's sign-in, so the note
+            // shows beside the steps for another account.
+            if offersSignIn(state) || state == .otherAccount, let blocked = signInBlocked(a) {
                 panel.signInNote = blocked
                 panel.signInNoteCommand = emailCommand(label)
             } else if offersSignIn(state) {
@@ -543,7 +584,10 @@ public enum ManageBuilder {
                     meter(name: windowName(WindowName.fiveHour), used: $0, limitedAt: limitedAt)
                 },
                 reset: a.fiveHour?.resetsAt, today: true, now: now,
-                missing: MenuBuilder.noFiveHourLimitIsSet(a) ? "No limit, by your setting" : unread
+                missing: MenuBuilder.noFiveHourLimitIsSet(a)
+                    ? "No limit, by your setting"
+                    : MenuBuilder.noFiveHourLimitDetectedSince(a) != nil
+                        ? "No limit, detected" : unread
             ),
             usageRow(
                 WindowName.sevenDay,
@@ -607,11 +651,17 @@ public enum ManageBuilder {
                 spoken: "\(name), \(missing.lowercased())")
         }
         let shownReset = reset.map {
-            "Resets " + (today ? MenuFormat.resetWhen($0, now: now) : MenuFormat.when($0))
+            let words = MenuFormat.resetClause($0, now: now, short: today)
+            return words.prefix(1).uppercased() + words.dropFirst()
         }
         var spoken = [name, spokenValue(meter.valueText)]
         if let mark = markWords(meter) { spoken.append(mark) }
-        if let reset { spoken.append("resets " + spokenTime(reset, today: today, now: now)) }
+        if let reset {
+            let ended = MenuFormat.limitHasEnded(reset, now: now)
+            spoken.append(
+                (ended ? "reset at " : "resets ")
+                    + spokenTime(reset, today: today || ended, now: now))
+        }
         return UsageRow(
             id: id, name: name, meter: meter, value: meter.valueText, reset: shownReset,
             spoken: spoken.joined(separator: ", "))
@@ -642,7 +692,10 @@ public enum ManageBuilder {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = LocalTime.zone
         let sameDay = today && calendar.isDate(date, inSameDayAs: now)
-        let text = TimeFormat.string(date, sameDay ? "h:mm a" : "EEEE h:mm a", in: LocalTime.zone)
+        let pattern =
+            sameDay
+            ? "h:mm a" : (MenuFormat.isSevenDaysOn(date, now: now) ? "MMMM d" : "EEEE h:mm a")
+        let text = TimeFormat.string(date, pattern, in: LocalTime.zone)
         return text.replacingOccurrences(of: ":00 ", with: " ")
     }
 
@@ -674,7 +727,8 @@ public enum ManageBuilder {
             estimated = a.loginExpiresSource == "estimate"
         }
         guard let end else { return DetailRow(name: "Expires", value: notKnown) }
-        let day = ManageFormat.longDay(ManageFormat.localDay(end))
+        let day = ManageFormat.longDay(
+            TimeFormat.day(end, in: Core.SignIn.firstEndZone(a.signIn?.endsSource)))
         return DetailRow(name: "Expires", value: day + (estimated ? ", estimated" : ""))
     }
 
@@ -760,18 +814,51 @@ public enum ManageBuilder {
     }
 
     /// Whether a window's limit holds the account, which window and until when its reset frees
-    /// it; "No" for an account no limit holds.
-    static func limitedRow(_ a: AccountSnapshot, now: Date) -> DetailRow {
+    /// it; "No" for an account no limit holds. An error hides the `limited` object, so a row in
+    /// error is judged by its own readings.
+    static func limitedRow(
+        _ a: AccountSnapshot, now: Date,
+        limitedAt: Double = SnapshotSettings.defaultLimitedAtPercent
+    ) -> DetailRow {
         guard a.state == "limited" || a.limited != nil else {
+            if let held = reachedLimit(a, now: now, limitedAt: limitedAt) {
+                return limitedValue(window: held.window, until: held.until, now: now)
+            }
             return DetailRow(name: "Limited", value: notLimited)
         }
+        return limitedValue(window: a.limited?.window, until: a.limited?.until, now: now)
+    }
+
+    /// The window of a row in error whose own use is at the limit with its reset still ahead. A
+    /// window whose reset has passed counts for nothing, and an ended account has no limit to show.
+    private static func reachedLimit(_ a: AccountSnapshot, now: Date, limitedAt: Double) -> (
+        window: String, until: Date
+    )? {
+        guard a.state == "error" else { return nil }
+        for (name, reading) in [("weekly", a.weekly), ("fiveHour", a.fiveHour)] {
+            if let used = reading?.usedPercent, used >= limitedAt, let reset = reading?.resetsAt,
+                reset > now
+            {
+                return (name, reset)
+            }
+        }
+        return nil
+    }
+
+    private static func limitedValue(window key: String?, until end: Date?, now: Date)
+        -> DetailRow
+    {
         let window: String?
-        var until = a.limited?.until.map { "until " + MenuFormat.when($0) }
-        switch a.limited?.window {
+        var until = end.map {
+            MenuFormat.limitEnd(MenuFormat.when($0, now: now), until: $0, now: now)
+        }
+        switch key {
         case "weekly"?: window = "Weekly"
         case "fiveHour"?:
             window = WindowName.fiveHourTitle
-            until = a.limited?.until.map { "until " + MenuFormat.resetWhen($0, now: now) }
+            until = end.map {
+                MenuFormat.limitEnd(MenuFormat.resetWhen($0, now: now), until: $0, now: now)
+            }
         case let other?: window = capitalized(Display.safe(other, limit: 32))
         case nil: window = nil
         }
@@ -818,21 +905,21 @@ public enum ManageBuilder {
     /// whether another account shares. The tool decides whether a session still runs, so the sheet
     /// never holds the answer back.
     public static func sharingSheet(_ draft: SharingDraft, accounts: [AccountSnapshot])
-        -> SharingSheet
+        -> ConfirmSheet
     {
         let label = Display.safe(draft.label, limit: 32)
         let live = accounts.first { $0.label == draft.label }.flatMap(liveSessions)
-        let closeFirst: String?
+        let listTitle: String?
         switch live?.count {
         case nil:
-            closeFirst =
+            listTitle =
                 "The last check could not count the sessions on \(label). Close any that run there first, because the tool changes nothing while one runs."
         case 1?:
-            closeFirst = "Close this session first, because the tool changes nothing while it runs."
+            listTitle = "Close this session first, because the tool changes nothing while it runs."
         case let count? where count > 1:
-            closeFirst =
+            listTitle =
                 "Close these \(count) sessions first, because the tool changes nothing while one runs."
-        default: closeFirst = nil
+        default: listTitle = nil
         }
         var text = Messages.sharingReach(draft.label, .then)
         if !draft.on {
@@ -841,15 +928,68 @@ public enum ManageBuilder {
                 text += " " + Messages.sharingStays
             }
         }
-        return SharingSheet(
+        return ConfirmSheet(
             title: (draft.on ? "Share" : "Stop sharing") + " sessions of \"\(label)\"?",
-            text: text, closeFirst: closeFirst,
-            sessions: closeFirst == nil ? [] : live?.names ?? [],
-            button: SharingSheet.button(on: draft.on))
+            text: text, listTitle: listTitle,
+            list: listTitle == nil ? [] : live?.names ?? [],
+            button: ConfirmSheet.button(on: draft.on))
     }
 
-    /// The main account's reserve in words: whether its line lets a launch go to it now, the line
-    /// and margin of weekly use, and the days to the weekly reset that set the line.
+    /// True when a folder account has links already or its link broke, so its sheet says Repair.
+    static func repairs(_ a: AccountSnapshot) -> Bool {
+        a.linked == true || a.error?.code == "settings_changed"
+    }
+
+    /// What the plan question adds about the 5-hour no-limit setting, which the tool leaves as it
+    /// is: with it on, the new plan may have the limit, and a main account is skipped by a pick
+    /// until it is set when the new plan has none.
+    static func planNote(_ a: AccountSnapshot) -> String? {
+        guard ConfigValidator.isValidLabel(a.label) else { return nil }
+        if MenuBuilder.noFiveHourLimitIsSet(a) {
+            return "No 5-hour limit stays on. If the new plan has that limit, run in Terminal: "
+                + noLimitOffCommand(a.label)
+        }
+        guard a.role == Role.main else { return nil }
+        return
+            "If the new plan has no 5-hour limit, this main account also needs, in Terminal: "
+            + FiveHourSuggestion.command(label: a.label)
+    }
+
+    /// The words of the three questions. They are consent words: what the tool will do is listed by
+    /// the tool itself, and the sheet shows that list whole.
+    public static func reviewSheet(_ draft: ReviewDraft) -> ConfirmSheet {
+        let label = Display.safe(draft.label, limit: 32)
+        switch draft.ask {
+        case .share(let repair):
+            return ConfirmSheet(
+                title: repair
+                    ? "Repair the shared settings of \"\(label)\"?"
+                    : "Share your settings with \"\(label)\"?",
+                text:
+                    "This account then uses the settings, hooks, instructions, skills, agents and commands of your default Claude Code folder, and its rules when it has them, and follows later changes to them. "
+                    + Messages.notCarriedOver,
+                listTitle: "What the tool will do:", list: draft.lines,
+                button: ConfirmSheet.linkButton(repair: repair))
+        case .plan(let recorded, let seen, let note):
+            let words =
+                "The account was recorded with the plan \(Display.safe(recorded, limit: 64)), and its last sign-in check saw \(Display.safe(seen, limit: 64)). No pick uses it until you accept the change. Accept it only if you changed the plan. The use read on the old plan is deleted and read again."
+            return ConfirmSheet(
+                title: "Accept the new plan of \"\(label)\"?",
+                text: note.map { words + " " + $0 } ?? words, listTitle: nil, list: [],
+                button: ConfirmSheet.planButton)
+        case .hooks:
+            return ConfirmSheet(
+                title: "Accept your hooks as they are now?",
+                text:
+                    "Claude Code runs hooks by itself, on every account that uses your default Claude Code folder or its settings. Accept them only if you know each hook below.",
+                listTitle: "What the tool found:", list: draft.lines,
+                button: ConfirmSheet.acceptButton)
+        }
+    }
+
+    /// The main account's reserve in words: whether its weekly use is under the line by the margin,
+    /// the line and margin, and the days to the weekly reset that set the line. It speaks of the
+    /// line alone, because a pick refuses a main account for other reasons too.
     static func reserveRow(_ a: AccountSnapshot) -> DetailRow {
         guard let r = a.reserve else { return DetailRow(name: "Reserve", value: notKnown) }
         var parts: [String] = []
@@ -862,8 +1002,8 @@ public enum ManageBuilder {
         }
         let lead: String?
         switch r.launchAllowed {
-        case true?: lead = "Launches allowed"
-        case false?: lead = "Held for you"
+        case true?: lead = "Weekly use under the line"
+        case false?: lead = "Weekly use not under the line by the margin, held for you"
         case nil: lead = nil
         }
         let rest = parts.joined(separator: ", ")
@@ -930,7 +1070,7 @@ public enum ManageBuilder {
                     command: byButton ? nil : loginCommand.display(), state: done ? .done : .todo,
                     action: byButton ? loginCommand : nil,
                     actionTitle: byButton ? "Sign in..." : nil,
-                    actionEnabled: canAct && !done),
+                    actionEnabled: canAct && account != nil && !done),
             ]
         }
         let linked = account?.linked == true
@@ -944,10 +1084,9 @@ public enum ManageBuilder {
                 id: 1, title: "Create the folder", command: addDisplay, state: .done, action: nil,
                 actionTitle: nil, actionEnabled: false),
             AddStep(
-                id: 2, title: "Share settings, in Terminal",
-                command: terminalCommand("link", label),
-                state: linked ? .done : .todo, action: nil, actionTitle: nil,
-                actionEnabled: false),
+                id: 2, title: "Share settings", command: nil, state: linked ? .done : .todo,
+                action: .shareSettings(label: label, digest: nil), actionTitle: "Share settings",
+                actionEnabled: canAct && !linked),
             AddStep(
                 id: 3, title: byButton ? "Sign in" : "Sign in, in Terminal",
                 command: byButton ? nil : loginCommand.display(),

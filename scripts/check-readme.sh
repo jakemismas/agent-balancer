@@ -32,9 +32,11 @@
 #   error or warning line, whose text is free, included.
 # - Links: each local file named by an inline link or picture, or by a src or srcset attribute,
 #   exists, read from the folder of the file that names it.
-# - Pictures: the eight PNGs exist and carry no compressed chunk, and their metadata chunks hold no
-#   absolute path of two or more parts (also right after a URL's scheme and host), home path (~/,
-#   ~user/ or $HOME/), address outside example.com, org id or token.
+# - Pictures: the eight PNGs exist. Every file under docs/media and design/screenshots, subfolders
+#   included, is a PNG that carries no compressed chunk, and its metadata chunks hold no absolute
+#   path of two or more parts (also right after a URL's scheme and host), home path (~/, ~user/ or
+#   $HOME/), address outside example.com, org id or token. The .DS_Store that Finder leaves is
+#   passed over, since git ignores it.
 # - Scene sources: scripts/readme-fixture.sh, which makes the made-up homes the README pictures
 #   are taken in, and the Swift files the render tool draws the README states from. Each holds
 #   only printable ASCII and tabs and names accounts only by the five made-up labels. The fixture
@@ -494,42 +496,47 @@ EOF
   done
 done
 
-# Pictures: eight PNGs.
+# Pictures: the eight of the README, then every file under the two folders that hold pictures.
 for scene in hero menu manage-tokens manage-folders; do
   for mode in light dark; do
     f="docs/media/$scene-$mode.png"
-    [ -f "$f" ] || { bad "missing picture $f"; continue; }
-    if [ "$(od -An -tx1 -N8 "$f" | tr -d ' \n')" != 89504e470d0a1a0a ]; then
-      bad "$f is not a PNG"
-      continue
-    fi
-    # Byte checks read only the metadata chunks: drawn text is compressed pixel data no grep sees.
-    # A compressed chunk would hide its text from them, so it is refused. A newline ends each
-    # chunk, so a word at the end of one never runs into the next.
-    : > "$META"
-    while read -r type start len; do
-      [ -n "$type" ] || continue
-      case "$type" in
-        IDAT | IEND) ;;
-        zTXt | iTXt | iCCP) bad "$f carries a compressed chunk ($type)" ;;
-        *)
-          if [ "$len" -gt 0 ]; then dd if="$f" bs=1 skip="$start" count="$len" 2>/dev/null >> "$META"; fi
-          printf '\n' >> "$META"
-          ;;
-      esac
-    done <<EOF
-$(png_chunks "$f")
-EOF
-    [ -z "$(paths_in "$META")" ] || bad "$f metadata holds a path"
-    addresses="$(grep -aoE '[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.[A-Za-z]+' "$META" || true)"
-    [ -z "$(outside "$addresses" '@example\.com$')" ] || bad "$f metadata holds an address outside example.com"
-    if grep -aiqE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' "$META"; then
-      bad "$f metadata holds an org id"
-    fi
-    if grep -aqF 'sk-ant-' "$META"; then bad "$f metadata holds a token"; fi
-    if banned_in "$META"; then bad "$f metadata holds a banned string"; fi
+    [ -f "$f" ] || bad "missing picture $f"
   done
 done
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  if [ "$(od -An -tx1 -N8 "$f" | tr -d ' \n')" != 89504e470d0a1a0a ]; then
+    bad "$f is not a PNG"
+    continue
+  fi
+  # Byte checks read only the metadata chunks: drawn text is compressed pixel data no grep sees.
+  # A compressed chunk would hide its text from them, so it is refused. A newline ends each
+  # chunk, so a word at the end of one never runs into the next.
+  : > "$META"
+  while read -r type start len; do
+    [ -n "$type" ] || continue
+    case "$type" in
+      IDAT | IEND) ;;
+      zTXt | iTXt | iCCP) bad "$f carries a compressed chunk ($type)" ;;
+      *)
+        if [ "$len" -gt 0 ]; then dd if="$f" bs=1 skip="$start" count="$len" 2>/dev/null >> "$META"; fi
+        printf '\n' >> "$META"
+        ;;
+    esac
+  done <<EOF
+$(png_chunks "$f")
+EOF
+  [ -z "$(paths_in "$META")" ] || bad "$f metadata holds a path"
+  addresses="$(grep -aoE '[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.[A-Za-z]+' "$META" || true)"
+  [ -z "$(outside "$addresses" '@example\.com$')" ] || bad "$f metadata holds an address outside example.com"
+  if grep -aiqE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' "$META"; then
+    bad "$f metadata holds an org id"
+  fi
+  if grep -aqF 'sk-ant-' "$META"; then bad "$f metadata holds a token"; fi
+  if banned_in "$META"; then bad "$f metadata holds a banned string"; fi
+done <<EOF
+$(find docs/media design/screenshots \( -type f -o -type l \) ! -name .DS_Store 2>/dev/null | sort)
+EOF
 
 # Scene sources: the README pictures are taken in the made-up homes scripts/readme-fixture.sh
 # makes, and the render tool draws the README states from the README fixture and the scene strings
@@ -552,7 +559,7 @@ SCENES="$README_SCENES Sources/AgentBalancerBar/Manage/ManageScenes.swift Source
 # new word fails until someone checks that it names no account and adds it here.
 SCENE_WORDS="20x a accept-source-change account accounts add addresses after again agent-balancer
 all alone am an and another as at auth badge banner bar because bin border browser by can cap
-change changed chats check claude code com config configdir confirmed could count data dates day
+change changed chat chats check claude code com config configdir confirmed could count data dates day
 daysleft dec deleted design document documents drawn duplicate each email empty-cli-missing
 empty-first-run empty-reading empty-update ended ending-soon endingsoon ends endsat error
 estimate every example expires expiring fable failed false file first fixed folder folders for
@@ -574,7 +581,8 @@ this three tier tile time timed times title to token tool traffic true tue two u
 updated used usedpercent users usr warnings was wed weekly when which whose will window with
 workers writer writes written wrong five fivehour hour nolimit readat showfable
 allowed app codex command engine engines menu-engines menu-engines-states name reading server
-seven signin tasks unavailable unknown vendorversion windows"
+seven signin tasks unavailable unknown vendorversion windows
+endssource level token-estimate auth-json stale sessionsshared notice press share says what do"
 # The text of each string literal and comment of the Swift file $1, as "line<TAB>text".
 free_text() {
   awk '

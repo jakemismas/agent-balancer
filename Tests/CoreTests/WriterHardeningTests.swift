@@ -133,6 +133,13 @@ private func modeOf(_ url: URL) -> Int {
                     return -1
                 }
             ),
+            (
+                "edquot",
+                { _, _, _ in
+                    errno = EDQUOT
+                    return -1
+                }
+            ),
             ("partial", { fd, bytes, _ in Darwin.write(fd, bytes, 1) > 0 ? 1 : 0 }),
         ]
         for (cause, stand) in causes {
@@ -148,12 +155,176 @@ private func modeOf(_ url: URL) -> Int {
             let said = message {
                 try writer.put(Data("new-data".utf8), folders: ["state"], name: name)
             }
-            #expect(said == "Could not write \(name).", "\(cause): \(said ?? "nil")")
+            let full = cause == "enospc" || cause == "edquot"
+            let expected = "Could not write \(name)." + (full ? " " + Messages.diskFull : "")
+            #expect(said == expected, "\(cause): \(said ?? "nil")")
             NoFollowWriter.writeCall.seam.set(name, nil)
             #expect(text(folder.appendingPathComponent(name)) == "old", "\(cause)")
             let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
             #expect(names.allSatisfy { !NoFollowWriter.isTemporaryName($0) }, "\(cause)")
         }
+    }
+
+    @Test func aFullDiskThatRefusesTheNewFileIsNamedAndNotBlamedOnAccess() throws {
+        let t = try TestHome()
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        let name = "full-create.json"
+        NoFollowWriter.lockedCreate.seam.set(name) { _, _, _ in
+            errno = ENOSPC
+            return -1
+        }
+        defer { NoFollowWriter.lockedCreate.seam.set(name, nil) }
+        let said = message { try writer.put(Data("x".utf8), folders: ["state"], name: name) }
+        #expect(said == "Could not write \(name). " + Messages.diskFull, "\(said ?? "nil")")
+
+        // Another fault than a full disk or a missing right keeps the plain text.
+        NoFollowWriter.lockedCreate.seam.set(name) { _, _, _ in
+            errno = EIO
+            return -1
+        }
+        let plain = message { try writer.put(Data("x".utf8), folders: ["state"], name: name) }
+        #expect(plain == "Could not write \(name).", "\(plain ?? "nil")")
+    }
+
+    @Test func aWriteIntoAFolderWithNoWriteRightNamesTheChmodStep() throws {
+        let t = try TestHome()
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        try writer.prepare(folders: ["state"])
+        let state = t.context.dataRoot.appendingPathComponent("state").path
+        #expect(chmod(state, 0o500) == 0)
+        defer { _ = chmod(state, 0o700) }
+        let said = message { try writer.put(Data("x".utf8), folders: ["state"], name: "a.json") }
+        #expect(said?.hasPrefix("Could not write a.json.") == true, "\(said ?? "nil")")
+        #expect(said?.contains("chmod 700") == true, "\(said ?? "nil")")
+        #expect(said?.contains("is full") == false, "\(said ?? "nil")")
+    }
+
+    @Test func aLinkThatTheDiskHasNoRoomForNamesTheFullDisk() throws {
+        let t = try TestHome()
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        try writer.prepare(folders: ["state"])
+        let name = "full-link"
+        NoFollowWriter.linkCall.seam.set(name) { _, _ in
+            errno = ENOSPC
+            return -1
+        }
+        defer { NoFollowWriter.linkCall.seam.set(name, nil) }
+        let said = message { try writer.makeLink(folders: ["state"], name: name, target: "/t") }
+        #expect(
+            said == "Could not create the link \(name). " + Messages.diskFull, "\(said ?? "nil")")
+        #expect(said?.contains("is full") == true)
+
+        // Another fault keeps the plain text.
+        NoFollowWriter.linkCall.seam.set(name) { _, _ in
+            errno = EIO
+            return -1
+        }
+        let plain = message { try writer.makeLink(folders: ["state"], name: name, target: "/t") }
+        #expect(plain == "Could not create the link \(name).", "\(plain ?? "nil")")
+    }
+
+    @Test func theCheckBeforeAWriteNamesAFullDiskAndNoChmod() throws {
+        let t = try TestHome()
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        try writer.prepare(folders: ["state"])
+        let key = t.context.dataRoot.path + "/state"
+        NoFollowWriter.lockedCreate.seam.set(key) { _, _, _ in
+            errno = ENOSPC
+            return -1
+        }
+        defer { NoFollowWriter.lockedCreate.seam.set(key, nil) }
+        let said = message { try writer.requireWritable(folders: ["state"]) }
+        #expect(said == Messages.diskFull, "\(said ?? "nil")")
+        #expect(said?.contains("chmod") == false)
+        NoFollowWriter.lockedCreate.seam.set(key) { _, _, _ in
+            errno = EACCES
+            return -1
+        }
+        let other = message { try writer.requireWritable(folders: ["state"]) }
+        #expect(other?.contains("chmod") == true, "\(other ?? "nil")")
+    }
+
+    @Test func aRenameOverALockedFileNamesTheFlagAndLeavesNoTemporaryFile() throws {
+        let t = try TestHome()
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        let name = "locked-over.json"
+        try writer.put(Data("old".utf8), folders: ["state"], name: name)
+        let file = t.context.dataRoot.appendingPathComponent("state/\(name)")
+        #expect(chflags(file.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(file.path, 0) }
+        let said = message { try writer.put(Data("new".utf8), folders: ["state"], name: name) }
+        #expect(
+            said
+                == Messages.fileRefused(
+                    "`~/.agent-balancer/state/\(name)`", "~/.agent-balancer/state/\(name)",
+                    .flagged(NoFollowWriter.FileFlags(UInt32(UF_IMMUTABLE))!),
+                    "replace or delete it"), "\(said ?? "nil")")
+        #expect(text(file) == "old")
+        let names =
+            (try? FileManager.default.contentsOfDirectory(
+                atPath: file.deletingLastPathComponent().path)) ?? []
+        #expect(names.allSatisfy { !NoFollowWriter.isTemporaryName($0) })
+    }
+
+    @Test func doctorNamesAFileAndAFolderThatOnlyAFlagLocks() throws {
+        let t = try TestHome()
+        try ConfigStore(context: t.context).save(Config(accounts: []))
+        try NoFollowWriter(root: t.context.dataRoot).prepare(folders: ["logs"])
+        #expect(DoctorChecks.accessListProblems(context: t.context).isEmpty)
+        let top = "~/.agent-balancer"
+        let cases: [(String, UInt32, String)] = [
+            ("config.json", UInt32(UF_IMMUTABLE), "chflags nouchg \(top)/config.json"),
+            ("config.json", UInt32(UF_APPEND), "chflags nouappnd \(top)/config.json"),
+            ("logs", UInt32(UF_IMMUTABLE), "chflags nouchg \(top)/logs"),
+        ]
+        for (name, flag, command) in cases {
+            let path = t.context.dataRoot.appendingPathComponent(name).path
+            #expect(chflags(path, flag) == 0, "\(name)")
+            defer { chflags(path, 0) }
+            let said = DoctorChecks.accessListProblems(context: t.context)
+            #expect(said.count == 1, "\(name) \(said)")
+            #expect(said.first?.contains("`\(top)/\(name)`") == true, "\(said)")
+            #expect(said.first?.contains("`" + command + "` in Terminal") == true, "\(said)")
+            #expect(said.first?.contains("tool cannot") == true, "\(said)")
+            chflags(path, 0)
+            #expect(DoctorChecks.accessListProblems(context: t.context).isEmpty, "\(name)")
+        }
+    }
+
+    @Test func aVolumeThatRefusesLocksIsNamedAtOnce() throws {
+        let t = try TestHome()
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        for (index, refusal) in [ENOTSUP, EOPNOTSUPP].enumerated() {
+            let name = "nolocks-\(index).lock"
+            let calls = CallCount()
+            NoFollowWriter.lockCall.seam.set(name) { _, _ in
+                _ = calls.next()
+                errno = refusal
+                return -1
+            }
+            defer { NoFollowWriter.lockCall.seam.set(name, nil) }
+            let said = message {
+                _ = try writer.acquireLock(folders: ["state"], name: name, wait: 1)
+            }
+            #expect(said == Messages.locksNotSupported, "\(said ?? "nil")")
+            #expect(calls.next() == 2, "one call, then this one")
+        }
+    }
+
+    @Test func aLockThatIsHeldStillWaitsAndGivesNil() throws {
+        let t = try TestHome()
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        let name = "held.lock"
+        let calls = CallCount()
+        NoFollowWriter.lockCall.seam.set(name) { _, _ in
+            _ = calls.next()
+            errno = EWOULDBLOCK
+            return -1
+        }
+        defer { NoFollowWriter.lockCall.seam.set(name, nil) }
+        let lock = try writer.acquireLock(folders: ["state"], name: name, wait: 0.2)
+        #expect(lock == nil)
+        #expect(calls.next() > 2)
     }
 
     @Test func aStopBetweenTheTemporaryFileAndTheRenameNamesTheFileItCouldNotDelete() throws {
@@ -274,5 +445,21 @@ private func modeOf(_ url: URL) -> Int {
             message { try writer.put(Data("x".utf8), folders: ["nul\u{0}dir"], name: "a.json") }
                 == "Refused an unsafe file name.")
         #expect(message { try Paths.checkName("a.json") } == nil)
+    }
+}
+
+@Suite struct SettingsUnreadableTextTests {
+    /// The doctor and the status banner call this one text, so it must name a file over the limit.
+    @Test func aFileOverTheSizeLimitNamesItsCauseFromOutsideTheModule() throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("unreadable-text-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let context = ToolContext(home: home, ambient: [:])
+        let folder = context.defaultClaudeFolder
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let big = Data(repeating: 0x20, count: 1_100_000)
+        try big.write(to: folder.appendingPathComponent("settings.json"))
+        let shown = HookRecord.unreadableText(Crash(), context: context)
+        #expect(shown.contains("larger than 1 MiB"), "\(shown)")
     }
 }

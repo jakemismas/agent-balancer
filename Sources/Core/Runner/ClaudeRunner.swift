@@ -12,6 +12,9 @@ public struct ClaudeRunner: Sendable {
     /// The program whose fixed folders the lookup walks; `claude` unless a reader of another
     /// engine asks for its own.
     private let program: Program
+    /// How the folder that holds the real target is looked at; tests swap it to hand the check
+    /// the facts of a folder they cannot make.
+    private let lookAtFolder: @Sendable (URL) -> FileFacts.Lookup
 
     public init(context: ToolContext) {
         self.init(context: context, candidates: nil)
@@ -31,9 +34,13 @@ public struct ClaudeRunner: Sendable {
 
     /// `candidates` exists for tests that need a tree with no `claude` in it. Production code
     /// always uses the fixed list.
-    init(context: ToolContext, candidates: [URL]?, program: Program = .claude) {
+    init(
+        context: ToolContext, candidates: [URL]?, program: Program = .claude,
+        lookAtFolder: @escaping @Sendable (URL) -> FileFacts.Lookup = { FileFacts.look($0) }
+    ) {
         self.context = context
         self.program = program
+        self.lookAtFolder = lookAtFolder
         self.candidates = candidates ?? ProgramCheck(context: context, program: program).searchPaths
     }
 
@@ -49,7 +56,7 @@ public struct ClaudeRunner: Sendable {
     public func locate() throws -> URL {
         guard let found = try firstTrusted() else {
             throw ToolError(
-                "The \(program.rawValue) program was not found in ~/.local/bin, /opt/homebrew/bin or /usr/local/bin.",
+                "The \(program.rawValue) program was not found in ~/.local/bin, /opt/homebrew/bin or /usr/local/bin. Install \(program == .claude ? "Claude Code" : program.rawValue), or link it into ~/.local/bin, then run this command again.",
                 code: .checkFailed)
         }
         return found
@@ -107,7 +114,7 @@ public struct ClaudeRunner: Sendable {
         let folder = (target.realPath as NSString).deletingLastPathComponent
         guard !homebrewFolders.contains(folder) else { return }
         let what = "its real target's folder `\(typed(folder))`"
-        switch FileFacts.look(URL(fileURLWithPath: folder)) {
+        switch lookAtFolder(URL(fileURLWithPath: folder)) {
         case .missing:
             throw ToolError(
                 uncheckedText(shown, .unknown(path: folder), what: what), code: .checkFailed)
@@ -151,16 +158,18 @@ public struct ClaudeRunner: Sendable {
     /// not owned by the user or root, is writable by group or others, or has an access list that
     /// lets another user or group change it or that cannot be read or checked.
     private func checkLocalBin(_ folder: URL, shown: String) throws {
-        let modeRefusal = ToolError(
-            "Refused \(shown): its folder must be owned by you or root and not writable by others.",
-            code: .checkFailed)
+        func modeRefusal(_ fix: String?) -> ToolError {
+            ToolError(Messages.programFolderRefused(shown, fix: fix), code: .checkFailed)
+        }
         switch FileFacts.look(folder) {
         case .missing:
-            throw modeRefusal
+            throw modeRefusal(nil)
         case .unchecked(let stop):
             throw ToolError(uncheckedText(shown, stop, ofFolder: true), code: .checkFailed)
         case .found(let facts):
-            guard facts.ownerIsUserOrRoot, !facts.writableByOthers else { throw modeRefusal }
+            guard facts.ownerIsUserOrRoot, !facts.writableByOthers else {
+                throw modeRefusal(facts.writableByOthers ? modeFix(facts) : nil)
+            }
             guard !facts.listLetsOthersChange else {
                 throw ToolError(
                     Messages.programFolderSharedByAccessList(shown, fix: clearFix(facts)),
@@ -190,16 +199,14 @@ public struct ClaudeRunner: Sendable {
         programCheck.uncheckedText(shown, stop, what: what)
     }
 
-    func clearCommand(_ path: String, ownerIsUser: Bool) -> String {
-        programCheck.clearCommand(path, ownerIsUser: ownerIsUser)
-    }
-
     var homeIdentity: FileFacts.Identity? { programCheck.homeIdentity }
 
     func typed(_ path: String) -> String { programCheck.typed(path) }
 
     /// Runs `claude` with `arguments`. A launch failure or a missing binary throws `check_failed`.
-    /// A timeout is reported in the output, with the child ended.
+    /// A timeout is reported in the output, with the child ended. Every call but the version
+    /// check may be renewing the sign-in, so it gets `ChildProcess.signInGrace` to end after the
+    /// terminate signal.
     public func run(
         arguments: [String],
         configDir: URL? = nil,
@@ -212,7 +219,9 @@ public struct ClaudeRunner: Sendable {
         try execute(
             arguments: arguments, configDir: configDir, timeout: timeout, outputCap: outputCap,
             passProxyEnv: passProxyEnv, workingDirectory: workingDirectory,
-            environment: environment, inheritInput: false, rawOutput: nil)
+            environment: environment, inheritInput: false, rawOutput: nil,
+            grace: arguments == EngineTable.ClaudeCommands.version
+                ? ChildProcess.terminateGrace : ChildProcess.signInGrace)
     }
 
     /// Runs `claude setup-token` in the person's own environment with the terminal's input, and
@@ -226,7 +235,7 @@ public struct ClaudeRunner: Sendable {
             arguments: EngineTable.ClaudeCommands.setupToken, configDir: nil, timeout: timeout,
             outputCap: 1_048_576,
             passProxyEnv: false, workingDirectory: nil, environment: .person, inheritInput: true,
-            rawOutput: rawOutput)
+            rawOutput: { rawOutput($0 + $1) })
     }
 
     /// Starts `claude` for a person with the terminal attached: standard input, output and error
@@ -249,13 +258,21 @@ public struct ClaudeRunner: Sendable {
             spec: spec, context: context, configDir: configDir)
         // Left unset, the three standard streams are the caller's own.
         do {
-            try proc.run()
+            try PersonsMask.around { try proc.run() }
         } catch {
-            throw ToolError("Could not start \(spec.program.rawValue).", code: .checkFailed)
+            throw ToolError(
+                Messages.couldNotStart(
+                    spec.program.rawValue, path: exe.path, reason: error.localizedDescription),
+                code: .checkFailed)
         }
         // The session runs in a group of its own, so it needs the terminal to set its mode.
         let terminal = TerminalForeground.begin(session: proc.processIdentifier)
         defer { terminal?.end() }
+        let stops = terminal.map { SessionStops.begin($0) }
+        defer { stops?.end() }
+        // With no terminal to hand over, the keys of the person's terminal are passed on instead.
+        let keys = terminal == nil ? SessionKeys.begin(session: proc.processIdentifier) : nil
+        defer { keys?.end() }
         proc.waitUntilExit()
         if proc.terminationReason == .uncaughtSignal { return 128 + proc.terminationStatus }
         return proc.terminationStatus
@@ -278,7 +295,7 @@ public struct ClaudeRunner: Sendable {
             arguments: EngineTable.ClaudeCommands.trustReport, configDir: configDir,
             timeout: timeout, outputCap: TrustForm.outputCap, passProxyEnv: passProxyEnv,
             workingDirectory: real, environment: .probe, inheritInput: false,
-            rawOutput: { raw = $0 })
+            rawOutput: { out, _ in raw = out })
         guard let found = TrustForm.report(output, raw: raw),
             TrustReport.Place(folder.path) == place
         else { return nil }
@@ -301,6 +318,7 @@ public struct ClaudeRunner: Sendable {
                 code: .checkFailed)
         }
         let exe = try locateToStart()
+        try Self.refuseNested(exe)
         let request = try TrustForm.request(folder: report.folder)
         guard TrustReport.Place(report.place.path) == report.place else {
             throw ToolError(
@@ -326,12 +344,27 @@ public struct ClaudeRunner: Sendable {
         ChildEnvironment.home(of: EngineTable.claude, folder: configDir, context: context)?.path
     }
 
+    /// Eight copies of the tool above this one is far beyond any real nesting, so a check that
+    /// would start `exe` below that many is a `claude` that starts the tool again.
+    static let nestingLimit = 8
+
+    /// Fails a check of the tool's own before it starts `exe` when `above` copies of the tool are
+    /// already above it. The chat that `run` starts never passes here.
+    static func refuseNested(
+        _ exe: URL, above: Int = ConsentCaller.agentBalancersAbove()
+    ) throws {
+        guard above >= nestingLimit else { return }
+        throw ToolError(Messages.startsAgentBalancerAgain(exe.path), code: .checkFailed)
+    }
+
     private func execute(
         arguments: [String], configDir: URL?, timeout: TimeInterval, outputCap: Int,
         passProxyEnv: Bool, workingDirectory: URL?, environment: LaunchEnvironment,
-        inheritInput: Bool, rawOutput: ((Data) -> Void)?
+        inheritInput: Bool, rawOutput: ((_ stdout: Data, _ stderr: Data) -> Void)?,
+        grace: TimeInterval = ChildProcess.terminateGrace
     ) throws -> RunOutput {
         let exe = try locateToStart()
+        try Self.refuseNested(exe)
         let env: [String: String]
         switch environment {
         case .probe:
@@ -346,7 +379,34 @@ public struct ClaudeRunner: Sendable {
         return try ChildProcess.run(
             executable: exe, program: "claude", arguments: arguments, environment: env,
             workingDirectory: workingDirectory ?? context.home, timeout: timeout,
-            outputCap: outputCap, inheritInput: inheritInput, rawOutput: rawOutput)
+            outputCap: outputCap, inheritInput: inheritInput, rawOutput: rawOutput, grace: grace)
+    }
+}
+
+/// The file mask the person had when the tool started. The tool works under 077, and a session it
+/// starts gets the person's mask back, so the files that session makes are as they would be
+/// without the tool.
+public enum PersonsMask {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var recorded: mode_t?
+
+    /// Keeps `mask`, the one `umask` returned when the tool set its own.
+    public static func record(_ mask: mode_t) {
+        lock.lock()
+        recorded = mask
+        lock.unlock()
+    }
+
+    /// Runs `body` under the person's mask, then puts the tool's own back. With no mask recorded,
+    /// as in a test that calls the runner directly, `body` runs as it is.
+    static func around<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        let persons = recorded
+        lock.unlock()
+        guard let persons else { return try body() }
+        let tool = umask(persons)
+        defer { umask(tool) }
+        return try body()
     }
 }
 
@@ -379,7 +439,7 @@ public enum ProbeForm {
         return args
     }
 
-    /// A probe that exits with an unknown-option complaint is `check_failed` with scrubbed text;
+    /// A probe that exits with an unknown-option complaint is `check_failed` with fixed words;
     /// the probe never falls back to normal mode silently.
     public static func failure(for output: RunOutput) -> Issue? {
         if output.timedOut {
@@ -389,9 +449,9 @@ public enum ProbeForm {
         if output.status != 0
             && (text.contains("unknown option") || text.contains("unknown argument"))
         {
-            let shown = String(output.stderr.prefix(200)).trimmingCharacters(
-                in: .whitespacesAndNewlines)
-            return Issue(.checkFailed, .error, "Check failed: \(shown)")
+            let age = text.contains("--safe-mode") ? " " + Messages.claudeTooOld : ""
+            return Issue(
+                .checkFailed, .error, "Check failed: claude reported an unknown option.\(age)")
         }
         return nil
     }
@@ -489,16 +549,14 @@ enum TrustForm {
     }
 
     /// The trusted value and the repository's main checkout, nil outside a repository. The scrubber
-    /// replaces a long folder name, so both come from `raw`, the standard output and then the
-    /// standard error as they were captured. Only standard output counts: all of it when nothing
-    /// follows it, else its whole lines, since a last one with no line break runs on into standard
-    /// error. The scrubber keeps every line break. The last line that is a report counts, as it does
-    /// for Claude Code's own editor extension. A run that says trusted and then fails contradicts
-    /// itself, so it gives no report.
+    /// replaces a long folder name, so both come from `raw`, the standard output as it was captured.
+    /// Only standard output counts, so a line on standard error is never a report, and a note there
+    /// does not hide one. The scrubber keeps every line break. The last line that is a report
+    /// counts, as it does for Claude Code's own editor extension. A run that says trusted and then
+    /// fails contradicts itself, so it gives no report.
     static func report(_ output: RunOutput, raw: Data) -> (trusted: Bool, root: URL?)? {
         guard !output.timedOut, !output.truncated else { return nil }
-        let own = output.stderr.isEmpty ? Int.max : output.stdout.utf8.count { $0 == 10 }
-        let reports = raw.split(separator: 10, omittingEmptySubsequences: false).prefix(own)
+        let reports = raw.split(separator: 10, omittingEmptySubsequences: false)
             .compactMap {
                 try? BoundedJSON.decode(Report.self, from: Data($0), using: JSONDecoder())
             }

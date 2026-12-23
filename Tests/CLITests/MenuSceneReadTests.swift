@@ -49,7 +49,8 @@ import Testing
         let body = try #require(AppSurfaceTests.block(after: "var body: some View", in: panel))
         for read in [
             "screen: model.controller.screen", "refreshState: model.controller.refreshState",
-            "actions: model.actions, heightChanged: heightChanged",
+            "refreshKept: model.controller.refreshKeptFailure", "actions: model.actions,",
+            "heightChanged: heightChanged",
         ] {
             #expect(body.contains(read), "\(read)")
         }

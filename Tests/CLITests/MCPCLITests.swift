@@ -547,6 +547,11 @@ final class ThreadCollected<Value: Sendable>: @unchecked Sendable {
         ] {
             #expect(printed.split(separator: "\n").contains(Substring(line)), "\(line)")
         }
+        // A folder account has its own list of servers, so the line is said to need one run each.
+        #expect(
+            printed.contains(
+                "# A folder account keeps its own list: run the line once more for each, with CLAUDE_CONFIG_DIR='<its folder>' in front."
+            ))
         #expect(TreeSnapshot.differences(before, TreeSnapshot.take(cli.home)).isEmpty)
         #expect(!FileManager.default.fileExists(atPath: cli.dataRoot.path))
     }

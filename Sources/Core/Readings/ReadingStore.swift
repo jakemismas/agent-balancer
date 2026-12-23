@@ -94,11 +94,22 @@ public struct ReadingStore: Sendable {
 
     /// `delete`, for a change that saves nothing when the delete throws: its text then also says
     /// that nothing was changed.
-    public func deleteBeforeChange(label: String) throws {
+    /// Returns a step that puts the deleted reading back, for a save that then fails; it returns
+    /// false when it could not, and never throws.
+    @discardableResult
+    public func deleteBeforeChange(label: String) throws -> () -> Bool {
+        let name = Layout.readingName(label)
+        let kept = (try? reader.read(folders: Layout.readingsFolders, name: name))
+            .flatMap { $0 }.flatMap { Self.reading(in: $0) == nil ? nil : $0 }
         do {
             try delete(label: label)
         } catch {
             throw ToolError.adding("Nothing was changed.", to: error)
+        }
+        return {
+            guard let kept else { return false }
+            return (try? self.writer.put(kept, folders: Layout.readingsFolders, name: name))
+                != nil
         }
     }
 
@@ -133,20 +144,42 @@ public struct ReadingStore: Sendable {
         try requireChangeable(labels: [label])
     }
 
+    /// The refusal of a reply with no 5-hour use while one is stored. It names the setting, which
+    /// a person may type at once; a pool account the tool decides is taken off the window without
+    /// it once the readings and a witness allow (`NoLimitDetection`). The status keeps the text,
+    /// so it holds no label, which a rename would make wrong.
+    static let noFiveHourText =
+        ProbeReader.noFiveHour
+        + " If the plan has no 5-hour limit, run `\(FiveHourSuggestion.command(label: "<label>"))` in Terminal."
+
     /// Merges a probe reading into the stored one and saves it. `callsHook` is true for a token
     /// account. A reading with no weekly use, or with no 5-hour use while one is stored, is refused
-    /// with `check_failed` and nothing is saved (docs/ARCHITECTURE.md section 6.2).
+    /// with `check_failed` and nothing is saved (docs/ARCHITECTURE.md section 6.2). When `noLimit`,
+    /// the account's setting, lists `five_hour`, the stored 5-hour window goes instead. So it does
+    /// when `auto` is given, the readings show a plan without the limit and another account still
+    /// shows a window; until then the reply is noted in the history as one more reading without
+    /// a window, and refused as before.
     @discardableResult
     public func record(
-        _ incoming: Reading, label: String, callsHook: Bool, fable: FableSettings, now: Date
+        _ incoming: Reading, label: String, callsHook: Bool, fable: FableSettings,
+        noLimit: [String]? = nil, auto: @autoclosure () -> NoLimitDetection.Auto? = nil,
+        now: Date
     ) throws -> Reading {
-        let stored = try load(label: label)
+        var stored = try load(label: label)
         // This is the one place a probe reading is saved, so the check holds for every caller.
         guard incoming.sevenDay != nil else {
             throw ToolError(ProbeReader.noWeekly, code: .checkFailed)
         }
         if stored?.fiveHour != nil && incoming.fiveHour == nil {
-            throw ToolError(ProbeReader.noFiveHour, code: .checkFailed)
+            guard
+                noLimit?.contains(WindowName.fiveHour) == true
+                    || auto().map({ NoLimitDetection.takesWindowOff(incoming, auto: $0, now: now) })
+                        == true
+            else {
+                throw ToolError(Self.noFiveHourText, code: .checkFailed)
+            }
+            // Out before the merge, which never drops a stored 5-hour window by itself.
+            stored?.windows[WindowName.fiveHour] = nil
         }
         let merged = ReadingMerge.merge(
             stored: stored, incoming: incoming, fableSettings: fable, now: now)
@@ -155,10 +188,28 @@ public struct ReadingStore: Sendable {
         return merged
     }
 
-    /// Notes when a Fable probe was tried, so the once-a-day limit holds when it fails.
-    public func noteFableAttempt(label: String, at time: Date) throws {
+    /// Notes when a plain probe that ran failed, beside the reading it did not replace, so the
+    /// next picks do not ask again at once.
+    public func noteFailedCheck(label: String, at time: Date) throws {
         guard var stored = try load(label: label) else { return }
-        stored.fableProbedAt = time
+        stored.plainFailedAt = time
         try save(stored, label: label)
     }
+
+    /// Notes when a Fable probe was tried and how it ended (`FableCheck`), so the once-a-day
+    /// limit holds when it fails.
+    public func noteFableAttempt(
+        label: String, at time: Date, check: String = FableCheck.failed
+    ) throws {
+        guard var stored = try load(label: label) else { return }
+        stored.fableProbedAt = time
+        stored.fableCheck = check
+        try save(stored, label: label)
+    }
+
+}
+
+extension Reading {
+    /// True when the plain check that ran after this reading was stored failed.
+    var checkFailedAfterRead: Bool { plainFailedAt.map { $0 > readAt } ?? false }
 }

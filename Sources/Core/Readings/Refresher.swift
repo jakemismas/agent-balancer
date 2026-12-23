@@ -9,17 +9,22 @@ public enum FableMode: Equatable, Sendable {
     case none
     /// A pick for Fable: as `daily`, and also when all-models use has risen by
     /// `fable.recheckAfterWeeklyRisePercent` since the Fable reading, or the Fable window has reset.
+    /// Never for an account that may take no Fable launch.
     case forPick
 }
 
 public enum RefreshStatus: Equatable, Sendable {
     /// A new reading was stored.
     case probed(Reading)
-    /// The stored reading is younger than `picker.maxReadingAgeMinutes`.
+    /// The stored reading is younger than `picker.maxReadingAgeMinutes`, and neither its
+    /// five-hour nor its weekly reset time has passed.
     case fresh(Reading)
     /// The account's lock stayed held until the deadline; the stored reading stands.
     case usedStored(Reading)
     case failed(Issue)
+    /// A folder account whose settings are not shared: no check started, because Claude Code
+    /// would run there with its own defaults. It is no failure, and the stored reading stands.
+    case notShared(FolderVerdict)
     /// A pick's deadline passed before this account's probe began, so nothing was read and
     /// nothing is observed; the stored reading, if any, stands.
     case notStarted
@@ -57,6 +62,11 @@ public struct AccountRefresh: Equatable, Sendable {
     /// For a token account, the stamp of the token file its probes ran with
     /// (`TokenPaths.Facts.stamp`), taken under the probe lock; nil when not known.
     public var tokenStamp: String? = nil
+    /// When a plain probe that ran and failed began, so the status can tell it from a reading
+    /// stored after.
+    public var failedAt: Date? = nil
+    /// When a Fable probe that failed began, dated as `failedAt` is.
+    public var fableFailedAt: Date? = nil
 
     public var failed: Bool {
         if case .failed = status { return true }
@@ -134,6 +144,10 @@ public struct Refresher: Sendable {
     public var lockWaitSeconds: TimeInterval
     /// The time source. Tests replace it.
     public var clock: @Sendable () -> Date = { Date() }
+    /// Seconds the Mac has been awake. Unlike the clock it stands still in sleep. Tests replace it.
+    public var awakeTime: @Sendable () -> TimeInterval = {
+        Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
+    }
     /// The newest time the tool recorded before this refresher's probes began
     /// (`Upkeep.newestRecorded`), which the probe folder cleanup judges ages by.
     public var recorded: Date?
@@ -145,6 +159,9 @@ public struct Refresher: Sendable {
     private let writer: NoFollowWriter
 
     static let fableInterval: TimeInterval = 86_400
+
+    /// The seconds a caller waits for an account's lock between two looks at its stored reading.
+    static let lockWaitSlice: TimeInterval = 1
 
     /// The most probes one refresh runs at once (docs/ARCHITECTURE.md section 6.4). Each probe is
     /// a `claude` process, so a long account list must not start them all together.
@@ -174,13 +191,13 @@ public struct Refresher: Sendable {
     /// reported `check_failed`; one whose probe has not begun, still waiting for a thread or for
     /// its lock, is `notStarted`; one whose Fable probe is running is reported by its plain step,
     /// a fresh reading or a finished plain probe. A running probe is left to end on its own, and
-    /// `watch` takes its result when it ends. `forced` names labels probed even when their
-    /// reading is fresh. `reprobe` names labels where a probe's rejection of the sign-in stands,
-    /// each with the time the status counts as the latest stored reading it saw
+    /// `watch` takes its result when it ends. A young reading whose five-hour or weekly reset time
+    /// has passed is probed again too. `reprobe` names labels where a probe's rejection of the
+    /// sign-in stands, each with the time the status counts as the latest stored reading it saw
     /// (`StatusBuilder.probeRejection`): such an account is probed even when its reading is
     /// fresh, but not once a newer one is stored, which only a probe that worked can do.
     public func refresh(
-        accounts: [Account], force: Bool, forced: Set<String> = [], fable: FableMode = .daily,
+        accounts: [Account], force: Bool, fable: FableMode = .daily,
         deadline: TimeInterval? = nil, reprobe: [String: Date] = [:], watch: RefreshWatch? = nil
     ) -> [AccountRefresh] {
         let results = Results()
@@ -197,7 +214,7 @@ public struct Refresher: Sendable {
                     results.set(
                         index,
                         refresh(
-                            account: account, force: force || forced.contains(account.label),
+                            account: account, force: force,
                             fable: fable, rejectedAt: reprobe[account.label],
                             begin: { begun.begin(index) },
                             report: {
@@ -311,10 +328,18 @@ public struct Refresher: Sendable {
         begin: () -> Bool, report: (AccountRefresh) -> Void,
         finish: (AccountRefresh) -> Bool
     ) -> AccountRefresh {
+        // A Fable pick skips an account that may take no Fable launch, so its probe buys nothing.
+        let mode = mode == .forPick && !account.fableLaunchesAllowed ? FableMode.none : mode
         // A stored reading newer than the time the status counts as the latest one it saw came
         // from a probe that worked since, so the freshness rule holds again.
         func probeAgain(_ stored: Reading) -> Bool {
             rejectedAt.map { stored.readAt <= $0 } ?? false
+        }
+        let maxAge = config.picker.maxReadingAgeMinutes
+        // Asked again once the lock is held, so callers that waited share the first one's probe.
+        func current(_ stored: Reading, at now: Date) -> Bool {
+            !force && stored.isFresh(now: now, maxAgeMinutes: maxAge)
+                && !PickService.windowReset(stored, now: now) && !probeAgain(stored)
         }
         let duplicate = DuplicateBox()
         let store = storeWithDuplicateCheck(into: duplicate)
@@ -331,21 +356,49 @@ public struct Refresher: Sendable {
         } catch {
             return failed(Issue(.checkFailed, .error, "Check failed: the account is not ready."))
         }
+        // Claude Code in a folder without the shared settings runs with its own defaults, which
+        // may delete old chats, so no check starts there.
+        if account.kind == Kind.folder {
+            let verdict = Verifier.linkFacts(context: context, label: account.label).verdict
+            if verdict != .ok {
+                return AccountRefresh(
+                    label: account.label, status: .notShared(verdict), fable: .notRun)
+            }
+        }
 
-        let maxAge = config.picker.maxReadingAgeMinutes
+        let hadFolder = FileManager.default.fileExists(atPath: context.dataRoot.path)
         do {
             var now = clock()
             let early = try store.load(label: account.label)
-            if !force, let early, early.isFresh(now: now, maxAgeMinutes: maxAge),
-                !fableDue(early, now: now, mode: mode), !probeAgain(early)
-            {
+            if let early, current(early, at: now), !fableDue(early, now: now, mode: mode) {
                 return AccountRefresh(label: account.label, status: .fresh(early), fable: .notRun)
             }
-            guard
-                let lock = try writer.acquireLock(
+            // The holder may save a reading while it goes on to a Fable probe, so the wait looks
+            // at the stored one between slices.
+            // Awake time, so a clock that is set or a sleep of the Mac never stretches or cuts it.
+            let waitEnds = awakeTime() + max(0, lockWaitSeconds)
+            var held: FileLock?
+            while held == nil {
+                // The lock makes its folder when it is missing, so an uninstall that removed the
+                // data folder meanwhile must stop the check first.
+                guard Self.dataFolderHolds(hadFolder: hadFolder, context: context) else {
+                    return AccountRefresh(label: account.label, status: .notStarted, fable: .notRun)
+                }
+                let slice = min(Self.lockWaitSlice, max(0, waitEnds - awakeTime()))
+                held = try writer.acquireLock(
                     folders: Layout.locksFolders, name: Layout.lockName(account.label),
-                    wait: lockWaitSeconds)
-            else {
+                    wait: slice)
+                if held != nil || awakeTime() >= waitEnds { break }
+                let at = clock()
+                if let newer = try store.load(label: account.label), current(newer, at: at),
+                    !fableDue(newer, now: at, mode: mode),
+                    Self.registryStillHolds(account, context: context)
+                {
+                    return AccountRefresh(
+                        label: account.label, status: .fresh(newer), fable: .notRun)
+                }
+            }
+            guard let lock = held else {
                 if let early {
                     return AccountRefresh(
                         label: account.label, status: .usedStored(early), fable: .notRun)
@@ -369,37 +422,65 @@ public struct Refresher: Sendable {
             now = clock()
             var stored = try store.load(label: account.label)
             var status: RefreshStatus
-            if !force, let current = stored, current.isFresh(now: now, maxAgeMinutes: maxAge),
-                !probeAgain(current)
+            var plainFailedAt: Date?
+            if let stored, current(stored, at: now) {
+                status = .fresh(stored)
+            } else if let stored, !force, mode != .daily,
+                stored.plainFailedAt != early?.plainFailedAt,
+                PickService.failedRecently(stored, now: now)
             {
-                status = .fresh(current)
+                // A probe that failed while this pick waited is not repeated by every waiter, an
+                // early probe asked for or not.
+                return AccountRefresh(
+                    label: account.label, status: .usedStored(stored), fable: .notRun,
+                    duplicate: duplicate.value)
             } else {
                 guard begin() else {
                     return AccountRefresh(label: account.label, status: .notStarted, fable: .notRun)
                 }
-                switch runProbe(account: account, probe: probe, fable: false) {
+                let probeBegan = clock()
+                var checkedAfter: Date?
+                switch runProbe(
+                    account: account, probe: probe, fable: false,
+                    identityFailedAt: { checkedAfter = $0 })
+                {
                 case .failed(let issue):
                     status = .failed(issue)
+                    // Dated when the probe began, as a check is, so the two order the same way,
+                    // unless the check after the probe found it, which saw the account then.
+                    plainFailedAt = checkedAfter ?? probeBegan
+                    try? store.noteFailedCheck(label: account.label, at: clock())
                     keepRejection(issue, of: account, tokenStamp: stamp)
                 case .reading(var reading):
                     reading.tokenStamp = stamp
                     // The clock read that dated the reading decides its merge: a later read, set
                     // back, would keep a passed reset time under a reading dated after it.
-                    let merged = try store.record(
-                        reading, label: account.label, callsHook: probe.callsAfterProbeHook,
-                        fable: config.fable, now: reading.readAt)
-                    stored = merged
-                    status = .probed(merged)
+                    do {
+                        let merged = try store.record(
+                            reading, label: account.label, callsHook: probe.callsAfterProbeHook,
+                            fable: config.fable, noLimit: account.noLimit,
+                            auto: NoLimitDetection.auto(
+                                for: account, config: config, store: store, context: context),
+                            now: reading.readAt)
+                        stored = merged
+                        status = .probed(merged)
+                    } catch let error as ToolError where error.code == .checkFailed {
+                        // A reply the store refuses is a failed check like any other, so the
+                        // next pick does not probe this account again at once.
+                        status = .failed(Issue(.checkFailed, .error, error.message))
+                        let failedAt = clock()
+                        plainFailedAt = failedAt
+                        try? store.noteFailedCheck(label: account.label, at: failedAt)
+                    }
                 }
             }
 
             var fableStatus = FableRefreshStatus.notRun
+            var fableFailedAt: Date?
             var plainFailed = false
             if case .failed = status { plainFailed = true }
             now = clock()
-            if !plainFailed, let current = stored,
-                fableDue(current, now: now, mode: mode)
-            {
+            if !plainFailed, let stored, fableDue(stored, now: now, mode: mode) {
                 let plain = AccountRefresh(
                     label: account.label, status: status, fable: .notRun,
                     duplicate: duplicate.value, tokenStamp: stamp)
@@ -407,9 +488,15 @@ public struct Refresher: Sendable {
                 report(plain)
                 guard begin() else { return plain }
                 let tried = now
-                switch runProbe(account: account, probe: probe, fable: true) {
+                var fableCheckedAfter: Date?
+                switch runProbe(
+                    account: account, probe: probe, fable: true,
+                    identityFailedAt: { fableCheckedAfter = $0 })
+                {
                 case .failed(let issue):
                     fableStatus = .failed(issue)
+                    // Dated as a plain probe is, so a sign-in check orders against it by its start.
+                    fableFailedAt = fableCheckedAfter ?? tried
                     keepRejection(issue, of: account, tokenStamp: stamp)
                 case .reading(var reading):
                     reading.tokenStamp = stamp
@@ -419,22 +506,30 @@ public struct Refresher: Sendable {
                     do {
                         try store.record(
                             reading, label: account.label, callsHook: probe.callsAfterProbeHook,
-                            fable: config.fable, now: reading.readAt)
+                            fable: config.fable, noLimit: account.noLimit,
+                            auto: NoLimitDetection.auto(
+                                for: account, config: config, store: store, context: context),
+                            now: reading.readAt)
                         fableStatus = .probed
                     } catch let error as ToolError where error.code == .checkFailed {
                         fableStatus = .failed(Issue(.checkFailed, .error, error.message))
                     }
                 }
-                let result = AccountRefresh(
+                var result = AccountRefresh(
                     label: account.label, status: status, fable: fableStatus,
                     duplicate: duplicate.value, tokenStamp: stamp)
+                result.fableFailedAt = fableFailedAt
                 // Counted once its result is taken, so one cut off unheard is not put off a day.
-                if finish(result) { try? store.noteFableAttempt(label: account.label, at: tried) }
+                if finish(result) {
+                    try? store.noteFableAttempt(
+                        label: account.label, at: tried, check: Self.fableCheck(of: fableStatus))
+                }
                 return result
             }
-            let result = AccountRefresh(
+            var result = AccountRefresh(
                 label: account.label, status: status, fable: fableStatus,
                 duplicate: duplicate.value, tokenStamp: stamp)
+            result.failedAt = plainFailedAt
             // Heard before the lock is let go, so no later probe of the account comes first.
             _ = finish(result)
             return result
@@ -442,6 +537,20 @@ public struct Refresher: Sendable {
             return failed(Issue(error.code ?? .checkFailed, .error, error.message))
         } catch {
             return failed(Issue(.checkFailed, .error, "Check failed: a file could not be used."))
+        }
+    }
+
+    /// How a Fable probe ended, as `Reading.fableCheck` keeps it. A reply counts as the answer of
+    /// the day even when it named no Fable window, and only a failure that names usage credits or
+    /// the plan keeps the account out of Fable launches.
+    static func fableCheck(of status: FableRefreshStatus) -> String {
+        switch status {
+        case .probed: return FableCheck.worked
+        case .failed(let issue):
+            let refused = [ProbeReader.usageCredits, ProbeReader.planRefused]
+            return refused.contains { issue.text.hasPrefix($0) }
+                ? FableCheck.refused : FableCheck.failed
+        case .notRun: return FableCheck.failed
         }
     }
 
@@ -471,8 +580,19 @@ public struct Refresher: Sendable {
             .file(Layout.readingsFolders, Layout.readingName(account.label), [.read, .replace]),
             .file(Layout.logsFolders, Layout.logName, [.append]),
         ]
+        // A reply without the window an account had is noted in its history.
+        if account.role == Role.pool, account.toolDecidesNoLimit {
+            targets += [
+                .file(Layout.locksFolders, StatusBuilder.lockName, [.lock]),
+                .folder(ReadingHistory.folders, [.create]),
+                .file(
+                    ReadingHistory.folders, ReadingHistory.fileName(account.label),
+                    [.read, .replace, .append], readLimit: ReadingHistory.readLimit),
+                .file(Layout.stateFolders, StatusBuilder.currentName, [.read]),
+            ]
+        }
         if account.kind == Kind.token {
-            targets.append(.folder(TokenPaths.folders, [.open]))
+            targets.append(TokenPaths.openTarget)
             targets += StatusBuilder.tokenRecordTargets
         } else if account.kind == Kind.folder {
             targets.append(.folder(FolderPaths.folders(label: account.label), [.open]))
@@ -488,8 +608,10 @@ public struct Refresher: Sendable {
     }
 
     /// A Fable probe runs when `fable.probe` is on, a reading is stored and the last Fable probe
-    /// was more than a day ago, or its time went with an early reset of the week. `--force` does
-    /// not lift this limit, because a Fable probe costs cents rather than fractions of one.
+    /// was more than a day ago, or its time went with an early reset of the week, or a held low
+    /// Fable reply is 5 minutes old. A pick also asks again 10 minutes after a try when the Fable
+    /// reading is a day old. `--force` does not lift this limit, because a Fable probe costs cents
+    /// rather than fractions of one.
     func fableDue(_ stored: Reading, now: Date) -> Bool {
         fableDue(stored, now: now, mode: .daily)
     }
@@ -503,9 +625,24 @@ public struct Refresher: Sendable {
         // A time ahead of the clock would otherwise block the probe until that time.
         if last > now.addingTimeInterval(60) { return true }
         if now.timeIntervalSince(last) >= Self.fableInterval { return true }
-        guard mode == .forPick, now.timeIntervalSince(last) >= Self.fableRiseCooldown,
-            let fable = stored.fable, fable.source == ReadingSource.probe
-        else { return false }
+        // The first low Fable reply is held, so one more probe after the gap confirms or drops it.
+        if let low = stored.fable?.lowerSince, low >= last,
+            now.timeIntervalSince(low) >= ReadingMerge.earlyResetGap
+        {
+            return true
+        }
+        guard mode == .forPick, now.timeIntervalSince(last) >= Self.fableRiseCooldown else {
+            return false
+        }
+        // A pick refuses a Fable reading a day old, so a failed try of the day must not hold it.
+        // A check that worked and named no Fable window is the answer of that day, and a plan that
+        // refused it is asked again only the next day.
+        let read = stored.fable?.readAt
+        if read.map({ now.timeIntervalSince($0) >= Self.fableInterval }) ?? true {
+            if stored.fable?.lowerSince != nil { return true }
+            return stored.fableCheck != FableCheck.worked && stored.fableCheck != FableCheck.refused
+        }
+        guard let fable = stored.fable, fable.source == ReadingSource.probe else { return false }
         if let reset = fable.resetsAt, reset <= now { return true }
         if let weekly = stored.sevenDay?.usedPercent, let at = fable.weeklyUsedPercentAtRead,
             weekly - at >= Double(config.fable.recheckAfterWeeklyRisePercent)
@@ -513,6 +650,17 @@ public struct Refresher: Sendable {
             return true
         }
         return false
+    }
+
+    /// True once the account's last day (`endsAt`) is over, by the one rule a pick uses.
+    public static func hasEnded(_ account: Account, now: Date) -> Bool {
+        Picker.endsAtEnd(account.endsAt).map { now >= $0 } ?? false
+    }
+
+    /// False when the data folder was there at the start of a check and is gone now. Every lock of
+    /// a check makes its folder when it is missing, so each reader asks this before it takes one.
+    static func dataFolderHolds(hadFolder: Bool, context: ToolContext) -> Bool {
+        !hadFolder || FileManager.default.fileExists(atPath: context.dataRoot.path)
     }
 
     /// False when a saved registry no longer holds `account` under its label: the same account
@@ -551,15 +699,18 @@ public struct Refresher: Sendable {
 
     /// A probe bound to the account's sign-in: it is checked just before the probe and again after
     /// it, and a reading made while the sign-in was another account's is dropped.
-    private func runProbe(account: Account, probe: ProbeContext, fable: Bool)
-        -> ProbeReadResult
-    {
+    private func runProbe(
+        account: Account, probe: ProbeContext, fable: Bool,
+        identityFailedAt: (Date) -> Void = { _ in }
+    ) -> ProbeReadResult {
         if let issue = Self.identityIssue(account: account, runner: runner, now: clock()) {
             return .failed(issue)
         }
         let result = runProbeUnchecked(account: account, probe: probe, fable: fable)
         guard case .reading = result else { return result }
-        if let issue = Self.identityIssue(account: account, runner: runner, now: clock()) {
+        let checkedAt = clock()
+        if let issue = Self.identityIssue(account: account, runner: runner, now: checkedAt) {
+            identityFailedAt(checkedAt)
             return .failed(issue)
         }
         return result
@@ -592,6 +743,8 @@ public struct Refresher: Sendable {
         let arguments = provider.probeArguments(
             fable: fable, config: config, extra: probe.extraArguments)
         let output: RunOutput
+        let startedAt = clock()
+        let awakeAtStart = awakeTime()
         do {
             output = try runner.run(
                 arguments: arguments, configDir: probe.configDir, timeout: Double(timeout),
@@ -602,8 +755,26 @@ public struct Refresher: Sendable {
         } catch {
             return .failed(Issue(.checkFailed, .error, "Check failed: claude could not run."))
         }
-        return provider.probeResult(output, readAt: clock())
+        // The uptime stops while the Mac sleeps, so a wall clock far ahead of it dates the answer
+        // at the wake, hours after `claude` gave it.
+        let ran = awakeTime() - awakeAtStart
+        var readAt = clock()
+        if readAt.timeIntervalSince(startedAt) > ran + Self.sleepSlack {
+            readAt = startedAt.addingTimeInterval(max(0, ran))
+        }
+        let result = provider.probeResult(output, readAt: readAt)
+        // A token or folder account signs in again through `login`, which the reader cannot name.
+        if account.kind != Kind.login, case .failed(let issue) = result,
+            issue.code == .loginRejected
+        {
+            return .failed(
+                Issue(issue.code, issue.severity, Messages.folderLoginRejected(account.label)))
+        }
+        return result
     }
+
+    /// Seconds the wall clock may run ahead of the awake time before a probe counts as slept through.
+    static let sleepSlack: TimeInterval = 60
 }
 
 /// The time a command that the menu app runs may spend on its sign-in checks, shorter than the
@@ -611,15 +782,32 @@ public struct Refresher: Sendable {
 /// holds for every child the checks start (`ChildDeadline`), whatever time each asks for.
 public enum CommandDeadline {
     /// The app ends `refresh` at 300 seconds. 60 seconds stay for the status rebuild and the
-    /// plan records after the checks.
+    /// plan records after the checks: 240 + 20 + 2 + 2 + 30 = 294, and no check starts with
+    /// `signInStartLeaving` seconds or less of the window left.
     public static let refreshSignInSeconds: TimeInterval = 240
-    /// The app ends `signin-check` at 120 seconds.
-    public static let signInCheckSeconds: TimeInterval = 90
+    /// The app ends `signin-check` at 120 seconds. After this window a check that is still
+    /// running gets `ChildProcess.signInGrace` and the kill wait to end, then the status rebuild
+    /// waits up to `StatusBuilder.lockWaitSeconds` for its lock: 55 + 20 + 2 + 2 + 30 = 109.
+    public static let signInCheckSeconds: TimeInterval = 55
+    /// The least time a sign-in check needs to be left when it starts: it may renew the sign-in,
+    /// which takes up to 30 seconds.
+    public static let signInStartLeaving: TimeInterval = 30
     /// A test may shorten a bound, never lengthen it. A release build reads neither variable.
     #if DEBUG
         static let shortenName = "AGENT_BALANCER_TEST_DEADLINE_SECONDS"
         static let statusLockName = "AGENT_BALANCER_TEST_STATUS_LOCK_SECONDS"
+        static let pickSpentName = "AGENT_BALANCER_TEST_PICK_SPENT_SECONDS"
     #endif
+
+    /// Seconds a test adds to what a pick has spent, to reach the end of the 90 seconds at once.
+    /// A release build adds none.
+    static func pickSpentHead(_ context: ToolContext) -> TimeInterval {
+        #if DEBUG
+            return context.ambient[pickSpentName].flatMap(Double.init).map { max(0, $0) } ?? 0
+        #else
+            return 0
+        #endif
+    }
 
     /// The end of a sign-in phase of `seconds` that began at `started`.
     public static func end(
@@ -630,6 +818,16 @@ public enum CommandDeadline {
         #else
             return started.addingTimeInterval(seconds)
         #endif
+    }
+
+    /// The last moment a check may start in a phase of `seconds` that began at `started`, so that
+    /// `leaving` seconds of it are left. A test that shortens the phase shortens `leaving` by the
+    /// same share.
+    public static func lastStart(
+        context: ToolContext, started: Date, seconds: TimeInterval, leaving: TimeInterval
+    ) -> Date {
+        let end = end(context: context, started: started, seconds: seconds)
+        return end.addingTimeInterval(-leaving * end.timeIntervalSince(started) / seconds)
     }
 
     /// How long a status rebuild waits for the history lock.

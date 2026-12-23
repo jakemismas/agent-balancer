@@ -143,7 +143,7 @@ import Testing
         let captions = [
             "hero": "*The menu with three made-up accounts.*",
             "manage-tokens":
-                "*Manage accounts shows the `agent-balancer` command behind each change.*",
+                "*A token account: its usage, sign-in and end date.*",
             "manage-folders": "*A folder account: its own folder, linked to your shared settings.*",
             "menu": "*A weekly limit and a rejected sign-in: the pick skips both.*",
         ]
@@ -164,18 +164,58 @@ import Testing
         #expect(readme.hasSuffix(last + "\n"))
     }
 
-    /// How it works is three bullets and nothing else.
-    @Test func howItWorksIsThreeBullets() throws {
-        let section = try Self.section("How it works", of: Self.read("README.md"))
+    /// What is wrong with a "How it works" section: it is three bullets and nothing else, so a
+    /// list item behind a tab or another marker, and an HTML list, count as points too.
+    static func bulletProblems(_ section: String) -> [String] {
         let lines = section.split(separator: "\n").filter {
             !$0.trimmingCharacters(in: .whitespaces).isEmpty
         }
-        #expect(lines.filter { $0.hasPrefix("- ") }.count == 3)
-        // A nested bullet or an ordered item is a point too.
-        #expect(
-            lines.filter { $0.prefixMatch(of: /\s*([-*+]|[0-9]+[.)])[ ]/) != nil }.count == 3,
-            "\(lines)")
-        #expect(lines.allSatisfy { $0.hasPrefix("- ") || $0.hasPrefix("  ") }, "\(lines)")
+        var problems: [String] = []
+        let items = lines.filter {
+            $0.range(of: #"^\s*([-*+]|[0-9]+[.)])[ \t]"#, options: .regularExpression) != nil
+        }
+        if lines.filter({ $0.hasPrefix("- ") }).count != 3 { problems.append("not three bullets") }
+        if items.count != 3 { problems.append("\(items.count) list items") }
+        if !lines.allSatisfy({ $0.hasPrefix("- ") || $0.hasPrefix("  ") || $0.hasPrefix("\t") }) {
+            problems.append("a line that is no bullet and no continuation")
+        }
+        if section.range(of: "<(ul|ol|li)[ >/]", options: [.regularExpression, .caseInsensitive])
+            != nil
+        {
+            problems.append("an HTML list")
+        }
+        return problems
+    }
+
+    /// How it works is three bullets and nothing else.
+    @Test func howItWorksIsThreeBullets() throws {
+        let section = try Self.section("How it works", of: Self.read("README.md"))
+        #expect(Self.bulletProblems(section) == [])
+    }
+
+    /// The check sees a list item behind a tab, a marker followed by a tab and an HTML list.
+    @Test func theBulletCheckSeesATabAndAnHTMLList() {
+        let three = "- one\n  more of one\n- two\n- three\n"
+        #expect(Self.bulletProblems(three) == [])
+        #expect(Self.bulletProblems(three + "\t- four\n") != [])
+        #expect(Self.bulletProblems(three + "-\tfour\n") != [])
+        #expect(Self.bulletProblems(three + "\t1. four\n") != [])
+        #expect(Self.bulletProblems(three + "<ul><li>four</li></ul>\n") != [])
+        #expect(Self.bulletProblems("- one\n- two\n<ul><li>three</li></ul>\n") != [])
+    }
+
+    /// The sentences of a FAQ answer without its last full stop. A sentence ends at a stop, a
+    /// question mark or an exclamation mark, behind any closing quote or bracket, and a space.
+    static func sentenceCount(_ answer: String) -> Int {
+        let body = answer.hasSuffix(".") ? String(answer.dropLast()) : answer
+        return body.matches(of: /[.?!]["'\u{201D}\u{2019})\]]*\s/).count + 1
+    }
+
+    @Test func theSentenceCounterSeesASentenceThatEndsInsideAClosingQuote() {
+        #expect(Self.sentenceCount("It is one sentence.") == 1)
+        #expect(Self.sentenceCount("It is one. And two.") == 2)
+        #expect(Self.sentenceCount("Say \"stop.\" Then it ends. Then more.") == 3)
+        #expect(Self.sentenceCount("Is it (really?) so! Yes.") == 3)
     }
 
     /// The quick start installs from the real tap with commands that work when copied, opens the
@@ -187,11 +227,12 @@ import Testing
             "`AgentBalancerBar.zip`", Self.trustReason, "   brew tap jakemismas/tap\n",
             "   brew trust --formula jakemismas/tap/agent-balancer\n",
             "   brew install jakemismas/tap/agent-balancer\n",
-            "   gh release download --repo jakemismas/agent-balancer --pattern AgentBalancerBar.zip\n",
+            "   gh release download --repo jakemismas/agent-balancer --pattern AgentBalancerBar.zip --clobber\n",
             "   gh attestation verify AgentBalancerBar.zip --repo jakemismas/agent-balancer\n",
             "`AgentBalancerBar.app` to Applications", "[four steps](docs/GUIDE.md#install)",
             "`agent-balancer login <label>` opens the browser",
-            "agent-balancer init --label main\n", "agent-balancer add personal\n",
+            "agent-balancer init --label main\n", "agent-balancer refresh\n",
+            "agent-balancer add personal\n",
             "agent-balancer login personal\n", "agent-balancer config set-main main\n",
             "agent-balancer refresh\n", "```text\n   $ agent-balancer status --cached\n",
             "next for fable: lab\n", "`agent-balancer run personal`", "$(brew --prefix)",
@@ -241,7 +282,7 @@ import Testing
                 entry.firstMatch(of: /^\*\*[^*]+\?\*\* (.+)$/).map { String($0.output.1) },
                 "\(entry)")
             #expect(answer.hasSuffix("."), "\(entry)")
-            #expect(answer.dropLast().split(separator: /[.?!]\s/).count <= 2, "\(entry)")
+            #expect(Self.sentenceCount(answer) <= 2, "\(entry)")
         }
         let words = Self.flat(pitch + " " + faq)
         for phrase in [
@@ -292,19 +333,42 @@ import Testing
         #expect(quick.contains("where `claude` must be, privacy and limits"))
     }
 
+    /// The first `refresh` follows `init`, so `login` can compare the new account's reset times with
+    /// a reading that is there.
+    @Test func theFirstRefreshComesBeforeTheFirstLogin() throws {
+        let quick = try Self.section("Quick start", of: Self.read("README.md"))
+        let refresh = try #require(quick.range(of: "agent-balancer refresh\n"))
+        let login = try #require(quick.range(of: "agent-balancer login personal\n"))
+        #expect(refresh.lowerBound < login.lowerBound)
+    }
+
+    @Test func theDownloadReplacesAnOldZipOfTheSameName() throws {
+        let quick = try Self.section("Quick start", of: Self.read("README.md"))
+        let line = try #require(
+            quick.split(separator: "\n").first { $0.contains("gh release download") })
+        #expect(line.contains("--clobber"))
+    }
+
     /// Under four minutes at 238 words a minute, the published mean silent reading rate for English
-    /// non-fiction (Brysbaert 2019); code blocks are left out because they are copied, not read.
+    /// non-fiction (Brysbaert 2019). The count leaves out every fenced block: the install, setup
+    /// and command blocks and the settings sample are copied, not read, and the one `text` block
+    /// is a sample of the status output that a reader looks over and does not read word by word.
     @Test func theReadmeReadsInUnderFourMinutes() throws {
         var prose: [Substring] = []
         var fence = false
+        var opening: [String] = []
         for line in try Self.read("README.md").split(separator: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
                 fence.toggle()
+                if fence { opening.append(String(trimmed.dropFirst(3))) }
                 continue
             }
             if !fence { prose.append(line) }
         }
+        // The comment above names exactly these kinds of block.
+        #expect(opening.filter { $0 == "text" }.count == 1, "\(opening)")
+        #expect(opening.filter { $0 != "text" }.allSatisfy { ["", "json", "sh"].contains($0) })
         let words = prose.joined(separator: " ").replacing(/<[^>]*>/, with: " ")
             .split(whereSeparator: \.isWhitespace)
         #expect(words.count < 4 * 238, "\(words.count) words")
@@ -333,7 +397,8 @@ import Testing
             "Never sign a different account into a folder that already has chats",
             "Add a new folder for the new account instead",
             "[preserved thinking](\(Self.thinkingPage))", "skills folder",
-            "If `~/.claude/skills` did not exist when you ran `agent-balancer link`, run `agent-balancer link --repair <label>` for each folder account; until then `agent-balancer pick` skips it.",
+            "If the default folder had no `CLAUDE.md` file, skills folder, agents folder or commands folder when you ran `agent-balancer link`, and you make one later, every linked folder account stops",
+            "run `agent-balancer link --repair <label>` in your own terminal, or press Repair on its panel in Manage accounts. Until then `agent-balancer pick` skips it",
         ] {
             #expect(text.contains(phrase), "\(phrase)")
         }
@@ -390,8 +455,10 @@ import Testing
                 (
                     "Quick start",
                     [
-                        "macOS 14 or later on Apple silicon", "Claude Code signed in",
-                        "the GitHub CLI (signed in for the check)",
+                        "macOS 14 or later on Apple silicon",
+                        "Claude Code 2.1.169 or later signed in (2.1.268 for a folder account)",
+                        "Homebrew, the GitHub CLI (signed in for the check)",
+                        "letters, digits, dots, hyphens and underscores",
                         "two or more Claude accounts", "brew install jakemismas/tap/agent-balancer",
                         "gh attestation verify", "--repo jakemismas/agent-balancer",
                         "Unzip it and drag", "to Applications",
@@ -416,6 +483,19 @@ import Testing
             [
                 ("Install", ["Open Anyway", "after each upgrade"]),
                 (
+                    "First five minutes",
+                    [
+                        "If your shell sets CLAUDE_CONFIG_DIR, `claude` uses that folder and `agent-balancer init` reads only `~/.claude`"
+                    ]
+                ),
+                (
+                    "Limits",
+                    [
+                        "A home folder whose path holds a character other than letters, digits, dots, hyphens and underscores",
+                        "typed picks and folder accounts do not work there",
+                    ]
+                ),
+                (
                     "How it picks",
                     [
                         "A login or folder account is in error, for example, when a sign-in check finds it signed out",
@@ -429,6 +509,22 @@ import Testing
                     [
                         // The version of the recorded report, not one this release stands for.
                         "In Claude Code 2.1.341, that report gives a range, \"Sign-in ends: between <date> and <date>\","
+                    ]
+                ),
+                (
+                    "How it picks",
+                    [
+                        "The tool refuses to accept a plan for a chat that it can recognize",
+                        "It cannot stop a chat with shell access that works around this on purpose",
+                    ]
+                ),
+                (
+                    "Settings",
+                    [
+                        "set HTTPS_PROXY in the env block of `~/.claude/settings.json`",
+                        "`probe.passProxyEnv`",
+                        "The tool does not pass the proxy names of your shell to its sign-in check",
+                        "No run of this tool has shown whether a usage check that runs with safe mode applies that env block",
                     ]
                 ),
                 (
@@ -477,6 +573,13 @@ import Testing
                     ]
                 ),
                 (
+                    "First five minutes",
+                    [
+                        "run `agent-balancer config set <label> ends YYYY-MM-DD` or",
+                        "`agent-balancer config set <label> ending-soon true`, or use the Ends choice in Manage accounts.",
+                    ]
+                ),
+                (
                     "Uninstall",
                     [
                         "Account folders stay, with the chats in them, and so do their logins",
@@ -490,14 +593,18 @@ import Testing
         let uninstall = try Self.section("Uninstall", of: guide)
         let miss = Self.outOfOrder(
             [
-                "`agent-balancer uninstall`", "turn off Open at login", "Drag the app to the Trash",
-                "`brew uninstall agent-balancer`",
+                "`claude mcp remove --scope user agent-balancer`", "[mcp_servers.agent-balancer]",
+                "~/.claude/skills/agent-balancer", "turn off Open at login",
+                "choose Quit agent-balancer", "`agent-balancer uninstall`",
+                "Drag the app to the Trash", "`brew uninstall agent-balancer`",
             ], in: uninstall)
         #expect(miss == nil, "\(miss ?? "")")
+        #expect(Self.flat(uninstall).contains("CLAUDE_CONFIG_DIR set to its folder in front"))
+        #expect(uninstall.contains("deleting `~/.claude/skills` would take your other skills"))
         let readmeText = Self.flat(try Self.read("README.md"))
         #expect(
             readmeText.contains(
-                "`agent-balancer uninstall`, turn off Open at login in App Settings, drag the app to the Trash"
+                "turn off Open at login in App Settings, choose Quit agent-balancer, run `agent-balancer uninstall` (twice if told), drag the app to the Trash"
             ))
     }
 
@@ -598,6 +705,8 @@ import Testing
                         "swift build -c release", "the README check", "the release check",
                         "builds the app and the command line tool",
                         "makes the README pictures in `docs/media/` from the running app",
+                        "whose names end in `.noindex`", "`swift package clean`",
+                        "a temporary home folder in `TMPDIR`, which it removes when it ends",
                     ]
                 ),
                 (
@@ -616,8 +725,8 @@ import Testing
                         "`scripts/check-safety.sh` fails the build when a change breaks one",
                         "No network code", "No Keychain or Security framework calls",
                         "No shell execution and no child processes outside the `Runner` module",
-                        "Tokens are read only by the `Tokens` and `Launch` modules",
-                        "the Markdown files at the top of the repository",
+                        "named only in their own modules, `Tokens` and `Launch`",
+                        "Every folder and file at the top of the repository",
                     ]
                 ),
                 (
@@ -681,6 +790,49 @@ import Testing
         for name in names { #expect(rules.contains("`\(name)`"), "\(name)") }
         #expect(rules.contains("a function whose name starts with `execv`"))
         #expect(!rules.contains("an `exec` function"))
+    }
+
+    /// The safety rules name the file the scan lets take a token's value, and the rule it adds
+    /// for every top-level file, as the scan reads them.
+    @Test func contributingNamesWhatTheTokenAndTopLevelScansMatch() throws {
+        let rules = Self.flat(try Self.section("Safety rules", of: Self.read("CONTRIBUTING.md")))
+        let scan = try Self.read("scripts/check-safety.sh")
+        let line = try #require(
+            scan.split(separator: "\n").first { $0.hasPrefix("scan tokenvalue ") })
+        let exempt = try #require(line.split(separator: "'").dropFirst(3).first)
+        let file = try #require(exempt.split(separator: "/").last?.split(separator: "\\").first)
+        #expect(rules.contains("Only `\(file).swift` takes a token's value out"), "\(file)")
+        #expect(scan.contains("ATTR_RE="))
+        #expect(rules.contains("folder and file at the top of the repository, dotfiles included"))
+        #expect(rules.contains("no attribution line and no whole token"))
+        #expect(rules.contains("no file outside those two modules names `TokenPaths.folders`"))
+        #expect(rules.contains("No file under `.build`, `build`, `.claude`"))
+        #expect(scan.contains("scan tokenvalue '\\bTokenPaths"))
+    }
+
+    /// Only a tool that speaks no interface number blocks the Fable setting and the sign-in check,
+    /// and the guide says which release that is.
+    @Test func theGuideNamesOnlyAToolOlderThanTheFirstInterfaceAsBlockingTheFableSetting() throws {
+        let key = MenuSettings.showFableKey
+        #expect(ToolInterface.needed(["config", "set", key, "true"]) == 2)
+        #expect(ToolInterface.needed(["signin-check"]) == 2)
+        #expect(ToolVersion(release: "1.3.0", interface: 2).speaks >= 2)
+        let guide = Self.flat(try Self.read(Self.guide))
+        #expect(guide.contains("Only a tool older than 1.3.0 also leaves the Show Fable meter"))
+        #expect(!guide.contains("and the daily sign-in check stay off until you upgrade the tool"))
+    }
+
+    /// The pick tool is a real pick, so the page does not call it read-only, and the line about
+    /// accounts that expire soon states the Codex account it needs.
+    @Test func theReadmeDoesNotCallThePickToolReadOnlyOrPromiseTheExpiringLineToClaudeOnly()
+        throws
+    {
+        let readme = Self.flat(try Self.read("README.md"))
+        #expect(!readme.contains("two read-only tools"))
+        #expect(readme.contains("pick holds an account for one launch"))
+        let expiring = try #require(readme.range(of: "\"Expiring soon\""))
+        let sentence = readme[readme.startIndex..<expiring.lowerBound].split(separator: ".").last
+        #expect(sentence?.contains("With a Codex account") == true, "\(sentence ?? "")")
     }
 
     // MARK: The README check
@@ -1655,14 +1807,14 @@ import Testing
             #expect(weekly < 95, "\(at)")
         }
 
-        // A login end is warned 14 days ahead for a token account and 7 days ahead otherwise.
+        // A login end is warned 14 days ahead, for every kind of account.
         let expires = (row["loginExpiresAt"] as? String).flatMap {
             ISO8601DateFormatter().date(from: $0)
         }
         let days = expires.map { $0.timeIntervalSince(generated) / 86_400 }
         let warnings = (row["warnings"] as? [[String: Any]]) ?? []
         let warned = warnings.contains { $0["code"] as? String == "login_expiring" }
-        #expect(warned == (days.map { $0 <= (kind == "token" ? 14 : 7) } ?? false), "\(at)")
+        #expect(warned == (days.map { $0 <= 14 } ?? false), "\(at)")
 
         switch kind {
         case "token":

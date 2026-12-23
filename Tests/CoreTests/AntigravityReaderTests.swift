@@ -255,6 +255,24 @@ import Testing
         )
     }
 
+    /// An uninstall in the middle of a read removes the data folder before the read takes its
+    /// lock. The lock then makes no folder, and no program starts.
+    @Test func aReadWhoseDataFolderWentBeforeItsLockMakesNoFolderAndStartsNoProgram() throws {
+        let w = try World()
+        let root = w.context.dataRoot
+        let removed = Box<Bool>()
+        var reader = try w.reader()
+        reader.beforeLock = {
+            removed.value = true
+            try? FileManager.default.removeItem(at: root)
+        }
+        let result = reader.refresh(account: try #require(w.config.account("ag")))
+        #expect(removed.value == true)
+        #expect(result.status == .unavailable(.timeout, note: nil))
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+        #expect(w.starts().isEmpty)
+    }
+
     /// The child gets the allowlist and no profile variable: no Gemini or Google key, no other
     /// engine's home and no credential reaches it.
     @Test func theChildGetsTheAllowlistAndNoProfileVariableOrKey() throws {
@@ -319,6 +337,21 @@ import Testing
         for line in w.home.fakeLines("agy-pids.log") {
             #expect(ChildExchangeTests.gone(Int32(line) ?? 0))
         }
+    }
+
+    /// A full disk is the cause when the reading cannot be written, not a reply that did not match.
+    @Test func aReadingThatCannotBeWrittenOnAFullDiskSaysSo() throws {
+        // Its own label, so a stand-in for this file reaches no other test.
+        let own = AntigravityReaderTests.account("agfull")
+        let w = try World(accounts: [own])
+        NoFollowWriter.writeCall.seam.set("agfull.json") { _, _, _ in
+            errno = ENOSPC
+            return -1
+        }
+        defer { NoFollowWriter.writeCall.seam.set("agfull.json", nil) }
+        let line = try w.reader().refresh(account: own).line
+        #expect(line.contains(Messages.diskFull), "\(line)")
+        #expect(!line.contains("did not match"), "\(line)")
     }
 
     @Test func theKillIsThirtySeconds() {
@@ -482,7 +515,9 @@ import Testing
         #expect(EngineTable.antigravity.testedVersions == nil)
     }
 
-    /// While Antigravity is off, nothing of it is judged or named, whatever the task lists.
+    /// While Antigravity is off, nothing of it is judged, and a task that lists it with another
+    /// engine names nothing of it. A task that lists only it says that it is off, with the command
+    /// that turns it on.
     @Test func whileOffAPickNamesNothingOfAntigravity() throws {
         var codex = Account(label: "cx", kind: Kind.login, role: Role.pool)
         codex.engine = Engine.codex
@@ -495,7 +530,16 @@ import Testing
             let pick = try service.pick(PickRequest(dryRun: true, task: task))
             #expect(pick.label == nil, "\(task)")
             #expect(!pick.candidates.contains { $0.label == "ag" }, "\(task)")
-            #expect(!pick.reason.lowercased().contains("antigravity"), "\(task): \(pick.reason)")
+            if task == "agy" {
+                #expect(
+                    pick.reason.contains(
+                        "Engine antigravity is off: turn it on with "
+                            + "`agent-balancer config set antigravity.enabled true`."),
+                    "\(task): \(pick.reason)")
+            } else {
+                let reason = pick.reason.lowercased()
+                #expect(!reason.contains("antigravity"), "\(task): \(reason)")
+            }
         }
         #expect(throws: ToolError("--engine must be one of: claude, codex.")) {
             try service.pick(PickRequest(dryRun: true, engine: Engine.antigravity))

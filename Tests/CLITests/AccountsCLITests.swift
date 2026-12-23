@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 
+@testable import Core
+
 private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
 
 private func tail(_ n: Int = 40) -> String {
@@ -93,6 +95,7 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
             let out = try h.runPiped(args, stdin: "uninstall\n")
             #expect(out.status == 1, "\(args)")
             #expect(text(out.stderr).contains("interactive terminal"), "\(args)")
+            #expect(text(out.stderr).contains("`uninstall`"), "\(args)")
         }
         #expect(!FileManager.default.fileExists(atPath: h.dataRoot.path))
     }
@@ -115,6 +118,101 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
         #expect(out.status == 1)
         #expect(text(out.stderr).contains("not logged in"))
         #expect(!FileManager.default.fileExists(atPath: h.dataRoot.path))
+    }
+
+    @Test func initNamesClaudeConfigDirWhenTheDefaultFolderIsSignedOut() throws {
+        let h = try CLIHome()
+        defer { h.cleanup() }
+        try h.fakeFixture("logged_out", exit: 1)
+        let out = try h.run(
+            ["init", "--label", "main"], env: ["CLAUDE_CONFIG_DIR": "/x/secret-folder"])
+        let error = text(out.stderr)
+        #expect(out.status == 1)
+        #expect(error.contains("CLAUDE_CONFIG_DIR is set in this shell"))
+        #expect(error.contains("another folder than ~/.claude"))
+        #expect(error.contains("in a shell without it"))
+        #expect(!error.contains("secret-folder"))
+        #expect(!FileManager.default.fileExists(atPath: h.dataRoot.path))
+        // Without the variable the text stays the plain one.
+        let plain = try h.run(["init", "--label", "main"])
+        #expect(!text(plain.stderr).contains("CLAUDE_CONFIG_DIR"))
+    }
+
+    @Test func initSaysThatMainIsTheSignInOfTheDefaultFolderWhenTheVariableIsSet() throws {
+        let h = try CLIHome()
+        defer { h.cleanup() }
+        try h.fakeFixture("logged_in")
+        let out = try h.run(
+            ["init", "--label", "main"], env: ["CLAUDE_CONFIG_DIR": "/x/secret-folder"])
+        #expect(out.status == 0, "\(text(out.stderr))")
+        #expect(text(out.stdout).contains("CLAUDE_CONFIG_DIR is set in this shell"))
+        #expect(text(out.stdout).contains("main is the sign-in of ~/.claude"))
+        #expect(!text(out.stdout).contains("secret-folder"))
+        let quiet = try CLIHome()
+        defer { quiet.cleanup() }
+        try quiet.fakeFixture("logged_in")
+        let plain = try quiet.run(["init", "--label", "main"])
+        #expect(!text(plain.stdout).contains("CLAUDE_CONFIG_DIR"))
+    }
+
+    @Test func initRefusesASignInThatReportsNoEmail() throws {
+        let h = try CLIHome()
+        defer { h.cleanup() }
+        try h.fake("auth.json", #"{"loggedIn":true,"planTier":"max_20x"}"#)
+        try h.fake("auth.exit", "0")
+        let out = try h.run(["init", "--label", "main"])
+        let error = text(out.stderr)
+        #expect(out.status == 1, "\(text(out.stdout))")
+        #expect(error.contains("reports no claude.ai email"))
+        #expect(error.contains("claude auth login"))
+        #expect(!FileManager.default.fileExists(atPath: h.dataRoot.path))
+    }
+
+    @Test func initUnderAnOddHomeNamesWhatDoesNotWorkThere() throws {
+        let h = try CLIHome(folder: "ab cli \(UUID().uuidString)")
+        defer { h.cleanup() }
+        try h.fakeFixture("logged_in")
+        let out = try h.run(["init", "--label", "main"])
+        let shown = text(out.stdout)
+        #expect(out.status == 0, "\(text(out.stderr))")
+        #expect(shown.contains("Typed picks and folder accounts do not work with this home folder"))
+        #expect(shown.contains("letters, digits, dots, hyphens and underscores"))
+        #expect(shown.contains("`agent-balancer run`"))
+        #expect(!shown.contains(h.home.path) && !shown.contains("ab cli"))
+        let usual = try ready()
+        defer { usual.cleanup() }
+        let again = try usual.run(["doctor"])
+        #expect(!text(again.stdout).contains("Typed picks"))
+    }
+
+    @Test func initSaysWhenTheSignInNamesNoPlanTheToolCanRead() throws {
+        let h = try CLIHome()
+        defer { h.cleanup() }
+        try h.fake(
+            "auth.json",
+            #"{"loggedIn":true,"email":"main@example.com","planTier":"max 20x","loginExpiresAt":"2099-01-01T00:00:00Z"}"#
+        )
+        try h.fake("auth.exit", "0")
+        let out = try h.run(["init", "--label", "main"])
+        let shown = text(out.stdout)
+        #expect(out.status == 0, "\(text(out.stderr))")
+        #expect(shown.contains("No plan was recorded"))
+        #expect(shown.contains("`agent-balancer refresh` records it"))
+        #expect(!shown.contains("max 20x"))
+        let account = try #require((try config(h)["accounts"] as? [[String: Any]])?.first)
+        #expect(account["expectedPlanTier"] == nil)
+        let usual = try ready()
+        defer { usual.cleanup() }
+        let plain = try usual.run(["config", "show"])
+        #expect(!text(plain.stdout).contains("No plan was recorded"))
+    }
+
+    @Test func initPrintsNoPlanLineForAPlainPlanName() throws {
+        let h = try CLIHome()
+        defer { h.cleanup() }
+        try h.fakeFixture("logged_in")
+        let out = try h.run(["init", "--label", "main"])
+        #expect(!text(out.stdout).contains("No plan was recorded"))
     }
 
     @Test func initTwiceIsRefused() throws {
@@ -216,6 +314,60 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
                 == "Setup has not run. Run `agent-balancer init`.")
     }
 
+    @Test func doctorFailsForAClaudeCodeOlderThanTheProbeNeeds() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        try h.fake("version.txt", "2.1.150 (Claude Code)\n")
+        let out = try h.run(["doctor"])
+        let s = text(out.stdout)
+        #expect(out.status == 1, "\(s)")
+        #expect(s.contains("Your Claude Code is too old"))
+        #expect(s.contains("2.1.169"))
+        #expect(s.contains("`claude update`"))
+    }
+
+    @Test func doctorNeverFailsForAVersionItCannotRead() throws {
+        for line in ["unknown\n", "claude\n", "2.1.x (Claude Code)\n", "3.0.0 (Claude Code)\n"] {
+            let h = try ready()
+            defer { h.cleanup() }
+            try h.fake("version.txt", line)
+            let out = try h.run(["doctor"])
+            #expect(out.status == 0, "\(line.debugDescription) \(text(out.stdout))")
+            #expect(!text(out.stdout).contains("too old"))
+        }
+    }
+
+    @Test func addRefusesTheLoginKindWithItsOwnTextAndAddsNothing() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        let before = h.read("config.json")
+        let out = try h.run(["add", "x", "--kind", "login"])
+        #expect(out.status == 1, "\(text(out.stderr))")
+        #expect(text(out.stderr) == "Error: A login account comes from `agent-balancer init`.\n")
+        #expect(h.read("config.json") == before)
+        // A kind of no family says what the kinds are.
+        let other = try h.run(["add", "x", "--kind", "nothing"])
+        #expect(other.status == 1)
+        #expect(text(other.stderr) == "Error: The kind must be token or folder.\n")
+    }
+
+    @Test func doctorNamesTheVersionAFolderAccountNeeds() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        let added = try h.run(["add", "spare", "--kind", "folder"])
+        #expect(added.status == 0, "\(text(added.stderr))")
+        try h.fake("version.txt", "2.1.200 (Claude Code)\n")
+        let old = text(try h.run(["doctor"]).stdout)
+        #expect(old.contains("2.1.268"), "\(old)")
+        #expect(!old.contains("2.1.169"), "\(old)")
+        // With no folder account the same version works.
+        let plain = try ready()
+        defer { plain.cleanup() }
+        try plain.fake("version.txt", "2.1.200 (Claude Code)\n")
+        let fine = try plain.run(["doctor"])
+        #expect(fine.status == 0, "\(text(fine.stdout))")
+    }
+
     @Test func doctorShowsPathAndVersionButNoPlanOrEmail() throws {
         let h = try ready()
         defer { h.cleanup() }
@@ -223,7 +375,7 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
         let s = text(out.stdout)
         #expect(out.status == 0, "\(s) \(text(out.stderr))")
         #expect(s.contains("claude: ~/.local/bin/claude"))
-        #expect(s.contains("version: 2.1.0"))
+        #expect(s.contains("version: 2.1.341"))
         #expect(s.contains("account main (login, pool)"))
         #expect(s.contains("sign-in: signed in"))
         #expect(!s.contains("plan:") && !s.contains("max_20x"), "doctor printed a plan name")
@@ -255,6 +407,7 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
         defer { h.cleanup() }
         let names = [
             "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_BRIDGE_OAUTH_TOKEN", "USE_STAGING_OAUTH",
+            "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
         ]
         let env = Dictionary(uniqueKeysWithValues: names.map { ($0, "/somewhere/else") })
         let out = try h.run(["doctor"], env: env)
@@ -265,6 +418,51 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
         #expect(!s.contains("/somewhere/else"))
         let seen = h.fakeRecord("env-names.txt")
         for name in names { #expect(!seen.contains(name), "\(name)") }
+    }
+
+    @Test func doctorNamesOnlyCredentialAndHooksOffNamesInAChatShell() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        let others = [
+            "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SUBAGENT_MODEL",
+            "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+            "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_CHILD_NOTES_DIR",
+            "CLAUDE_CODE_HOST_SHORT_TEMP_DIRS", "CLAUDE_CONFIG_DIR",
+        ]
+        let named = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_SIMPLE", "CLAUDE_SECURESTORAGE_CONFIG_DIR"]
+        var env = Dictionary(uniqueKeysWithValues: (others + named).map { ($0, "/value/\($0)") })
+        env[ProtectedEnv.childSessionVariable] = "1"
+        let chat = text(try h.run(["doctor"], env: env).stdout)
+        let lines = chat.split(separator: "\n").filter { $0.contains("is set in this shell") }
+        #expect(lines.count == 3, "\(lines)")
+        for name in named {
+            #expect(chat.contains("Warning: \(name) is set in this shell"), "\(name)")
+        }
+        for name in others { #expect(!chat.contains(name), "\(name)") }
+        #expect(chat.contains("holds 10 other protected variables"))
+        #expect(!chat.contains("/value/"))
+        // A terminal shell keeps a line for each name.
+        env[ProtectedEnv.childSessionVariable] = nil
+        let terminal = text(try h.run(["doctor"], env: env).stdout)
+        for name in others + named {
+            #expect(terminal.contains("Warning: \(name) is set in this shell"), "\(name)")
+        }
+    }
+
+    /// A name of capitals, digits and underscores prints whole to 128 characters, then is cut.
+    @Test func doctorPrintsALongProtectedNameWholeUpTo128Characters() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        let whole = "CLAUDE_CODE_" + String(repeating: "X", count: 128 - 12)
+        let cut = "CLAUDE_CODE_" + String(repeating: "Y", count: 129 - 12)
+        let at65 = "CLAUDE_CODE_" + String(repeating: "Z", count: 65 - 12)
+        let out = try h.run(["doctor"], env: [whole: "1", cut: "1", at65: "1"])
+        let s = text(out.stdout)
+        for name in [whole, at65] {
+            #expect(s.contains("Warning: \(name) is set in this shell"), "\(name.count)")
+        }
+        #expect(s.contains("Warning: \(cut.prefix(128))... is set in this shell"))
+        #expect(!s.contains("[redacted]"))
     }
 
     @Test func doctorPrintsAProtectedNameWithControlCharactersEscaped() throws {
@@ -302,6 +500,23 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
         #expect(text(out.stdout).contains("Settings changed."))
     }
 
+    @Test func doctorOnSettingsThatCannotBeReadFailsAndLeavesTheSettingsChangedBanner() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        func banner() throws -> [String: Any]? {
+            let doc = try #require(
+                JSONSerialization.jsonObject(
+                    with: try h.run(["status", "--cached", "--json"]).stdout) as? [String: Any])
+            return doc["banner"] as? [String: Any]
+        }
+        #expect(try banner() == nil)
+        try h.settings("{")
+        let out = try h.run(["doctor"])
+        #expect(out.status == 1, "\(text(out.stdout))")
+        // The rebuild that `doctor` runs reads the unreadable file as changed, as `pick` does.
+        #expect(try banner()?["code"] as? String == "settings_changed")
+    }
+
     @Test func doctorReportsWrongAccountAndPlanChanged() throws {
         let h = try ready()
         defer { h.cleanup() }
@@ -315,6 +530,23 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
         try h.fakeFixture("logged_out", exit: 1)
         let c = try h.run(["doctor"])
         #expect(text(c.stdout).contains("login_rejected"))
+    }
+
+    @Test func doctorSaysThatAnEndedAccountIsNotCheckedAndExitsZero() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        var document = try config(h)
+        var accounts = try #require(document["accounts"] as? [[String: Any]])
+        accounts[0]["endsAt"] = "2001-01-01"
+        document["accounts"] = accounts
+        try JSONSerialization.data(withJSONObject: document).write(
+            to: h.dataRoot.appendingPathComponent("config.json"), options: [])
+        try h.fakeFixture("logged_out", exit: 1)
+        let out = try h.run(["doctor"])
+        let s = text(out.stdout)
+        #expect(out.status == 0, "\(s)")
+        #expect(s.contains("account ended 2001-01-01, not checked"), "\(s)")
+        #expect(!s.contains("login_rejected"))
     }
 
     @Test func doctorWarnsWhenTheLoginExpiresSoon() throws {
@@ -363,6 +595,120 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
         #expect(withEmails.contains("plan: max_20x"))
     }
 
+    /// Every saved setting has a line, with its default, so the file need not be read by hand.
+    @Test func configShowListsEverySavedSettingWithItsDefault() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        var c = try config(h)
+        var picker = c["picker"] as? [String: Any] ?? [:]
+        picker["leaseMinutes"] = 15
+        c["picker"] = picker
+        var launch = c[LaunchFiles.configKey] as? [String: Any] ?? [:]
+        launch["envNames"] = ["MY_ROLE"]
+        c[LaunchFiles.configKey] = launch
+        var history = c["history"] as? [String: Any] ?? [:]
+        history["retentionDays"] = 60
+        c["history"] = history
+        let path = h.dataRoot.appendingPathComponent("config.json")
+        try JSONSerialization.data(withJSONObject: c).write(to: path)
+        let shown = text(try h.run(["config", "show"]).stdout)
+        #expect(shown.contains("picker.leaseMinutes: 15 (default 10)\n"), "\(shown)")
+        #expect(shown.contains("launch.envNames: MY_ROLE (default none)\n"), "\(shown)")
+        #expect(shown.contains("history.retentionDays: 60 (default 35)\n"), "\(shown)")
+        let saved = try config(h)
+        let names = [
+            "probe", "refresh", "fable", "picker", LaunchFiles.configKey, "history", "menu",
+        ]
+        for section in names {
+            for key in (saved[section] as? [String: Any] ?? [:]).keys {
+                #expect(shown.contains("\(section).\(key): "), "\(section).\(key)")
+            }
+        }
+        let guide = try ContractAndArchitectureTextTests.prose("docs/GUIDE.md")
+        #expect(guide.contains("~/.agent-balancer/config.json"))
+        #expect(guide.contains("agent-balancer config validate"))
+        let design = try ContractAndArchitectureTextTests.section("### 7.1 Config", level: "###")
+        #expect(
+            design.contains(
+                "`config show` prints one line for each setting that the saved file holds"))
+    }
+
+    /// A token typed in the place of a name is cut from the answer, where a refusal would print it.
+    @Test func aTokenTypedAsANameIsNeverPrintedBack() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        let token = Canary.realShapeToken()
+        let prefix = String(token.prefix(20))
+        let commands = [
+            ["remove", token], ["config", "set-main", token], ["config", "clear-main", token],
+            ["config", "set", token, "email", "a@example.com"],
+            ["config", "set", "main", token, "x"], ["config", "set", "main", "label", token],
+            ["add", token],
+        ]
+        for args in commands {
+            let out = try h.run(args)
+            let said = text(out.stdout) + text(out.stderr)
+            #expect(out.status != 0, "\(args.first ?? "")")
+            #expect(!said.contains(prefix), "\(args.prefix(2))")
+            #expect(text(out.stderr).contains("[redacted]"), "\(args.prefix(2)): \(said)")
+        }
+    }
+
+    /// Every command that takes a label cuts a token typed there, from a terminal or a pipe.
+    @Test func aTokenTypedAsALabelIsNeverPrintedBackByAnyCommand() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        let token = Canary.realShapeToken()
+        let prefix = String(token.prefix(20))
+        let commands = [
+            ["link", token], ["link", "--repair", token], ["link", token, "--dry-run"],
+            ["link", "--accept-source-change", token],
+            ["link", "--accept-source-change", token, "--dry-run"], ["unlink", token],
+            ["login", token], ["logout", token], ["refresh", "--label", token],
+            ["trust", "ensure", token], ["run", token, "--", "true"], ["verify", token],
+            ["verify", token, "--no-reading"], ["share-sessions", token, "on"],
+            ["share-sessions", token, "off"], ["config", "set", token, "plan", "pro"],
+            ["config", "set", "main", "ends", token], ["remove", token],
+        ]
+        for args in commands {
+            for out in [try h.run(args), try h.runOnTerminal(args, typing: "\(token)\n")] {
+                let said = text(out.stdout) + text(out.stderr)
+                #expect(out.status != 0, "\(args.prefix(3))")
+                #expect(!said.contains(prefix), "\(args.prefix(3).map { $0.prefix(8) })")
+            }
+        }
+    }
+
+    /// The refusal of a past day names no day of its own: a fixed example is past one day.
+    @Test func aRefusedEndDateNamesNoExampleDay() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        let day = try Regex(#"[0-9]{4}-[0-9]{2}-[0-9]{2}"#)
+        for args in [
+            ["config", "set", "main", "ends", "2020-01-01"],
+            ["add", "lab", "--ends", "2020-01-01"],
+        ] {
+            let out = try h.run(args)
+            let said = text(out.stderr)
+            #expect(out.status == 1, "\(args)")
+            #expect(said.contains("YYYY-MM-DD"), "\(said)")
+            #expect(!said.contains(day), "\(said)")
+        }
+        let help = try LeakMatrixTests.help(["add"])
+        #expect(!help.contains(day), "\(help)")
+    }
+
+    /// An end typed to `add` for an account that exists is meant for that account.
+    @Test func addWithAnEndForAnExistingLabelNamesTheConfigCommand() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        let out = try h.run(["add", "main", "--ends", "2099-01-01"])
+        #expect(out.status == 1)
+        #expect(text(out.stderr).contains("`agent-balancer config set main ends <date>`"))
+        let plain = try h.run(["add", "main"])
+        #expect(!text(plain.stderr).contains("config set"))
+    }
+
     @Test func configValidateAcceptsAndRejects() throws {
         let h = try ready()
         defer { h.cleanup() }
@@ -374,6 +720,32 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
         let bad = try h.run(["config", "validate"])
         #expect(bad.status == 1)
         #expect(text(bad.stderr).contains("schemaVersion 7"))
+    }
+
+    @Test func configValidateAndDoctorNameAccountsThatShareAKey() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        var c = try config(h)
+        var accounts = try #require(c["accounts"] as? [[String: Any]])
+        var twin = accounts[0]
+        twin["label"] = "twin"
+        twin["email"] = "twin@example.com"
+        twin["role"] = "pool"
+        twin["kind"] = "token"
+        accounts.append(twin)
+        c["accounts"] = accounts
+        try JSONSerialization.data(withJSONObject: c).write(
+            to: h.dataRoot.appendingPathComponent("config.json"))
+        let validate = try h.run(["config", "validate"])
+        #expect(validate.status == 1)
+        let said = text(validate.stderr) + text(validate.stdout)
+        #expect(said.contains("'main'") && said.contains("'twin'") && said.contains("accountKey"))
+        let doctor = try h.run(["doctor"])
+        #expect(doctor.status == 1)
+        #expect(text(doctor.stdout).contains("'twin'"))
+        // Every other command still loads the file.
+        #expect(try h.run(["config", "show"]).status == 0)
+        #expect(try h.run(["status", "--json"]).status == 0)
     }
 
     @Test func configCommandsBeforeInitSaySetupHasNotRun() throws {
@@ -407,6 +779,26 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
         let out = try h.run(["config", "set-main", "nobody"])
         #expect(out.status == 1)
         #expect(text(out.stderr).contains("No account is labelled"))
+    }
+
+    /// One sentence for a label that no account holds, whichever command meets it, with the
+    /// command that lists the labels.
+    @Test func everyCommandNamesAnUnknownLabelWithTheSameSentence() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        let commands: [[String]] = [
+            ["config", "set-main", "nobody"], ["config", "clear-main", "nobody"],
+            ["login", "nobody"], ["logout", "nobody"], ["remove", "nobody"],
+            ["link", "nobody"], ["trust", "ensure", "nobody"],
+            ["signin-noted", "nobody", "--ends-at", "2099-01-01T00:00:00Z"],
+        ]
+        for args in commands {
+            let out = try h.run(args)
+            #expect(out.status == 1, "\(args)")
+            #expect(
+                text(out.stderr).contains(Messages.noAccountLabelled("nobody")),
+                "\(args): \(text(out.stderr))")
+        }
     }
 
     @Test func setChangesOneFieldEachWithABackup() throws {

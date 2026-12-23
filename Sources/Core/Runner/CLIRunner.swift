@@ -85,11 +85,11 @@ public struct CLIRunner: Sendable {
 
     /// Runs the tool with `arguments` in the allowlisted child environment of section 6.2. A
     /// missing or refused tool throws. A timeout is reported in the output, with the child ended.
-    /// First it asks the tool its version: a call that needs a later interface than the tool
-    /// speaks throws `ToolMismatch` without running. So does a failed run whose answer is this
-    /// tool's own usage text, or `ToolRejection` when the tool is known to speak this app's
-    /// interface, so no screen shows that text and no current tool is told to update. Its other
-    /// errors stand as it printed them.
+    /// First it checks the tool's version, asked once for each file: a call that needs a later
+    /// interface than the tool speaks throws `ToolMismatch` without running. So does a failed run
+    /// whose answer is this tool's own usage text, or `ToolRejection` when the tool is known to
+    /// speak this app's interface, so no screen shows that text and no current tool is told to
+    /// update. Its other errors stand as it printed them.
     public func run(_ arguments: [String], timeout: TimeInterval = 300) throws -> RunOutput {
         let exe = try locate()
         let tool = check(exe)
@@ -126,11 +126,13 @@ public struct CLIRunner: Sendable {
         return ToolMismatch(tool: tool)
     }
 
-    /// Asks the tool at `exe` for `--version`. An answer that judges nothing, late or failed,
-    /// keeps the last one while the same file is at that path.
+    /// Asks the tool at `exe` for `--version`, once while the same file is at that path: the
+    /// answer that judged something stands until the file changes. An answer that judges nothing,
+    /// late or failed, is never kept as current, so the next call asks again.
     private func check(_ exe: URL) -> ToolVersion? {
         checking?()
         let file = ToolFile.at(exe.path)
+        if let kept = checks.kept(at: exe.path, file: file) { return kept }
         let output = try? start(exe, ["--version"], timeout: versionWait)
         return checks.record(output.flatMap { ToolVersion.parse($0) }, at: exe.path, file: file)
     }

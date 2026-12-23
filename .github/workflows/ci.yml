@@ -16,7 +16,7 @@ concurrency:
 jobs:
   check:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +24,7 @@ jobs:
       - name: Record the toolchain
         run: swift --version
       - name: Install gitleaks
-        run: brew install gitleaks
+        run: scripts/install-gitleaks.sh
       - name: Check
         run: scripts/check.sh
 
@@ -36,7 +36,16 @@ jobs:
       - name: Record the toolchain
         run: swift --version
       - name: Package the release files
-        run: scripts/package-release.sh --dry-run
+        run: |
+          scripts/package-release.sh --dry-run > "$RUNNER_TEMP/dry-run.txt" || {
+            cat "$RUNNER_TEMP/dry-run.txt"
+            exit 1
+          }
+          cat "$RUNNER_TEMP/dry-run.txt"
+      - name: Check the files the dry run made
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: scripts/check-release.sh --made "$RUNNER_TEMP/dry-run.txt" build/release --owner "$OWNER"
       - name: Install the formula from a local tap
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"

@@ -122,7 +122,10 @@ import Testing
             let text = try #require(sources.first { $0.path == file }).text
             #expect(!text.contains("NSHomeDirectory"), "\(file)")
             #expect(!text.contains("homeDirectory"), "\(file)")
-            #expect(text.contains("userDatabaseHome()"), "\(file)")
+            // The context's default seam is the user database's own lookup, not another source.
+            let reads =
+                file == "Core/Env/Env.swift" ? "= Env.userDatabaseHome" : "Env.userDatabaseHome()"
+            #expect(text.contains(reads), "\(file)")
         }
     }
 }

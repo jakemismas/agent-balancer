@@ -16,8 +16,9 @@ struct Palette {
     /// The status marks: the warning and critical bars, the triangles and the status dots. The
     /// words beside a mark take the system's label colors, so no status rests on color alone.
     let warn, crit, good: Color
-    /// The mark inside a warning triangle: white on a dark fill, the dark ink on a light one.
-    let triangleMark: Color
+    /// The mark inside a warning triangle and a done step's check: white on a dark fill, the dark
+    /// ink on a light one.
+    let markInk: Color
     /// The ring around a selected row's status dot, at least 3:1 on the accent fill and the dot.
     let selectedRing: Color
     /// The badge fills and inks, drawn only when `BadgeStyle.current` is `.filled`.
@@ -41,7 +42,7 @@ struct Palette {
     static let light = Palette(
         accent: rgb(0x944010), accentFill: rgb(0xA34E22), onAccent: rgb(0xFFFFFF),
         onAccentSoft: rgb(0xFFFFFF, 0.88), track: rgb(0x000000, 0.05), warn: rgb(0x785200),
-        crit: rgb(0xA11A1A), good: rgb(0x0D6316), triangleMark: rgb(0xFFFFFF),
+        crit: rgb(0xA11A1A), good: rgb(0x0D6316), markInk: rgb(0xFFFFFF),
         selectedRing: rgb(0xFFFFFF, 0.9), badgeBg: rgb(0x000000, 0.06),
         badgeMainBg: rgb(0x944010, 0.14), badgeMainInk: rgb(0x5A2508),
         endsBg: rgb(0xFAB219, 0.14))
@@ -53,7 +54,7 @@ struct Palette {
     static let dark = Palette(
         accent: rgb(0xF5A162), accentFill: rgb(0xA34E22), onAccent: rgb(0xFFFFFF),
         onAccentSoft: rgb(0xFFFFFF, 0.88), track: rgb(0x000000, 0.20), warn: rgb(0xFAB219),
-        crit: rgb(0xFF9893), good: systemColor(.systemGreen), triangleMark: rgb(0x19191A),
+        crit: rgb(0xFF9893), good: systemColor(.systemGreen), markInk: rgb(0x19191A),
         selectedRing: rgb(0x141415), badgeBg: rgb(0xFFFFFF, 0.08),
         badgeMainBg: rgb(0xA34E22, 0.30), badgeMainInk: rgb(0xFFDCBF),
         endsBg: rgb(0xFAB219, 0.06))

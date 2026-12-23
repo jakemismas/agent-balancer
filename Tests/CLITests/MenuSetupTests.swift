@@ -339,14 +339,14 @@ import Testing
         return heard.lines
     }
 
-    /// A refresh before setup says "Refreshing" and then nothing for the not-set-up failure,
-    /// neither "Refresh failed" nor "Updated", while the setup shows; the next refresh speaks as
-    /// usual. Another failure there, and the same failure on rows, say "Refresh failed".
-    @Test func theNotSetUpFailureSaysNothingWhileTheSetupShows() async throws {
+    /// A refresh before setup says "Refreshing" and then the setup's title for the not-set-up
+    /// failure, not "Refresh failed" and not "Updated", while the setup shows; the next refresh
+    /// speaks as usual. Another failure there, and the same failure on rows, say "Refresh failed".
+    @Test func theNotSetUpFailureSaysTheSetupTitleWhileTheSetupShows() async throws {
         let failing = ["Refreshing", "Refresh failed", "Refreshing", "Updated"]
         let quiet = await Self.heard(
             Self.setupScreen, [.running, Self.setupError, .running, .idle])
-        #expect(quiet == ["Refreshing", "Refreshing", "Updated"])
+        #expect(quiet == ["Refreshing", SetupChecklist.title, "Refreshing", "Updated"])
         let other = await Self.heard(
             Self.setupScreen, [.running, Self.probeError, .running, .idle])
         #expect(other == failing, "the control")

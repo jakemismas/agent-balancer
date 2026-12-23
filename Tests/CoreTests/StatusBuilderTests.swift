@@ -44,14 +44,15 @@ import Testing
         sessions: SessionsSnapshot = .empty, tokens: [String: TokenInfo] = [:],
         launchExists: @escaping (LaunchRef) -> Bool = { _ in true },
         launchUnchecked: @escaping (LaunchRef) -> Bool = { _ in false },
-        tune: (inout Config) -> Void = { _ in }
+        openLeases: [String: Int] = [:], tune: (inout Config) -> Void = { _ in }
     ) -> StatusBuild {
         var config = Config(accounts: accounts)
         tune(&config)
         return StatusBuilder.build(
             config: config, readings: readings, previous: previous, observations: observations,
             sessions: sessions, tokens: tokens, launchExists: launchExists,
-            launchUnchecked: launchUnchecked, now: now)
+            launchUnchecked: launchUnchecked, now: now, openLeases: openLeases,
+            settingsFile: statusFileShown)
     }
 
     func golden(_ name: String, _ document: StatusDocument) throws {
@@ -170,11 +171,38 @@ import Testing
     }
 
     @Test func planChanged() throws {
+        var changed = account()
+        changed.expectedPlanTier = "max_5x"
+        // A row stored before the text named its fix gets today's words.
         let built = build(
-            [account()], readings: ["main": reading()],
+            [changed], readings: ["main": reading()],
             observations: authError(.planChanged, "Plan differs from the expected tier."))
         #expect(row(built).error?.code == "plan_changed")
+        #expect(row(built).error?.text == Messages.planChanged)
+        #expect(Messages.planChanged.contains("`agent-balancer config set <label> plan <plan>`"))
         try golden("plan-changed", built.document)
+    }
+
+    /// A check that began before a person accepted the plan can store its error after the change.
+    @Test func aStoredPlanChangeEndsWhenTheRecordedPlanIsTheOneItSaw() {
+        func built(_ seen: String?) -> StatusBuild {
+            var accepted = account()
+            accepted.expectedPlanTier = "max_5x"
+            let obs = StatusObservations(auth: [
+                "main": AuthObservation(
+                    error: Issue(.planChanged, .error, Messages.planChanged), planTier: seen,
+                    loginExpiresAt: nil, signedIn: true)
+            ])
+            return build([accepted], readings: ["main": reading()], observations: obs)
+        }
+        let same = built("max_5x")
+        #expect(row(same).state == "ok" && row(same).error == nil)
+        #expect(same.events.filter { $0.type == "error" }.isEmpty)
+        for (seen, text) in [("pro", Messages.planChanged), (nil, Messages.planNotRead)] {
+            let error = row(built(seen)).error
+            #expect(error?.code == "plan_changed", "\(seen ?? "no plan")")
+            #expect(error?.text == text, "\(seen ?? "no plan")")
+        }
     }
 
     @Test func checkFailed() throws {
@@ -224,13 +252,228 @@ import Testing
         try golden("login-expiring", built.document)
     }
 
+    /// A sign-in end that comes after the account's own last day asks for nothing.
+    func signInEnding(accountEnds: String, at moment: String) -> AccountStatus {
+        let when = ISO8601DateFormatter().date(from: moment) ?? now
+        var obs = StatusObservations()
+        obs.auth["main"] = AuthObservation(
+            error: nil, planTier: "max_20x",
+            loginExpiresAt: ISO8601DateFormatter().date(from: "2027-01-18T00:00:00Z"),
+            signedIn: true,
+            signInEndsFirst: ISO8601DateFormatter().date(from: "2027-01-11T00:00:00Z"))
+        let built = StatusBuilder.build(
+            config: Config(accounts: [account(endsAt: accountEnds)]), readings: [:],
+            previous: CurrentFile(), observations: obs, sessions: .empty, tokens: [:],
+            launchExists: { _ in true }, now: when, settingsFile: statusFileShown)
+        return row(built)
+    }
+
+    @Test func aSignInThatEndsAfterTheAccountAsksForNothing() throws {
+        for (moment, state) in [("2026-12-29T12:00:00Z", "ok"), ("2027-01-20T12:00:00Z", "ended")] {
+            let found = signInEnding(accountEnds: "2027-01-04", at: moment)
+            #expect(found.state == state, "\(moment)")
+            #expect(found.signIn?.level == "ok" && found.signIn?.command == nil, "\(moment)")
+            #expect(!found.warnings.contains { $0.code == "login_expiring" }, "\(moment)")
+        }
+    }
+
+    @Test func aRejectedSignInOnAnAccountThatEndsFirstKeepsItsCommand() throws {
+        var obs = StatusObservations()
+        obs.auth["main"] = AuthObservation(
+            error: nil, planTier: "max_20x",
+            loginExpiresAt: ISO8601DateFormatter().date(from: "2027-01-18T00:00:00Z"),
+            signedIn: true,
+            signInEndsFirst: ISO8601DateFormatter().date(from: "2027-01-11T00:00:00Z"))
+        obs.probe["main"] = ProbeObservation(
+            error: Issue(.loginRejected, .error, "Sign-in rejected."))
+        let built = StatusBuilder.build(
+            config: Config(accounts: [account(endsAt: "2027-01-04")]), readings: [:],
+            previous: CurrentFile(), observations: obs, sessions: .empty, tokens: [:],
+            launchExists: { _ in true },
+            now: ISO8601DateFormatter().date(from: "2026-12-29T12:00:00Z") ?? now,
+            settingsFile: statusFileShown)
+        let found = row(built)
+        #expect(found.error?.code == "login_rejected")
+        #expect(found.signIn?.command == "claude auth login")
+    }
+
+    @Test func aSignInThatEndsBeforeTheAccountStillAsksForARenewal() throws {
+        let found = signInEnding(accountEnds: "2027-02-01", at: "2027-01-09T12:00:00Z")
+        #expect(found.signIn?.level == "warning")
+        #expect(found.signIn?.command == "claude auth login")
+        #expect(found.warnings.contains { $0.code == "login_expiring" })
+    }
+
+    // MARK: A check and a failed probe are ordered by the time each began
+
+    /// Folds each step into one account's entry, in the order the commands got to write.
+    enum Late {
+        case check(newSignIn: Bool = false, at: Double)
+        case probe(StateCode, at: Double)
+        /// A Fable probe rejected, folded as a refresh result brings it.
+        case fableRejection(at: Double)
+    }
+
+    func folded(_ steps: [Late]) -> CurrentEntry {
+        let folder = account("spare", kind: Kind.folder)
+        let base = now.addingTimeInterval(-3_600)
+        var entry: CurrentEntry?
+        for step in steps {
+            var auth: AuthObservation?
+            var probe: ProbeObservation?
+            switch step {
+            case .check(let newSignIn, let at):
+                var seen = AuthObservation(
+                    error: nil, planTier: "max_20x", loginExpiresAt: nil, signedIn: true)
+                seen.newSignIn = newSignIn
+                seen.checkedAt = base.addingTimeInterval(at)
+                auth = seen
+            case .probe(let code, let at):
+                probe = ProbeObservation(
+                    error: Issue(code, .error, "x"), failedAt: base.addingTimeInterval(at))
+            case .fableRejection(let at):
+                var seen = StatusObservations()
+                var result = AccountRefresh(
+                    label: "spare", status: .notStarted,
+                    fable: .failed(Issue(.loginRejected, .error, "x")))
+                result.fableFailedAt = base.addingTimeInterval(at)
+                seen.add([result])
+                probe = seen.probe(for: folder)
+            }
+            entry = Transitions.observed(
+                entry, account: folder, auth: auth, probe: probe, now: now)
+        }
+        return entry
+            ?? CurrentEntry(
+                accountKey: "", state: "ok", code: nil, since: now, endedByPlan: false)
+    }
+
+    /// A probe that saw the folder signed in as another account at second 30, and a check that
+    /// began at second 20 and found the expected account.
+    @Test func anOlderCheckDoesNotEraseANewerWrongAccount() {
+        for order in [
+            [Late.probe(.wrongAccount, at: 30), .check(at: 20)],
+            [.check(at: 20), .probe(.wrongAccount, at: 30)],
+        ] {
+            #expect(folded(order).probeError?.code == "wrong_account", "\(order)")
+        }
+    }
+
+    @Test func aNewerCheckEndsAnOlderWrongAccountInEitherOrder() {
+        for order in [
+            [Late.probe(.wrongAccount, at: 20), .check(at: 30)],
+            [.check(at: 30), .probe(.wrongAccount, at: 20)],
+        ] {
+            #expect(folded(order).probeError == nil, "\(order)")
+        }
+    }
+
+    /// A probe that began after the sign-in check of a `login` found the sign-in rejected for
+    /// real, and one that began before it saw only the old sign-in.
+    @Test func aProbeRejectionOlderThanANewSignInIsGoneInEitherOrder() {
+        for order in [
+            [Late.probe(.loginRejected, at: 10), .check(newSignIn: true, at: 20)],
+            [.check(newSignIn: true, at: 20), .probe(.loginRejected, at: 10)],
+        ] {
+            #expect(folded(order).probeError == nil, "\(order)")
+        }
+    }
+
+    @Test func aProbeRejectionNewerThanTheNewSignInStandsInEitherOrder() {
+        for order in [
+            [Late.probe(.loginRejected, at: 30), .check(newSignIn: true, at: 20)],
+            [.check(newSignIn: true, at: 20), .probe(.loginRejected, at: 30)],
+        ] {
+            #expect(folded(order).probeError?.code == "login_rejected", "\(order)")
+        }
+    }
+
+    /// A probe at second 10 was rejected, a probe that began at second 30, after the check of a
+    /// `login` that began at second 20, was rejected too and folds first, and the check folds last.
+    @Test func aSecondRejectionNewerThanTheNewSignInStandsOverAnOlderOne() {
+        let entry = folded([
+            .probe(.loginRejected, at: 10), .probe(.loginRejected, at: 30),
+            .check(newSignIn: true, at: 20),
+        ])
+        #expect(entry.probeError?.code == "login_rejected")
+        #expect(entry.probeErrorAt != nil)
+    }
+
+    /// The check of a `login` that began at second 20 folds after a plain check that began at
+    /// second 50, and the rejection it replaces is older than it.
+    @Test func aNewSignInCheckOlderThanAPlainCheckStillEndsAnOlderRejection() {
+        let entry = folded([
+            .probe(.loginRejected, at: 10), .check(at: 50), .check(newSignIn: true, at: 20),
+        ])
+        #expect(entry.probeError == nil)
+        #expect(entry.newSignInAt != nil)
+    }
+
+    @Test func aNewSignInCheckOlderThanAPlainCheckLeavesANewerRejectionStanding() {
+        let entry = folded([
+            .probe(.loginRejected, at: 30), .check(at: 50), .check(newSignIn: true, at: 20),
+        ])
+        #expect(entry.probeError?.code == "login_rejected")
+    }
+
+    /// Every order in which a Fable rejection, a plain rejection and the check of a `login` can
+    /// end. A rejection that began after the check stands; one that began before it is gone.
+    @Test func aFableRejectionIsOrderedAgainstChecksAndPlainRejectionsByItsStart() {
+        func permutations(_ steps: [Late]) -> [[Late]] {
+            guard steps.count > 1 else { return [steps] }
+            return steps.indices.flatMap { index -> [[Late]] in
+                var rest = steps
+                let head = rest.remove(at: index)
+                return permutations(rest).map { [head] + $0 }
+            }
+        }
+        for fableAt in [10.0, 30.0] {
+            for order in permutations([
+                .fableRejection(at: fableAt), .probe(.loginRejected, at: 5),
+                .check(newSignIn: true, at: 20),
+            ]) {
+                let entry = folded(order)
+                // The plain rejection at 5 is older than the check in every order.
+                if fableAt > 20 {
+                    #expect(entry.probeError?.code == "login_rejected", "\(fableAt) \(order)")
+                } else {
+                    #expect(entry.probeError == nil, "\(fableAt) \(order)")
+                }
+            }
+        }
+    }
+
     @Test func keyInSettingsIsAWarningWithNoEvent() throws {
         var obs = StatusObservations()
         obs.settings = SettingsObservation(issue: nil, carriesKey: true)
         let built = build([account()], readings: ["main": reading()], observations: obs)
         #expect(row(built).warnings.map(\.code) == ["key_in_settings"])
         #expect(built.events.map(\.type) == ["account_added"])
+        #expect(built.document.next.all.label == nil && built.document.next.fable.label == nil)
+        #expect(built.document.next.all.reason.contains("API key"))
+        #expect(built.document.banner?.code == "key_in_settings")
+        #expect(built.document.banner?.text.contains("agent-balancer doctor") == true)
+        #expect(built.current.accounts["main"]?.state == "ok")
         try golden("key-in-settings", built.document)
+    }
+
+    @Test func twoAccountsWithOneKeyWriteNoEventOnTheSecondBuild() throws {
+        let main = account("main", key: "shared")
+        let spare = account("spare", key: "shared")
+        let readings = ["main": reading(weekly: 97), "spare": reading(weekly: 10)]
+        let first = build([main, spare], readings: readings)
+        let second = build([main, spare], readings: readings, previous: first.current)
+        #expect(second.events.isEmpty)
+        let swapped = build([spare, main], readings: readings, previous: first.current)
+        #expect(swapped.events.isEmpty)
+    }
+
+    @Test func aRenamedAccountStillFollowsItsKey() throws {
+        let first = build([account("old", key: "k")], readings: ["old": reading(weekly: 97)])
+        let second = build(
+            [account("new", key: "k")], readings: ["new": reading(weekly: 97)],
+            previous: first.current)
+        #expect(second.events.isEmpty)
     }
 
     @Test func staleWarnsWhenTheReadingIsOlderThanTwiceTheRefreshInterval() throws {
@@ -353,6 +596,34 @@ import Testing
         try golden("token-ok", built.document)
     }
 
+    @Test func aTokenAccountWithNoUsableTokenShowsTokenMissing() throws {
+        let built = build(
+            [account("pool-a", kind: Kind.token)], readings: ["pool-a": reading()],
+            tokens: ["pool-a": TokenInfo(usable: false, modified: nil)])
+        let r = row(built)
+        #expect(r.error?.code == "token_missing" && r.state == "error")
+        try golden("token-missing", built.document)
+    }
+
+    @Test func aKeptDuplicateTokenShowsPossibleDuplicateOnTheAccountThatFoundIt() throws {
+        let accounts = [
+            account("pool-a", kind: Kind.token), account("pool-b", kind: Kind.token),
+        ]
+        var observations = StatusObservations()
+        observations.add([
+            AccountRefresh(
+                label: "pool-a", status: .probed(reading()), fable: .notRun,
+                duplicate: .sameAs("pool-b"), accountKey: accounts[0].accountKey)
+        ])
+        let usable = TokenInfo(usable: true, modified: now)
+        let built = build(
+            accounts, readings: ["pool-a": reading(), "pool-b": reading()],
+            observations: observations, tokens: ["pool-a": usable, "pool-b": usable])
+        #expect(row(built, 0).warnings.map(\.code) == ["possible_duplicate"])
+        #expect(row(built, 0).error == nil && row(built, 1).warnings.isEmpty)
+        try golden("possible-duplicate", built.document)
+    }
+
     @Test func aTokenWithinFourteenDaysOfItsEstimatedEndWarns() throws {
         let a = account("pool-a", kind: Kind.token)
         let modified = now.addingTimeInterval(-355 * 86_400)
@@ -378,6 +649,158 @@ import Testing
         #expect(built.document.next.all.label == "pool-b")
         #expect(built.document.next.fable.label == "pool-b")
         #expect(!built.document.next.all.reason.isEmpty)
+    }
+
+    @Test func nextCountsTheOpenPicksLikeAPickDoes() throws {
+        let (accounts, tokens) = tokenAccounts("pool-a", "pool-b")
+        let readings = [
+            "pool-a": reading(weekly: 10, five: 5), "pool-b": reading(weekly: 40, five: 5),
+        ]
+        let none = build(accounts, readings: readings, tokens: tokens)
+        #expect(none.document.next.all.label == "pool-a")
+        let busy = build(accounts, readings: readings, tokens: tokens, openLeases: ["pool-a": 9])
+        #expect(busy.document.next.all.label == "pool-b")
+        #expect(busy.document.next.fable.label == "pool-b")
+    }
+
+    /// A reading whose window reset a minute ago, with the use it had before the reset.
+    func resetReading(weekly: Double = 50, five: Double = 40, weeklyResetPassed: Bool = false)
+        -> Reading
+    {
+        var r = reading(weekly: weekly, five: five)
+        r.windows[WindowName.fiveHour]?.resetsAt = now.addingTimeInterval(-60)
+        if weeklyResetPassed {
+            r.windows[WindowName.sevenDay]?.resetsAt = now.addingTimeInterval(-60)
+        }
+        return r
+    }
+
+    func tokenAccounts(_ labels: String...) -> ([Account], [String: TokenInfo]) {
+        (
+            labels.map { account($0, kind: Kind.token) },
+            Dictionary(
+                uniqueKeysWithValues: labels.map { ($0, TokenInfo(usable: true, modified: now)) })
+        )
+    }
+
+    @Test func nextCountsAWindowThatHasResetAsEmpty() throws {
+        let (accounts, tokens) = tokenAccounts("pool-a", "pool-b")
+        var other = reading(weekly: 30, five: 10)
+        other.windows[WindowName.sevenDay]?.resetsAt = now.addingTimeInterval(4 * 86_400)
+        let built = build(
+            accounts, readings: ["pool-a": resetReading(), "pool-b": other], tokens: tokens)
+        #expect(built.document.next.all.label == "pool-a")
+        let a = row(built)
+        #expect(a.fiveHour?.usedPercent == 40)
+        #expect(a.fiveHour?.resetsAt == now.addingTimeInterval(-60))
+    }
+
+    @Test func nextNamesTheOnlyAccountAfterEitherWindowReset() throws {
+        let (accounts, tokens) = tokenAccounts("pool-a")
+        let five = build(
+            accounts, readings: ["pool-a": resetReading(five: 97)], tokens: tokens)
+        #expect(five.document.next.all.label == "pool-a")
+        let week = build(
+            accounts,
+            readings: ["pool-a": resetReading(weekly: 97, five: 10, weeklyResetPassed: true)],
+            tokens: tokens)
+        #expect(week.document.next.all.label == "pool-a")
+        let plain = build(accounts, readings: ["pool-a": resetReading(five: 10)], tokens: tokens)
+        #expect(plain.document.next.all.label == "pool-a")
+    }
+
+    @Test func nextKeepsAFullWindowWhoseResetIsAhead() throws {
+        let (accounts, tokens) = tokenAccounts("pool-a")
+        let built = build(
+            accounts, readings: ["pool-a": reading(weekly: 22, five: 97)], tokens: tokens)
+        #expect(built.document.next.all.label == nil)
+    }
+
+    /// One token account whose Fable probe was read at weekly 50 and 13 hours ago.
+    func fableNext(
+        weekly: Double = 1, fable: Double = 40, resetMinutes: Double = -20,
+        readHoursAgo: Double = 13
+    ) -> StatusBuild {
+        let (accounts, tokens) = tokenAccounts("pool-a")
+        let readAt = now.addingTimeInterval(-readHoursAgo * 3_600)
+        let probe = FableReading(
+            source: ReadingSource.probe, usedPercent: fable,
+            resetsAt: now.addingTimeInterval(resetMinutes * 60), readAt: readAt,
+            weeklyUsedPercentAtRead: 50)
+        return build(
+            accounts, readings: ["pool-a": reading(weekly: weekly, fable: probe)], tokens: tokens)
+    }
+
+    @Test func nextFableNamesAnAccountWhoseFableResetPassedAndReadingIsOld() throws {
+        let built = fableNext()
+        #expect(built.document.next.fable.label == "pool-a")
+    }
+
+    @Test func nextFableNamesAnAccountWhoseWeekRoseFivePointsSinceTheRead() throws {
+        let built = fableNext(weekly: 56, resetMinutes: 600, readHoursAgo: 1)
+        #expect(built.document.next.fable.label == "pool-a")
+    }
+
+    @Test func aFullFableWindowThatHasResetIsNoWarningAndNoLimit() throws {
+        let built = fableNext(fable: 100)
+        #expect(built.document.next.fable.label == "pool-a")
+        #expect(!row(built).warnings.contains { $0.code == StateCode.fableLimited.rawValue })
+    }
+
+    @Test func aFullFableWindowWhoseResetIsAheadStaysOutWithItsWarning() throws {
+        let built = fableNext(fable: 100, resetMinutes: 600, readHoursAgo: 1)
+        #expect(built.document.next.fable.label == nil)
+        #expect(row(built).warnings.contains { $0.code == StateCode.fableLimited.rawValue })
+    }
+
+    /// Three accounts with room and an empty Fable window. A pick would read each window again, for
+    /// a reason of its own: its reset passed, the week rose 14 points since, or it is a day old.
+    @Test(arguments: [["main"], ["pool-a"], ["pool-b"], ["main", "pool-a", "pool-b"]])
+    func nextFableNamesAnAccountWhenEveryFableReadingIsOld(labels: [String]) throws {
+        func window(_ used: Double, resetHours: Double, readHoursAgo: Double) -> WindowReading {
+            WindowReading(
+                usedPercent: used, resetsAt: now.addingTimeInterval(resetHours * 3_600),
+                readAt: now.addingTimeInterval(-readHoursAgo * 3_600))
+        }
+        func fable(resetHours: Double, readHoursAgo: Double, week: Double) -> FableReading {
+            FableReading(
+                source: ReadingSource.probe, usedPercent: 0,
+                resetsAt: now.addingTimeInterval(resetHours * 3_600),
+                readAt: now.addingTimeInterval(-readHoursAgo * 3_600),
+                weeklyUsedPercentAtRead: week)
+        }
+        let readings = [
+            "main": Reading(
+                readAt: now.addingTimeInterval(-500),
+                windows: [
+                    WindowName.fiveHour: window(13, resetHours: 0.85, readHoursAgo: 0.14),
+                    WindowName.sevenDay: window(1, resetHours: 166.5, readHoursAgo: 0.5),
+                ],
+                fable: fable(resetHours: -1.5, readHoursAgo: 10, week: 93)),
+            "pool-a": Reading(
+                readAt: now.addingTimeInterval(-940),
+                windows: [WindowName.sevenDay: window(64, resetHours: 132.5, readHoursAgo: 0.26)],
+                fable: fable(resetHours: 132.5, readHoursAgo: 9, week: 50)),
+            "pool-b": Reading(
+                readAt: now.addingTimeInterval(-500),
+                windows: [
+                    WindowName.fiveHour: window(0, resetHours: 2.85, readHoursAgo: 2),
+                    WindowName.sevenDay: window(19, resetHours: 24.5, readHoursAgo: 10),
+                ],
+                fable: fable(resetHours: 24.5, readHoursAgo: 25, week: 19)),
+        ]
+        var observations = StatusObservations()
+        for label in labels {
+            observations.auth[label] = AuthObservation(
+                error: nil, planTier: "max_20x",
+                loginExpiresAt: now.addingTimeInterval(30 * 86_400), signedIn: true)
+        }
+        let built = build(
+            labels.map { account($0, kind: $0 == "main" ? Kind.login : Kind.folder) },
+            readings: readings.filter { labels.contains($0.key) }, observations: observations)
+        // The account whose week ends first, as for a launch with any other model.
+        #expect(built.document.next.fable.label == labels.last)
+        #expect(built.document.next.all.label == labels.last)
     }
 
     @Test func nextSkipsAnAccountInError() throws {
@@ -644,12 +1067,25 @@ extension StatusBuilderTests {
 
     // MARK: Documented edges
 
-    @Test func aWeeklyResetInThePastGivesNegativeReserveDaysLeft() throws {
+    @Test func aWeeklyResetInThePastGivesNoReserveDaysLeft() throws {
         var past = reading()
         past.windows[WindowName.sevenDay]?.resetsAt = now.addingTimeInterval(-2 * 86_400)
         let built = build([account(role: Role.main)], readings: ["main": past])
-        let daysLeft = try #require(row(built).reserve?.daysLeft)
-        #expect(daysLeft == -2.0)
+        #expect(row(built).reserve != nil)
+        #expect(row(built).reserve?.daysLeft == nil)
+    }
+
+    @Test func aMainAccountIsJudgedOnTheSameReadingNextLaunchUses() throws {
+        var past = reading(weekly: 90)
+        past.windows[WindowName.sevenDay]?.resetsAt = now.addingTimeInterval(-1)
+        var obs = StatusObservations()
+        obs.auth["main"] = AuthObservation(
+            error: nil, planTier: "max_20x", loginExpiresAt: now.addingTimeInterval(30 * 86_400),
+            signedIn: true)
+        let built = build([account(role: Role.main)], readings: ["main": past], observations: obs)
+        #expect(built.document.next.all.label == "main")
+        #expect(row(built).reserve?.launchAllowed == true)
+        #expect(row(built).weekly.usedPercent == 90)
     }
 
     @Test func aReadingStampedInTheFutureGivesReadingsAgeZero() throws {
@@ -657,5 +1093,45 @@ extension StatusBuilderTests {
         future.readAt = now.addingTimeInterval(600)
         let built = build([account()], readings: ["main": future])
         #expect(row(built).readingsAge == 0)
+    }
+}
+
+/// A rebuild whose shared end has passed waits for no lock, at the read and at the save of the
+/// token records.
+extension StatusBuilderTests {
+    @Test func theRecordsLockReturnsAtTheReadWhenTheSharedEndHasPassed() throws {
+        let t = try TestHome()
+        try ConfigStore(context: t.context).save(Config(accounts: [account()]))
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        let held = try #require(
+            try writer.acquireLock(
+                folders: Layout.locksFolders, name: StatusBuilder.recordsLockName, wait: 1))
+        defer { held.release() }
+        let started = Date()
+        for _ in 0..<50 {
+            #expect(try StatusBuilder.rebuild(context: t.context, now: now, lockWait: 0) == nil)
+        }
+        #expect(Date().timeIntervalSince(started) < 5)
+    }
+
+    @Test func theRecordsLockReturnsAtTheSaveWhenTheSharedEndHasPassed() throws {
+        let t = try TestHome()
+        try ConfigStore(context: t.context).save(Config(accounts: [account()]))
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        let started = Date()
+        for _ in 0..<20 {
+            var held: FileLock?
+            defer { held?.release() }
+            let built = try StatusBuilder.rebuilt(
+                context: t.context, observations: StatusObservations(), now: now, lockWait: 0.2,
+                afterRecordsRead: {
+                    held = try? writer.acquireLock(
+                        folders: Layout.locksFolders, name: StatusBuilder.recordsLockName, wait: 1)
+                    Thread.sleep(forTimeInterval: 0.3)
+                })
+            #expect(held != nil)
+            #expect(built?.savedState == false)
+        }
+        #expect(Date().timeIntervalSince(started) < 30)
     }
 }

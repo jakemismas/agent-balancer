@@ -16,7 +16,9 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         /// The project folder by its real path, as Claude Code keeps trust.
         let project: URL
 
-        init(without left: Set<String> = [], version: String = "2.1.354") throws {
+        init(
+            without left: Set<String> = [], unlinked: Set<String> = [], version: String = "2.1.354"
+        ) throws {
             cli = try CLIHome()
             project = try Self.folder("code/app", in: cli)
             try cli.fakeFixture("logged_in")
@@ -46,6 +48,11 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
             try hooks.record(.empty)
             // A reader saves the verdict that `run` relies on.
             _ = try hooks.readSettings()
+            // Claude Code starts only in a folder whose settings are shared.
+            for account in config.accounts
+            where account.kind == Kind.folder && !unlinked.contains(account.label) {
+                _ = try hooks.saveLinks(label: account.label, entries: [], linked: true)
+            }
         }
 
         /// Makes the folder `path` in the home and gives its real path.
@@ -211,6 +218,23 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(again.status == 0 && again.stderr.isEmpty)
         #expect(text(again.stdout) == "'\(target)' already trusts this folder.\n")
         #expect(w.calls == calls + ["version", "report \(account)"])
+    }
+
+    @Test func anAccountWhoseSettingsAreNotSharedIsNotAsked() throws {
+        let w = try World(unlinked: ["work"])
+        defer { w.cli.cleanup() }
+        try w.trusts("work", w.project)
+        let out = try w.ensure("play")
+        #expect(out.status == 1, "\(text(out.stdout)) \(text(out.stderr))")
+        #expect(!w.calls.contains("report work"), "\(w.calls)")
+        #expect(!w.calls.contains { $0.hasPrefix("exchange") }, "\(w.calls)")
+        #expect(w.trusted("play").isEmpty)
+        // Linked again, the same account is asked and gives its trust.
+        let linked = try World()
+        defer { linked.cli.cleanup() }
+        try linked.trusts("work", linked.project)
+        #expect(try linked.ensure("play").status == 0)
+        #expect(linked.calls.contains("report work"))
     }
 
     /// Nothing starts an exchange unless another account of the registry reports, in the same run,
@@ -598,8 +622,8 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         }
         try w.trusts("default", w.project)
         for (label, line) in [
-            ("nobody", "No account is labelled 'nobody'."),
-            ("Bad", "No account is labelled 'Bad'."),
+            ("nobody", Messages.noAccountLabelled("nobody")),
+            ("Bad", Messages.noAccountLabelled("Bad")),
             (
                 "cx",
                 "'cx' is a codex account. Trust is copied only between Claude Code accounts."
@@ -1176,6 +1200,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
                     // Nobody has seen this for plain `-p`, so the text says who says it.
                     "**`claude -p`:** try another account first, and launch only after an exit 0. It never asks and never stops: Claude Code's page on permissions says that it ignores the project's `permissions.allow` rules there, but that the project's hooks, `env` values and MCP servers still run.",
                     "so try no other one for a launch that needs it: start nothing and show the line.",
+                    "skip this command only when the answer's `engine` is present and is not `claude`",
                     "every pick reserves part of its account for `picker.leaseMinutes` (10 minutes by default), launched or not.",
                     "It copies only an answer that a person gave Claude Code",
                     "It cannot stop another program that runs as the person",
@@ -1195,6 +1220,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
                     "| `claude -p` | Try another account first, and launch only after an exit 0. Claude Code's page on permissions says that the project's hooks, `env` values and MCP servers still run there, without its allow rules |",
                     "every pick reserves part of its account for `picker.leaseMinutes`, launched or not.",
                     "it exits 1 for every account, so try no other one there.",
+                    "skip this command only when the answer's `engine` is present and is not `claude`",
                     "it copies only an answer that you gave Claude Code",
                     "The command cannot stop another program that runs as you",
                     "If Claude Code asks nothing there, a folder above it is already trusted; then start the worker with `claude --bg` when Claude Code is 2.1.281 or later: it checks trust itself.",
@@ -1206,6 +1232,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
                 [
                     "`claude --bg` with Claude Code 2.1.281 or later: start it anyway. Claude Code checks trust itself:",
                     "`claude --bg` with an older version, or `claude -p`: start only after an exit 0,",
+                    "skip this command only when the answer's `engine` is present and is not `claude`",
                 ]
             ),
             // A pick with exit 2 starts nothing, also at the end of a search.

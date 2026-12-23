@@ -8,7 +8,7 @@
       "endsAt" : null,
       "error" : {
         "code" : "plan_changed",
-        "text" : "Plan differs from the expected tier."
+        "text" : "Plan differs from the expected tier. If the new plan is right, run in your own terminal, outside a chat: `agent-balancer config show --emails`, then `agent-balancer config set <label> plan <plan>`."
       },
       "fable" : {
         "guaranteedLeftPercentOfCap" : 56,
@@ -77,16 +77,17 @@
   "next" : {
     "all" : {
       "label" : null,
-      "reason" : "No account has room. main: Plan differs from the expected tier."
+      "reason" : "No account has room. main: Plan differs from the expected tier. If the new plan is right, run in your own terminal, outside a chat: `agent-balancer config show --emails`, then `agent-balancer config set <label> plan <plan>`."
     },
     "fable" : {
       "label" : null,
-      "reason" : "No account has room. main: Plan differs from the expected tier."
+      "reason" : "No account has room. main: Plan differs from the expected tier. If the new plan is right, run in your own terminal, outside a chat: `agent-balancer config show --emails`, then `agent-balancer config set <label> plan <plan>`."
     }
   },
   "schemaVersion" : 1,
   "settings" : {
     "limitedAtPercent" : 95,
+    "maxReadingAgeMinutes" : 15,
     "showFable" : false
   }
 }

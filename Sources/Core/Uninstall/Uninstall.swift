@@ -11,7 +11,8 @@ public enum Uninstall {
         case linkRecord, config, locks, dataFolder
     }
 
-    /// What `uninstall` lists before it asks. Counts only: no name, no path, no content.
+    /// What `uninstall` lists before it asks. Counts only: no name, no path, no content. The line about
+    /// chats on accounts whose links go names none of them either.
     public struct Plan: Equatable, Sendable {
         public var links: Int
         public var linksIntact: Int
@@ -19,6 +20,8 @@ public enum Uninstall {
         public var linksReadable: Bool
         /// Accounts that get their own `sessions` folder back, also where the link is gone already.
         public var sessionsFoldersGoingBack: Int
+        /// A line for chats on the accounts whose links go, which name none of them, or nil.
+        public var chatsLoseLinks: String?
         public var hasLinksFile: Bool
         public var tokenFiles: Int
         /// The writer's temporary files in the token and launch folders, left by a write that
@@ -129,7 +132,7 @@ public enum Uninstall {
         try requireCheckable(context)
         let writer = NoFollowWriter(root: context.dataRoot)
         let hooks = HookRecord(context: context)
-        let links = hooks.listedLinks() + hooks.listedSessionsLinks()
+        let links = hooks.listedLinks() + hooks.listedRulesLinks() + hooks.listedSessionsLinks()
         let records = snapshot ?? SessionsReader.read(context: context)
         let sharing = SessionsLink(context: context)
         try sharing.requireNoneLive(records)
@@ -143,6 +146,9 @@ public enum Uninstall {
             links: links.count, linksIntact: links.filter(hooks.isIntact).count,
             linksReadable: (try? hooks.requireReadable()) != nil,
             sessionsFoldersGoingBack: sharing.accountsWithAFolderToPutBack(),
+            chatsLoseLinks: SessionsLink.chatsLoseLinks(
+                Set(links.filter(hooks.isIntact).compactMap { hooks.location(of: $0)?.folders[1] })
+                    .sorted(), records, named: false),
             hasLinksFile: present(HookRecord.fileName), tokenFiles: inventory.tokenFiles,
             temporaries: TokenAccounts.temporariesForUninstall(context: context).count,
             otherCaseEntries: TokenAccounts.otherCaseEntryCount(context: context),
@@ -275,7 +281,7 @@ public enum Uninstall {
         }
         try TokenAccounts.requireCheckableForUninstall(context: context)
         let hooks = HookRecord(context: context)
-        let listed = hooks.listedLinks() + hooks.listedSessionsLinks()
+        let listed = hooks.listedLinks() + hooks.listedRulesLinks() + hooks.listedSessionsLinks()
         let linked = Set(listed.compactMap { hooks.location(of: $0)?.folders[1] })
         try requireOtherFoldersCheckable(writer, linkedLabels: linked)
     }

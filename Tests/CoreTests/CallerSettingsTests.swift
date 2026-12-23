@@ -38,6 +38,20 @@ import Testing
         #expect(refusal("{\"apiKeyHelper\":\"x\"}", launch(keys: ["apiKeyHelper"])) != nil)
     }
 
+    @Test func aTokenShapedKeyOrEnvNameIsNeverPrinted() {
+        // Built at run time so no token-shaped text sits in the source.
+        let secret = "sk-ant-" + "oat01-" + String(repeating: "b", count: 80)
+        let key = refusal("{\"\(secret)\":1}")
+        let name = refusal("{\"env\":{\"\(secret)\":\"1\"}}")
+        let nested = refusal(
+            #"{"env":{"MY_FLAG":"1"},"x":1}"#.replacingOccurrences(of: "x", with: secret))
+        for text in [key, name, nested] {
+            #expect(text != nil)
+            #expect(text?.contains(String(secret.prefix(40))) == false, "\(text ?? "")")
+        }
+        #expect(refusal("{\"hooks\":{}}")?.contains("'hooks'") == true)
+    }
+
     @Test func prototypeKeysAreRefusedAtAnyDepth() {
         let allowed = launch(keys: ["env", "crossSessionInbound"])
         let nested = #"{"crossSessionInbound":"accept","env":{"a":[{"__proto__":{}}]}}"#
@@ -66,6 +80,18 @@ import Testing
         #expect(refusal("{\"env\":{\"lower\":\"1\"}}", launch(envNames: ["lower"])) != nil)
         #expect(refusal("{\"env\":{\"MY_FLAG\":1}}")?.contains("not a string") == true)
         #expect(refusal("{\"env\":[]}")?.contains("not an object") == true)
+    }
+
+    /// The scan reads a name up to 64 characters; a longer one is refused as not valid, never
+    /// skipped, and cannot be listed in the config either.
+    @Test func aNameOfMoreThan64CharactersIsRefusedAsNotValid() {
+        let longest = "A" + String(repeating: "B", count: 63)
+        #expect(refusal("{\"env\":{\"\(longest)\":\"1\"}}", launch(envNames: [longest])) == nil)
+        for length in [65, 129] {
+            let name = "A" + String(repeating: "B", count: length - 1)
+            let said = refusal("{\"env\":{\"\(name)\":\"1\"}}", launch(envNames: [name]))
+            #expect(said?.contains("is not valid") == true, "\(length): \(said ?? "none")")
+        }
     }
 
     @Test func protectedAndDangerousNamesAreNeverAllowedEvenWhenListed() {
@@ -195,7 +221,24 @@ import Testing
         #expect(message != nil)
         #expect(message?.contains(secret) == false)
         let key = refusal("{\"\(secret)\":1}")
-        #expect(key?.contains("launch.settingsKeys") == true)
+        #expect(key?.contains("never allowed") == true)
+    }
+
+    /// A key that no list can allow is not sent to the list: adding it there stops every command.
+    @Test func aKeyNoListCanAllowIsNeverAllowedAndNamesNoList() {
+        for key in ["permissions", "hooks", "apiKeyHelper"] {
+            let message = refusal("{\"\(key)\":{}}", launch(keys: ["env", "crossSessionInbound"]))
+            #expect(
+                message
+                    == "The caller settings use the key '\(key)', which is never allowed. A caller can pass only env and crossSessionInbound.",
+                "\(key)")
+            #expect(message?.contains("flag") == false, "\(key)")
+            #expect(message?.contains("settingsKeys") == false)
+            #expect(message?.contains("--settings") == false)
+        }
+        // A key that a person may list still names the list.
+        let listed = refusal(#"{"crossSessionInbound":"accept"}"#, launch(keys: ["env"]))
+        #expect(listed?.contains("which is not in launch.settingsKeys.") == true)
     }
 
     @Test func theMergeKeepsTheCallersEntriesAndAddsTheLabel() throws {

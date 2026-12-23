@@ -59,6 +59,13 @@ import Testing
         #expect(!skill[launch.lowerBound..<end.lowerBound].contains("pick --json"))
     }
 
+    /// The page that says what ships lists the trust step the skill carries.
+    @Test func theArchitectureListsTheTrustStepOfTheSkill() throws {
+        let doc = try PickRulesDocTests.section(
+            "docs/ARCHITECTURE.md", "### 4A.7 What ships for other people's Claude", level: "###")
+        #expect(doc.contains("to run `trust ensure` before a `claude --bg` launch"))
+    }
+
     /// A check that got no answer exits 1 too, and every pick of a search holds room on its account.
     /// So a launch goes on where Claude Code checks trust itself. Before 2.1.281 `claude --bg` ran
     /// the hooks of a project that nobody trusted, and `claude -p` still does.
@@ -82,8 +89,27 @@ import Testing
         let users =
             "If `claude` asks for trust, or no account is left to try, start nothing more. Show the user that and the last line of `trust ensure`: only they can do what it says, such as run `agent-balancer run <label>` in this folder once, for any of their accounts, and accept Claude Code's question."
         #expect(steps.contains(users))
-        let others = steps.replacingOccurrences(of: users, with: "").lowercased()
+        // The launcher's note on the editor's entry point says what Claude Code records, not trust.
+        let entry = try #require(steps.range(of: "- `CLAUDE_CODE_ENTRYPOINT`:"))
+        let after = try #require(steps.range(of: "One pick is for one launch"))
+        var rest = steps
+        rest.removeSubrange(entry.lowerBound..<after.lowerBound)
+        let others = rest.replacingOccurrences(of: users, with: "").lowercased()
         for word in ["accept", "record", "yes"] { #expect(!others.contains(word), "\(word)") }
+    }
+
+    /// The skill says how long a label stays out after a limit hit, what a pick cannot see, which
+    /// settings can pass, and to read on while the events have more.
+    @Test func theSkillSaysWhatToDoAfterALimitAndWhileMoreIsTrue() throws {
+        let skill = try PickRulesDocTests.prose("skill/agent-balancer/SKILL.md")
+        for phrase in [
+            "After a limit hit, leave the label out of every pick until the reset time that the worker's message names.",
+            "Some plans have a limit for Opus or Sonnet alone, and `pick` cannot see it. When a worker stops with `You've hit your Opus limit`, leave that label out for this model until the reset time in the message.",
+            "Only `env` and `crossSessionInbound` can pass, and `crossSessionInbound` only when the user added it to `launch.settingsKeys`. A name inside `env` passes only when the user listed it under `launch.envNames`, which starts empty. Any other key is refused with exit 1.",
+            "While `more` is true, call again at once with the new cursor before you use the events.",
+        ] {
+            #expect(skill.contains(phrase), "\(phrase)")
+        }
     }
 
     @Test func theContractCoversBothCallersAndTheStableFields() throws {

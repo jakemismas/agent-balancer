@@ -260,6 +260,36 @@ import Testing
         }
     }
 
+    @Test func aFailedProbeKeepsNoWordOfTheChildsError() throws {
+        let t = try TestHome()
+        let provider = ClaudeProvider(context: t.context, config: Config(accounts: []))
+        let stderr =
+            "Plan Zeta"
+            + "Nine of person@example.com is not allowed. Organization: Acme Corp Ltd (id 4711)\nmore"
+        let output = RunOutput(
+            status: 1, stdout: "", stderr: stderr, timedOut: false, truncated: false)
+        guard case .failed(let issue) = provider.probeResult(output, readAt: Date()) else {
+            Issue.record("expected a failure")
+            return
+        }
+        for word in ["Zeta", "person", "not allowed", "Acme", "4711", "more"] {
+            #expect(!issue.text.contains(word), "the text holds \(word)")
+        }
+    }
+
+    @Test func aFullDiskStillShowsInAFailedProbe() throws {
+        let t = try TestHome()
+        let provider = ClaudeProvider(context: t.context, config: Config(accounts: []))
+        let output = RunOutput(
+            status: 1, stdout: "", stderr: "ENOSPC: no space left on device, write\n",
+            timedOut: false, truncated: false)
+        guard case .failed(let issue) = provider.probeResult(output, readAt: Date()) else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(issue.text == ProbeReader.diskFull)
+    }
+
     static let fixtures = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Fixtures/probe")

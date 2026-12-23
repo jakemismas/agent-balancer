@@ -31,6 +31,53 @@ import Testing
         #expect(t.fakeRecord("hang-auth.pids").split(separator: "\n").count == 1)
     }
 
+    /// A check that is ended while it renews the sign-in gets time to save the new one: Claude
+    /// Code writes it only at the end, and a child killed before then leaves the account signed out.
+    @Test func aCheckThatRenewsItsSignInIsGivenTimeToSaveIt() throws {
+        let t = try TestHome()
+        try t.installFake()
+        try t.fake("renew-auth", "60")
+        let began = Date()
+        let result = AuthStatusReader.read(runner: t.runner, timeout: 3)
+        guard case .failed(let issue) = result else {
+            Issue.record("a check that ran out of time did not fail")
+            return
+        }
+        #expect(issue.text.contains("timed out"))
+        #expect(t.fakeRecord("renewal.log") == "terminated\nsaved\n")
+        // The renewal took 6 seconds against a limit of 3, longer than the 2 seconds of the
+        // plain kill wait: the check was not cut short. The saved
+        // line above shows the wait for the end was long enough, so a busy Mac sets no upper bound.
+        let took = Date().timeIntervalSince(began)
+        #expect(took >= 5.5, "took \(took)")
+    }
+
+    /// A program that is not a sign-in check keeps the short time between the two signals.
+    @Test func anotherProgramIsKilledTwoSecondsAfterTheTerminateSignal() throws {
+        let t = try TestHome()
+        let file = t.home.appendingPathComponent("slow.log")
+        let home = t.home
+        let began = Date()
+        let out = Self.bounded(20) {
+            try? ChildProcess.run(
+                executable: URL(fileURLWithPath: "/bin/sh"), program: "sh",
+                arguments: [
+                    "-c",
+                    "trap 'echo terminated >> \(file.path)' TERM; n=0; "
+                        + "while [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done; "
+                        + "echo saved >> \(file.path)",
+                ],
+                environment: ["PATH": "/usr/bin:/bin"], workingDirectory: home, timeout: 1,
+                outputCap: 1_024, inheritInput: false, rawOutput: nil)
+        }
+        let took = Date().timeIntervalSince(began)
+        let result = try #require(out ?? nil, "the run did not end")
+        #expect(result.timedOut)
+        #expect(took >= 2.8 && took < 6, "took \(took)")
+        let log = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        #expect(log == "terminated\n")
+    }
+
     @Test func aNestedScopeNeverLengthensTheOuterOne() throws {
         let t = try hungHome()
         let began = Date()
@@ -250,5 +297,37 @@ import Testing
         #expect(result.timedOut && result.status == -1, "answer \(answer)")
         #expect(left, "the child was not left running")
         #expect(took >= 4 && took < 15, "took \(took)")
+    }
+
+    // MARK: the read of `run --report-limit` has one decider at its deadline
+
+    private func settled(_ verdict: LimitReport.Verdict, at offset: TimeInterval) -> String {
+        let end = Date(timeIntervalSince1970: 1_000)
+        switch LimitReport.outcome(of: verdict, end: end, now: end.addingTimeInterval(offset)) {
+        case .timedOut: return "timed out"
+        case .interrupted: return "interrupted"
+        case .read(let kept): return "\(kept)"
+        }
+    }
+
+    @Test func aReadThatReturnsNoVerdictAtItsDeadlineIsTimedOutWhateverItsOwnFailure() {
+        for reason in [LimitReport.Reason.readFailed, .notRead, .readTimedOut] {
+            #expect(settled(.unknown(reason), at: 0) == "timed out", "\(reason) at the end")
+            #expect(settled(.unknown(reason), at: 0.2) == "timed out", "\(reason) after it")
+            #expect(settled(.unknown(reason), at: -0.2) == "timed out", "\(reason) just before")
+        }
+    }
+
+    @Test func aReadThatFailsWellBeforeItsDeadlineKeepsItsReasonAndAVerdictAlwaysStands() {
+        #expect(settled(.unknown(.readFailed), at: -5) != "timed out")
+        #expect(settled(.notHit, at: 3) == "\(LimitReport.Verdict.notHit)")
+        #expect(settled(.hit(window: nil, resetsAt: nil), at: 3).hasPrefix("hit"))
+    }
+
+    @Test func theWaitAroundTheReadOutlastsTheGraceOfASignInRenewal() {
+        // The read's cut-off settles first, and the child's whole grace fits before this wait ends.
+        #expect(LimitReport.outerWaitSeconds > LimitReport.deadlineSlack)
+        #expect(
+            LimitReport.outerWaitSeconds > ChildProcess.signInGrace + ChildProcess.killWait)
     }
 }

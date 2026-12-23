@@ -11,10 +11,11 @@ import Testing
     static let day = 86_400.0
 
     func account(
-        _ label: String = "main", kind: String = Kind.login, noLimit: [String]? = nil
+        _ label: String = "main", kind: String = Kind.login, noLimit: [String]? = nil,
+        role: String = Role.pool
     ) -> Account {
         Account(
-            label: label, kind: kind, role: Role.pool, email: "\(label)@example.com",
+            label: label, kind: kind, role: role, email: "\(label)@example.com",
             expectedPlanTier: "max_20x", accountKey: "key-\(label)", noLimit: noLimit)
     }
 
@@ -36,7 +37,8 @@ import Testing
         return StatusBuilder.build(
             config: config, readings: readings, previous: CurrentFile(),
             observations: observations, sessions: .empty, tokens: tokens,
-            launchExists: { _ in true }, now: now, suggestions: suggestions)
+            launchExists: { _ in true }, now: now, suggestions: suggestions,
+            settingsFile: statusFileShown)
     }
 
     func golden(_ name: String, _ document: StatusDocument) throws {
@@ -209,7 +211,8 @@ import Testing
         let document = StatusBuilder.build(
             config: Config(accounts: accounts), readings: [:], previous: CurrentFile(),
             observations: .init(), sessions: .empty, tokens: [:], launchExists: { _ in true },
-            now: now, folders: ["on": info(.shared), "off": info(.off), "cut": info(.broken)]
+            now: now, folders: ["on": info(.shared), "off": info(.off), "cut": info(.broken)],
+            settingsFile: statusFileShown
         ).document
         let expected: [Bool?] = [nil, nil, true, false, false]
         #expect(document.accounts.map(\.sessionsShared) == expected)
@@ -304,7 +307,7 @@ import Testing
         let document = StatusBuilder.build(
             config: config, readings: [:], previous: CurrentFile(), observations: observations,
             sessions: .empty, tokens: [:], launchExists: { _ in true }, now: now,
-            notices: notices
+            notices: notices, settingsFile: statusFileShown
         ).document
         let held = document.accounts.map { $0.signIn?.notifiedEndsAt }
         #expect(held == [nil, nil, notices["warning"], notices["ended"]])
@@ -331,7 +334,7 @@ import Testing
         return StatusBuilder.build(
             config: Config(accounts: [account()]), readings: [:], previous: previous,
             observations: observations, sessions: .empty, tokens: [:],
-            launchExists: { _ in true }, now: now)
+            launchExists: { _ in true }, now: now, settingsFile: statusFileShown)
     }
 
     @Test func theExpiringEventNamesTheEarliestEndNotTheLaterOne() throws {
@@ -387,11 +390,11 @@ import Testing
 
     func rebuilt(
         noLimit: [String]? = nil, current five: Bool = false, showFable: Bool = false,
-        limitedAt: Int? = nil
+        limitedAt: Int? = nil, role: String = Role.main
     ) throws -> StatusDocument {
         let t = try TestHome()
         let context = t.context
-        var config = Config(accounts: [account("main", noLimit: noLimit)])
+        var config = Config(accounts: [account("main", noLimit: noLimit, role: role)])
         config.menu.showFable = showFable
         if let limitedAt { config.picker.limitedAtPercent = limitedAt }
         try ConfigStore(context: context).save(config)
@@ -411,11 +414,59 @@ import Testing
         return document
     }
 
+    /// A pool account has no advice: the tool decides it from the readings. A main account keeps
+    /// it, as its guard is never lifted by a guess.
     @Test func aRebuildSuggestsAfterSevenDaysWithNoFiveHourWindow() throws {
+        #expect(try rebuilt(role: Role.pool).accounts[0].fiveHourSuggestion == nil)
         let document = try rebuilt()
         let suggestion = try #require(document.accounts[0].fiveHourSuggestion)
         #expect(suggestion.since == now.addingTimeInterval(-9 * Self.day))
         #expect(suggestion.command == "agent-balancer config set main no-limit five_hour")
+    }
+
+    /// A rebuild at `at` that finds the stored reading dropped, then a reading with only the week
+    /// one minute later, and further rebuilds at `later`, each with another use. Returns the
+    /// suggestion of the last rebuild at `now`.
+    func afterADrop(
+        history days: [Double], five: Bool, dropped ago: Double, later: [Double]
+    ) throws -> [FiveHourSuggestion?] {
+        let t = try TestHome()
+        let context = t.context
+        try ConfigStore(context: context).save(Config(accounts: [account("main", role: Role.main)]))
+        try history(t, label: "main", key: "key-main", days: days, five: five)
+        var drop = StatusObservations()
+        drop.readingDropped = ["main"]
+        let droppedAt = now.addingTimeInterval(-ago * Self.day)
+        try StatusBuilder.rebuild(context: context, observations: drop, now: droppedAt)
+        var seen: [FiveHourSuggestion?] = []
+        for (index, when)
+            in ([droppedAt.addingTimeInterval(60)]
+            + later.map { now.addingTimeInterval(-$0 * Self.day) } + [now]).enumerated()
+        {
+            let weekly = WindowReading(
+                usedPercent: Double(40 + index), resetsAt: nil, readAt: when)
+            try ReadingStore(context: context).save(
+                Reading(readAt: when, windows: [WindowName.sevenDay: weekly]), label: "main")
+            let document = try #require(try StatusBuilder.rebuild(context: context, now: when))
+            seen.append(document.accounts[0].fiveHourSuggestion)
+        }
+        withExtendedLifetime(t) {}
+        return seen
+    }
+
+    /// The window the old sign-in showed no longer counts after its reading is dropped, so the
+    /// seven days start again from the first reading of the new sign-in.
+    @Test func aDroppedReadingStartsTheSevenDaysAgain() throws {
+        let seen = try afterADrop(history: [20, 12], five: true, dropped: 9, later: [5, 1])
+        let found = try #require(seen.last ?? nil)
+        #expect(found.since == now.addingTimeInterval(-9 * Self.day + 60))
+        let early = try afterADrop(history: [20, 12], five: true, dropped: 6, later: [5, 1])
+        #expect(early.last == .some(nil))
+    }
+
+    @Test func theAdviceDoesNotCountTheOldSignInsWeeksWithNoWindow() throws {
+        let seen = try afterADrop(history: [30, 20, 10], five: false, dropped: 1.0 / 24, later: [])
+        #expect(seen.allSatisfy { $0 == nil })
     }
 
     @Test func aRebuildSuggestsNothingWhenNoLimitHoldsOrAFiveHourWindowIsRead() throws {
@@ -468,7 +519,7 @@ import Testing
         #expect(Set(weekly.keys) == ["usedPercent", "resetsAt", "source", "readAt"])
         let settings = try #require(root["settings"] as? [String: Any])
         #expect(settings["showFable"] as? Bool == true)
-        #expect(Set(settings.keys) == ["showFable", "limitedAtPercent"])
+        #expect(Set(settings.keys) == ["showFable", "limitedAtPercent", "maxReadingAgeMinutes"])
         #expect(settings["limitedAtPercent"] as? Int == 95)
         let first = try #require((row["windows"] as? [[String: Any]])?.first)
         #expect(Set(first.keys) == ["name", "usedPercent", "resetsAt", "readAt", "source"])

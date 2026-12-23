@@ -96,7 +96,7 @@ import Testing
             let cut = Self.cut(line, token)
             #expect(cut)
             let expected =
-                "Refused ~/\(Scrubber.redacted)/agent-balancer: it must be an executable owned by you or root and not writable by others."
+                "Refused ~/\(Scrubber.redacted)/agent-balancer: it must be an executable owned by you or root and not writable by group or others. Run `chmod go-w ~/\(Scrubber.redacted)/agent-balancer` in Terminal."
             let same = line == expected
             #expect(same)
         }
@@ -159,7 +159,7 @@ import Testing
         let fake = try Fake("unused", refused: true)
         #expect(
             await fake.menuLine()
-                == "Refused ~/bin/agent-balancer: it must be an executable owned by you or root and not writable by others."
+                == "Refused ~/bin/agent-balancer: it must be an executable owned by you or root and not writable by group or others. Run `chmod go-w ~/bin/agent-balancer` in Terminal."
         )
     }
 
@@ -181,7 +181,7 @@ import Testing
         let cutLine = String(long.prefix(240)) + "..."
         for cut in [
             Self.ending, .setEnds(label: "spare", date: nil), .setMain(label: "spare"),
-            .setNoFiveHourLimit(label: "spare"), .setShowFable(true), .login(label: "spare"),
+            .setShowFable(true), .login(label: "spare"),
             .loginBrowser(label: "spare"),
             .add(label: "new", email: nil, kind: Kind.token, end: .never),
         ] {

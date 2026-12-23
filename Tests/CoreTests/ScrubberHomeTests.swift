@@ -31,6 +31,22 @@ import Testing
         #expect(Scrubber.homeName(in: "/Users/") == nil)
     }
 
+    /// With no user record the folder name comes from HOME, so its space does not cut the rule.
+    @Test func aHomeNameWithASpaceCountsWhenTheUserRecordNamesNoFolder() {
+        let home = "/Users/" + Self.name
+        let name = Scrubber.ownHomeName(record: nil, environment: ["HOME": home])
+        #expect(name == Self.name)
+        let rule = Scrubber.homePathRule(ownName: name)
+        #expect(
+            Scrubber.personalPass("\(home)/Documents/a.txt", homePaths: rule)
+                == "/Users/[user]/Documents/a.txt")
+        // The record wins when it names a folder, and neither source names one outside /Users.
+        #expect(
+            Scrubber.ownHomeName(record: "/Users/pat", environment: ["HOME": home]) == "pat")
+        #expect(Scrubber.ownHomeName(record: nil, environment: ["HOME": "/var/root"]) == nil)
+        #expect(Scrubber.ownHomeName(record: nil, environment: [:]) == nil)
+    }
+
     @Test func theRunningUsersOwnHomeIsRedacted() throws {
         let home = try #require(Env.userDatabaseHome())
         try #require(home.hasPrefix("/Users/"))

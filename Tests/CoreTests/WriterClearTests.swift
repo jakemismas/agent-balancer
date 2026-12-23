@@ -54,6 +54,18 @@ private func appendOnly(_ url: URL, _ on: Bool) -> Bool {
     return lchflags(url.path, on ? st.st_flags | flag : st.st_flags & ~flag) == 0
 }
 
+/// How many temporary files of the writer sit in the token folder and the launch folders, the
+/// empty ones too. Names only; nothing is opened.
+func writerLeftovers(context: ToolContext) -> Int {
+    let writer = NoFollowWriter(root: context.dataRoot)
+    let labels = ((try? writer.listNames(folders: [LaunchFiles.folder])) ?? []).filter(
+        ConfigValidator.isValidLabel)
+    let folders = [TokenPaths.folders] + labels.map { LaunchFiles.folders(label: $0) }
+    return folders.reduce(0) { sum, folder in
+        sum + ((try? writer.leftoverTemporaries(folders: folder).count) ?? 0)
+    }
+}
+
 /// The names of the writer's temporary shape in `url`.
 private func temporaries(_ url: URL) -> [String] {
     ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).filter(
@@ -175,7 +187,7 @@ private func temporaries(_ url: URL) -> [String] {
         #expect(try Data(contentsOf: file).isEmpty)
         // It holds nothing, so doctor neither counts it nor names it as a file that may hold a
         // token, though a delete would fail on it.
-        #expect(TokenAccounts.writerLeftovers(context: t.context) == 1)
+        #expect(writerLeftovers(context: t.context) == 1)
         #expect(TokenAccounts.writerLeftoversWithData(context: t.context) == 0)
         #expect(TokenAccounts.stuckTemporaries(context: t.context).isEmpty)
         // Once the folder's entries go, the check passes and the token save's cleanup takes it.
@@ -219,6 +231,53 @@ private func temporaries(_ url: URL) -> [String] {
         #expect(!FileManager.default.fileExists(atPath: tokens.appendingPathComponent(name).path))
     }
 
+    /// The check in an append-only folder makes a file it cannot delete. Each refusal names the
+    /// file it left and the `chflags` step that frees the folder, so a person can clear every one.
+    @Test func theCheckInAnAppendOnlyFolderNamesTheFileItLeftAndTheChflagsStep() throws {
+        let t = try TestHome()
+        defer { clear(t) }
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        try writer.prepare(folders: TokenPaths.folders)
+        let tokens = t.context.dataRoot.appendingPathComponent(TokenPaths.folderName)
+        let place = "~/.agent-balancer/" + TokenPaths.folderName
+        #expect(appendOnly(tokens, true))
+        defer { _ = appendOnly(tokens, false) }
+        var known: Set<String> = []
+        for run in 1...3 {
+            var said = ""
+            do {
+                try writer.requireWritable(folders: TokenPaths.folders)
+            } catch let error as ToolError {
+                said = error.message
+            }
+            let made = Set(temporaries(tokens)).subtracting(known)
+            known.formUnion(made)
+            let left = try #require(made.first, "run \(run)")
+            #expect(made.count == 1, "run \(run)")
+            #expect(said.contains(Messages.checkLeft(place + "/" + left, folder: false)))
+            #expect(said.contains("chflags nouappnd \(place)"), "run \(run) \(said)")
+        }
+        #expect(known.count == 3)
+        #expect(appendOnly(tokens, false))
+        #expect(try TokenStore.deleteWriterLeftovers(context: t.context) == 0)
+        #expect(temporaries(tokens).isEmpty)
+    }
+
+    /// A folder handle that `fstat` cannot read is refused, never passed, by both folder checks.
+    @Test func aFolderHandleThatFstatCannotReadIsRefusedByBothChecks() throws {
+        let t = try TestHome()
+        #expect(NoFollowWriter.modeProblem(-1, ownerId: getuid()) == .cannotOpen)
+        let place = NoFollowWriter.place(["x"])
+        for (strict, refusal) in [
+            (true, NoFollowWriter.FolderRefusal.cannotOpen), (false, .notYours),
+        ] {
+            #expect(throws: ToolError(Messages.folderRefused(place, refusal))) {
+                try NoFollowWriter.check(
+                    -1, root: t.context.dataRoot, path: ["x"], ownerId: getuid(), strict: strict)
+            }
+        }
+    }
+
     @Test func aProbeFolderItCannotRemoveLosesItsOwnListAndOnlyAFolderEntryKeepsIt() throws {
         let t = try TestHome()
         defer { clear(t) }
@@ -254,6 +313,37 @@ private func temporaries(_ url: URL) -> [String] {
         #expect(entries(folder).isEmpty)
         #expect(runChmod(["-N", probe.path]) == 0)
         try check()
+    }
+
+    @Test func aProbeFolderThatCannotBeLockedIsRemovedAndRefusedWithTheFixThatClearsTheEntry()
+        throws
+    {
+        let t = try TestHome()
+        defer { clear(t) }
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        try writer.prepare(folders: Layout.probeFolders)
+        let probe = t.context.dataRoot.appendingPathComponent(Layout.probeFolders[0])
+        let place = "~/.agent-balancer/" + Layout.probeFolders[0]
+        // An inherited entry that keeps the user from opening a folder made there, and none on
+        // the folder itself.
+        #expect(
+            runChmod(["+a", "\(NSUserName()) deny list,directory_inherit,only_inherit", probe.path])
+                == 0)
+        let refusal = ToolError(Messages.probeFolderNotLocked(place), code: .checkFailed)
+        #expect(
+            refusal.message.hasSuffix(
+                "Run `chflags nouchg,nouappnd \(place)` first if it is locked, then `chmod -N \(place)` in Terminal."
+            ))
+        #expect(throws: refusal) {
+            _ = try writer.makeLockedScratchFolder(
+                parent: Layout.probeFolders, prefix: Layout.probeFolderPrefix, staleAfter: 3600)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: probe.path).isEmpty)
+        #expect(runChmod(["-N", probe.path]) == 0)
+        let made = try writer.makeLockedScratchFolder(
+            parent: Layout.probeFolders, prefix: Layout.probeFolderPrefix, staleAfter: 3600)
+        made.lock.release()
+        #expect(made.name.hasPrefix(Layout.probeFolderPrefix))
     }
 
     @Test func aCheckFileAnotherCommandDeletedFirstIsMadeOnceMore() throws {
@@ -306,7 +396,8 @@ private func temporaries(_ url: URL) -> [String] {
             said = error.message
         }
         #expect(calls.labels.count == 2)
-        #expect(said == Messages.folderGivesClosedFiles(place))
+        #expect(said == Messages.checkFileVanished(place))
+        #expect(!said.contains("chmod"))
         #expect(temporaries(tokens).isEmpty)
     }
 

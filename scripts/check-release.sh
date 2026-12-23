@@ -15,12 +15,44 @@
 # whole and in order, with no if:, continue-on-error: or shell: on that step or on Attest and no
 # defaults: in the workflow, and that the formula template keeps the url line that step points at
 # the archive.
-# It also checks that CI keeps its jobs' time limits and its concurrency group, with no job-level
-# group and no other workflow named ci.
-# Usage: check-release.sh [root]
+# It also checks that the Require, Check the inputs and Publish steps take SHA from github.sha,
+# that the Check the inputs, Publish and Package steps keep their commands whole and in order, that
+# Check the inputs comes before Package with no if:, continue-on-error: or shell:, that the Publish
+# step lists the tags again after gh release create, and that no line passes --draft or runs a
+# second gh release create.
+# It also checks that CI and the release run install gitleaks only with scripts/install-gitleaks.sh.
+# It also checks that the guide keeps step 1's move rule (unchanged and in order) and step 3's pin
+# step (shippedNotes).
+# It also checks that CI keeps its jobs' time limits (every job has one) and its concurrency group
+# with no key but group and cancel-in-progress, with no job-level concurrency key and no other
+# workflow named ci. It reads a key plain, quoted, with spaces before the colon, a tab after it or
+# as "? key", reads .yml and .yaml files, refuses a job written as a flow mapping or with an anchor,
+# alias or tag and a workflow written as one flow mapping, and stops when it cannot list the
+# workflows folder or read a file. It does not follow a merge key (<<:) that carries a key in, a
+# name written as a block scalar, or a key set by a file that a workflow includes.
+# With --made, it also reads what a dry run printed and made: the file names in the lines that
+# scripts/package-release.sh --dry-run prints and the app that the zip holds against the README's
+# install section, docs/RELEASING.md and the Attest and Publish steps of the release workflow, and
+# the files themselves (the archive's layout, SHA256SUMS and the filled formula).
+# Usage: check-release.sh [--made printed-lines-file release-folder [--owner owner]] [root]
 set -euo pipefail
 # Under pipefail, a pipe into grep -q or head fails when its writer is cut off, so none is used.
 
+MADE_PRINTED=""
+MADE_OUT=""
+MADE_OWNER=""
+if [ "${1:-}" = "--made" ]; then
+  [ $# -ge 3 ] || { echo "usage: check-release.sh --made printed-lines-file release-folder [--owner owner] [root]" >&2; exit 2; }
+  MADE_PRINTED="$2"
+  MADE_OUT="$3"
+  shift 3
+  if [ "${1:-}" = "--owner" ]; then
+    MADE_OWNER="${2:?--owner needs a value}"
+    shift 2
+  fi
+  case "$MADE_PRINTED" in /*) ;; *) MADE_PRINTED="$PWD/$MADE_PRINTED" ;; esac
+  case "$MADE_OUT" in /*) ;; *) MADE_OUT="$PWD/$MADE_OUT" ;; esac
+fi
 ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd -P)}"
 cd "$ROOT"
 
@@ -35,14 +67,76 @@ block() {
     { match($0, /[^ ]/); if (RSTART - 1 <= top) exit; print }
   '
 }
-# Prints each job of the jobs block on stdin that sets the job-level key $1, at any indentation.
+# Prints each job of the jobs block on stdin that sets the job-level key $1, at any indentation,
+# written plain, quoted, with spaces before the colon, a tab after it or as an explicit "? key".
 jobs_setting() {
-  awk -v key="$1" '
+  awk -v key="$1" -v q="'" '
     { match($0, /[^ ]/); d = RSTART - 1; text = substr($0, RSTART) }
     NR == 1 || d <= top { top = d; job = text; sub(/:.*/, "", job); child = -1; next }
     child < 0 { child = d }
-    d == child && (text == key ":" || index(text, key ": ") == 1) { print job }
+    d == child {
+      k = text; sub(/^\? +/, "", k)
+      if (k ~ ("^[\"" q "]?" key "[\"" q "]?[ \t]*(:([ \t]|$)|$)")) print job
+    }
   '
+}
+# Prints each job of the jobs block on stdin that is written as a flow mapping, with an anchor, an
+# alias or a tag, which a read of its lines does not follow.
+unreadable_jobs() {
+  awk '
+    { match($0, /[^ ]/); d = RSTART - 1; text = substr($0, RSTART) }
+    NR == 1 || d <= top {
+      top = d; job = text; sub(/:.*/, "", job)
+      rest = text; sub(/^[^:]*:[ \t]*/, "", rest)
+      if (rest ~ /^[{&*!]/) print job
+    }
+  '
+}
+# Prints the first line of each job of the jobs block on stdin.
+job_lines() {
+  awk '{ match($0, /[^ ]/); d = RSTART - 1 } NR == 1 || d <= top { top = d; print }'
+}
+# Prints the top-level name of the workflow on stdin, plain or quoted, with its comment cut off.
+workflow_name() {
+  awk -v q="'" '
+    function val(v) {
+      sub(/[ \t]+#.*$/, "", v); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
+      if (v ~ /^".*"$/ || v ~ ("^" q ".*" q "$")) v = substr(v, 2, length(v) - 2)
+      return v
+    }
+    pend { if ($0 ~ /^:([ \t]|$)/) { sub(/^:/, "", $0); print val($0); exit } pend = 0 }
+    $0 ~ ("^\\? +[\"" q "]?name[\"" q "]?[ \t]*$") { pend = 1; next }
+    $0 ~ ("^[\"" q "]?name[\"" q "]?[ \t]*:([ \t]|$)") { v = $0; sub(/^[^:]*:/, "", v); print val(v); exit }
+  '
+}
+# Prints the first line of $1 that the lines on stdin do not equal, in order and in number, each
+# read with the spaces at its ends taken off; prints nothing when they are the same lines.
+first_unequal() {
+  WANT="$1" awk '
+    function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+    BEGIN {
+      n = split(ENVIRON["WANT"], want, "\n")
+      while (n > 0 && trim(want[n]) == "") n--
+      i = 1
+    }
+    {
+      if (diff == "") {
+        if (i > n) diff = "an extra line: " trim($0)
+        else if (trim($0) != trim(want[i])) diff = trim(want[i])
+      }
+      i++
+    }
+    END { if (diff == "" && i <= n) diff = trim(want[i]); print diff }
+  '
+}
+# Fails, naming step $2, unless a line of the step text $1 equals $3 with the spaces at its ends
+# taken off.
+step_line() {
+  WANT="$3" awk '
+    function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+    trim($0) == ENVIRON["WANT"] { found = 1 }
+    END { exit !found }
+  ' <<<"$1" || bad "the $2 step of $WORKFLOW lacks the line: $3"
 }
 # Prints the first line of $1 that the lines on stdin do not hold in that order, each line read
 # with the spaces at its ends taken off; prints nothing when they hold them all.
@@ -86,6 +180,15 @@ README=README.md
 DOC=docs/RELEASING.md
 for f in "$PKG" "$FORMULA" "$WORKFLOW" "$CI_WORKFLOW" "$README" "$DOC"; do
   [ -f "$f" ] || { echo "FAIL release: missing $f" >&2; exit 1; }
+  [ -r "$f" ] || { echo "FAIL release: cannot read $f" >&2; exit 1; }
+done
+# The workflow files, .yml and .yaml, which a folder that cannot be listed would hide.
+ls .github/workflows >/dev/null 2>&1 || { echo "FAIL release: cannot list .github/workflows" >&2; exit 1; }
+WORKFLOW_FILES=()
+for wf in .github/workflows/*.yml .github/workflows/*.yaml; do
+  [ -e "$wf" ] || [ -L "$wf" ] || continue
+  [ -r "$wf" ] || { echo "FAIL release: cannot read $wf" >&2; exit 1; }
+  WORKFLOW_FILES+=("$wf")
 done
 
 # Names the packaging script makes.
@@ -120,6 +223,8 @@ grep -qF "\`$APP_ZIP\`" <<<"$install" \
   || bad "the README quick start does not name \`$APP_ZIP\`"
 grep -qF "\`$APP_BUNDLE\`" <<<"$install" \
   || bad "the README quick start does not name \`$APP_BUNDLE\`"
+grep -qF 'The app is not notarized' <<<"$install" \
+  || bad "the README quick start does not say: The app is not notarized"
 grep -qE "^ +gh attestation verify $APP_ZIP --repo $OWNER/agent-balancer\$" <<<"$install" \
   || bad "the README attestation line is not: gh attestation verify $APP_ZIP --repo $OWNER/agent-balancer"
 grep -qF "brew upgrade $NAME" "$README" || bad "the README does not name brew upgrade $NAME"
@@ -150,7 +255,7 @@ grep -qE '^permissions:$' "$WORKFLOW" && [ "$(awk '/^permissions:$/ { getline; p
 [ "$(grep -c 'contents: write' "$WORKFLOW")" -eq 1 ] || bad "$WORKFLOW must grant contents: write exactly once, in the release job"
 # Each refusal names the text it refused.
 SECRET_WORDS='secrets\.|PERSONAL|(^|[^A-Za-z])PAT([^A-Za-z]|$)|TAP_TOKEN|HOMEBREW_TAP|\bpull_request_target\b'
-for wf in .github/workflows/*.yml; do
+for wf in "${WORKFLOW_FILES[@]}"; do
   while IFS= read -r hit; do
     [ -z "$hit" ] || bad "$wf references a secret, a personal token, a tap token or pull_request_target on line ${hit%%:*}: ${hit#*:}"
   done <<<"$(grep -noE "$SECRET_WORDS" "$wf" || true)"
@@ -178,13 +283,16 @@ done
 # The release page leaves tag creation open because the workflow creates the tag itself.
 has "$WORKFLOW" 'gh release create "v$VERSION"'
 has "$DOC" 'gh release create'
+# The guide's move rule for a version change and its pin step, which no other check reads.
+has "$DOC" 'unchanged and in order'
+has "$DOC" 'shippedNotes'
 
 # gh release create keeps a tag that already exists, whatever commit it names, so the workflow
 # runs this check before it packages anything and again just before it publishes. Each line is
 # compared with the spaces at its ends taken off.
 IFS= read -r -d '' TAG_CHECK <<'EOF' || true
 if ! tag_refs="$(git ls-remote --tags origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}")"; then
-  echo "Could not list the tags on origin." >&2
+  echo "Could not list the tags on origin for v$VERSION." >&2
   exit 1
 fi
 tag_commit="$(awk -v ref="refs/tags/v$VERSION" '$2 == ref { tag = $1 } $2 == ref "^{}" { peeled = $1 } END { print (peeled != "" ? peeled : tag) }' <<<"$tag_refs")"
@@ -193,15 +301,59 @@ if [ -n "$tag_commit" ] && [ "$tag_commit" != "$SHA" ]; then
   exit 1
 fi
 EOF
+# After the create the tag must be there, at the commit the run built: a tag pushed between the
+# check and the create is kept by gh release create at its own commit.
+IFS= read -r -d '' AFTER_CHECK <<'EOF' || true
+if ! tag_refs="$(git ls-remote --tags origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}")"; then
+  echo "Could not list the tags on origin for v$VERSION." >&2
+  exit 1
+fi
+tag_commit="$(awk -v ref="refs/tags/v$VERSION" '$2 == ref { tag = $1 } $2 == ref "^{}" { peeled = $1 } END { print (peeled != "" ? peeled : tag) }' <<<"$tag_refs")"
+if [ "$tag_commit" != "$SHA" ]; then
+  echo "After the release was created, tag v$VERSION is on origin at '$tag_commit', not at $SHA, the commit this run built." >&2
+  exit 1
+fi
+EOF
+# A final release is built from the commit of its last release candidate, so the run that makes it
+# stops when that commit is another one, or when there is no candidate.
+IFS= read -r -d '' RC_CHECK <<'EOF' || true
+if [ "$PRERELEASE" = "false" ]; then
+  if ! rc_refs="$(git ls-remote --tags origin "refs/tags/v$VERSION-rc*")"; then
+    echo "Could not list the tags on origin." >&2
+    exit 1
+  fi
+  rc_commit="$(awk -v prefix="refs/tags/v$VERSION-rc" 'index($2, prefix) == 1 { name = $2; peeled = (name ~ /\^\{\}$/); sub(/\^\{\}$/, "", name); n = substr(name, length(prefix) + 1) + 0; if (peeled || !(n in found)) found[n] = $1; if (n > top) top = n } END { if (top > 0) print found[top] }' <<<"$rc_refs")"
+  if [ -z "$rc_commit" ]; then
+    echo "No release candidate of v$VERSION exists on origin. Publish a prerelease first." >&2
+    exit 1
+  fi
+  if [ "$rc_commit" != "$SHA" ]; then
+    echo "The last release candidate of v$VERSION is at $rc_commit, not at $SHA, the commit this run builds." >&2
+    exit 1
+  fi
+fi
+EOF
 inputs_step="$(block '      - name: Check the inputs' <"$WORKFLOW")"
 publish_step="$(block '      - name: Publish' <"$WORKFLOW")"
 before_create="$(awk 'index($0, "gh release create \"v$VERSION\" ") { exit } { print }' \
   <<<"$publish_step")"
 missing="$(first_missing "$TAG_CHECK" <<<"$inputs_step")"
 [ -z "$missing" ] || bad "the Check the inputs step of $WORKFLOW lacks the tag check line: $missing"
+missing="$(first_missing "$RC_CHECK" <<<"$inputs_step")"
+[ -z "$missing" ] \
+  || bad "the Check the inputs step of $WORKFLOW lacks the release candidate check line: $missing"
 missing="$(first_missing "$TAG_CHECK" <<<"$before_create")"
 [ -z "$missing" ] \
   || bad "the Publish step of $WORKFLOW lacks, before gh release create, the tag check line: $missing"
+# The lines after the create command, whose last line is the first one with no trailing backslash.
+after_create="$(awk '
+  done { print; next }
+  index($0, "gh release create \"v$VERSION\" ") { go = 1 }
+  go && $0 !~ /\\[[:space:]]*$/ { done = 1 }
+' <<<"$publish_step")"
+missing="$(first_missing "$AFTER_CHECK" <<<"$after_create")"
+[ -z "$missing" ] \
+  || bad "the Publish step of $WORKFLOW lacks, after gh release create, the tag check line: $missing"
 grep -qF 'gh release create "v$VERSION" ' <<<"$publish_step" \
   || bad "the Publish step of $WORKFLOW does not run: gh release create \"v\$VERSION\""
 grep -qF -- '--target "$SHA"' <<<"$publish_step" \
@@ -228,7 +380,7 @@ TAG_WORDS='v\$\{?VERSION|v\$\{\{ *(github\.event\.)?inputs\.version|refs?/tags|l
 TAG_WORDS="$TAG_WORDS|tag_(refs|commit)"
 while IFS= read -r hit; do
   [ -z "$hit" ] || bad "$WORKFLOW names the tag outside the checks this script knows, on line $hit"
-done <<<"$(stray_lines "$WORKFLOW" "$TAG_CHECK$KNOWN_TAG_LINES" "$TAG_WORDS")"
+done <<<"$(stray_lines "$WORKFLOW" "$TAG_CHECK$AFTER_CHECK$RC_CHECK$KNOWN_TAG_LINES" "$TAG_WORDS")"
 
 # A formula that does not install stops the release run before anything is attested or published,
 # so the install comes after Package and before Attest, and no condition on it or on Attest may
@@ -293,43 +445,290 @@ while IFS=: read -r n _; do
     || bad "$WORKFLOW has a defaults: key on line $n, which can turn off the install step's stop on error"
 done <<<"$(grep -nE "^[[:space:]]*[\"$Q]?defaults[\"$Q]?[[:space:]]*:" "$WORKFLOW" || true)"
 
+# The Check the inputs, Publish and Package steps take their commit and their inputs from the
+# run's own values, whole and in order, so no step publishes another commit, flag or version.
+require_step="$(block '      - name: Require a commit on main' <"$WORKFLOW")"
+package_step="$(block '      - name: Package' <"$WORKFLOW")"
+SHA_LINE='SHA: ${{ github.sha }}'
+VERSION_LINE='VERSION: ${{ inputs.version }}'
+PRERELEASE_LINE='PRERELEASE: ${{ inputs.prerelease }}'
+step_line "$require_step" 'Require a commit on main' "$SHA_LINE"
+step_line "$inputs_step" 'Check the inputs' "$SHA_LINE"
+step_line "$inputs_step" 'Check the inputs' "$VERSION_LINE"
+step_line "$inputs_step" 'Check the inputs' "$PRERELEASE_LINE"
+step_line "$publish_step" 'Publish' "$SHA_LINE"
+step_line "$publish_step" 'Publish' "$VERSION_LINE"
+step_line "$publish_step" 'Publish' "$PRERELEASE_LINE"
+step_line "$package_step" 'Package' "$VERSION_LINE"
+IFS= read -r -d '' INPUTS_RUN <<'EOF' || true
+scripts/release-version.sh check "$VERSION" "$PRERELEASE"
+scripts/release-notes.sh "$VERSION" >/dev/null
+if gh release view "v$VERSION" >/dev/null 2>&1; then
+  echo "Release v$VERSION already exists." >&2
+  exit 1
+fi
+EOF
+IFS= read -r -d '' PUBLISH_RUN <<'EOF' || true
+scripts/release-notes.sh "$VERSION" > "$RUNNER_TEMP/release-notes.md"
+flag=()
+if [ "$PRERELEASE" = "true" ]; then flag=(--prerelease); fi
+gh release create "v$VERSION" ${flag[@]+"${flag[@]}"} --target "$SHA" --title "v$VERSION" \
+  --notes-file "$RUNNER_TEMP/release-notes.md" \
+  build/release/AgentBalancerBar.zip \
+  build/release/agent-balancer-*-arm64.tar.gz \
+  build/release/SHA256SUMS \
+  build/release/agent-balancer.rb
+EOF
+IFS= read -r -d '' PACKAGE_RUN <<'EOF' || true
+scripts/package-release.sh --version "$VERSION" --owner "$OWNER" \
+  --base-url "https://github.com/$REPO/releases/download/v$VERSION"
+EOF
+run_of() { block '        run: |' <<<"$1"; }
+diff_line="$(first_unequal "$INPUTS_RUN$TAG_CHECK$RC_CHECK" <<<"$(run_of "$inputs_step")")"
+[ -z "$diff_line" ] \
+  || bad "the Check the inputs step of $WORKFLOW must keep its commands, whole and in order: $diff_line"
+diff_line="$(first_unequal "$TAG_CHECK$PUBLISH_RUN$AFTER_CHECK" <<<"$(run_of "$publish_step")")"
+[ -z "$diff_line" ] \
+  || bad "the Publish step of $WORKFLOW must keep its commands, whole and in order: $diff_line"
+diff_line="$(first_unequal "$PACKAGE_RUN" <<<"$(run_of "$package_step")")"
+[ -z "$diff_line" ] \
+  || bad "the Package step of $WORKFLOW must keep its commands, whole and in order: $diff_line"
+# A step that checks a run may not be skipped or allowed to fail, and it runs before anything is built.
+for pair in "Require a commit on main:$require_step" "Check the inputs:$inputs_step"; do
+  if grep -qE "^[[:space:]]*[\"$Q]?(if|continue-on-error|shell)[\"$Q]?[[:space:]]*:" <<<"${pair#*:}"; then
+    bad "the ${pair%%:*} step of $WORKFLOW has an if:, continue-on-error: or shell: key"
+  fi
+done
+inputs_at="$(line_of '      - name: Check the inputs')"
+if [ -z "$inputs_at" ] || [ -z "$package_at" ] || [ "$inputs_at" -ge "$package_at" ]; then
+  bad "the Check the inputs step of $WORKFLOW must come before the Package step"
+fi
+# One gh release create, and it makes a public release at once.
+creates="$(grep -nE '^[^#]*gh[[:space:]]+release[[:space:]]+create' "$WORKFLOW" || true)"
+if [ "$(grep -c . <<<"$creates")" -gt 1 ]; then
+  bad "$WORKFLOW runs gh release create more than once, on line $(sed -n '2,$p' <<<"$creates" | cut -d: -f1 | paste -sd, - | sed 's/,/, /g')"
+fi
+while IFS=: read -r n _; do
+  [ -z "$n" ] || bad "$WORKFLOW passes --draft on line $n, so the release would not be public"
+done <<<"$(grep -nE '^[^#]*--draft' "$WORKFLOW" || true)"
+
+# CI and the release run get gitleaks from the one script that pins its version and checksum.
+for wf in "$CI_WORKFLOW" "$WORKFLOW"; do
+  gitleaks_step="$(block '      - name: Install gitleaks' <"$wf")"
+  [ "$(block '        run: |' <<<"$gitleaks_step")" = "" ] \
+    && [ "$(sed -n 's/^        run: //p' <<<"$gitleaks_step")" = 'scripts/install-gitleaks.sh' ] \
+    || bad "the Install gitleaks step of $wf must run only: scripts/install-gitleaks.sh"
+  while IFS=: read -r n _; do
+    [ -z "$n" ] || bad "$wf installs gitleaks from Homebrew on line $n, not from scripts/install-gitleaks.sh"
+  done <<<"$(grep -nE '^[^#]*brew[[:space:]]+install[[:space:]]+(.* )?gitleaks' "$wf" || true)"
+done
+
 # CI installs the formula the script writes.
 has "$CI_WORKFLOW" 'build/release/agent-balancer.rb'
 has "$CI_WORKFLOW" "brew install local/ab/$NAME"
 
 # Without a limit a stalled job runs to GitHub's 360-minute default; from 360 up is no limit.
-ci_jobs="$(block 'jobs:' <"$CI_WORKFLOW")"
-check_job="$(block '  check:' <<<"$ci_jobs")"
-install_job="$(block '  install:' <<<"$ci_jobs")"
-[ "$(sed -n 's/^    timeout-minutes: //p' <<<"$check_job")" = 60 ] \
-  || bad "$CI_WORKFLOW must give its check job the line timeout-minutes: 60, unquoted with no comment"
+ci_jobs="$(block 'jobs:' <"$CI_WORKFLOW")" || bad "could not read the jobs of $CI_WORKFLOW"
+check_job="$(block '  check:' <<<"$ci_jobs")" || bad "could not read the jobs of $CI_WORKFLOW"
+install_job="$(block '  install:' <<<"$ci_jobs")" || bad "could not read the jobs of $CI_WORKFLOW"
+[ "$(sed -n 's/^    timeout-minutes: //p' <<<"$check_job")" = 90 ] \
+  || bad "$CI_WORKFLOW must give its check job the line timeout-minutes: 90, unquoted with no comment"
 case "$(sed -n 's/^    timeout-minutes: //p' <<<"$install_job")" in
   [1-9] | [1-9][0-9] | [12][0-9][0-9] | 3[0-5][0-9]) ;;
   *) bad "$CI_WORKFLOW must give its install job a line timeout-minutes: N, N from 1 to 359, unquoted with no comment" ;;
 esac
+# Any other job needs the same limit.
+while IFS= read -r job_line; do
+  [ -n "$job_line" ] || continue
+  job="$(sed -E 's/^ +//; s/:.*//' <<<"$job_line")"
+  case "$job" in check | install) continue ;; esac
+  job_text="$(block "$job_line" <<<"$ci_jobs")" || bad "could not read the jobs of $CI_WORKFLOW"
+  case "$(sed -n 's/^    timeout-minutes: //p' <<<"$job_text")" in
+    [1-9] | [1-9][0-9] | [12][0-9][0-9] | 3[0-5][0-9]) ;;
+    *) bad "$CI_WORKFLOW must give its $job job a line timeout-minutes: N, N from 1 to 359, unquoted with no comment" ;;
+  esac
+done <<<"$(job_lines <<<"$ci_jobs")"
 
 # Pinned whole: without its run id fallback, runs started with Run workflow would share a group.
 CI_GROUP='${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}'
 # Only a first attempt may cancel, so a re-run never stops the run in progress.
 CI_CANCEL="\${{ github.run_attempt == '1' }}"
-ci_concurrency="$(block 'concurrency:' <"$CI_WORKFLOW")"
+ci_concurrency="$(block 'concurrency:' <"$CI_WORKFLOW")" || bad "could not read the concurrency group of $CI_WORKFLOW"
 grep -qxF "  group: $CI_GROUP" <<<"$ci_concurrency" \
   || bad "$CI_WORKFLOW must have the top-level concurrency line group: $CI_GROUP"
 grep -qxF "  cancel-in-progress: $CI_CANCEL" <<<"$ci_concurrency" \
   || bad "$CI_WORKFLOW must have the top-level concurrency line cancel-in-progress: $CI_CANCEL"
+# A third key, such as queue, changes what the group does.
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  key="$(sed -E 's/^ +//; s/:.*//' <<<"$line")"
+  case "$key" in group | cancel-in-progress) [ "${line#  }" != "$line" ] && [ "${line#   }" = "$line" ] && continue ;; esac
+  bad "$CI_WORKFLOW must not hold a concurrency key other than group and cancel-in-progress: $key"
+done <<<"$ci_concurrency"
 
 # A job-level group, or another workflow named ci in any case, lets other runs stall or cancel CI's.
+ci_job_concurrency="$(jobs_setting concurrency <<<"$ci_jobs")" || bad "could not read the jobs of $CI_WORKFLOW"
 while IFS= read -r job; do
   [ -z "$job" ] || bad "$CI_WORKFLOW must not set concurrency in its $job job"
-done <<<"$(jobs_setting concurrency <<<"$ci_jobs")"
+done <<<"$ci_job_concurrency"
+while IFS= read -r job; do
+  [ -z "$job" ] || bad "$CI_WORKFLOW must not write its $job job in flow style or with an anchor, an alias or a tag"
+done <<<"$(unreadable_jobs <<<"$ci_jobs")"
 [ "$(sed -n 's/^name: //p' "$CI_WORKFLOW")" = ci ] \
   || bad "$CI_WORKFLOW must have the top-level line name: ci"
-for wf in .github/workflows/*.yml .github/workflows/*.yaml; do
+for wf in "${WORKFLOW_FILES[@]}"; do
   [ -f "$wf" ] && [ "$wf" != "$CI_WORKFLOW" ] || continue
-  if grep -E "^name:[[:space:]]*([Cc][Ii]|\"[Cc][Ii]\"|'[Cc][Ii]')([[:space:]]+#.*)?[[:space:]]*\$" "$wf" >/dev/null; then
+  first_line="$(awk '/^[[:space:]]*(#|$)/ { next } /^---/ { next } { print; exit }' "$wf")"
+  case "$first_line" in
+    "{"*) bad "$wf must not be written as one flow mapping, which this check cannot read" ;;
+  esac
+  wf_name="$(workflow_name <"$wf" | tr '[:upper:]' '[:lower:]')"
+  if [ "$wf_name" = ci ]; then
     bad "$wf must not be named ci: its runs would share CI's concurrency groups"
   fi
 done
+
+# What a dry run printed and made, read against the files that name them.
+if [ -n "$MADE_PRINTED" ]; then
+  if [ -z "$MADE_OWNER" ]; then
+    MADE_OWNER="$(git remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]([^/]+)/[^/]+$#\1#' || true)"
+  fi
+  [ -f "$MADE_PRINTED" ] || { echo "FAIL release: missing $MADE_PRINTED" >&2; exit 1; }
+  [ -d "$MADE_OUT" ] || { echo "FAIL release: missing $MADE_OUT" >&2; exit 1; }
+  made_dir="$(cd "$MADE_OUT" && pwd -P)"
+  # The last printed "package-release: <version>" line and the four lines after it.
+  printed="$(awk '
+    /^package-release: [0-9][0-9.]*(-rc[0-9]+)?$/ { n = NR }
+    { line[NR] = $0 }
+    END { if (n) for (i = n; i <= n + 4 && i <= NR; i++) print line[i] }
+  ' "$MADE_PRINTED")"
+  made_version="$(sed -n '1s/^package-release: //p' <<<"$printed")"
+  [ -n "$made_version" ] || { echo "FAIL release: $MADE_PRINTED holds no line package-release: <version>" >&2; exit 1; }
+  made_path() { sed -n "${1}p" <<<"$printed" | sed -E 's/^ +//; s/ \(url .*$//'; }
+  made_archive_path="$(made_path 2)"
+  made_zip_path="$(made_path 3)"
+  made_sums_path="$(made_path 4)"
+  made_formula_path="$(made_path 5)"
+  made_url="$(sed -n '5s/^.* (url \(.*\))$/\1/p' <<<"$printed")"
+  made_archive="${made_archive_path##*/}"
+  made_zip="${made_zip_path##*/}"
+  made_sums="${made_sums_path##*/}"
+  made_formula="${made_formula_path##*/}"
+  made_ok=1
+  for path in "$made_archive_path" "$made_zip_path" "$made_sums_path" "$made_formula_path"; do
+    printed_dir="$(cd "${path%/*}" 2>/dev/null && pwd -P || true)"
+    if [ -z "$path" ] || [ "$printed_dir" != "$made_dir" ] || [ ! -f "$made_dir/${path##*/}" ]; then
+      bad "the dry run printed ${path##*/}, which is not in $made_dir"
+      made_ok=0
+    fi
+  done
+  [ "$made_ok" -eq 1 ] || { echo "FAIL release: the dry run output and the files it made do not match" >&2; exit 1; }
+
+  # The app that the zip holds, and one folder in the archive.
+  zip_entries="$(unzip -Z1 "$made_dir/$made_zip")" || bad "cannot read $made_zip"
+  made_app="$(awk -F/ '$1 != "__MACOSX" { print $1 }' <<<"$zip_entries" | sort -u)"
+  case "$made_app" in
+    *.app) ;;
+    *) bad "$made_zip must hold one app, not: $made_app"; made_app="" ;;
+  esac
+  made_template="${made_archive//$made_version/<version>}"
+  made_glob="${made_archive//$made_version/*}"
+  grep -qF "\`$made_zip\`" <<<"$install" \
+    || bad "the dry run printed $made_zip, which the README quick start does not name"
+  grep -qE "^ +gh attestation verify $made_zip --repo $OWNER/agent-balancer\$" <<<"$install" \
+    || bad "the dry run printed $made_zip, which the README attestation line does not name"
+  [ -z "$made_app" ] || grep -qF "\`$made_app\`" <<<"$install" \
+    || bad "the zip holds $made_app, which the README quick start does not name"
+  grep -qF -- "$made_template" "$DOC" \
+    || bad "the dry run printed $made_archive, which $DOC does not name as $made_template"
+  for name in "$made_zip" "$made_sums" "$made_formula"; do
+    grep -qF -- "$name" "$DOC" || bad "the dry run printed $name, which $DOC does not name"
+  done
+  attest_text="$(block '      - name: Attest' <"$WORKFLOW")"
+  publish_text="$(block '      - name: Publish' <"$WORKFLOW")"
+  for name in "$made_zip" "$made_glob"; do
+    grep -qF -- "build/release/$name" <<<"$attest_text" \
+      || bad "the dry run printed $made_archive and $made_zip, but the Attest step of $WORKFLOW does not name build/release/$name"
+  done
+  for name in "$made_zip" "$made_glob" "$made_sums" "$made_formula"; do
+    grep -qF -- "build/release/$name" <<<"$publish_text" \
+      || bad "the dry run printed $name, which the Publish step of $WORKFLOW does not name as build/release/$name"
+  done
+
+  made_folder="${made_archive%.tar.gz}"
+  archive_entries="$(tar -tzf "$made_dir/$made_archive")" || bad "cannot read $made_archive"
+  while IFS= read -r entry; do
+    [ -z "$entry" ] || case "$entry" in
+      "$made_folder" | "$made_folder"/*) ;;
+      *) bad "the archive $made_archive holds an entry outside the folder $made_folder: $entry" ;;
+    esac
+  done <<<"$archive_entries"
+  for want in "$made_folder/bin/agent-balancer" "$made_folder/skill/agent-balancer/SKILL.md"; do
+    grep -qxF -- "$want" <<<"$archive_entries" || bad "the archive $made_archive lacks $want"
+  done
+
+  # No AppleDouble file in either archive: plain unzip and a tar that is not macOS's unpack them as
+  # files. macOS's own tar hides them from a listing, so the tar is read with Python.
+  made_members="$(python3 -I -c '
+import sys, tarfile
+for m in tarfile.open(sys.argv[1]):
+    print(m.name + "\t" + m.uname + ":" + m.gname)
+' "$made_dir/$made_archive")" || bad "cannot list $made_archive with python3"
+  while IFS=$'\t' read -r entry _; do
+    case "/$entry" in
+      */._*) bad "the archive $made_archive holds the AppleDouble file $entry" ;;
+    esac
+  done <<<"$made_members"
+  while IFS= read -r entry; do
+    case "/$entry" in
+      */._*) bad "the zip $made_zip holds the AppleDouble file $entry" ;;
+    esac
+  done <<<"$zip_entries"
+  # Every entry of the tar belongs to root, so the builder's account name and number stay out.
+  made_owners="$(awk -F'\t' '{ print $2 }' <<<"$made_members" | sort -u)"
+  [ "$made_owners" = "root:wheel" ] \
+    || bad "the archive $made_archive holds entries owned by someone other than root:wheel: $(tr '\n' ' ' <<<"$made_owners")"
+  # The programs keep no debug symbols, which name the folders of the machine that built them.
+  made_tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-release.XXXXXX")"
+  mkdir -p "$made_tmp/cli" "$made_tmp/app"
+  tar -xzf "$made_dir/$made_archive" -C "$made_tmp/cli" "$made_folder/bin/agent-balancer" 2>/dev/null || true
+  unzip -q -o "$made_dir/$made_zip" "$made_app/Contents/MacOS/*" -d "$made_tmp/app" 2>/dev/null || true
+  for program in "$made_tmp/cli/$made_folder/bin/agent-balancer" "$made_tmp/app/$made_app/Contents/MacOS"/*; do
+    [ -f "$program" ] || continue
+    made_symbols="$(nm -a "$program" 2>/dev/null | awk 'index($0, "/Users/") { n++ } END { print n + 0 }')" || made_symbols=0
+    if [ "$made_symbols" -gt 0 ]; then
+      case "$program" in
+        "$made_tmp/cli/"*) where="$made_archive" ;;
+        *) where="$made_zip" ;;
+      esac
+      bad "the program ${program##*/} in $where names a user folder of the builder ($made_symbols lines of nm -a)"
+    fi
+  done
+  rm -rf "$made_tmp"
+  if grep -q 'Template' "$made_dir/$made_formula"; then
+    bad "the formula $made_formula says it is a template"
+  fi
+  if grep -q '@[A-Z0-9.]*@' "$made_dir/$made_formula"; then
+    bad "the formula $made_formula still holds a placeholder"
+  fi
+
+  [ "$(awk 'END { print NR }' "$made_dir/$made_sums")" = 2 ] \
+    || bad "$made_sums must hold exactly two lines, one for $made_archive and one for $made_zip"
+  for name in "$made_archive" "$made_zip"; do
+    want="$(cd "$made_dir" && shasum -a 256 "$name")"
+    grep -qxF -- "$want" "$made_dir/$made_sums" || bad "$made_sums does not hold the line: $want"
+  done
+  made_sha="$(cd "$made_dir" && shasum -a 256 "$made_archive" | awk '{ print $1 }')"
+  formula_value() { sed -n "s/^  $1 \"\(.*\)\"\$/\1/p" "$made_dir/$made_formula" | sed -n 1p; }
+  [ "$(formula_value url)" = "$made_url" ] && [ "${made_url##*/}" = "$made_archive" ] \
+    || bad "the formula's url is $(formula_value url), not the printed $made_url"
+  [ "$(formula_value version)" = "$made_version" ] \
+    || bad "the formula's version is $(formula_value version), not $made_version"
+  [ "$(formula_value sha256)" = "$made_sha" ] \
+    || bad "the formula's sha256 is $(formula_value sha256), not $made_sha"
+  [ "$(formula_value homepage)" = "https://github.com/$MADE_OWNER/agent-balancer" ] \
+    || bad "the formula's homepage is $(formula_value homepage), not https://github.com/$MADE_OWNER/agent-balancer"
+fi
 
 if [ "$fail" -ne 0 ]; then exit 1; fi
 echo "check-release: ok"

@@ -62,6 +62,146 @@ import Testing
         #expect(snapshot.named == [LaunchRef(label: "pool-a", leaseId: leaseId)])
     }
 
+    @Test func aRecordThatIsGoneAfterTheListingLeavesThePassClean() throws {
+        let t = try TestHome()
+        try entry(t, pid: 101, id: "aaaaaaaa-1111")
+        let record = t.home.appendingPathComponent(".claude/sessions/101.json")
+        let snapshot = SessionsReader.readFolder(
+            t.home.appendingPathComponent(".claude"), owner: nil, isAlive: { _ in true },
+            afterListing: { try? FileManager.default.removeItem(at: record) })
+        #expect(snapshot.clean && snapshot.unread.isEmpty)
+        #expect(snapshot.live.isEmpty)
+    }
+
+    // MARK: A process number that another process now has
+
+    func ownRecord(_ t: TestHome, procStart: Any?, age: TimeInterval) throws {
+        var object: [String: Any] = [
+            "pid": Int(getpid()), "sessionId": "aaaaaaaa-1111", "kind": "interactive",
+        ]
+        object["procStart"] = procStart
+        try write(
+            String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self),
+            to: t.home.appendingPathComponent(".claude/sessions/\(getpid()).json"), age: age)
+    }
+
+    func stamp(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
+    }
+
+    /// The text a session record holds in `procStart`: 24 characters, in UTC, with a day of one
+    /// digit padded by a space, as `Mon Dec 21 13:45:02 2026` or `Tue Dec  1 03:04:05 2026`.
+    func recordedText(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let parts = calendar.dateComponents(
+            [.weekday, .month, .day, .hour, .minute, .second, .year], from: date)
+        let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        let months = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ]
+        return String(
+            format: "%@ %@ %2d %02d:%02d:%02d %d", days[parts.weekday! - 1],
+            months[parts.month! - 1], parts.day!, parts.hour!, parts.minute!, parts.second!,
+            parts.year!)
+    }
+
+    @Test func theTextOfARealRecordIsReadInUTCWhateverTheZoneOfTheMac() {
+        let zone = NSTimeZone.default
+        defer { NSTimeZone.default = zone }
+        for name in ["America/Los_Angeles", "Asia/Kolkata", "UTC"] {
+            NSTimeZone.default = TimeZone(identifier: name)!
+            #expect(
+                SessionsReader.startTime(in: "Mon Dec 21 13:45:02 2026")
+                    == Date(timeIntervalSince1970: 1_797_860_702), "\(name)")
+            #expect(
+                SessionsReader.startTime(in: "Tue Dec  1 03:04:05 2026")
+                    == Date(timeIntervalSince1970: 1_796_094_245), "\(name)")
+        }
+        #expect(SessionsReader.startTime(in: "Mon Dec 21 13:45 2026") == nil)
+        #expect(SessionsReader.startTime(in: "last Tuesday") == nil)
+    }
+
+    /// The record of a chat that a hard restart left, whose process number another program has.
+    @Test(arguments: ["text", "seconds", "milliseconds", "ctime", "ctime one digit"])
+    func aRecordWhoseProcessStartedAfterItAndDiffersInStartTimeIsGone(form: String) throws {
+        let t = try TestHome()
+        let url = try fileURL(t, "pool-a", leaseId)
+        let old = Date().addingTimeInterval(-365 * 86_400)
+        let value: Any =
+            switch form {
+            case "text": stamp(old)
+            case "ctime": recordedText(old)
+            case "ctime one digit":
+                recordedText(
+                    Calendar(identifier: .gregorian).date(
+                        from: DateComponents(
+                            timeZone: TimeZone(identifier: "UTC"), year: 2025, month: 12, day: 3,
+                            hour: 4, minute: 5, second: 6))!)
+            case "seconds": old.timeIntervalSince1970
+            default: old.timeIntervalSince1970 * 1000
+            }
+        try write(
+            "{\"pid\":\(getpid()),\"sessionId\":\"aaaaaaaa-1111\",\"procStart\":\(try jsonText(value)),"
+                + "\"args\":[\"--settings\",\"\(url.path)\"]}",
+            to: t.home.appendingPathComponent(".claude/sessions/\(getpid()).json"), age: 86_400)
+        let snapshot = SessionsReader.read(context: t.context)
+        #expect(snapshot.live.isEmpty && snapshot.clean, "\(form)")
+        #expect(snapshot.named == [LaunchRef(label: "pool-a", leaseId: leaseId)], "\(form)")
+    }
+
+    func jsonText(_ value: Any) throws -> String {
+        String(
+            decoding: try JSONSerialization.data(
+                withJSONObject: [value], options: []), as: UTF8.self
+        ).dropFirst().dropLast().description
+    }
+
+    @Test func aRecordStaysLiveUnlessBothSignsSayItIsGone() throws {
+        let t = try TestHome()
+        let kernel = try #require(SessionsReader.startTime(ofProcess: Int(getpid())))
+        let old = Date().addingTimeInterval(-365 * 86_400)
+        let cases: [(String, Any?, TimeInterval)] = [
+            ("the real start", stamp(kernel), 86_400),
+            ("the real start as the record writes it", recordedText(kernel), 86_400),
+            ("a start within two seconds", stamp(kernel.addingTimeInterval(1.5)), 86_400),
+            ("no start", nil, 86_400),
+            ("a start nobody can read", "last Tuesday", 86_400),
+            // Written after this process started, so its number was never reused.
+            ("a wrong start in a new file", stamp(old), 0),
+        ]
+        for (name, value, age) in cases {
+            try ownRecord(t, procStart: value, age: age)
+            let snapshot = SessionsReader.read(context: t.context)
+            #expect(snapshot.live.map(\.id) == ["aaaaaaaa-1111"], "\(name)")
+        }
+    }
+
+    /// A record with no usable id or pid never makes a session live. When its file is named for a
+    /// process that runs, a change to sharing cannot tell whether it is a chat.
+    @Test(arguments: [#"{"pid":%d}"#, #"{"pid":"%d","sessionId":"aaaaaaaa-1111"}"#])
+    func aRecordWithoutIdOrPidNamedForALiveProcessIsNotJudged(shape: String) throws {
+        let t = try TestHome()
+        let name = "\(getpid()).json"
+        try write(
+            String(format: shape, getpid()),
+            to: t.home.appendingPathComponent(".claude/sessions/\(name)"))
+        let snapshot = SessionsReader.read(context: t.context)
+        #expect(snapshot.clean && snapshot.live.isEmpty)
+        #expect(!snapshot.isJudged(for: nil))
+        // A file named for a process that does not run, or not for a process at all, is nothing.
+        let other = try TestHome()
+        try write(
+            String(format: shape, 4242),
+            to: other.home.appendingPathComponent(".claude/sessions/4242.json"))
+        try write(
+            "{}", to: other.home.appendingPathComponent(".claude/sessions/\(getpid())x.json"))
+        let quiet = SessionsReader.read(context: other.context) { _ in false }
+        #expect(quiet.isJudged(for: nil))
+    }
+
     @Test func aNamedPipeInTheRecordFoldersDoesNotBlockTheRead() throws {
         let t = try TestHome()
         let sessions = t.home.appendingPathComponent(".claude/sessions")
@@ -229,6 +369,23 @@ import Testing
         try write("secret", to: t.home.appendingPathComponent(".claude/sessions/12792.abcd.key"))
         try write("x", to: t.home.appendingPathComponent(".claude/jobs/j1/timeline.jsonl"))
         #expect(SessionsReader.read(context: t.context) == .empty)
+    }
+
+    /// A job folder whose name is no id is skipped and the pass stays clean, which is safe because
+    /// a session reaches its job only by its `jobId`, and a `jobId` of that shape makes the pass
+    /// unclean.
+    @Test func aJobFolderOfAnotherShapeIsSkippedAndASessionThatNamesItMakesThePassUnclean() throws {
+        for folder in ["not a job", "-lead", ".hidden", "tab\there"] {
+            let t = try TestHome()
+            try job(t, folder: folder, id: "aaaaaaaa-1111", naming: nil)
+            let alone = SessionsReader.read(context: t.context, isAlive: { _ in true })
+            #expect(alone.clean && alone.live.isEmpty && alone.named.isEmpty, "\(folder)")
+
+            try entry(t, pid: 4242, id: "aaaaaaaa-1111", jobId: folder)
+            let named = SessionsReader.read(context: t.context, isAlive: { _ in true })
+            #expect(!named.clean, "\(folder)")
+            #expect(named.live.isEmpty, "\(folder)")
+        }
     }
 
     @Test func namesAreScrubbedAndCapped() throws {

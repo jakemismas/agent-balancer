@@ -67,6 +67,8 @@ struct LaterStep: Sendable, CustomTestStringConvertible {
     var testDescription: String { "\(change.rawValue) on \(path.joined(separator: "/"))" }
 
     var inAccounts: Bool { path.first == FolderPaths.accountsFolderName }
+    /// `accounts` itself, which every folder account shares, so no remove of one clears it.
+    var isAccountsFolder: Bool { path == [FolderPaths.accountsFolderName] }
 
     /// A launch file of the label, whose name the home picks: the path ends in `*`.
     var isLaunchFile: Bool { path.last == "*" }
@@ -354,12 +356,12 @@ extension AccessListPrivacyCLITests {
         switch step.change {
         case .allowOthers where step.inAccounts:
             return
-                "Account 'work': its folder `\(place)` has an access list that lets another user or group in, or that cannot be read. Run `chmod -N \(place)`, or run `agent-balancer remove work`."
+                "Account 'work': its folder `\(place)` has an access list that lets another user or group in, or that cannot be read. Run `chmod -N \(place)`\(step.isAccountsFolder ? "." : ", or run `agent-balancer remove work`.")"
         case .allowOthers:
             return folderRefusal(place)
         case .denyOpening where step.inAccounts:
             return
-                "Account 'work': its folder `\(place)` cannot be opened or searched. Run `chmod -N \(place)`, then `chmod 700 \(place)`, or run `agent-balancer remove work`."
+                "Account 'work': its folder `\(place)` cannot be opened or searched. Run `chmod -N \(place)`, then `chmod 700 \(place)`\(step.isAccountsFolder ? "." : ", or run `agent-balancer remove work`.")"
         case .denyOpening:
             return
                 "Refused `\(place)`: it cannot be opened or searched. Run `chflags nouchg,nouappnd \(place)` first if it is locked, then `chmod -N \(place)`, then `chmod 700 \(place)` in Terminal."
@@ -384,7 +386,7 @@ extension AccessListPrivacyCLITests {
         case .strayFile:
             let probe = typed(Layout.probeFolders)
             return
-                "Refused `\(probe)`: it holds something that is not a probe folder. Move what the tool did not make out of it."
+                "Refused `\(probe)`: it holds `stray`, which is not a probe folder. Move what the tool did not make out of it."
         case .undeletableLeftover:
             return
                 "Refused `\(place)`: its access list does not let the tool replace or delete it. Run `chmod -N \(place)` in Terminal."
@@ -716,6 +718,40 @@ extension AccessListPrivacyCLITests {
         #expect(try state(cli, "lab") == "ok")
     }
 
+    /// A wide folder that a flag also locks: `chmod 700` alone says Operation not permitted, so
+    /// the text names `chflags` first, and the commands as printed make the next run exit 0.
+    @Test func doctorNamesChflagsFirstForAFolderThatIsWideAndLocked() throws {
+        let cli = try laterStepsHome(folderAccount: false)
+        defer { finish(cli) }
+        let path = Layout.stateFolders
+        let place = typed(path)
+        let folder = url(cli, path)
+        let unlock = "`chflags nouchg,nouappnd \(place)` first, then "
+        let wide =
+            "`\(place)` is wider than 0700, so the tool refuses it. Run \(unlock)`chmod 700 \(place)` in Terminal, then run `agent-balancer doctor` again."
+        let both =
+            "`\(place)` is wider than 0700 and has an access list that lets another user or group in, or that cannot be read, so the tool refuses it. Run \(unlock)`chmod 700 \(place)` and `chmod -N \(place)` in Terminal, then run `agent-balancer doctor` again."
+        let shared =
+            "`\(place)` has an access list that lets another user or group in, or that cannot be read, so the tool refuses it. Run \(unlock)`chmod -N \(place)` in Terminal, then run `agent-balancer doctor` again."
+        for (line, mode, list) in [
+            (wide, 0o755, false), (both, 0o755, true), (shared, 0o700, true),
+        ] {
+            chmod(folder.path, mode_t(mode))
+            if list { try add("everyone allow read", folder) }
+            #expect(try runChflags(["uchg", folder.path]) == 0)
+            let (status, said) = try doctorLines(cli)
+            #expect(status == 1, "\(line)")
+            #expect(said.contains("Error: " + line + "\n"), "\(said)")
+            #expect(try runChflags(["nouchg,nouappnd", folder.path]) == 0)
+            if list { #expect(try runChmod(["-N", folder.path]) == 0) }
+            chmod(folder.path, 0o700)
+            #expect(try doctorLines(cli).status == 0, "\(line)")
+        }
+        // A folder that is only wide keeps the short text.
+        chmod(folder.path, 0o755)
+        try doctorNamesThenClears(cli, [wideLine(place)], place)
+    }
+
     @Test func doctorNamesAFolderOfTheToolsThatIsALinkOrAFileAndExitsOne() throws {
         let cli = try laterStepsHome(folderAccount: false)
         defer { finish(cli) }
@@ -762,10 +798,26 @@ extension AccessListPrivacyCLITests {
         let probe = typed(Layout.probeFolders)
         #expect(
             said.contains(
-                "Error: `\(probe)` holds something that is not a probe folder, so every probe refuses it. Move what the tool did not make out of it, then run `agent-balancer doctor` again.\n"
+                "Error: `\(probe)` holds `stray`, which is not a probe folder, so every probe refuses it. Move what the tool did not make out of it, then run `agent-balancer doctor` again.\n"
             ), "\(said)")
         try FileManager.default.removeItem(at: stray)
         #expect(try doctorLines(cli).status == 0)
+        // Finder's own file is passed over, and nothing else of a hidden name.
+        let finder = url(cli, Layout.probeFolders + [".DS_Store"])
+        #expect(FileManager.default.createFile(atPath: finder.path, contents: Data()))
+        #expect(try doctorLines(cli).status == 0)
+        let hidden = url(cli, Layout.probeFolders + [".mcp.json"])
+        #expect(FileManager.default.createFile(atPath: hidden.path, contents: Data()))
+        (status, said) = try doctorLines(cli)
+        #expect(status == 1)
+        #expect(said.contains("holds `.mcp.json`, which is not a probe folder"), "\(said)")
+        try FileManager.default.removeItem(at: hidden)
+        try FileManager.default.removeItem(at: finder)
+        try FileManager.default.createDirectory(at: finder, withIntermediateDirectories: false)
+        (status, said) = try doctorLines(cli)
+        #expect(status == 1)
+        #expect(said.contains("holds `.DS_Store`, which is not a probe folder"), "\(said)")
+        try FileManager.default.removeItem(at: finder)
     }
 
     @Test func doctorNamesAFolderInsideOneItRefusesForItsListInTheSameRun() throws {
@@ -809,13 +861,13 @@ extension AccessListPrivacyCLITests {
             (
                 state, "\(me) deny readattr,list,search",
                 {
-                    "`\($0)` cannot be checked, so the tool cannot tell what it is, and what is in it is checked once it can. Run `chmod -h -N \($0)`, then `chmod -h 700 \($0)`, then run `agent-balancer doctor` again. \(OwnList.one)"
+                    "`\($0)` cannot be checked, so the tool cannot tell what it is, and what is in it is checked once it can. Run `chflags -h nouchg,nouappnd \($0)` first if it is locked, then `chmod -h -N \($0)`, then `chmod -h 700 \($0)`, then run `agent-balancer doctor` again. \(OwnList.one)"
                 }
             ),
             (
                 state, "\(me) deny list,search",
                 {
-                    "`\($0)` cannot be opened or searched, so the tool refuses it, and what is in it is checked once it opens. Run `chmod -N \($0)`, then `chmod 700 \($0)`, then run `agent-balancer doctor` again."
+                    "`\($0)` cannot be opened or searched, so the tool refuses it, and what is in it is checked once it opens. Run `chflags nouchg,nouappnd \($0)` first if it is locked, then `chmod -N \($0)`, then `chmod 700 \($0)`, then run `agent-balancer doctor` again."
                 }
             ),
             ([], "\(me) deny readsecurity", { self.sharedLine($0) }),
@@ -930,7 +982,7 @@ extension AccessListPrivacyCLITests {
         try add("\(me) deny readattr,list,search", url(cli, launch))
         try add("\(me) deny readattr,list,search", url(cli, claude))
         func cannotCheck(_ place: String) -> String {
-            "`\(place)` cannot be checked, so the tool cannot tell what it is, and what is in it is checked once it can. Run `chmod -h -N \(place)`, then `chmod -h 700 \(place)`, then run `agent-balancer doctor` again. \(OwnList.one)"
+            "`\(place)` cannot be checked, so the tool cannot tell what it is, and what is in it is checked once it can. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked, then `chmod -h -N \(place)`, then `chmod -h 700 \(place)`, then run `agent-balancer doctor` again. \(OwnList.one)"
         }
         let tokenPlace = typed(token)
         let lines = [
@@ -1097,6 +1149,8 @@ extension FolderAccountsCLITests {
                 #expect(!said.contains("then add it again"), "\(name)")
             }
             try undo()
+            // The check that `doctor` recorded stands until the next check of the mended folder.
+            #expect(try cli.run(["status"]).status == 0, "\(name)")
         }
     }
 
@@ -1208,6 +1262,14 @@ extension FolderAccountsCLITests {
         #expect(
             text(doctor.stdout).contains("  Error check_failed: " + refusal + "\n"),
             "\(text(doctor.stdout))")
+        // The tables print it whole too, as the JSON answers do.
+        let table = try cli.run(["status", "--cached"])
+        #expect(text(table.stdout).contains("  error check_failed: " + refusal + "\n"))
+        let typed = try cli.run(["pick", "--exclude", "main"])
+        #expect(typed.status == 2, "\(typed.status)")
+        #expect(
+            text(typed.stdout).contains("  \(long): skipped, " + refusal + "\n"),
+            "\(text(typed.stdout))")
     }
 }
 

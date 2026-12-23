@@ -456,6 +456,55 @@ enum SeamRules {
         #expect(outcome.captured.launchFilesRewritten == 1)
     }
 
+    @Test
+    func aFirstCheckThatCannotTakeTheProbeLockStillRecordsTheReplacedTokenAndTheDroppedReading()
+        throws
+    {
+        let t = try home(renewal: true, lease: "l-0d0e0f01")
+        let context = context(t)
+        var config = try ConfigStore(context: context).loadRequired()
+        config.probe.timeoutSeconds = 1
+        try ConfigStore(context: context).save(config)
+        // A limit the status already shows for lab, whose reading the new token's save deletes.
+        let now = Date()
+        let at = now.addingTimeInterval(-60)
+        try ReadingStore(context: context).save(
+            Reading(
+                readAt: at,
+                windows: [
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: 97, resetsAt: now.addingTimeInterval(86_400), readAt: at)
+                ]), label: "lab")
+        _ = try StatusBuilder.rebuild(context: context)
+        try #require(try eventTypes(context).last == "limited")
+        try t.fake("setup-token.out", "Your token is \(Canaries.oauthRealShape())\n")
+        // Taken once the token is saved, so the first check waits for it and gives up.
+        let held = Box<FileLock>()
+        defer { held.value?.release() }
+        let outcome = try TokenLogin.signIn(
+            context: context, label: "lab", runner: ClaudeRunner(context: context),
+            announce: {},
+            saved: { _ in
+                held.value = try? NoFollowWriter(root: context.dataRoot).acquireLock(
+                    folders: Layout.locksFolders, name: Layout.lockName("lab"), wait: 0)
+            })
+        #expect(held.value != nil)
+        guard case .failed(let issue) = outcome.firstCheck.status else {
+            Issue.record("\(outcome.firstCheck.status)")
+            return
+        }
+        #expect(issue.text.contains("another probe of this account is still running"))
+        held.value?.release()
+        _ = try StatusBuilder.rebuild(context: context)
+        let types = try eventTypes(context)
+        #expect(types.contains(EventType.tokenReplaced), "\(types)")
+        #expect(!types.contains("limit_cleared"), "\(types)")
+    }
+
+    func eventTypes(_ context: ToolContext) throws -> [String] {
+        try EventLog(context: context).read().events.filter { $0.label == "lab" }.map(\.type)
+    }
+
     @Test func theLaunchRewriteUsesTheTokenTheSaveHoldsNeverTheFileReadBack() throws {
         // The new token file is widened as it is renamed into place, so a read back of it would
         // refuse it; the launch files still get the new token and nothing names a new sign-in.

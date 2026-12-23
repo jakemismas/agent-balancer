@@ -72,10 +72,17 @@ public struct StatusSettings: Encodable, Equatable, Sendable {
     public var showFable: Bool
     /// The `picker.limitedAtPercent` setting: a usage bar turns critical at it when it is below 95.
     public var limitedAtPercent: Int
+    /// The `picker.maxReadingAgeMinutes` setting: with the engine's read interval it sets the age
+    /// at which a row of another engine reads as stale.
+    public var maxReadingAgeMinutes: Int
 
-    public init(showFable: Bool, limitedAtPercent: Int = PickerSettings().limitedAtPercent) {
+    public init(
+        showFable: Bool, limitedAtPercent: Int = PickerSettings().limitedAtPercent,
+        maxReadingAgeMinutes: Int = PickerSettings().maxReadingAgeMinutes
+    ) {
         self.showFable = showFable
         self.limitedAtPercent = limitedAtPercent
+        self.maxReadingAgeMinutes = maxReadingAgeMinutes
     }
 }
 
@@ -218,12 +225,17 @@ public struct AccountStatus: Encodable, Equatable, Sendable {
     public var signInCheck: String? = nil
     /// The account's `noLimit` from the registry. Only rows whose account carries it have the key.
     public var noLimit: [String]? = nil
+    /// The windows the tool decided from the readings that the plan has no limit on, and since
+    /// when. Only a row where the decision holds has the keys; `noLimit` stays the person's word.
+    public var noLimitDetected: [String]? = nil
+    public var noLimitDetectedSince: Date? = nil
 
     private enum CodingKeys: String, CodingKey {
         case label, email, role, kind, fullLogin, configDir, accountKey, endingSoon, linked,
             sessionsShared, state, stateSince, limited, error, warnings, planTier, weekly, fable,
             fiveHour, readingsAge, inUse, endsAt, loginExpiresAt, loginExpiresSource, signIn,
-            windows, fiveHourSuggestion, reserve, signInCheck, noLimit
+            windows, fiveHourSuggestion, reserve, signInCheck, noLimit, noLimitDetected,
+            noLimitDetectedSince
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -258,6 +270,10 @@ public struct AccountStatus: Encodable, Equatable, Sendable {
         try c.encodeNullable(reserve, forKey: .reserve)
         if kind == Kind.folder { try c.encodeNullable(signInCheck, forKey: .signInCheck) }
         if let noLimit { try c.encode(noLimit, forKey: .noLimit) }
+        if let noLimitDetected, let noLimitDetectedSince {
+            try c.encode(noLimitDetected, forKey: .noLimitDetected)
+            try c.encode(noLimitDetectedSince, forKey: .noLimitDetectedSince)
+        }
     }
 }
 

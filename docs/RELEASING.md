@@ -26,7 +26,18 @@ when the tool links anything else.
 2. CI runs the same step in its `install` job, then installs the formula from a local tap on a
    clean runner, runs `brew test` and removes it. CI runs on every pull request and by hand (Run
    workflow); a push to `main` starts no run, and the release run repeats the full check before
-   it packages anything.
+   it packages anything. After the dry run, CI runs `scripts/check-release.sh --made` on the lines
+   it printed and the files it made: it compares their names, and the app that the zip holds, with
+   the README, this page and the release workflow, and checks the archive, `SHA256SUMS` and the
+   formula.
+3. Check the name lists against the installed `claude`, by a byte search and never a run of it:
+   list every `CLAUDE_` name it holds with
+   `strings -a "$(command -v claude)" | grep -oE 'CLAUDE_[A-Z0-9_]+' | sort -u`, and compare the
+   output with the lists in `Sources/Core/Env/ProtectedEnv.swift`, the ones that
+   [ARCHITECTURE.md](ARCHITECTURE.md) section 4A describes. A name that a later `claude` adds
+   outside the listed families passes until a release lists it. Update the lists and the version
+   that the code and ARCHITECTURE.md name for the search, then land the change before step 1 of
+   the next section.
 
 ## Cut a release
 
@@ -34,7 +45,9 @@ when the tool links anything else.
    to the new version, and set `previous` there to the version before it. In `CHANGELOG.md`, add
    a `## <version>` heading above the shipped entry, and move every line added since the last
    release under the new heading, unchanged and in order: between releases each change adds its
-   line at the end of the newest entry, so those lines end the shipped entry. Change a moved line
+   line at the end of the newest entry, so those lines end the shipped entry. No check catches a
+   moved line that you drop or put out of order, because the new entry has no pin until it ships,
+   so compare the new entry with the lines you moved before you land the change. Change a moved line
    only when it is wrong under the new heading: put the new version where the line names the shipped
    release as the current one, and correct a line that a later change made false. Leave the shipped
    entry as it was at its release. Add the shipped entry's pin as step 3 says. Then land all of it
@@ -54,7 +67,9 @@ when the tool links anything else.
    `brew test` and removes it. When that fails, the run stops and no release or tag is made.
    `gh release create` keeps a tag that already exists, whatever commit it names, so the run
    stops before it packages anything, and again just before it publishes, when `v<version>`
-   already exists on origin at another commit; its error names the tag.
+   already exists on origin at another commit; its error names the tag. After it creates the
+   release, it lists the tags again and fails, naming the tag, when `v<version>` is not at the
+   commit it built.
 
    Pin the entry it released in the change that starts the next release (step 1), not in a change
    of its own. Until then no test holds the entry's text, so leave the text alone and add new
@@ -69,20 +84,23 @@ when the tool links anything else.
 
    The count and the SHA-256 are those of the entry's notes at the version's last tag: the
    release, or its last prerelease when no release followed. For the tag `v1.0.0-rc1`, the version
-   is `1.0.0`. Run `git fetch --tags`, then these commands. They print the count, then the
-   SHA-256 followed by a dash. When the tag or the entry is missing, they stop with an error and
-   print neither:
+   is `1.0.0`. Run `git fetch --tags`, then these commands. They print the count, then the SHA-256
+   followed by a dash:
 
    ```
    notes="$(git show <tag>:CHANGELOG.md | scripts/release-notes.sh <version> /dev/stdin)" &&
      printf '%s\n' "$notes" | wc -c && printf '%s\n' "$notes" | shasum -a 256
    ```
 
+   When the tag or the entry is missing, they stop with an error and print neither.
+
    Once `Version.swift` is past the entry's version, the entry must equal its pin.
 4. Update the tap by hand (see Update the tap below). After a prerelease, check the install, then
    run the workflow again from the same commit, with the plain version and the switch off, and
    update the tap again. A run builds the commit that `main` is at, so land nothing on `main`
-   between the two runs.
+   between the two runs. The run with the switch off checks this before it packages anything: it
+   stops when the last release candidate tag `v<version>-rcN` on origin is at another commit than
+   the one it builds, or when no candidate tag exists.
 
 ## Update the tap
 
@@ -112,11 +130,12 @@ when the tool links anything else.
 5. Run `brew update` and `brew info <owner>/tap/agent-balancer`. It shows the new version. On a
    Mac where Homebrew 7 has not trusted the formula, `brew info` refuses it until you run
    `brew trust --formula <owner>/tap/agent-balancer`.
-6. Run `brew upgrade agent-balancer`, then check the install. `brew list --versions agent-balancer`
-   prints the release's version, with the `-rcN` of a prerelease. `agent-balancer --version` prints
-   `<version>` without the `-rcN`, then `interface` and its number on a second line, and
-   `brew test <owner>/tap/agent-balancer` accepts that for both. Download `AgentBalancerBar.zip`
-   from the release and run
+6. Run `brew upgrade agent-balancer`, or `brew install <owner>/tap/agent-balancer` on a Mac that
+   does not have the tool yet, because `brew upgrade` fails there. Then check the install.
+   `brew list --versions agent-balancer` prints the release's version, with the `-rcN` of a
+   prerelease. `agent-balancer --version` prints `<version>` without the `-rcN`, then `interface`
+   and its number on a second line, and `brew test <owner>/tap/agent-balancer` accepts that for
+   both. Download `AgentBalancerBar.zip` from the release and run
    `gh attestation verify AgentBalancerBar.zip --repo <owner>/agent-balancer`.
 
 ## Make the repository public

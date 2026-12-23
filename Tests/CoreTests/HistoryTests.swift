@@ -167,6 +167,15 @@ import Testing
             ])
     }
 
+    @Test func oneListHoldsTheEightTypesTheLogAndTheTypeRefusalUse() {
+        #expect(
+            EventType.all == [
+                "limited", "limit_cleared", "error", "recovered", "login_expiring",
+                "account_added", "account_removed", "token_replaced",
+            ])
+        for type in EventType.all { #expect(Messages.eventTypeUnknown.contains(type)) }
+    }
+
     @Test func aLastLineThatDoesNotParseIsCutOff() throws {
         let t = try TestHome()
         let log = store(t)
@@ -233,7 +242,8 @@ import Testing
 
     func build(
         _ accounts: [Account], reading: Reading?, previous: CurrentFile = CurrentFile(),
-        observations: StatusObservations = .init(), at: Date? = nil
+        observations: StatusObservations = .init(), at: Date? = nil,
+        lastLineHadNoWindow: @escaping (Account) -> Bool = { _ in false }
     ) -> StatusBuild {
         var readings: [String: Reading] = [:]
         for a in accounts { readings[a.label] = reading }
@@ -241,7 +251,7 @@ import Testing
         return StatusBuilder.build(
             config: Config(accounts: accounts), readings: readings, previous: previous,
             observations: observations, sessions: .empty, tokens: [:], launchExists: { _ in true },
-            now: at ?? now)
+            now: at ?? now, lastLineHadNoWindow: lastLineHadNoWindow, settingsFile: statusFileShown)
     }
 
     func reading(weekly: Double, at: Date) -> Reading {
@@ -378,7 +388,84 @@ import Testing
         #expect(again.events.isEmpty)
     }
 
+    /// Runs in child processes, so changing the process zone never reaches another test.
+    @Test func loginExpiringIsWrittenOnceWhateverTheZone() async {
+        await #expect(processExitsWith: .success) {
+            let now = ISO8601DateFormatter().date(from: "2026-11-09T21:10:00Z") ?? Date()
+            let end = ISO8601DateFormatter().date(from: "2026-11-16T00:00:00Z") ?? Date()
+            let account = Account(
+                label: "main", kind: Kind.login, role: Role.pool, email: "main@example.com",
+                expectedPlanTier: "max_20x", accountKey: "key-main")
+            var obs = StatusObservations()
+            obs.auth["main"] = AuthObservation(
+                error: nil, planTier: "max_20x", loginExpiresAt: end, signedIn: true)
+            func build(_ previous: CurrentFile) -> StatusBuild {
+                StatusBuilder.build(
+                    config: Config(accounts: [account]), readings: [:], previous: previous,
+                    observations: obs, sessions: .empty, tokens: [:], launchExists: { _ in true },
+                    now: now, settingsFile: statusFileShown)
+            }
+            setenv("TZ", "America/Los_Angeles", 1)
+            NSTimeZone.resetSystemTimeZone()
+            let first = build(CurrentFile())
+            guard first.events.filter({ $0.type == EventType.loginExpiring }).count == 1
+            else { exit(1) }
+            setenv("TZ", "UTC", 1)
+            NSTimeZone.resetSystemTimeZone()
+            guard build(first.current).events.filter({ $0.type == EventType.loginExpiring }).isEmpty
+            else { exit(2) }
+        }
+    }
+
+    /// A day stored by the version that wrote the end in the system zone counts as notified, so the
+    /// upgrade repeats no warning. Runs in a child process, as the test above does.
+    @Test func aStoredLocalDayOfTheEndIsTheSameNoticeAsItsUtcDay() async {
+        await #expect(processExitsWith: .success) {
+            let now = ISO8601DateFormatter().date(from: "2026-12-22T21:10:00Z") ?? Date()
+            let end = ISO8601DateFormatter().date(from: "2026-12-25T00:00:00Z") ?? Date()
+            let account = Account(
+                label: "main", kind: Kind.login, role: Role.pool, email: "main@example.com",
+                expectedPlanTier: "max_20x", accountKey: "key-main")
+            var obs = StatusObservations()
+            obs.auth["main"] = AuthObservation(
+                error: nil, planTier: "max_20x", loginExpiresAt: end, signedIn: true)
+            func build(_ previous: CurrentFile) -> StatusBuild {
+                StatusBuilder.build(
+                    config: Config(accounts: [account]), readings: [:], previous: previous,
+                    observations: obs, sessions: .empty, tokens: [:], launchExists: { _ in true },
+                    now: now, settingsFile: statusFileShown)
+            }
+            setenv("TZ", "America/Los_Angeles", 1)
+            NSTimeZone.resetSystemTimeZone()
+            var stored = build(CurrentFile()).current
+            stored.accounts["main"]?.expiringNotified = "2026-12-24"
+            guard build(stored).events.filter({ $0.type == EventType.loginExpiring }).isEmpty
+            else { exit(1) }
+            // Another day of the end is a new notice.
+            stored.accounts["main"]?.expiringNotified = "2026-12-20"
+            guard build(stored).events.filter({ $0.type == EventType.loginExpiring }).count == 1
+            else { exit(2) }
+            // The day written now is the UTC day.
+            guard build(stored).current.accounts["main"]?.expiringNotified == "2026-12-25"
+            else { exit(3) }
+        }
+    }
+
     // MARK: Readings history
+
+    @Test func aClockSetBackDoesNotStopTheHistory() throws {
+        let a = account()
+        let first = build([a], reading: reading(weekly: 10, at: now))
+        #expect(first.history.count == 1)
+        let back = now.addingTimeInterval(-1_800)
+        let after = build(
+            [a], reading: reading(weekly: 11, at: back), previous: first.current, at: back)
+        #expect(after.history.count == 1)
+        let near = now.addingTimeInterval(-30)
+        let quiet = build(
+            [a], reading: reading(weekly: 11, at: near), previous: first.current, at: near)
+        #expect(quiet.history.isEmpty)
+    }
 
     @Test func aLineIsAppendedOnlyWhenSomethingChangedAndNotMoreThanEveryFifteenMinutes() throws {
         let a = account()
@@ -403,13 +490,107 @@ import Testing
         #expect(limited.history.count == 1 && limited.history[0].line.state == "limited")
     }
 
+    func windowed(weekly: Double, at: Date) -> Reading {
+        var shown = reading(weekly: weekly, at: at)
+        shown.windows[WindowName.fiveHour] = WindowReading(
+            usedPercent: 3, resetsAt: at.addingTimeInterval(9_000), readAt: at)
+        return shown
+    }
+
+    /// A reading with a window right after readings without one is written, so the evidence that
+    /// the plan has no 5-hour limit ends with it.
+    @Test func aWindowAfterReadingsWithoutOneIsWrittenWhateverTheGap() throws {
+        let a = account()
+        let first = build([a], reading: reading(weekly: 10, at: now))
+        #expect(first.history.count == 1)
+        let soon = build(
+            [a], reading: windowed(weekly: 10, at: now.addingTimeInterval(300)),
+            previous: first.current, at: now.addingTimeInterval(300))
+        #expect(soon.history.count == 1)
+        #expect(soon.history.first?.line.fiveHour != nil)
+        // A second reading with a window in the same quarter hour is quiet again.
+        let again = build(
+            [a], reading: windowed(weekly: 11, at: now.addingTimeInterval(400)),
+            previous: soon.current, at: now.addingTimeInterval(400))
+        #expect(again.history.isEmpty)
+    }
+
+    /// The last line of the file can be the note of a refused reply, which the mark of the last
+    /// rebuild does not know, so the file says whether the readings before had a window.
+    @Test func theFileSaysWhetherTheReadingsBeforeAWindowHadOne() throws {
+        let a = account()
+        let first = build([a], reading: windowed(weekly: 10, at: now))
+        #expect(first.history.count == 1)
+        var asked = 0
+        let after = now.addingTimeInterval(300)
+        let noted = build(
+            [a], reading: windowed(weekly: 11, at: after), previous: first.current, at: after,
+            lastLineHadNoWindow: { _ in
+                asked += 1
+                return true
+            })
+        #expect(noted.history.count == 1 && asked == 1)
+        let kept = build(
+            [a], reading: windowed(weekly: 11, at: after), previous: first.current, at: after,
+            lastLineHadNoWindow: { _ in false })
+        #expect(kept.history.isEmpty)
+        // After a quarter hour the file is not asked at all.
+        let later = now.addingTimeInterval(1_000)
+        var askedLater = 0
+        let plain = build(
+            [a], reading: windowed(weekly: 12, at: later), previous: first.current, at: later,
+            lastLineHadNoWindow: { _ in
+                askedLater += 1
+                return true
+            })
+        #expect(plain.history.count == 1 && askedLater == 0)
+        // An unchanged signature writes nothing, so the file is not asked either.
+        var askedSame = 0
+        let same = build(
+            [a], reading: windowed(weekly: 10, at: now), previous: first.current,
+            at: now.addingTimeInterval(200),
+            lastLineHadNoWindow: { _ in
+                askedSame += 1
+                return true
+            })
+        #expect(same.history.isEmpty && askedSame == 0)
+    }
+
+    /// A refusal found after a good reading is dated when it was found, and the reading keeps its
+    /// own line in the state it showed, so the history does not say error from the reading's time.
+    @Test func aRefusalAfterAGoodReadingIsDatedWhenItWasFoundAndTheReadingKeepsItsOkLine() throws {
+        let a = account()
+        var obs = StatusObservations()
+        obs.auth["main"] = AuthObservation(
+            error: Issue(.loginRejected, .error, "Login rejected."), planTier: nil,
+            loginExpiresAt: nil, signedIn: false)
+        let found = now.addingTimeInterval(30)
+        // The good reading was never written: its line comes first.
+        let both = build([a], reading: reading(weekly: 50, at: now), observations: obs, at: found)
+        #expect(both.history.map(\.line.state) == ["ok", "error"])
+        #expect(both.history.map(\.line.at) == [now, found])
+        // Its line was written when it came in: only the error line is added, not a second ok.
+        let first = build([a], reading: reading(weekly: 50, at: now))
+        #expect(first.history.map(\.line.state) == ["ok"])
+        let refused = build(
+            [a], reading: reading(weekly: 50, at: now), previous: first.current,
+            observations: obs, at: found)
+        #expect(refused.history.map(\.line.state) == ["error"])
+        #expect(refused.history.map(\.line.at) == [found])
+        // The same refusal on the next rebuild adds nothing.
+        let again = build(
+            [a], reading: reading(weekly: 50, at: now), previous: refused.current,
+            observations: obs, at: found.addingTimeInterval(60))
+        #expect(again.history.isEmpty)
+    }
+
     @Test func retentionZeroKeepsNoHistoryLine() throws {
         var config = Config(accounts: [account()])
         config.history.retentionDays = 0
         let built = StatusBuilder.build(
             config: config, readings: ["main": reading(weekly: 10, at: now)],
             previous: CurrentFile(), observations: .init(), sessions: .empty, tokens: [:],
-            launchExists: { _ in true }, now: now)
+            launchExists: { _ in true }, now: now, settingsFile: statusFileShown)
         #expect(built.history.isEmpty)
     }
 
@@ -724,6 +905,101 @@ import Testing
         try StatusBuilder.rebuild(context: context, now: now.addingTimeInterval(1_200))
         #expect(try h.read(label: "main").count == 2)
         #expect(try h.read(label: "spare").count == 1)
+    }
+
+    /// Notes each synced file of one data folder, in order, under the seams of the writer.
+    final class SyncNotes: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [String] = []
+        func add(_ item: String) {
+            lock.lock()
+            items.append(item)
+            lock.unlock()
+        }
+        var all: [String] {
+            lock.lock()
+            defer { lock.unlock() }
+            return items
+        }
+    }
+
+    func limitedRebuild(
+        _ t: TestHome, syncResult: Int32?, notes: SyncNotes
+    ) throws {
+        let context = t.context
+        try ConfigStore(context: context).save(Config(accounts: [account()]))
+        try HookRecord(context: context).record(.empty)
+        let store = ReadingStore(context: context)
+        try store.save(reading(weekly: 40, at: now), label: "main")
+        try StatusBuilder.rebuild(context: context, now: now)
+        let root = context.dataRoot.path
+        let noted: @Sendable (String) -> @Sendable (Int32) -> Int32 = { tag in
+            { fd in
+                var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+                guard fcntl(fd, F_GETPATH, &path) == 0 else { return 0 }
+                let at = String(
+                    decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                if at.hasPrefix(root) || at.hasPrefix("/private" + root) { notes.add(tag) }
+                return tag == "current" ? 0 : (syncResult ?? fsync(fd))
+            }
+        }
+        NoFollowWriter.appendSync.seam.set("events.jsonl", noted("events"))
+        NoFollowWriter.appendSync.seam.set("main.jsonl", noted("history"))
+        NoFollowWriter.folderSync.seam.set("current.json", noted("current"))
+        defer {
+            NoFollowWriter.appendSync.seam.set("events.jsonl", nil)
+            NoFollowWriter.appendSync.seam.set("main.jsonl", nil)
+            NoFollowWriter.folderSync.seam.set("current.json", nil)
+        }
+        let limitedAt = now.addingTimeInterval(600)
+        try store.save(reading(weekly: 97, at: limitedAt), label: "main")
+        try StatusBuilder.rebuild(context: context, now: limitedAt)
+    }
+
+    /// One test, since the seams are set by the names `events.jsonl` and `main.jsonl`, which
+    /// every rebuild uses.
+    @Test
+    func anAppendedEventAndHistoryLineAreSyncedBeforeCurrentIsSavedAndAFailedSyncRepeatsNothing()
+        throws
+    {
+        let t = try TestHome()
+        let notes = SyncNotes()
+        try limitedRebuild(t, syncResult: nil, notes: notes)
+        let order = notes.all
+        #expect(order.filter { $0 == "events" }.count == 1, "\(order)")
+        #expect(order.filter { $0 == "history" }.count == 1, "\(order)")
+        let events = order.firstIndex(of: "events")
+        let current = order.lastIndex(of: "current")
+        #expect(events != nil && current != nil && events! < current!, "\(order)")
+
+        // A sync that fails leaves the written line and does not fail the append.
+        let failed = try TestHome()
+        try limitedRebuild(failed, syncResult: -1, notes: SyncNotes())
+        let log = EventLog(context: failed.context)
+        #expect(
+            try log.answer(EventsQuery(), now: now).events.map(\.type)
+                == ["account_added", "limited"])
+        #expect(try ReadingHistory(context: failed.context).read(label: "main").count == 2)
+        try StatusBuilder.rebuild(context: failed.context, now: now.addingTimeInterval(660))
+        #expect(try log.answer(EventsQuery(), now: now).events.count == 2)
+    }
+
+    /// A file that cannot be written is no busy lock, and its text names the file.
+    @Test func anEventsFileThatCannotBeWrittenIsItsOwnOutcomeAndNamesTheFile() throws {
+        let t = try TestHome()
+        let context = t.context
+        try ConfigStore(context: context).save(Config(accounts: [account("k1", label: "main")]))
+        try HookRecord(context: context).record(.empty)
+        try ReadingStore(context: context).save(reading(weekly: 97, at: Date()), label: "main")
+        try NoFollowWriter(root: context.dataRoot).prepare(folders: ["state"])
+        try FileManager.default.createDirectory(
+            at: context.dataRoot.appendingPathComponent("state/events.jsonl"),
+            withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        guard case .notSaved(let text) = StatusBuilder.rebuildOutcome(context: context) else {
+            Issue.record("the outcome is not notSaved")
+            return
+        }
+        #expect(text.contains("events.jsonl"), "\(text)")
     }
 
     @Test func aRebuildThatCannotSaveTheCurrentFileWritesItsEventsAgainInTheDocumentedShape()
@@ -1425,5 +1701,31 @@ final class Counter: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return count
+    }
+}
+
+/// The typed `--since` of `events` and `history`.
+@Suite struct QueryInputTimeTests {
+    let now = StatusBuilderTests.now
+
+    @Test(arguments: [
+        "2026-11-31T00:00:00Z", "2026-02-30T00:00:00Z", "2026-02-29T00:00:00Z",
+        "2026-04-31T00:00:00Z", "2026-12-23T02:00:00Zjunk", "2026-12-23T02:00:00+25:00",
+        "2026-12-23T02:00:00-14:30", "2026-12-23T02:00:00+05:60", "2026-12-23T02:00:00xyz",
+        "2026-12-23T02:00:00", "tomorrow",
+    ])
+    func aTimeThatIsLooseOrImpossibleIsRefused(_ text: String) {
+        #expect(throws: ToolError.self) { try QueryInput.time(text, now: now) }
+    }
+
+    @Test func goodTimesAndSpansStillParse() throws {
+        let base = ISO8601DateFormatter().date(from: "2026-12-23T02:00:00Z")!
+        #expect(try QueryInput.time("2026-12-23T02:00:00Z", now: now) == base)
+        #expect(try QueryInput.time("2026-12-23T02:00:00.250Z", now: now) == base + 0.25)
+        #expect(try QueryInput.time("2026-12-23T03:00:00+01:00", now: now) == base)
+        #expect(try QueryInput.time("2026-12-22T12:00:00-14:00", now: now) == base)
+        #expect(try QueryInput.time("2026-12-23T16:00:00+14:00", now: now) == base)
+        _ = try QueryInput.time("2028-02-29T00:00:00Z", now: now)
+        #expect(try QueryInput.time("24h", now: now) == now - 86_400)
     }
 }

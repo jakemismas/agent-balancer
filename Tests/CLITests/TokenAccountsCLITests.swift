@@ -139,6 +139,16 @@ private final class Started: @unchecked Sendable {
         #expect(cli.expectPrivateModes().isEmpty)
     }
 
+    @Test func doctorExitsOneForATokenAccountWithNoTokenSaved() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        #expect(try cli.run(["doctor"]).status == 0)
+        _ = try cli.run(["add", "lab", "--email", "lab@example.com"])
+        let doctor = try cli.run(["doctor"])
+        #expect(text(doctor.stdout).contains("Error token_missing"))
+        #expect(doctor.status == 1)
+    }
+
     @Test func addRefusesBadInputAndWritesNothing() throws {
         let cli = try setUp()
         defer { cli.cleanup() }
@@ -146,6 +156,8 @@ private final class Started: @unchecked Sendable {
         for args in [
             ["add", "Bad Label"], ["add", "main"], ["add", "lab", "--kind", "login"],
             ["add", "lab", "--kind", "bogus"], ["add", "lab", "--email", "nope"],
+            ["add", "lab", "--email", "lab\u{200B}@example.com"],
+            ["add", "lab", "--email", "lab@example.com\u{A0}"],
             ["add", "lab", "--ends", "soon"], ["add", "lab", "--ends", "2020-01-01"],
             ["add", "lab", "--ends", "2026-02-30"],
         ] {
@@ -209,6 +221,21 @@ private final class Started: @unchecked Sendable {
     func addLab(_ cli: CLIHome, _ label: String = "lab") throws {
         let out = try cli.run(["add", label])
         #expect(out.status == 0, "\(text(out.stderr))")
+    }
+
+    @Test func loginOnATerminalCapturesTheSetupTokenAndShowsNoTokenOnIt() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try addLab(cli)
+        let token = oauth()
+        try cli.fake("setup-token.out", "Open the page.\nYour token is \(token)\n")
+        let out = try Support.runOnTerminal(
+            cli.exe, ["login", "lab"], env: ["HOME": cli.home.path, "PATH": "/usr/bin:/bin"])
+        #expect(out.status == 0, "\(text(out.stderr))")
+        #expect(!text(out.stdout + out.stderr).contains(token))
+        let saved = try tokenFile(cli, "lab")
+        #expect(try String(contentsOf: saved, encoding: .utf8).contains(token))
+        #expect(try row(cli, "lab")["error"] is NSNull)
     }
 
     @Test func loginTakesTheTokenWithoutShowingItAndProbesUnderIt() throws {
@@ -321,7 +348,7 @@ private final class Started: @unchecked Sendable {
         let cli = try setUp()
         defer { cli.cleanup() }
         try addLab(cli)
-        let token = oauth()
+        let token = Canary.realShapeToken()
         let out = try cli.run(["login", "lab", "--paste"], stdin: token + "\n")
         #expect(out.status == 0, "\(text(out.stderr))")
         #expect(try String(contentsOf: try tokenFile(cli, "lab"), encoding: .utf8).contains(token))
@@ -449,7 +476,7 @@ private final class Started: @unchecked Sendable {
 
         let out = try cli.run(["remove", "lab"])
         #expect(out.status == 0, "\(text(out.stderr))")
-        #expect(text(out.stdout).contains("Kept 1 launch files"))
+        #expect(text(out.stdout).contains("Kept 1 launch file"))
         let kept = try String(contentsOf: launchFile, encoding: .utf8)
         #expect(!kept.contains(secret))
         #expect(try launchEnv(launchFile) == tombstone("lab"))
@@ -495,7 +522,7 @@ private final class Started: @unchecked Sendable {
 
         let out = try cli.run(["remove", "lab"])
         #expect(out.status == 0, "\(text(out.stderr))")
-        #expect(text(out.stdout).contains("Kept 1 launch files"))
+        #expect(text(out.stdout).contains("Kept 1 launch file"))
         #expect(try launchEnv(launchFile) == tombstone("lab"))
         #expect(cli.mode(launchFile) == 0o600)
         #expect(try leases(cli).allSatisfy { $0.label != "lab" })
@@ -696,6 +723,63 @@ private final class Started: @unchecked Sendable {
         #expect(
             (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path))
                 == outside.path)
+    }
+
+    @Test func aLinkPlantedAsTheTokenFileIsReportedOnceWithTheFixThatLetsAddWork() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try addLab(cli)
+        try loginLab(cli)
+        let file = try tokenFile(cli, "lab")
+        let outside = cli.home.appendingPathComponent("outside.txt")
+        try "keep".write(to: outside, atomically: true, encoding: .utf8)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: outside)
+
+        let first = try cli.run(["remove", "lab"])
+        #expect(first.status == 0, "\(text(first.stderr))")
+        #expect(text(first.stdout).contains(TokenStore.notAFileText(label: "lab")))
+        // Nothing of the account is left to remove, so a rerun says so and does not repeat it.
+        let again = try cli.run(["remove", "lab"])
+        #expect(again.status == 1)
+        #expect(text(again.stderr).contains("No account is labelled 'lab'."))
+        #expect(!text(again.stdout).contains("Removed what was left"))
+        #expect(!text(again.stdout + again.stderr).contains(TokenStore.notAFileText(label: "lab")))
+        // The fix the report gives: delete the link, and the label can be added again.
+        #expect(try String(contentsOf: outside, encoding: .utf8) == "keep")
+        try FileManager.default.removeItem(at: file)
+        #expect(try cli.run(["add", "lab"]).status == 0)
+    }
+
+    /// After the link was reported, `remove` has nothing to say any more, so `doctor` and `add`
+    /// name the entry and the fix in the words `remove` used, and never send you to `remove`.
+    @Test func doctorAndAddNameALinkPlantedAsTheTokenFileDirectly() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try addLab(cli)
+        try loginLab(cli)
+        let file = try tokenFile(cli, "lab")
+        let outside = cli.home.appendingPathComponent("outside.txt")
+        try "keep".write(to: outside, atomically: true, encoding: .utf8)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: outside)
+        #expect(try cli.run(["remove", "lab"]).status == 0)
+
+        let words = TokenStore.notAFileText(label: "lab")
+        let doctor = try cli.run(["doctor"])
+        let said = text(doctor.stdout + doctor.stderr)
+        #expect(said.contains(words), "\(said)")
+        #expect(!said.contains("agent-balancer remove lab"), "\(said)")
+        let add = try cli.run(["add", "lab"])
+        let refused = text(add.stdout + add.stderr)
+        #expect(add.status == 1, "\(refused)")
+        #expect(refused.contains(words), "\(refused)")
+        #expect(!refused.contains("agent-balancer remove lab"), "\(refused)")
+        // The fix the words give: delete the link, and the label can be added again.
+        try FileManager.default.removeItem(at: file)
+        #expect(!text(try cli.run(["doctor"]).stdout).contains(words))
+        #expect(try cli.run(["add", "lab"]).status == 0)
+        #expect(try String(contentsOf: outside, encoding: .utf8) == "keep")
     }
 
     @Test func removeRefusesInAChatShell() throws {
@@ -978,6 +1062,24 @@ private final class Started: @unchecked Sendable {
         #expect(try tokenProbeRuns(cli, "lab") == probes)
     }
 
+    @Test func doctorNamesAStoredRejectionOfATokenAndTheLoginThatMendsIt() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try rejectedLab(cli)
+        let doctor = try cli.run(["doctor"])
+        let shown = text(doctor.stdout)
+        #expect(shown.contains("`agent-balancer login lab`"), "\(shown)")
+        #expect(!shown.contains("account lab (token, pool)\n  sign-in: not checked"), "\(shown)")
+    }
+
+    @Test func doctorNamesATokenAccountWithNoTokenSaved() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try addLab(cli)
+        let shown = text(try cli.run(["doctor"]).stdout)
+        #expect(shown.contains(Messages.tokenMissing("lab")), "\(shown)")
+    }
+
     @Test func pickAndRunSkipATokenAccountWhoseFirstCheckWasRejected() throws {
         let cli = try setUp()
         defer { cli.cleanup() }
@@ -995,7 +1097,7 @@ private final class Started: @unchecked Sendable {
         for args in [["run", "lab"], ["run", "lab", "--print-command"]] {
             let out = try cli.run(args)
             #expect(out.status == 1, "\(args)")
-            #expect(text(out.stderr).contains(Messages.probeLoginRejected), "\(args)")
+            #expect(text(out.stderr).contains(Messages.folderLoginRejected("lab")), "\(args)")
         }
     }
 
@@ -1019,7 +1121,7 @@ private final class Started: @unchecked Sendable {
         for args in [["run", "lab"], ["run", "lab", "--print-command"]] {
             let out = try cli.run(args)
             #expect(out.status == 1, "\(args)")
-            #expect(text(out.stderr).contains(Messages.probeLoginRejected), "\(args)")
+            #expect(text(out.stderr).contains(Messages.folderLoginRejected("lab")), "\(args)")
         }
     }
 
@@ -1042,7 +1144,7 @@ private final class Started: @unchecked Sendable {
         for args in [["run", "lab"], ["run", "lab", "--print-command"]] {
             let out = try cli.run(args)
             #expect(out.status == 1, "\(args)")
-            #expect(text(out.stderr).contains(Messages.probeLoginRejected), "\(args)")
+            #expect(text(out.stderr).contains(Messages.folderLoginRejected("lab")), "\(args)")
         }
         #expect(try tokenProbeRuns(cli, "lab") == probes)
     }
@@ -1906,7 +2008,7 @@ private final class Started: @unchecked Sendable {
         }
         let run = try cli.run(["run", "lab", "--print-command"])
         #expect(run.status == 1)
-        #expect(text(run.stderr).contains(Messages.probeLoginRejected))
+        #expect(text(run.stderr).contains(Messages.folderLoginRejected("lab")))
         #expect(try tokenProbeRuns(cli, "lab") == probes)
 
         // Signed in again: an older reading keeps the rejection's time, and a later probe ends it.
@@ -2516,7 +2618,9 @@ private final class Started: @unchecked Sendable {
                     [.posixPermissions: 0o600], ofItemAtPath: file.path)
             } else {
                 let first = try login()
-                if canary.name.hasPrefix("oauth-token") {
+                // A pasted token under 100 characters is refused as a piece of one.
+                let piece = channel == .pastedToken && canary.value.count < 100
+                if canary.name.hasPrefix("oauth-token") && !piece {
                     #expect(first.status == 0, "\(canary.name): \(text(first.stderr))")
                 } else {
                     #expect(first.status == 1)
@@ -2601,5 +2705,32 @@ extension TokenAccountsCLITests {
         let plain = try cli.run(["config", "set", "lab", "ends", "2099-12-31"])
         #expect(plain.status == 0)
         #expect(!text(plain.stdout).contains("Also cleared"))
+    }
+}
+
+extension TokenAccountsCLITests {
+    /// The stop for a failed lease drop adds the folder sentence for a folder account only: a token
+    /// account has no folder, so its stop names the lease file alone.
+    @Test func aTokenAccountsRemoveThatCannotDropItsLeasesStopsWithTheLeaseTextAndNoFolder() throws
+    {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let context = ToolContext(home: cli.home, ambient: [:])
+        try addLab(cli)
+        _ = try TokenAccounts.install(context: context, label: "lab", token: oauth())
+        // A reader saves the verdict that `run` relies on.
+        _ = try HookRecord(context: context).readSettings()
+        let picked = try cli.run(["run", "--print-command", "lab"])
+        #expect(picked.status == 0, "\(text(picked.stderr))")
+        let stopped = try cli.run(
+            ["remove", "lab"], env: ["AGENT_BALANCER_TEST_FAIL_LEASE_DROP": "1"])
+        let shown = text(stopped.stderr)
+        #expect(stopped.status == 1)
+        #expect(
+            shown
+                == "Error: Could not write leases.json. The token file was deleted and the account was removed. Its open picks stay in `~/.agent-balancer/state/leases.json`, where an account labelled 'lab' counts them until they end on their own within the lease time, 10 minutes. While no account has taken the label, run `agent-balancer remove lab` again once the lease file can be saved to drop them sooner.\n"
+        )
+        #expect(!shown.contains("folder") && !shown.contains("stays, with its login"))
+        #expect(try config(cli).first { $0["label"] as? String == "lab" } == nil)
     }
 }

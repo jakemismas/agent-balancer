@@ -51,6 +51,11 @@ public enum EnginePick {
         health: (Account, Reading?) -> SignInHealth,
         openLeases: [String: Int], now: Date
     ) -> Evaluation {
+        // A pick starts no program for these accounts, so a reading may be as old as the engine's
+        // own read interval allows. An engine read only on a click keeps the picker's limit.
+        let maxAge: Int? =
+            spec.readPolicy == .personOnly
+            ? nil : spec.pickAgeMinutes(readingMaxMinutes: config.picker.maxReadingAgeMinutes)
         let inputs = accounts.map { account -> PickInput in
             let reading = readings[account.label]
             let skip = skipReason(
@@ -58,7 +63,8 @@ public enum EnginePick {
                 ambient: ambient, caller: caller, hasProvider: hasProvider,
                 programRefusal: programRefusal, folderRefusal: folderRefusals[account.label],
                 health: hasProvider ? health(account, reading) : .unknown, now: now)
-            return PickInput(account: account, reading: reading, skip: skip)
+            return PickInput(
+                account: account, reading: reading, skip: skip, maxAgeMinutes: maxAge)
         }
         let decision = Picker.decide(
             inputs: inputs, config: config, model: .other, openLeases: openLeases, now: now)
@@ -85,7 +91,8 @@ public enum EnginePick {
     ) -> String? {
         if exclude.contains(account.label) { return "excluded by caller" }
         if account.role == Role.main {
-            return "An account of this engine cannot be the main account."
+            return
+                "An account of this engine cannot be the main account. Run `agent-balancer config clear-main \(Display.safe(account.label))`."
         }
         guard hasProvider else { return "no reader for this engine in this version" }
         // A program that is missing or refused could not run the recipe.
@@ -115,10 +122,10 @@ public enum EnginePick {
             return "no tested version window is recorded for this engine"
         }
         guard let text = reading.vendorVersion, let version = VendorVersion(text) else {
-            return "the program version of the reading is unknown"
+            return "the program version of the reading is unknown, run `agent-balancer doctor`"
         }
         guard window.contains(version) else {
-            return "the program version is outside the tested window"
+            return "the program version is outside the tested window, run `agent-balancer doctor`"
         }
         // The vendor says ordinary use is closed, so the account counts as limited.
         if reading.allowed == false {

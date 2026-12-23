@@ -108,6 +108,25 @@ import Testing
         #expect(cli.agyStarts.isEmpty)
     }
 
+    /// A task that lists only Antigravity, picked while it is off, says why nothing is picked, and
+    /// a task that lists Claude Code too says nothing of it.
+    @Test func whileOffATaskThatListsOnlyItSaysItIsOffAndAMixedTaskStillPicksMain() throws {
+        let cli = try Self.home(on: false, account: true, tasks: true)
+        defer { cli.cleanup() }
+        let only = try cli.run(["pick", "--json", "--task", "agy"])
+        #expect(only.status == 2)
+        let said = Self.text(only)
+        #expect(
+            said.contains(
+                "Engine antigravity is off: turn it on with `agent-balancer config set antigravity.enabled true`."
+            ), "\(said)")
+        #expect(!said.contains("No account is configured."), "\(said)")
+        // The Claude Code half of a mixed task is judged as before and says nothing of the engine.
+        let mixed = try cli.run(["pick", "--json", "--task", "t"])
+        #expect(!Self.text(mixed).lowercased().contains("antigravity"))
+        #expect(cli.agyStarts.isEmpty)
+    }
+
     /// While it is off, an account, a task and a reading of it all stay in place, and status, the
     /// pick, the menu and both MCP tools show nothing of it, and `agy` never starts.
     @Test func whileOffStatusPickTheMenuAndMCPShowNothingOfIt() throws {
@@ -121,7 +140,6 @@ import Testing
             (["status"], nil), (["status", "--json"], nil),
             (["status", "--cached", "--json"], nil),
             (["pick", "--json"], nil), (["pick", "--json", "--task", "t"], nil),
-            (["pick", "--json", "--task", "agy"], nil),
             (["pick", "--json", "--engine", "antigravity"], nil), (["refresh"], nil),
             (["refresh", "--force"], nil), (["mcp"], mcp), (["doctor"], nil),
         ]

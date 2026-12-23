@@ -140,7 +140,7 @@ import Testing
             #expect(leased.chosen == nil, "\(kind)")
             #expect(
                 reason(leased, "main")
-                    == "Weekly use 50.0% is above the reserve line of 50.0% minus a 5 point margin.",
+                    == "Weekly use 35.0% plus 15 points for 3 open picks (50.0%) is above the reserve line of 50.0% minus a 5 point margin.",
                 "\(kind)")
             let fable = go(10, model: .fable)
             #expect(fable.chosen == 0, "\(kind)")
@@ -302,14 +302,16 @@ import Testing
         }
         for wrongType in [#""five_hour""#, "true", "1", #"{"five_hour":true}"#] {
             #expect(
-                failure(wrongType) == "config.json has a missing or wrong-typed field.",
+                failure(wrongType)
+                    == "config.json: `accounts.0.noLimit` is missing or has the wrong type.",
                 "\(wrongType)")
         }
-        for value in ["[]", #"["seven_day"]"#, #"["five_hour","five_hour"]"#] {
-            #expect(failure(value) == refused, "\(value)")
+        for value in [#"["seven_day"]"#, #"["five_hour","five_hour"]"#] {
+            #expect(failure(value) == "config.json: " + refused, "\(value)")
         }
         #expect(try load(nil)?.noLimit == nil)
         #expect(try load("null")?.noLimit == nil)
+        #expect(try load("[]")?.noLimit == nil)
         #expect(try load(#"["five_hour"]"#)?.noLimit == ["five_hour"])
 
         func encoded(_ account: Account) throws -> [String: Any] {
@@ -364,7 +366,7 @@ import Testing
             ],
             previous: CurrentFile(), observations: observations, sessions: .empty,
             tokens: ["pool-a": TokenInfo(usable: true, modified: Self.now)],
-            launchExists: { _ in true }, now: Self.now)
+            launchExists: { _ in true }, now: Self.now, settingsFile: statusFileShown)
     }
 
     @Test func aStatusRowCarriesNoLimitOnlyWhileSet() throws {

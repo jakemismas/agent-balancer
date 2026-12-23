@@ -24,8 +24,19 @@ scripts/check.sh
 check, the release check and the secret scan, and fails on any step. It needs gitleaks on your
 `PATH` and fails without it. CI runs the same script. CI runs on every pull request and by hand
 (Run workflow); a push to `main` starts no run, and the release run repeats the full check before
-it packages anything. The tests step prints the number of skipped tests. A `claude` in
+it packages anything. The tests step runs the tests in four parts, one after the other, so that no
+test waits through the whole run. It prints the seconds of each part, runs the later parts even
+when one fails, and fails when the parts ran another number of tests than `swift test list` names.
+It prints the number of skipped tests. A `claude` in
 `/opt/homebrew/bin` or `/usr/local/bin` on your Mac skips four of them, which run in CI.
+
+A build writes into `.build/` in your checkout, and the app and release scripts write into
+`build/`. Both are ignored by git. The toolchain keeps its intermediate files in folders of
+`.build/out/` whose names end in `.noindex`, so Spotlight skips them. To keep the rest of a build
+out of Spotlight too, clone into a folder whose name ends in `.noindex`. `scripts/check.sh` runs
+the tests with a temporary home folder in `TMPDIR`, which it removes when it ends, a failed run
+included. It leaves `.build/` in place: run `swift package clean` to empty it, and delete `build/`
+by hand.
 
 `scripts/build-app.sh` builds the menu bar app into `build/`. `scripts/render-views.sh` builds the
 app and the command line tool, draws the app's views into `build/renders/` and runs the README
@@ -91,11 +102,13 @@ holds a whole one. Filter the output of a run that plants tokens before you prin
   `dlopen`, a function whose name starts with `execv` or `execl`, or a fork call that the scan
   matches with `(v?fork` and `forkpty)`. Only the `ChildProcess` and `ClaudeRunner` files inside
   the module can name them. A test also checks that the `claude` runner builds no shell command.
-- Tokens are read only by the `Tokens` and `Launch` modules: no other source and no test names the
-  token or launch folders.
+- The token and launch folders are named only in their own modules, `Tokens` and `Launch`, and in
+  no test. Only `LaunchFiles.swift` takes a token's value out, and no file outside those two
+  modules names `TokenPaths.folders`, `TokenStore.read` or `reveal()`.
 - Only the `Paths` module reads files, and only the no-follow writer writes or deletes them.
-- Sources, tests, docs, the skill file, the scripts and the Markdown files at the top of the
-  repository use example.com email addresses only and hold no organization id.
+- Every folder and file at the top of the repository, dotfiles included, uses example.com email
+  addresses only and holds no organization id, no attribution line and no whole token. No file
+  under `.build`, `build`, `.claude`, `.claude-working` or `.swiftpm` is tracked by git.
 
 The scan matches names in the text, so it catches only what it names. Keep these by hand as
 well: pictures and tests use made-up accounts only, and never put a real token, address or home

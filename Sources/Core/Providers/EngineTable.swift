@@ -100,6 +100,20 @@ public struct EngineSpec: Sendable {
         self.launchPrefix = launchPrefix
         self.launchArgs = launchArgs
     }
+
+    /// The oldest a stored reading of this engine may be for a pick to use it, in minutes. A
+    /// pick of an engine other than Claude starts no program, so a reading waits for the next
+    /// background read (`minAgeMinutes`) and then for `readingMaxMinutes` more, so it does not turn
+    /// stale while that read runs. An engine that is read only on a person's Refresh keeps
+    /// `readingMaxMinutes`. The menu and `status` judge a row of another engine by this age too.
+    public func pickAgeMinutes(readingMaxMinutes: Int) -> Int {
+        switch readPolicy {
+        case .background(let minAgeMinutes):
+            let (sum, overflow) = minAgeMinutes.addingReportingOverflow(readingMaxMinutes)
+            return overflow ? Int.max : sum
+        case .personOnly: return readingMaxMinutes
+        }
+    }
 }
 
 /// The engine table: constants only. Every argument list a program is started with is here, and

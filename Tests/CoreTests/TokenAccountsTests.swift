@@ -268,10 +268,35 @@ private func dataText(_ t: TestHome, skipping: URL) -> String {
             })
     }
 
+    /// A token cut at a line break by a narrow window is shorter than any real one. It is refused
+    /// before it replaces a token that still works.
+    @Test func aPastedPieceOfATokenIsRefusedAndTheOldTokenStays() throws {
+        let t = try TestHome()
+        try register(t)
+        let whole = Canaries.oauthRealShape()
+        _ = try TokenCapture.pasted(
+            context: t.context, label: "pool-a",
+            terminal: terminal(echoOff: true, line: whole, reads: HookCalls()))
+        let file = try TokenPaths.fileURL(context: t.context, label: "pool-a")
+        let before = fileText(file)
+        let piece = String(whole.prefix(80))
+        do {
+            _ = try TokenCapture.pasted(
+                context: t.context, label: "pool-a",
+                terminal: terminal(echoOff: true, line: piece, reads: HookCalls()))
+            Issue.record("expected a refusal")
+        } catch let error as ToolError {
+            #expect(error.message.hasPrefix("This looks like part of a token."))
+            #expect(error.message.hasSuffix("Nothing was saved."))
+            #expect(!error.message.contains(piece))
+        }
+        #expect(fileText(file) == before)
+    }
+
     @Test func pasteRefusesWhenEchoCannotBeTurnedOffAndReadsNothing() throws {
         let t = try TestHome()
         try register(t)
-        let token = Canaries.oauth()
+        let token = Canaries.oauthRealShape()
         let reads = HookCalls()
         do {
             _ = try TokenCapture.pasted(
@@ -301,7 +326,7 @@ private func dataText(_ t: TestHome, skipping: URL) -> String {
         let t = try TestHome()
         try register(t)
         let context = t.context
-        let token = Canaries.oauth()
+        let token = Canaries.oauthRealShape()
         let terminal = PasteTerminal(
             isTerminal: { true }, echoOff: { termios() }, restore: { _ in },
             readLine: {
@@ -320,6 +345,45 @@ private func dataText(_ t: TestHome, skipping: URL) -> String {
         #expect(said == "No account is labelled 'pool-a' any more, so the token was not saved.")
         let file = try TokenPaths.fileURL(context: context, label: "pool-a")
         #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    /// A `remove` and an `add` of the same label that land while the person pastes: the label
+    /// stands for another account now, so the token is not saved into it.
+    @Test func aPasteThatARemoveAndAnAddOvertookSavesNoTokenIntoTheNewAccount() throws {
+        let t = try TestHome()
+        try register(t)
+        let context = t.context
+        let token = Canaries.oauthRealShape()
+        let terminal = PasteTerminal(
+            isTerminal: { true }, echoOff: { termios() }, restore: { _ in },
+            readLine: {
+                try? ConfigStore(context: context).save(
+                    Config(accounts: [Account(label: "pool-a", kind: Kind.token, role: Role.pool)])
+                )
+                return token
+            })
+        var said = ""
+        do {
+            _ = try TokenCapture.pasted(context: context, label: "pool-a", terminal: terminal)
+            Issue.record("expected a refusal")
+        } catch let error as ToolError {
+            said = error.message
+        }
+        #expect(said == Messages.accountChangedTokenNotSaved("pool-a"))
+        let file = try TokenPaths.fileURL(context: context, label: "pool-a")
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func theTokenFileHoldsItsKeysInSortedOrderOnOneLine() throws {
+        let t = try TestHome()
+        try register(t)
+        let token = Canaries.oauthRealShape()
+        _ = try TokenAccounts.install(context: t.context, label: "pool-a", token: token)
+        let file = try TokenPaths.fileURL(context: t.context, label: "pool-a")
+        let values = [ProtectedEnv.tokenVariable: token, LaunchFiles.accountVariable: "pool-a"]
+        let pairs = values.keys.sorted().map { "\"\($0)\":\"\(values[$0] ?? "")\"" }
+        let expected = "{\"env\":{" + pairs.joined(separator: ",") + "}}\n"
+        #expect(try String(contentsOf: file, encoding: .utf8) == expected)
     }
 
     @Test func noTokenInTheOutputIsAnErrorThatHoldsNoOutput() throws {

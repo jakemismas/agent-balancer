@@ -32,12 +32,15 @@ Do these four steps again after each upgrade until the app is notarized. Upgrade
 new zip. Always do both: the app names an old tool only when that tool lacks a command the app runs,
 not for every older version. A running MCP server keeps the version it started with: after an
 upgrade, restart each chat or client that uses it. When the tool is out of date for the app, the
-menu and App Settings say so, with that command to copy and both versions, and the Show Fable meter
-setting in App Settings and the daily sign-in check stay off until you upgrade the tool.
+menu and App Settings say so, with that command to copy and both versions. Only a tool older than
+1.3.0 also leaves the Show Fable meter setting in App Settings and the daily sign-in check off until
+you upgrade it. From 1.3.0 on, both work.
 
 ## First five minutes
 
 1. `agent-balancer init --label <label>` registers the account that Claude Code is signed in to.
+   If your shell sets CLAUDE_CONFIG_DIR, `claude` uses that folder and `agent-balancer init` reads
+   only `~/.claude`: start `claude` in a shell without the variable and sign in there first.
 2. `agent-balancer refresh` reads its usage and `agent-balancer status` shows it. Open the app:
    your first account shows at once. Until an account is registered, the menu and Manage
    accounts show one setup step instead: register the signed-in account, with `agent-balancer init`
@@ -54,6 +57,8 @@ setting in App Settings and the daily sign-in check stay off until you upgrade t
    An account keeps one end marker: its last day with
    `agent-balancer add <label> --ends YYYY-MM-DD` (a real day, today or later), ending soon with
    `agent-balancer add <label> --ending-soon` when the day is not known, or neither.
+   For an account that exists already, run `agent-balancer config set <label> ends YYYY-MM-DD` or
+   `agent-balancer config set <label> ending-soon true`, or use the Ends choice in Manage accounts.
    `agent-balancer login <label>` runs `claude setup-token` in Terminal, takes the token without
    showing it and saves it. Approve the token in the browser as the account you are adding: the
    tool does not check which account a token belongs to.
@@ -71,12 +76,43 @@ setting in App Settings and the daily sign-in check stay off until you upgrade t
    agent-balancer login <label>
    ```
 
+   What a folder account shares and keeps. `agent-balancer link` shares `settings.json`,
+   `CLAUDE.md` and your skills, agents and commands folders. `agent-balancer link` also links your
+   rules folder when the default folder has one. A missing rules link only brings a warning from
+   `agent-balancer verify`, `agent-balancer doctor` and the account's row in the status and the
+   menu, and the account stays in every pick. MCP
+   servers do not carry over: add them in that folder. Your accounts share one settings file, so
+   turning a plugin on or off in one account does it for all. Claude's notes, saved workflows,
+   output styles and key bindings stay with each account, unless you linked them yourself. What
+   every chat must know belongs in `CLAUDE.md`, which is shared.
+
+   The dry run ends with a line that reads "Plan digest:" and 64 characters. The menu app gives
+   that digest back with `agent-balancer link <label> --plan-digest <digest>` after you confirm
+   the list in its Manage accounts window, and the tool then applies that plan and no other. If anything in the list changed, the tool changes nothing and says to
+   open the list again. In your own terminal the digest does not replace the typed answer.
+
+   In Manage accounts, Share settings (a step of the Add sheet, and a button on the account's
+   panel) does the same: it lists what it will do, and nothing changes until you press its yes.
+   If you edit or remove a hook in your default settings, every folder account stops until you
+   accept the hooks as they are. The menu then shows a Review hooks button under its red banner.
+   It opens the same kind of list, hook by hook, and Accept hooks records exactly that list. The
+   `agent-balancer link --accept-source-change --all` command in Terminal does the same.
+
+   `agent-balancer status` and the menu show the result of the last check of your default settings
+   and never read the file. After you save a change, `agent-balancer status` can still say ok while
+   `agent-balancer pick` already refuses, and after you restore the file it still shows the error
+   until a later check. Any saved change, a permission as well as a hook, makes `agent-balancer run`
+   refuse with "Settings changed since the last check" until `agent-balancer doctor`,
+   `agent-balancer verify` or `agent-balancer pick` has checked the file again.
+
    **One account per folder, for good.** A folder stays on the account it was first signed in
    to. Saved thinking from current models works only in the account that produced it, and a
    chat that meets a second sign-in loses it (see
    [preserved thinking](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking)).
    Never sign a different account into a folder that already has chats. Add a new folder for
-   the new account instead.
+   the new account instead. For a label that a removed account used, `agent-balancer add` checks the folder
+   first: it refuses another email than the one signed in there, and it says so in its first line
+   when the earlier folder and its chats are used again.
 6. Choose the main account: `agent-balancer config set-main <label>`, or Add main role on the
    account's Role row in Manage accounts, protects the account you work on yourself. It adds the
    main role and never moves it: other main accounts keep theirs. No account is protected until
@@ -90,9 +126,15 @@ setting in App Settings and the daily sign-in check stay off until you upgrade t
    mkdir -p ~/.claude/skills && ln -s "$(brew --prefix)/share/agent-balancer/skill/agent-balancer" ~/.claude/skills/agent-balancer
    ```
 
-   If `~/.claude/skills` did not exist when you ran `agent-balancer link`, run
-   `agent-balancer link --repair <label>` for each folder account; until then
-   `agent-balancer pick` skips it.
+   If the default folder had no `CLAUDE.md` file, skills folder, agents folder or commands folder
+   when you ran `agent-balancer link`, and you make one later, every linked folder account stops,
+   because a chat there would start without your new instructions. For each folder account, run
+   `agent-balancer link --repair <label>` in your own terminal, or press Repair on its panel in
+   Manage accounts. Until then `agent-balancer pick` skips it, and `agent-balancer verify` says
+   which item is not linked. The tool stops these accounts on purpose and does not turn the stop
+   into a warning. If you move or remove one of those items from the default folder later, every
+   linked folder account stops until it is back, and a repair drops the link to it, so the
+   account needs a second repair after the item returns.
 
 ## Trust a folder once
 
@@ -243,10 +285,12 @@ The [limits](GUIDE.md#limits) say what the tool cannot stop.
    rejection alone does not skip a login or folder account whose check passes. A token account is in
    error, for example, when its token file is missing or unusable, while the status shows its token
    rejected and has seen its latest reading (only a probe that works stores a newer one), or while
-   a rejection that `agent-balancer refresh` kept as the menu ended it stands, which the status
-   shows only after the account's next probe, or while
-   `~/.agent-balancer/state/token-rejections.json` cannot be read, which `agent-balancer status`
-   and `agent-balancer doctor` name with its fix; its email is a note that is never checked.
+   a rejection that `agent-balancer refresh` kept as the menu ended it stands, or one that a
+   working probe dated before it, after a clock set back, does not end, which the status shows as
+   a rejected login, or while `~/.agent-balancer/state/token-rejections.json` cannot be read, which
+   the status, the menu and `agent-balancer doctor` name with its fix; its email is a note that is never
+   checked against the token. `agent-balancer add` and `agent-balancer config set <label> email <address>` refuse an
+   email that another account has, because a shared email leaves both accounts out of every pick.
 2. It keeps accounts with enough room in the weekly window (and the five-hour window when there is
    one), and keeps the main account only when it has a five-hour reading or you have set that its
    plan has no five-hour limit. For a Fable launch, it also needs room in the Fable allowance.
@@ -254,10 +298,15 @@ The [limits](GUIDE.md#limits) say what the tool cannot stop.
    that rises as its weekly reset gets closer, so less of its week is held back for you.
 4. Among the rest, the account whose use resets soonest goes first, because its unused room is
    about to be lost, but an account with no five-hour reading goes after every account that has
-   one, unless you have set that its plan has no five-hour limit. An account with an end date
+   one, unless you have set, or the tool has detected, that its plan has no five-hour limit. An account with an end date
    ranks by that date when it is sooner, and one marked as ending soon ranks as if it ended
    `picker.endingSoonAssumeDays` days from now (2 by default).
 5. If nothing fits, it says so and picks nothing.
+
+The next account that `agent-balancer status`, the status line and the menu name counts your open
+picks as a pick does, so it is the account a pick would take right now. The one place where the
+two can differ is a login or folder account whose probe the service rejected: the next account
+leaves it out, while a pick runs the sign-in check first and takes it when the check passes.
 
 Claude can reset an account's limit before its usual time. One low reading can also be a mistake, so
 the menu, `agent-balancer status` and every pick keep the old numbers until two readings in a row,
@@ -266,33 +315,77 @@ The two can differ, so a small dip and then one wrong reading can still show a f
 until the next reading. With the default refresh interval of 60 minutes, the new numbers show within
 about two hours of the reset while the app runs. To see them sooner, run
 `agent-balancer refresh --force`, wait five minutes and run it again. The Fable meter is read about
-once a day. When only the Fable limit is reset, the new number can take up to two days, and
-`agent-balancer refresh --force` does not read it sooner.
+once a day. When only the Fable limit is reset, `agent-balancer refresh` shows the new number only on its
+daily Fable read, and `agent-balancer refresh --force` does not read it sooner. A Fable pick reads
+it again about 10 minutes after the last Fable probe. Each of these Fable checks costs about
+20 to 35 cents for each account. To stop them, set `fable.probe` to false in `config.json` in
+the tool's data folder; a Fable pick then judges by the weekly estimate. On a plan that has no
+Fable without usage credits, run `agent-balancer config set <label> fable-launches false`, so
+that no Fable pick takes that account.
 
-Some plans have a weekly limit and no five-hour limit, and the tool cannot tell such a plan from a
-reading that lacks the five-hour window. If you know an account's plan has no five-hour limit, run
-`agent-balancer config set <label> no-limit five_hour` in your own terminal. While that account has
-no five-hour reading, it is judged on its weekly use, the main account's reserve included, and
-ranks with the accounts that have one; a five-hour reading still counts when one comes. If the
-account had a five-hour limit before, the setting does not help while the tool still holds its last
-five-hour reading: run `agent-balancer remove <label>`, add the account again (`agent-balancer init`
-for the login account), and give it its role and settings again, this one included.
-`agent-balancer config set <label> no-limit none` takes it back, and a new email on a login or
-folder account clears it. Set it only for a plan you know has no five-hour limit: on the main
-account, a limit the tool cannot read can lock you out until it resets.
+Some plans have a weekly limit and no five-hour limit.
+For a pool account the tool detects this from its readings: at least 12 full readings over at least
+3 days with no five-hour window, while the week's use rose by 10 points or more, and the account
+then ranks by its weekly reset with the others.
+The menu says No 5-hour limit with a help tag that says since when; an account that had a
+five-hour window loses it only while another account still shows one at its last check.
+A wrong guess costs one chat that meets the limit, and the next reading with a five-hour window
+ends the guess.
+To decide yourself, run `agent-balancer config set <label> no-limit five_hour`, or
+`agent-balancer config set <label> no-limit none` when the plan has the limit and the tool must not
+guess, or `agent-balancer config set <label> no-limit auto` to hand the decision back; a new email
+on a login or folder account also hands it back.
+The main account is never guessed, because a limit the tool cannot read can lock you out until it
+resets: its guard stays, and after seven days of readings without a window the tool names the
+command for you to run, unless you set `agent-balancer config set <label> no-limit none`.
 
-When an account has had readings for at least seven days and none of them carried a five-hour
-window, `agent-balancer status` prints a line under its row that says so and names that same
-command, and `agent-balancer status --json` carries the same advice for a program. The tool never
-sets this by itself: set it only if you know the plan has no five-hour limit. With a short
-`history.retentionDays` the tool may not keep seven days of readings, so this line may not show.
+When the plan of an account you already added changes, its row shows the error "Plan differs from the
+expected tier." with the two commands below, and the pick skips it, because the tool cannot tell a
+plan you changed from a mistake. To accept the new plan:
+
+1. Run `agent-balancer config show --emails` in your own terminal. It prints the recorded plan and,
+   below it, the plan at the last sign-in check.
+2. Run `agent-balancer config set <label> plan <plan>` with the second one. The tool refuses a plan
+   its last sign-in check did not see. It deletes the usage it read on the old plan, and the next
+   pick reads the account again.
+3. If only one of the two plans has a five-hour limit, update that setting too: run
+   `agent-balancer config set <label> no-limit five_hour` when the new plan has none, or
+   `agent-balancer config set <label> no-limit none` when it has one. Without the first command, the
+   pick skips a main account whose plan has no five-hour limit. A pool account you never set is decided
+   again by the tool from the readings of the new plan; if you set it, run
+   `agent-balancer config set <label> no-limit auto`, or the command above that fits.
+
+In Manage accounts, the account's Plan row shows both plans and an Accept new plan button. Press it,
+read the question, which names both plans, and confirm. It runs step 2 for you with the plan the
+last check saw.
+
+The tool refuses to accept a plan for a chat that it can recognize. It looks for the mark Claude
+Code leaves in the shells of a chat, and for Claude Code, Codex or Antigravity among the programs
+that started the command. It knows no other chat program, such as an editor's own agent. It cannot
+stop a chat with shell access that works around this on purpose. Such a chat runs as you. It can
+detach from its own program and run the command itself, act under the app's name, or click in the
+app by controlling your screen.
+
+If the error says that the last check read no plan, there is no plan to accept. If the account still
+has its plan, run `agent-balancer config set <label> plan none` in your own terminal. The tool
+forgets the recorded plan and records the next one that a check reads.
+
+When the main account has had readings for at least seven days and none of them carried a
+five-hour window, `agent-balancer status` prints a line under its row that says so and names that
+command, and `agent-balancer status --json` carries the same advice for a program. For a pool
+account the line says that the tool detected the missing limit and since when, and
+`agent-balancer status --json` carries a noLimitDetected list. When you give the account another email or token, the count starts again
+with the new sign-in. With a short `history.retentionDays` the tool may not keep enough readings,
+so neither line may show.
 
 The menu shows this too. In place of the account's five-hour meter it says No 5-hour use reported,
-with a Copy button for the command once the tool advises it, and No 5-hour limit after you set it.
-Manage accounts shows the same advice. For a pool account you can press Set no 5-hour limit there,
-which runs the command for you. For the main account it shows the command with a Copy button.
-An account keeps the setting when you give it the main role, so Manage accounts reminds you under
-Add main role that nothing then guards five-hour use the tool cannot read.
+and No 5-hour limit once you set it or the tool detects it. The help tag of a detected line says
+since when, and the command that corrects it. Manage accounts shows only a word in its No 5-hour
+limit row, On, Detected or Off, because the date and the command stay in the menu and in `agent-balancer status`.
+For the main account it shows the advice with the command and a Copy button. An account keeps your setting when you give it the main role, so Manage accounts
+reminds you under Add main role that nothing then guards five-hour use the tool cannot read; a
+detected account that gets the main role has its five-hour guard again and drops out of picks
+until its reading holds a window.
 
 ## Sign-in warnings
 
@@ -301,22 +394,54 @@ A login or folder account signs in through Claude Code, and the sign-in ends on 
 between <date> and <date>", and Claude Code warns from the earlier date, so the tool warns from the
 earlier date too. A token account from `claude setup-token` ends one year after its token was made.
 
-For each kind of account, a row shows a notice from 14 days before the end, a warning from 3 days
-before and an error once the sign-in has ended. Each warning names the command to run in your own
-terminal: `claude auth login` for the login account and `agent-balancer login <label>` for a
-folder or token account. Run `agent-balancer signin-check` to look at every account's sign-in end
-again; it starts no usage probe.
+For each kind of account, a row shows a notice from 14 days before the end and a warning from 3 days
+before. After the end, the row stays a warning until Claude Code rejects the login, then it shows an
+error. The tool keeps the account in picks until then, because Claude Code may still accept the
+login. Each warning names the command to run in your own terminal: `claude auth login` for the login
+account and `agent-balancer login <label>` for a folder or token account. Run
+`agent-balancer signin-check` to look at every account's sign-in end again; it starts no usage probe.
+
+The app posts one macOS notice for each sign-in when it comes to a warning or an error. To allow
+it, open System Settings, Notifications, and turn on notices for the app. A notice that macOS does
+not show is not counted as given, so the app tries it again the next time it starts.
+
+You can renew a folder account's sign-in as soon as its row shows the notice. Run the command and
+sign in with the same account; the command exits 1 when no new sign-in came of it. Look at the
+account name in the browser before you approve: approving with another account replaces the
+sign-in that still works.
+
+If you approve in the browser with the wrong account, the tool says that the folder is signed in to
+another account. Run `agent-balancer login <label> --browser` and approve with the expected one. If
+the email you gave the tool is the mistake, run `agent-balancer config set <label> email <address>`.
+
+When the folder may have chats, the tool refuses to sign in over another account, because it cannot
+tell whose chats they are. If they belong to the expected account, run the sign-out command that the
+refusal shows, then `agent-balancer login <label> --browser`. If they belong to the other account,
+leave the folder as it is and add a new folder for the expected account.
 
 ## Settings
 
-`agent-balancer config show` lists the settings. The Fable meter is hidden by default; run
+`agent-balancer config show` lists every setting that the saved file holds, with its default. The
+settings that no `agent-balancer config set` command changes stand in `~/.agent-balancer/config.json`, and
+`agent-balancer config validate` checks that file. The Fable meter is hidden by default; run
 `agent-balancer config set menu.showFable true` to show it in the menu, and
 `agent-balancer config set menu.showFable false` to hide it again. The app has the same setting
 as Show Fable meter in App Settings, which the gear in the title bar of Manage accounts opens,
-next to Open at login. The setting does not change which
+and so does Command-comma there, next to Open at login. The Tab key does not reach the gear, so use
+Command-comma from the keyboard. The setting does not change which
 account `agent-balancer pick` chooses for a Fable launch. A program reads it as `settings.showFable`
 in `agent-balancer status --json`, next to each account's usage windows and sign-in state
 ([ORCHESTRATORS.md](ORCHESTRATORS.md)).
+
+If you reach the network through a proxy, set HTTPS_PROXY in the env block of
+`~/.claude/settings.json`, and NO_PROXY for the hosts that skip it. Claude Code reads that block at
+every start and respects the standard proxy names, also when the menu app starts it, where no shell
+variable is set. Your folder accounts share that file once you link them. The tool does not pass the
+proxy names of your shell to its sign-in check. `probe.passProxyEnv` in
+`~/.agent-balancer/config.json` passes them to the usage check only. It is off by default, because
+whoever can start the tool could otherwise send that check through an address of their own and feed
+it false numbers. No run of this tool has shown whether a usage check that runs with safe mode
+applies that env block, and the documentation of Claude Code does not say.
 
 The main account refuses Fable launches until you allow them with
 `agent-balancer config set <label> fable-launches true` in your own terminal, and
@@ -334,14 +459,22 @@ while you have not set it.
 - `agent-balancer refresh` reads each Claude Code account's usage with a one-turn probe, skipping
   a reading that is still fresh, but for the daily Fable probe, and stores the usage that `claude`
   reports as a percent from 0 to 100. It also checks the sign-in of each login and folder account
-  whose probe did not fail, and probes again an account whose sign-in a probe found rejected, as
-  the status records it, even when its reading is fresh.
+  whose probe did not fail, and prints the error it finds, such as a changed plan. It probes again
+  an account whose five-hour or weekly limit has reset, or whose sign-in a probe found rejected, as
+  the status records it, even when its reading is fresh. It does not probe an account whose last
+  day is over, unless you name it with `agent-balancer refresh --label <label>`. It starts nothing
+  in a folder account whose settings are not linked or whose links are broken, because Claude Code
+  would run there with its own defaults, and a start can delete old chats. It says so and keeps the
+  stored numbers until you link the account again in Terminal.
   `agent-balancer pick` refreshes readings that are too old, then returns a recipe: the
   environment and arguments to launch `claude` with.
 - `agent-balancer run <label>` starts Claude Code on one account for you. The session has your
   terminal while it runs, so Ctrl-C reaches the session, and `agent-balancer run` takes the
-  terminal back when the session ends. Ctrl-Z stops the session alone
-  ([CONTRACT.md](CONTRACT.md)). Programs and skills
+  terminal back when the session ends. Ctrl-Z gives you the prompt back, and typing fg goes on with
+  the session ([CONTRACT.md](CONTRACT.md)). Start it with `agent-balancer run <label> --report-limit` and,
+  once the session ends, it reads the account's usage once and prints one line on standard error that
+  says whether the account hit a limit. When it did, `agent-balancer run` exits 75, so a script
+  can pick another account for its next task. Programs and skills
   call `agent-balancer pick --json` before every launch. The calling rules are in
   [CONTRACT.md](CONTRACT.md), and [ORCHESTRATORS.md](ORCHESTRATORS.md) shows a program that
   follows them.
@@ -350,8 +483,13 @@ while you have not set it.
   normal use and makes every account change by running `agent-balancer`. A
   `~/.agent-balancer/state/token-rejections.json` that cannot be read keeps every token account
   out of `agent-balancer pick` and `agent-balancer run`. The menu and
-  `agent-balancer status --json` do not show it; `agent-balancer status` and `agent-balancer run`
-  name it with its fix, and `agent-balancer doctor` names it with its fix and exits 1.
+  `agent-balancer status --json` name it with its fix, as do `agent-balancer status` and
+  `agent-balancer run`, and `agent-balancer doctor` names it with its fix and exits 1.
+- If you go back to version 1.5.0, it reads the events that this version wrote. It cannot read a
+  log that still holds a Codex limit line that version 1.5.0 wrote itself, with the window named
+  seven_day or five_hour, which this version keeps and reads. Version 1.5.0 then moves that log
+  to `~/.agent-balancer/state/events-damaged-*.jsonl` and starts a new one. Nothing is deleted, so
+  the older lines stay in that file.
 - Other tools also switch accounts by remaining usage, and the biggest of them does it by
   swapping login tokens. agent-balancer never reads the Claude login, the Keychain or the
   credential files, and the only credential it keeps is a setup-token that you make yourself.
@@ -427,9 +565,11 @@ Code settings, such as `~/.claude/settings.json`, yourself:
 }
 ```
 
-On an Intel Mac, the path is `/usr/local/bin/agent-balancer`. The command prints one line: the
+The command prints one line: the
 account the next launch would use, with its weekly and five-hour use, then the account for a Fable
-launch, with none in place of an account when no account has room. Settings hold one status line,
+launch, with none in place of an account when no account has room. When the saved status is more
+than two hours old, for example because the menu bar app is not running, the line ends with its age in
+hours, such as "26 h old". Settings hold one status line,
 so this replaces one you already have. To keep yours, have your own status line script run the
 same command as its last line: Claude Code shows each line a script prints as a row of its own.
 
@@ -465,7 +605,8 @@ Its limits:
 - It never writes inside `~/.claude` and never changes the default folder's settings file. In an
   account folder it makes only the empty folder (`agent-balancer add <label> --kind folder`), links
   to your shared settings, only after you type the label back to
-  `agent-balancer link <label>` or `agent-balancer link <label> --repair`, and one link to
+  `agent-balancer link <label>` or `agent-balancer link <label> --repair`, or after you confirm the
+  list in the menu app, and one link to
   `~/.claude/sessions/`, only after you agree to share. For that link it moves the account's own
   `sessions/` folder aside, in the same place, and back when you stop.
   `agent-balancer unlink <label>` and `agent-balancer uninstall` remove only links it made and
@@ -539,8 +680,8 @@ why and names each copy that is still there.
   label's launch files except one a session may still read, which stays with no token in it.
   A launch file that another account's recent pick left under the label, such as a pick made
   before a login account was renamed away from it, stays as it is while its bytes are the bytes a
-  pick under the label writes. Only the label's own token is looked for in it, so another
-  account's token in one of its values is not found. When such a file may hold a token, such as
+  pick under the label writes. Its values are compared with every token the tool holds and with
+  the shape of a token, so a token pasted into one of them stops it too. When such a file may hold a token, such as
   one changed by hand, it stops before it changes anything and names the file and the length of a
   pick's lease: run `agent-balancer remove <label>` again once that pick's lease ends, and the file
   then goes with the label's own launch files.
@@ -586,6 +727,9 @@ why and names each copy that is still there.
 
 ## Limits
 
+- A home folder whose path holds a character other than letters, digits, dots, hyphens and
+  underscores works with `agent-balancer run` and a launcher's pick, but typed picks and folder
+  accounts do not work there. Move the data to a plainer path to use them.
 - The tool's checks are advisory against code that runs as you. A process that runs as your
   user can edit the files in `~/.agent-balancer/`.
 - Token path: a chat that can run `agent-balancer pick` learns the path of a file that holds a
@@ -607,14 +751,14 @@ why and names each copy that is still there.
 
 - Deny rules narrow that path; they do not close it. Treat a chat with shell access as able to
   use every account.
-- The tool refuses to turn sharing on or off for a chat that it can recognize. It looks for the mark
-  Claude Code leaves in the shells of a chat, and for Claude Code, Codex or Antigravity among the
-  programs that started the command. It knows no other chat program, such as an editor's own agent.
-  It cannot stop a chat with shell access that works around this on purpose. Such a chat runs as
-  you. It can detach from its own program and type the label itself, act under the app's name, click
-  in the app by controlling your screen, or make the link with no command at all. Neither
-  `agent-balancer verify <label>` nor `agent-balancer doctor` names a link that the tool did not
-  list.
+- The tool refuses to turn sharing on or off for a chat that it can recognize. It looks for the
+  mark Claude Code leaves in the shells of a chat, and for Claude Code, Codex or Antigravity among
+  the programs that started the command. It knows no other chat program, such as an editor's own
+  agent. It cannot stop a chat with shell access that works around this on purpose. Such a chat runs
+  as you. It can detach from its own program and type the label itself, act under the app's name,
+  click in the app by controlling your screen, or make the link with no command at all.
+  `agent-balancer verify <label>` and `agent-balancer doctor` name a sessions link that the tool did
+  not list.
 - A terminal inside the Claude, Codex or Antigravity app counts as a chat, so sharing is refused
   there. Use a Terminal window or Manage accounts.
 - A chat that moved between two sharing accounts is seen on the new one from its first start hook or
@@ -624,7 +768,10 @@ why and names each copy that is still there.
   `agent-balancer unlink <label>` wait for it.
 - A reading is one probe. A launch that starts seconds after another can land on the same
   account. A short lease on each pick counts that launch's expected use, so an account near its
-  limit is not handed out again seconds later. A launcher that leaves out every account
+  limit is not handed out again seconds later. It counts until the account is read again, because
+  the last reading cannot show what that launch used, and after 10 minutes the next pick reads the
+  account again. A pick that looks at no Claude account, such as `agent-balancer pick --engine codex`,
+  starts no reading, so it counts the lease until you refresh that account. A launcher that leaves out every account
   but one gets that account again, until the account's own limits stop it. That holds for a main
   account too, so several launches on one reading can fill its five-hour window.
 
@@ -635,6 +782,10 @@ why and names each copy that is still there.
   `~/.local/bin`. That file, its real target's folder outside Homebrew's bin folders, and
   `~/.local/bin` if used, must be owned by you or root and not writable by group or others, access
   lists included.
+- Keep a script of your own out of `~/.local/bin/claude`, and start the real `claude` in it by its
+  full path. The tool starts that file for its own checks, so a script there that asks the tool
+  for a pick starts the tool again. When 8 copies of the tool are already above a check, the check
+  fails and says so.
 - Its files are mode 0600 and its folders are mode 0700.
 
 ## Uninstall
@@ -642,18 +793,27 @@ why and names each copy that is still there.
 1. If you pasted the status line setting into your own Claude Code settings, remove it yourself.
    The tool never wrote it and does not remove it, and once the tool is gone its command fails
    after every reply and blanks your status line.
-2. `agent-balancer uninstall` lists what the tool made as counts and removes its own files after
-   you type the word uninstall at its prompt in your own terminal. A launch file a session may
-   still read stays, with no token in it. Account folders stay, with the chats in them, and so do
-   their logins. It removes each link it still lists in them that points where it made it point. A
-   folder account you removed earlier is no longer listed, so its links stay: run
-   `agent-balancer unlink <label>` before you remove a folder account. Only the link to shared
-   sessions goes when you remove the account, unless the tool says that it stays. An account that
-   still shares gets its own `sessions/` folder back, and nothing is removed while a session runs
-   on it, so close its sessions first. Folder trust that the tool copied stays with Claude Code; the
-   steps under Trust a folder once take it back.
-3. Open App Settings, which the gear in the title bar of Manage accounts opens, and turn off Open at login.
-4. Drag the app to the Trash.
-5. `brew uninstall agent-balancer`.
+2. Take the tool out of Claude Code and Codex. Run `claude mcp remove --scope user agent-balancer`,
+   once more for each folder account with CLAUDE_CONFIG_DIR set to its folder in front, because each
+   folder account keeps its own list of servers. Delete the `[mcp_servers.agent-balancer]` block from
+   `~/.codex/config.toml` if you added it. Delete the link `~/.claude/skills/agent-balancer`, only
+   that link: deleting `~/.claude/skills` would take your other skills with it.
+3. Open App Settings, which the gear in the title bar of Manage accounts or Command-comma there
+   opens, and turn off Open at login. Then choose Quit agent-balancer.
+4. `agent-balancer uninstall` lists what the tool made as counts and removes its own files after you
+   type the word uninstall at its prompt in your own terminal. A launch file a session may still
+   read stays, with no token in it. When it keeps launch files, its last line tells you to wait, run
+   `agent-balancer uninstall` again and only then do steps 5 and 6. Account folders stay, with the
+   chats in them, and so do their logins. It removes each link it still lists in them that points
+   where it made it point. A folder account you removed earlier is no longer listed, so its links
+   stay: run `agent-balancer unlink <label>` before you remove a folder account. Only the link to
+   shared sessions goes when you remove the account, unless the tool says that it stays. An account
+   that still shares gets its own `sessions/` folder back, and nothing is removed while a session
+   runs on it, so close its sessions first. A chat that runs on an account with other links loses
+   its shared settings, hooks and instructions when they go. The listing says so before it asks, so
+   end those chats first. Folder trust that the tool copied stays with Claude Code; the steps under
+   Trust a folder once take it back.
+5. Drag the app to the Trash.
+6. `brew uninstall agent-balancer`.
 
 Tokens may keep working until their year ends: uninstalling does not cancel them.

@@ -48,24 +48,38 @@ extension ManageViewModelTests {
 
     @Test @MainActor func canActIsFalseWhileACommandRuns() async throws {
         let fake = try Fake()
-        let vm = Self.model(fake)
+        let vm = Self.model(fake, timeout: MainActorWait.ceiling)
         #expect(vm.canAct)
+        fake.hold()
         let change = Task { await vm.run(.setEndingSoon(label: "tok-ok", on: true)) }
         await Self.waitUntilBusy(vm)
         #expect(vm.busy)
         #expect(!vm.canAct)
+        fake.release()
         #expect(await change.value)
         #expect(vm.canAct)
     }
 
-    @Test @MainActor func aLinkedFoldersPanelShowsNoLinkCommand() throws {
+    @Test @MainActor func aLinkedFoldersPanelShowsNoLinkButton() throws {
         let fake = try Fake()
         let vm = Self.model(fake)
         vm.selection = "fol-ok"
         let linked = try #require(vm.panel)
         #expect(linked.sharedOK)
-        #expect(linked.linkCommand == nil)
+        #expect(linked.linkButton == nil)
         vm.selection = "fol-unlinked"
-        #expect(vm.panel?.linkCommand == "agent-balancer link fol-unlinked")
+        #expect(vm.panel?.linkButton == "Share settings")
+    }
+
+    @Test @MainActor func aBrokenLinkShowsTheRepairButton() throws {
+        let fake = try Fake()
+        try fake.status(
+            changing: "fol-unlinked",
+            [
+                "error": ["code": "settings_changed", "text": "A shared link is broken."]
+            ])
+        let vm = Self.model(fake)
+        vm.selection = "fol-unlinked"
+        #expect(vm.panel?.linkButton == "Repair")
     }
 }

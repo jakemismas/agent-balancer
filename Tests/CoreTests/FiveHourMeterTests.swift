@@ -237,8 +237,8 @@ import Testing
                 Issue.record("not accounts")
                 continue
             }
-            #expect(a.next?.rows.last?.detail == "Fable", "\(setting)")
-            #expect(a.next?.rows.last?.title == "lab", "\(setting)")
+            #expect(a.next?.rows.last?.model == "Fable", "\(setting)")
+            #expect(a.next?.rows.last?.account == "lab", "\(setting)")
         }
     }
 
@@ -260,8 +260,9 @@ import Testing
                 == "5 hours resets 6:00 PM \u{00B7} All models resets Fri 9:00 AM")
     }
 
-    /// The advice changes no words: the row still says no use is reported, and the date the advice
-    /// counts from stays with its command. Only the setting makes the row say there is no limit.
+    /// The advice of a main account changes no words: the row still says no use is reported, and
+    /// the date the advice counts from stays with its command. Only the setting makes the row
+    /// say there is no limit. A pool account has no advice: the tool decides it.
     @Test func theAdviceKeepsTheRowsWordsAndItsDate() throws {
         let advised = Self.account(.ok, five: .absent, fable: .absent, noLimit: nil)
             .replacingOccurrences(
@@ -269,7 +270,9 @@ import Testing
                 with:
                     "\"fiveHourSuggestion\": { \"since\": \"2026-11-01T20:00:00Z\", \"command\": \"agent-balancer config set lab no-limit five_hour\" }, \"weekly\""
             )
-        let row = try #require(Self.rows(Self.status([advised])).first)
+        let main = advised.replacingOccurrences(
+            of: "\"role\": \"pool\"", with: "\"role\": \"main\"")
+        let row = try #require(Self.rows(Self.status([main])).first)
         guard case .meters(let m) = row.body else {
             Issue.record("no meters")
             return
@@ -278,10 +281,50 @@ import Testing
         #expect(row.fiveHourHint?.rowText == "No 5-hour limit seen since Nov 1")
         #expect(row.fiveHourHint?.command == "agent-balancer config set lab no-limit five_hour")
         #expect(
-            row.fiveHourHint?.buttonText
-                == "No 5-hour limit seen since Nov 1. If this plan has none, set it here:")
+            row.fiveHourHint?.rowHelp
+                == "No 5-hour limit seen since Nov 1. If the plan has none, set that in Manage accounts."
+        )
         // No note repeats it.
         #expect(row.notes.isEmpty)
+        let pool = try #require(Self.rows(Self.status([advised])).first)
+        #expect(pool.fiveHourHint == nil)
+    }
+
+    /// A pool account that the tool detected says what the setting says, with a help tag that
+    /// names since when and the command that corrects it. The person's word wins over it.
+    @Test func aDetectedPlanSaysNoLimitWithAHelpTag() throws {
+        let detected = Self.account(.ok, five: .absent, fable: .absent, noLimit: nil)
+            .replacingOccurrences(
+                of: "\"weekly\"",
+                with:
+                    "\"noLimitDetected\": [\"five_hour\"], \"noLimitDetectedSince\": \"2026-11-01T20:00:00Z\", \"weekly\""
+            )
+        let row = try #require(Self.rows(Self.status([detected])).first)
+        guard case .meters(let m) = row.body else {
+            Issue.record("no meters")
+            return
+        }
+        #expect(m.noFiveHour == "No 5-hour limit")
+        #expect(
+            m.noFiveHourHelp
+                == "The tool detected this from the readings since Nov 1. If the plan has the limit, run in Terminal: agent-balancer config set lab no-limit none."
+        )
+        #expect(row.fiveHourHint == nil)
+        // A main account is never lifted by a guess, and a person's word shows as the setting.
+        let main = detected.replacingOccurrences(
+            of: "\"role\": \"pool\"", with: "\"role\": \"main\"")
+        if case .meters(let mm) = try #require(Self.rows(Self.status([main])).first).body {
+            #expect(mm.noFiveHour == "No 5-hour use reported" && mm.noFiveHourHelp == nil)
+        }
+        let said = Self.account(.ok, five: .absent, fable: .absent, noLimit: ["five_hour"])
+            .replacingOccurrences(
+                of: "\"weekly\"",
+                with:
+                    "\"noLimitDetected\": [\"five_hour\"], \"noLimitDetectedSince\": \"2026-11-01T20:00:00Z\", \"weekly\""
+            )
+        if case .meters(let ms) = try #require(Self.rows(Self.status([said])).first).body {
+            #expect(ms.noFiveHour == "No 5-hour limit" && ms.noFiveHourHelp == nil)
+        }
     }
 
     /// Another engine's row says nothing of a five-hour window it lacks, since the setting is
@@ -569,6 +612,31 @@ import Testing
               "allowed": true, "plan": null, "vendorVersion": "0.177.4", "unavailable": null } ] } },
           "tasks": {} }
         """
+    }
+
+    /// Another engine's VoiceOver words say a passed reset as past, as the visible words do.
+    @Test func anotherEnginesPassedResetIsSpokenAsPast() throws {
+        let text = Self.engineStatus(20, settingsLine: "")
+        func labels(at now: Date) throws -> (five: String, week: String) {
+            let screen = MenuBuilder.screen(
+                MenuInputs(
+                    configExists: true, cliFound: true, cliTried: [],
+                    status: StatusSnapshot.parse(Data(text.utf8)), now: now, backgroundMinutes: 60))
+            guard case .accounts(let a) = screen,
+                let codex = a.sections.first(where: { $0.engine == Engine.codex })?.rows.first,
+                case .meters(let m) = codex.body, let five = m.fiveHour
+            else { throw ViewModelTestsNoMeters() }
+            return (five.accessibilityLabel, m.all.accessibilityLabel)
+        }
+        let ahead = try labels(at: Self.now)
+        #expect(ahead.five.contains(", resets "))
+        #expect(ahead.week.contains(", resets "))
+        let fiveGone = ISO8601DateFormatter().date(from: "2026-11-10T01:30:00Z")!
+        let mid = try labels(at: fiveGone)
+        #expect(mid.five.contains(", reset at "))
+        #expect(mid.week.contains(", resets "))
+        let weekGone = ISO8601DateFormatter().date(from: "2026-11-12T03:00:00Z")!
+        #expect(try labels(at: weekGone).week.contains(", reset at "))
     }
 
     /// Another engine's weekly and 5-hour bars follow the limit as Claude's do.

@@ -2,11 +2,17 @@ import Foundation
 
 /// A token read for a launch file. It prints as a fixed word, so a stray string interpolation
 /// or dump never shows the value.
-public struct TokenSecret: CustomStringConvertible, CustomDebugStringConvertible, Sendable {
-    let value: String
+public struct TokenSecret: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable,
+    Sendable
+{
+    private let value: String
+
+    init(value: String) { self.value = value }
 
     public var description: String { "[token]" }
     public var debugDescription: String { "[token]" }
+    // A dump and a Mirror list private stored properties too, so the value is left out here.
+    public var customMirror: Mirror { Mirror(self, children: []) }
 
     /// The value for the one call that writes a launch file. Only the `Launch` module uses it.
     func reveal() -> String { value }

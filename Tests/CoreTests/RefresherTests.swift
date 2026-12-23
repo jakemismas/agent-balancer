@@ -38,6 +38,33 @@ import Testing
         return t
     }
 
+    /// An uninstall in the middle of a pick removes the data folder before the check takes its
+    /// probe lock. The lock then makes no folder, and no probe starts.
+    @Test func aCheckWhoseDataFolderWentBeforeItsLockMakesNoFolderAndStartsNoProbe() throws {
+        let t = try setUp()
+        var config = Config(accounts: [login()])
+        config.fable.probe = false
+        let root = t.context.dataRoot
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let removed = Box<Bool>()
+        var r = Refresher(context: t.context, config: config)
+        r.clock = {
+            if removed.value == nil {
+                removed.value = true
+                try? FileManager.default.removeItem(at: root)
+            }
+            return Self.start
+        }
+        let result = r.refresh(account: login(), force: true)
+        #expect(removed.value == true)
+        guard case .notStarted = result.status else {
+            Issue.record("expected no check, got \(result.status)")
+            return
+        }
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+        #expect(!t.fakeLines("args.log").contains { $0.hasPrefix("-p") })
+    }
+
     @Test func theProbeRunsExactlyTheDocumentedFlagsFromAFreshFolder() throws {
         let t = try setUp()
         let clock = ClockBox(Self.start)
@@ -218,6 +245,27 @@ import Testing
         #expect(t.fakeLines("models.log").suffix(2) == ["haiku", ProbeForm.fableModel])
     }
 
+    @Test func aFableProbeTimeThatCannotBeWrittenLeavesTheTakenFableResultStanding() throws {
+        let t = try setUp()
+        try t.fakeProbe("fable.jsonl", model: ProbeForm.fableModel, now: Self.start)
+        let r = refresher(t, accounts: [login()], clock: ClockBox(Self.start))
+        let folder = Layout.readingsFolders.reduce(t.context.dataRoot) {
+            $0.appendingPathComponent($1, isDirectory: true)
+        }
+        // The result is heard right before its Fable time is noted, so the note meets the folder.
+        let result = r.refresh(account: login(), force: false) { _ in
+            _ = Darwin.chmod(folder.path, 0o500)
+        }
+        _ = Darwin.chmod(folder.path, 0o700)
+        guard case .probed = result.status else {
+            Issue.record("\(result.status)")
+            return
+        }
+        #expect(result.fable == .probed)
+        let stored = try #require(try ReadingStore(context: t.context).load(label: "main"))
+        #expect(stored.fable?.usedPercent == 31.0)
+    }
+
     @Test func noFableProbeRunsWhenTheSwitchIsFalseAndTheEstimateStands() throws {
         let t = try setUp()
         let r = refresher(t, accounts: [login()], clock: ClockBox(Self.start)) {
@@ -249,6 +297,29 @@ import Testing
         _ = steps.run { r.refresh(account: login(), force: true) }
         #expect(
             t.fakeLines("models.log") == ["haiku", ProbeForm.fableModel, "haiku"], "\(steps.text)")
+    }
+
+    @Test func aRejectedFableProbeIsDatedWhenItBegan() throws {
+        let t = try setUp()
+        try t.fakeProbe("auth_error.jsonl", model: ProbeForm.fableModel, now: Self.start)
+        let ticks = ClockBox(Self.start)
+        var config = Config(accounts: [login()])
+        config.fable.probe = true
+        var r = Refresher(context: t.context, config: config)
+        r.clock = {
+            ticks.advance(10)
+            return ticks.now
+        }
+        let result = r.refresh(account: login(), force: false)
+        guard case .failed(let issue) = result.fable else {
+            Issue.record("expected a Fable failure, got \(result.fable)")
+            return
+        }
+        #expect(issue.code == .loginRejected)
+        let began = try #require(result.fableFailedAt)
+        let counted = try #require(
+            try ReadingStore(context: t.context).load(label: "main")?.fableProbedAt)
+        #expect(began == counted)
     }
 
     @Test func aFreshReadingSkipsTheProbeUnlessForced() throws {
@@ -317,6 +388,211 @@ import Testing
         #expect(t.fakeLines("models.log").count == 1)
     }
 
+    @Test func theWaitForAHeldLockEndsByTheAwakeTimeAndNotByTheWallClock() throws {
+        let t = try setUp()
+        let clock = ClockBox(Self.start)
+        var r = refresher(t, accounts: [login()], clock: clock, lockWait: 30) {
+            $0.fable.probe = false
+        }
+        _ = r.refresh(account: login(), force: false)
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        let held = try #require(
+            try writer.acquireLock(
+                folders: Layout.locksFolders, name: Layout.lockName("main"),
+                wait: TokenAccounts.probeLockWait(nil)))
+        defer { held.release() }
+        clock.advance(3600)
+        // The awake time runs on 100 seconds for each look, so the wait of 30 ends at the second look.
+        let looks = LookCounter()
+        r.awakeTime = { TimeInterval(looks.next() * 100) }
+        let started = Date()
+        let result = r.refresh(account: login(), force: false)
+        guard case .usedStored = result.status else {
+            Issue.record("expected the stored reading, got \(result.status)")
+            return
+        }
+        #expect(looks.count <= 4, "looks \(looks.count)")
+        #expect(Date().timeIntervalSince(started) < 10)
+    }
+
+    /// Holds the account's lock while `save` stores a newer reading a second in, and returns how
+    /// long the refresh with a wait of `wait` seconds took and what it gave.
+    private func refreshWhileAReadingIsSavedUnderAHeldLock(
+        _ t: TestHome, saved: Reading, wait: TimeInterval
+    ) throws -> (result: AccountRefresh, seconds: TimeInterval) {
+        let clock = ClockBox(Self.start)
+        let r = refresher(t, accounts: [login()], clock: clock, lockWait: wait) {
+            $0.fable.probe = false
+        }
+        _ = r.refresh(account: login(), force: false)
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        let held = try #require(
+            try writer.acquireLock(
+                folders: Layout.locksFolders, name: Layout.lockName("main"),
+                wait: TokenAccounts.probeLockWait(nil)))
+        defer { held.release() }
+        clock.advance(3600)
+        let store = ReadingStore(context: t.context)
+        var newer = saved
+        newer.readAt = clock.now
+        let later = newer
+        // A thread of its own, because blocked tests can leave the shared queues without one.
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 1)
+            try? store.save(later, label: "main")
+        }
+        let started = Date()
+        let result = r.refresh(account: login(), force: false)
+        return (result, Date().timeIntervalSince(started))
+    }
+
+    @Test func aWaitingCallerTakesTheReadingSavedWhileTheLockStaysHeld() throws {
+        let t = try setUp()
+        var saved = Reading(readAt: Self.start)
+        saved.windows[WindowName.sevenDay] = WindowReading(
+            usedPercent: 12, resetsAt: Self.start.addingTimeInterval(400_000),
+            readAt: Self.start.addingTimeInterval(3600))
+        let (result, seconds) = try refreshWhileAReadingIsSavedUnderAHeldLock(
+            t, saved: saved, wait: 15)
+        guard case .fresh(let reading) = result.status else {
+            Issue.record("expected the new reading, got \(result.status)")
+            return
+        }
+        #expect(reading.sevenDay?.usedPercent == 12)
+        #expect(seconds < 10)
+        #expect(t.fakeLines("models.log").count == 1)
+    }
+
+    /// Holds the account's lock while another caller's probe fails a second in, then lets it go.
+    /// Returns what a refresh that waited for that lock gave and how many probes it started. A
+    /// stored failure that stood before the call is `failedBefore`.
+    private func refreshWhileAProbeFailsUnderAHeldLock(
+        _ t: TestHome, force: Bool, fable: FableMode, failedBefore: Bool = false,
+        reprobe: Bool = false
+    ) throws -> (result: AccountRefresh, probes: Int) {
+        let clock = ClockBox(Self.start)
+        let store = ReadingStore(context: t.context)
+        let old = Self.start.addingTimeInterval(-7_200)
+        try store.save(
+            Reading(
+                readAt: old,
+                windows: [
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: 40, resetsAt: Self.start.addingTimeInterval(3 * 86_400),
+                        readAt: old)
+                ]), label: "main")
+        if failedBefore { try store.noteFailedCheck(label: "main", at: Self.start) }
+        let r = refresher(t, accounts: [login()], clock: clock, lockWait: 15) {
+            $0.fable.probe = false
+        }
+        let writer = NoFollowWriter(root: t.context.dataRoot)
+        let held = try #require(
+            try writer.acquireLock(
+                folders: Layout.locksFolders, name: Layout.lockName("main"),
+                wait: TokenAccounts.probeLockWait(nil)))
+        defer { held.release() }
+        // A thread of its own, because blocked tests can leave the shared queues without one.
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 1)
+            try? store.noteFailedCheck(label: "main", at: Self.start)
+            held.release()
+        }
+        let result =
+            reprobe
+            ? r.refresh(
+                accounts: [login()], force: force, fable: fable,
+                reprobe: ["main": old])[0]
+            : r.refresh(account: login(), force: force, fable: fable)
+        let probes = t.fakeLines("args.log").filter { $0.hasPrefix("-p") }.count
+        return (result, probes)
+    }
+
+    @Test func aPickWithAnEarlyProbeAskedForTakesTheFailureItWaitedForToo() throws {
+        let t = try setUp()
+        let (result, probes) = try refreshWhileAProbeFailsUnderAHeldLock(
+            t, force: false, fable: .none, reprobe: true)
+        guard case .usedStored = result.status else {
+            Issue.record("expected the stored reading to stand, got \(result.status)")
+            return
+        }
+        #expect(probes == 0)
+    }
+
+    @Test func aPickThatWaitedForTheLockUsesTheFailureItFoundInsteadOfProbingAgain() throws {
+        let t = try setUp()
+        let (result, probes) = try refreshWhileAProbeFailsUnderAHeldLock(
+            t, force: false, fable: .none)
+        guard case .usedStored = result.status else {
+            Issue.record("expected the stored reading to stand, got \(result.status)")
+            return
+        }
+        #expect(probes == 0)
+    }
+
+    @Test func aRefreshThatAsksToProbeARejectedSignInAgainProbesAfterAFailureItWaitedFor() throws {
+        let t = try setUp()
+        let (result, probes) = try refreshWhileAProbeFailsUnderAHeldLock(
+            t, force: false, fable: .daily, reprobe: true)
+        guard case .probed = result.status else {
+            Issue.record("expected a probe, got \(result.status)")
+            return
+        }
+        #expect(probes == 1)
+    }
+
+    @Test func aMenuRefreshAForceAndALonePickStillProbeAfterAFailure() throws {
+        for (force, fable, before) in [
+            (false, FableMode.daily, false), (true, FableMode.none, false),
+            (false, FableMode.none, true),
+        ] {
+            let t = try setUp()
+            let (result, probes) = try refreshWhileAProbeFailsUnderAHeldLock(
+                t, force: force, fable: fable, failedBefore: before)
+            guard case .probed = result.status else {
+                Issue.record("expected a probe for \(force) \(fable) \(before): \(result.status)")
+                continue
+            }
+            #expect(probes == 1)
+        }
+    }
+
+    @Test func aWaitingCallerKeepsWaitingWhenTheRegistryNoLongerHoldsTheAccount() throws {
+        let t = try setUp()
+        var other = login()
+        other.email = "other@example.com"
+        try ConfigStore(context: t.context).save(Config(accounts: [other]))
+        var saved = Reading(readAt: Self.start)
+        saved.windows[WindowName.sevenDay] = WindowReading(
+            usedPercent: 12, resetsAt: Self.start.addingTimeInterval(400_000),
+            readAt: Self.start.addingTimeInterval(3600))
+        let (result, seconds) = try refreshWhileAReadingIsSavedUnderAHeldLock(
+            t, saved: saved, wait: 3)
+        if case .fresh = result.status { Issue.record("took a reading of another account") }
+        #expect(seconds >= 2.5)
+    }
+
+    /// The Mac sleeps while the probe runs: the clock is eight hours on when `claude` ends, but
+    /// the probe ran for a moment. The answer is dated at its start plus that moment.
+    @Test func aReadingIsDatedByTheRunningTimeWhenTheClockJumpsDuringTheProbe() throws {
+        let t = try setUp()
+        var config = Config(accounts: [login()])
+        config.fable.probe = false
+        var r = Refresher(context: t.context, config: config)
+        let log = t.home.appendingPathComponent(".ab-fake/models.log").path
+        r.clock = {
+            FileManager.default.fileExists(atPath: log)
+                ? Self.start.addingTimeInterval(8 * 3600) : Self.start
+        }
+        let result = r.refresh(account: login(), force: false)
+        guard case .probed(let reading) = result.status else {
+            Issue.record("expected a probe, got \(result.status)")
+            return
+        }
+        #expect(reading.readAt >= Self.start)
+        #expect(reading.readAt < Self.start.addingTimeInterval(60))
+        #expect(reading.fiveHour?.readAt == reading.readAt)
+    }
+
     @Test func aHeldLockWithNothingStoredFails() throws {
         let t = try setUp()
         let r = refresher(t, accounts: [login()], clock: ClockBox(Self.start), lockWait: 0.3)
@@ -343,7 +619,11 @@ import Testing
         let held = try #require(
             try NoFollowWriter(root: t.context.dataRoot).acquireLock(
                 folders: Layout.locksFolders, name: Layout.lockName("main"), wait: 1))
-        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { held.release() }
+        // A thread of its own: on a full run no thread of the shared pool is free for minutes.
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 0.3)
+            held.release()
+        }
         let result = steps.run { r.refresh(account: login(), force: false) }
         guard case .probed = result.status else {
             Issue.record("expected the refresh to wait for the lock; \(steps.text)")
@@ -533,6 +813,35 @@ import Testing
                 ]), label: label)
     }
 
+    /// A Fable probe costs cents, and a Fable pick skips an account that may take no Fable launch
+    /// whatever its Fable reading says. `refresh` keeps the daily reading for every account.
+    @Test func aFablePickProbesFableOnlyForAnAccountThatMayTakeTheLaunch() throws {
+        let cases: [(role: String, allowed: Bool?, probed: Bool)] = [
+            (Role.main, nil, false), (Role.main, false, false), (Role.pool, false, false),
+            (Role.main, true, true), (Role.pool, nil, true),
+        ]
+        for (role, allowed, probed) in cases {
+            let name = "\(role) \(String(describing: allowed))"
+            let t = try setUp()
+            try t.fakeProbe("fable.jsonl", model: ProbeForm.fableModel, now: Self.start)
+            var account = login()
+            account.role = role
+            account.fable = allowed.map { AccountFable(allowLaunches: $0) }
+            func fableProbes() -> Int {
+                t.fakeLines("models.log").filter { $0 == ProbeForm.fableModel }.count
+            }
+            let r = refresher(t, accounts: [account], clock: ClockBox(Self.start))
+            // With nothing stored, both probes are due.
+            let pick = r.refresh(account: account, force: false, fable: .forPick)
+            #expect(!pick.failed, "\(name)")
+            #expect(pick.fable == (probed ? .probed : .notRun), "\(name)")
+            #expect(t.fakeLines("models.log").count == (probed ? 2 : 1), "\(name)")
+            #expect(fableProbes() == (probed ? 1 : 0), "\(name)")
+            _ = r.refresh(account: account, force: false)
+            #expect(fableProbes() == 1, "\(name)")
+        }
+    }
+
     @Test func noFableProbeBeginsAfterTheDeadlineForAnAccountStillWaitingForItsLock() throws {
         let t = try setUp()
         try t.fakeProbe("fable.jsonl", model: ProbeForm.fableModel, now: Self.start)
@@ -627,6 +936,11 @@ import Testing
             let ran = (try? String(contentsOf: models, encoding: .utf8)) ?? ""
             return ran.contains(ProbeForm.fableModel) ? ahead : Self.start
         }
+        // The clock was set, the Mac did not sleep: the awake time moves with it.
+        r.awakeTime = {
+            let ran = (try? String(contentsOf: models, encoding: .utf8)) ?? ""
+            return ran.contains(ProbeForm.fableModel) ? ahead.timeIntervalSince(Self.start) : 0
+        }
         #expect(r.refresh(account: account, force: false, fable: .forPick).fable == .probed)
         // Both stored reset times had passed when the reply was read, so the reply's windows
         // replace them, and the reading keeps no reset time that would let it move the prune
@@ -649,6 +963,60 @@ import Testing
             label: account.label)
         try StatusBuilder.rebuild(context: t.context, now: ahead)
         #expect(try h.read(label: account.label).first?.at == Self.start)
+    }
+
+    /// Two picks probe one account: the earlier one fails, a later one works, and the earlier one
+    /// writes its result last, after the pick lock.
+    @Test(arguments: [true, false]) func aFailureOlderThanTheStoredReadingChangesNothing(
+        failsAfterLoginRejected: Bool
+    ) throws {
+        let t = try setUp(probe: failsAfterLoginRejected ? "auth_error.jsonl" : "no_event.jsonl")
+        let account = login()
+        let clock = ClockBox(Self.start)
+        let r = refresher(t, accounts: [account], clock: clock) { $0.fable.probe = false }
+        let failed = r.refresh(account: account, force: true)
+        #expect(failed.failed)
+        clock.advance(60)
+        try t.fakeProbe("ok.jsonl", now: clock.now)
+        let worked = r.refresh(account: account, force: true)
+        guard case .probed = worked.status else {
+            Issue.record("expected a probe, got \(worked.status)")
+            return
+        }
+        try ConfigStore(context: t.context).save(Config(accounts: [account]))
+        try HookRecord(context: t.context).record(.empty)
+        var first = StatusObservations()
+        first.add([worked])
+        try StatusBuilder.rebuild(context: t.context, observations: first, now: clock.now)
+        var late = StatusObservations()
+        late.add([failed])
+        let document = try StatusBuilder.rebuild(
+            context: t.context, observations: late, now: clock.now.addingTimeInterval(5))
+        let row = try #require(document?.accounts.first)
+        // A rejection stays: it is dated by the stored reading's own rule, not this one.
+        #expect(row.error?.code == (failsAfterLoginRejected ? "login_rejected" : nil))
+        #expect(row.state == (failsAfterLoginRejected ? "error" : "ok"))
+    }
+
+    @Test func aFailureNewerThanTheStoredReadingStillShows() throws {
+        let t = try setUp()
+        let account = login()
+        let clock = ClockBox(Self.start)
+        let r = refresher(t, accounts: [account], clock: clock) { $0.fable.probe = false }
+        let worked = r.refresh(account: account, force: true)
+        clock.advance(60)
+        try t.fakeProbe("no_event.jsonl", now: clock.now)
+        let failed = r.refresh(account: account, force: true)
+        #expect(failed.failed)
+        try ConfigStore(context: t.context).save(Config(accounts: [account]))
+        try HookRecord(context: t.context).record(.empty)
+        for result in [worked, failed] {
+            var seen = StatusObservations()
+            seen.add([result])
+            try StatusBuilder.rebuild(context: t.context, observations: seen, now: clock.now)
+        }
+        let document = try StatusBuilder.rebuild(context: t.context, now: clock.now)
+        #expect(document?.accounts.first?.error?.code == "check_failed")
     }
 
     @Test func aPlainReplyIsMergedByTheClockAfterItsProbe() throws {
@@ -677,6 +1045,10 @@ import Testing
         r.clock = {
             let ran = (try? String(contentsOf: models, encoding: .utf8)) ?? ""
             return ran.contains("haiku") ? ahead : Self.start
+        }
+        r.awakeTime = {
+            let ran = (try? String(contentsOf: models, encoding: .utf8)) ?? ""
+            return ran.contains("haiku") ? ahead.timeIntervalSince(Self.start) : 0
         }
         let result = r.refresh(account: account, force: false, fable: .none)
         #expect(!result.failed)
@@ -746,6 +1118,10 @@ import Testing
             let ran = (try? String(contentsOf: models, encoding: .utf8)) ?? ""
             return ran.contains(model) && once.claim() ? ahead : Self.start
         }
+        r.awakeTime = {
+            let ran = (try? String(contentsOf: models, encoding: .utf8)) ?? ""
+            return ran.contains(model) ? lead : 0
+        }
         let result = r.refresh(account: account, force: false, fable: fable ? .forPick : .none)
         #expect(!result.failed)
         // The merge judged the stored reset times at the reading's own time, when both had
@@ -805,7 +1181,8 @@ import Testing
         let account = login()
         let fable = probe == "Fable"
         // Both stored reset times passed a minute before the reply's own time. The plain case's
-        // reading is stale; the Fable case's is fresh, with its Fable probe due.
+        // reading is stale; the Fable case's is fresh, with its Fable probe due, and its reset
+        // times pass while that probe runs.
         let at = Self.start.addingTimeInterval(fable ? -120 : -7_200)
         let passed = Self.start.addingTimeInterval(-60)
         try ReadingStore(context: t.context).save(
@@ -826,15 +1203,105 @@ import Testing
         } else {
             try t.fake("probe.jsonl", stream(windows))
         }
-        let r = refresher(t, accounts: [account], clock: ClockBox(Self.start))
+        var r = refresher(t, accounts: [account], clock: ClockBox(Self.start))
+        if fable {
+            let models = t.home.appendingPathComponent(".ab-fake/models.log").path
+            r.clock = {
+                FileManager.default.fileExists(atPath: models)
+                    ? Self.start : Self.start.addingTimeInterval(-90)
+            }
+            r.awakeTime = { FileManager.default.fileExists(atPath: models) ? 90 : 0 }
+        }
         let result = r.refresh(account: account, force: false, fable: fable ? .forPick : .none)
         #expect(!result.failed)
+        #expect(t.fakeLines("models.log").count == 1)
         if fable { #expect(result.fable == .probed) }
         // The merge judged both stored reset times at the reply's own time, when they had passed,
         // so the reply's windows replace them.
         let stored = try #require(try ReadingStore(context: t.context).load(label: account.label))
         #expect(stored.readAt == Self.start)
         #expect(stored.fiveHour?.resetsAt == nil && stored.sevenDay?.resetsAt == nil)
+    }
+
+    /// A reading two minutes old whose `window` reset a minute before `start`, the other ahead.
+    func storeAReadingPastItsReset(_ t: TestHome, _ label: String, window: String) throws {
+        let at = Self.start.addingTimeInterval(-120)
+        func reset(_ name: String) -> Date {
+            Self.start.addingTimeInterval(name == window ? -60 : 3_600)
+        }
+        try ReadingStore(context: t.context).save(
+            Reading(
+                readAt: at,
+                windows: [
+                    WindowName.fiveHour: WindowReading(
+                        usedPercent: 97, resetsAt: reset(WindowName.fiveHour), readAt: at),
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: 97, resetsAt: reset(WindowName.sevenDay), readAt: at),
+                ]), label: label)
+    }
+
+    @Test(arguments: [WindowName.fiveHour, WindowName.sevenDay])
+    func aYoungReadingWhoseResetPassedIsProbedOnceByAPickAndByARefresh(window: String) throws {
+        for mode in [FableMode.none, .daily] {
+            let t = try setUp()
+            let account = login()
+            try storeAReadingPastItsReset(t, account.label, window: window)
+            let r = refresher(t, accounts: [account], clock: ClockBox(Self.start)) {
+                $0.fable.probe = false
+            }
+            let first = r.refresh(accounts: [account], force: false, fable: mode).first
+            guard case .probed(let reading) = first?.status else {
+                Issue.record("expected a probe, got \(String(describing: first?.status))")
+                continue
+            }
+            #expect(
+                r.refresh(accounts: [account], force: false, fable: mode).first?.status
+                    == .fresh(reading))
+            #expect(t.fakeLines("models.log").count == 1)
+        }
+    }
+
+    /// Several picks find the same passed reset time and wait for one account. The first one's
+    /// probe serves the others, and only `--force` probes again.
+    @Test func aPickThatWaitedUsesTheReadingStoredMeanwhileAfterAReset() throws {
+        for force in [false, true] {
+            let t = try setUp()
+            let account = login()
+            try storeAReadingPastItsReset(t, account.label, window: WindowName.fiveHour)
+            let store = ReadingStore(context: t.context)
+            let ahead = Self.start.addingTimeInterval(3_600)
+            let newer = Reading(
+                readAt: Self.start,
+                windows: [
+                    WindowName.fiveHour: WindowReading(
+                        usedPercent: 1, resetsAt: ahead, readAt: Self.start),
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: 20, resetsAt: ahead, readAt: Self.start),
+                ])
+            var r = refresher(t, accounts: [account], clock: ClockBox(Self.start)) {
+                $0.fable.probe = false
+            }
+            // The clock is read before the wait for the lock and again once it is held, just
+            // before the reading is loaded again. The second read stands for the wait.
+            let reads = HookCalls()
+            r.clock = {
+                reads.add("read")
+                if reads.labels.count == 2 { try? store.save(newer, label: account.label) }
+                return Self.start
+            }
+            let result = try #require(
+                r.refresh(accounts: [account], force: force, fable: .none).first)
+            if force {
+                guard case .probed = result.status else {
+                    Issue.record("expected a probe, got \(result.status)")
+                    continue
+                }
+                #expect(t.fakeLines("models.log").count == 1)
+            } else {
+                #expect(result.status == .fresh(newer))
+                #expect(t.fakeLines("models.log").isEmpty)
+            }
+        }
     }
 
     @Test func eachResultIsHeardBeforeTheAccountsProbeLockIsLetGo() throws {
@@ -931,7 +1398,99 @@ import Testing
             return
         }
         #expect(issue.code == .checkFailed)
+        #expect(issue.text.contains("it holds `notes.txt`, which is not a probe folder"))
         #expect(t.fakeLines("models.log").isEmpty)
+    }
+
+    @Test func aFinderFileOfTheUsersInTheProbeFolderIsPassedOverAndKept() throws {
+        let t = try setUp()
+        let probe = t.context.dataRoot.appendingPathComponent("probe")
+        try FileManager.default.createDirectory(
+            at: probe, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let finder = probe.appendingPathComponent(".DS_Store")
+        try "x".write(to: finder, atomically: true, encoding: .utf8)
+        let r = refresher(t, accounts: [login()], clock: ClockBox(Self.start)) {
+            $0.fable.probe = false
+        }
+        guard case .probed = r.refresh(account: login(), force: false).status else {
+            Issue.record("expected a probe")
+            return
+        }
+        #expect(try String(contentsOf: finder, encoding: .utf8) == "x")
+    }
+
+    @Test func onlyARegularFileNamedExactlyDSStoreIsPassedOver() throws {
+        let kept = FileManager.default
+        for (name, make) in [
+            (
+                ".mcp.json",
+                { (url: URL) in try "x".write(to: url, atomically: true, encoding: .utf8) }
+            ),
+            (
+                ".claude",
+                { (url: URL) in
+                    try kept.createDirectory(at: url, withIntermediateDirectories: false)
+                }
+            ),
+            (
+                ".DS_Store",
+                { (url: URL) in
+                    try kept.createDirectory(at: url, withIntermediateDirectories: false)
+                }
+            ),
+            (
+                ".DS_Store ",
+                { (url: URL) in try "x".write(to: url, atomically: true, encoding: .utf8) }
+            ),
+            (
+                ".ds_store",
+                { (url: URL) in try "x".write(to: url, atomically: true, encoding: .utf8) }
+            ),
+            (
+                ".DS_Store",
+                { (url: URL) in
+                    try "x".write(
+                        to: url.deletingLastPathComponent().deletingLastPathComponent()
+                            .appendingPathComponent("target"), atomically: true, encoding: .utf8)
+                    try kept.createSymbolicLink(
+                        at: url,
+                        withDestinationURL: url.deletingLastPathComponent()
+                            .deletingLastPathComponent().appendingPathComponent("target"))
+                }
+            ),
+        ] as [(String, (URL) throws -> Void)] {
+            let t = try setUp()
+            let probe = t.context.dataRoot.appendingPathComponent("probe")
+            try kept.createDirectory(
+                at: probe, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+            try make(probe.appendingPathComponent(name))
+            let r = refresher(t, accounts: [login()], clock: ClockBox(Self.start))
+            guard case .failed(let issue) = r.refresh(account: login(), force: false).status else {
+                Issue.record("expected a refusal for \(name)")
+                continue
+            }
+            #expect(issue.code == .checkFailed, "\(name)")
+            #expect(issue.text.contains("it holds `\(name)`, which"), "\(name): \(issue.text)")
+            #expect(t.fakeLines("models.log").isEmpty, "\(name)")
+        }
+    }
+
+    @Test func aLongOrOddForeignNameIsShownShortAndSafe() throws {
+        let t = try setUp()
+        let probe = t.context.dataRoot.appendingPathComponent("probe")
+        try FileManager.default.createDirectory(
+            at: probe, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let name = String(repeating: "n", count: 200) + "\u{1b}[2J"
+        try "x".write(
+            to: probe.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        let r = refresher(t, accounts: [login()], clock: ClockBox(Self.start))
+        guard case .failed(let issue) = r.refresh(account: login(), force: false).status else {
+            Issue.record("expected a refusal")
+            return
+        }
+        #expect(!issue.text.contains("\u{1b}"))
+        #expect(issue.text.count < 400, "\(issue.text.count)")
     }
 
     @Test func anOldProbeFolderIsRemovedAndANewOneIsKept() throws {
@@ -1073,6 +1632,16 @@ import Testing
         "\"seven_day\":{\"utilization\":0.3,\"resetsAt\":\(start + 86_400)}"
     }
 
+    /// A failed probe saves no reading, only the time it failed beside the stored one.
+    static func sameUse(_ a: Data, _ b: Data) -> Bool {
+        func withoutNote(_ data: Data) -> Reading? {
+            var reading = ReadingStore.reading(in: data)
+            reading?.plainFailedAt = nil
+            return reading
+        }
+        return withoutNote(a) == withoutNote(b) && withoutNote(a) != nil
+    }
+
     func readingFile(_ t: TestHome) -> URL {
         t.context.dataRoot.appendingPathComponent("state/readings/main.json")
     }
@@ -1101,8 +1670,70 @@ import Testing
             }
             #expect(issue.code == .checkFailed)
             #expect(issue.text == ProbeReader.noWeekly)
-            #expect(try Data(contentsOf: readingFile(t)) == before)
+            #expect(try Self.sameUse(Data(contentsOf: readingFile(t)), before))
         }
+    }
+
+    /// The failure is dated when the probe began, as a sign-in check is, so a probe and a check
+    /// order the same way; the note that keeps picks from asking again keeps the time it ended.
+    @Test func aFailedProbeIsDatedWhenItBeganAndTheNoteWhenItEnded() throws {
+        let t = try setUp()
+        let earlier = Self.start.addingTimeInterval(-7_200)
+        let store = ReadingStore(context: t.context)
+        try store.save(
+            Reading(
+                readAt: earlier,
+                windows: [
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: 40, resetsAt: Self.start.addingTimeInterval(3 * 86_400),
+                        readAt: earlier)
+                ]), label: "main")
+        var config = Config(accounts: [login()])
+        config.fable.probe = false
+        var r = Refresher(context: t.context, config: config, store: store)
+        let ticks = ClockBox(Self.start)
+        r.clock = {
+            ticks.advance(10)
+            return ticks.now
+        }
+        try t.fake("probe.jsonl", stream(fiveHourText))
+        let result = r.refresh(account: login(), force: false)
+        guard case .failed = result.status else {
+            Issue.record("expected a failure, got \(result.status)")
+            return
+        }
+        let began = try #require(result.failedAt)
+        let noted = try #require(try store.load(label: "main")?.plainFailedAt)
+        #expect(began < noted, "\(began) \(noted)")
+    }
+
+    /// The second identity check of a probe runs after the probe, so a switch it finds is dated
+    /// when that check ran and not when the probe began.
+    @Test func anAccountSwitchFoundAfterTheProbeIsDatedWhenTheCheckRan() throws {
+        let t = try setUp()
+        var config = Config(accounts: [login()])
+        config.fable.probe = false
+        var r = Refresher(context: t.context, config: config)
+        let calls = t.home.appendingPathComponent(".ab-fake/args.log")
+        let auth = t.home.appendingPathComponent(".ab-fake/auth.json")
+        let switched =
+            #"{"loggedIn":true,"email":"other@example.com","planTier":"max_20x","subscriptionType":"max"}"#
+        r.clock = {
+            let seen = (try? String(contentsOf: calls, encoding: .utf8)) ?? ""
+            guard seen.split(separator: "\n").contains(where: { $0.hasPrefix("-p") }) else {
+                return Self.start
+            }
+            // Another account signs in to the folder while the probe runs.
+            try? switched.write(to: auth, atomically: true, encoding: .utf8)
+            return Self.start.addingTimeInterval(100)
+        }
+        let result = r.refresh(account: login(), force: true)
+        guard case .failed(let issue) = result.status else {
+            Issue.record("expected a failure, got \(result.status)")
+            return
+        }
+        #expect(issue.code == .wrongAccount)
+        #expect(result.failedAt == Self.start.addingTimeInterval(100))
     }
 
     @Test func aReplyWithoutFiveHourFailsWhileOneIsStoredAndPassesWhenNoneIs() throws {
@@ -1133,9 +1764,49 @@ import Testing
             Issue.record("expected a failure; \(steps.text)")
             return
         }
-        #expect(issue.text == ProbeReader.noFiveHour, "\(steps.text)")
+        #expect(issue.text == ReadingStore.noFiveHourText, "\(steps.text)")
         guard let after = steps.read({ try Data(contentsOf: readingFile(t)) }) else { return }
-        #expect(after == before, "\(steps.text)")
+        #expect(Self.sameUse(after, before), "\(steps.text)")
+
+        // The same reply is read once a person has said that the plan has no such limit.
+        var set = login()
+        set.noLimit = [WindowName.fiveHour]
+        let taken = steps.run { r.refresh(account: set, force: true) }
+        guard case .probed(let reading) = taken.status else {
+            Issue.record("expected a probe with the setting; \(steps.text)")
+            return
+        }
+        #expect(reading.fiveHour == nil, "\(steps.text)")
+    }
+
+    @Test func aReplyTheStoreRefusesNotesTheFailedCheckLikeAFailedProbe() throws {
+        let t = try setUp()
+        let earlier = Self.start.addingTimeInterval(-7_200)
+        func window(_ used: Double, _ reset: TimeInterval) -> WindowReading {
+            WindowReading(
+                usedPercent: used, resetsAt: Self.start.addingTimeInterval(reset), readAt: earlier)
+        }
+        try ReadingStore(context: t.context).save(
+            Reading(
+                readAt: earlier,
+                windows: [
+                    WindowName.sevenDay: window(40, 3 * 86_400),
+                    WindowName.fiveHour: window(10, 3_600),
+                ]), label: "main")
+        try t.fake("probe.jsonl", stream(sevenDayText))
+        let r = refresher(t, accounts: [login()], clock: ClockBox(Self.start)) {
+            $0.fable.probe = false
+        }
+        let result = r.refresh(account: login(), force: false)
+        guard case .failed(let issue) = result.status else {
+            Issue.record("expected a failure, got \(result.status)")
+            return
+        }
+        #expect(issue.code == .checkFailed && issue.text == ReadingStore.noFiveHourText)
+        #expect(result.failedAt == Self.start)
+        let stored = try ReadingStore(context: t.context).load(label: "main")
+        #expect(stored?.plainFailedAt == Self.start)
+        #expect(stored?.fiveHour?.usedPercent == 10)
     }
 
     @Test func aFableReplyTheStoreRefusesFailsOnlyTheFableProbe() throws {
@@ -1149,8 +1820,41 @@ import Testing
             return
         }
         #expect(reading.fiveHour?.usedPercent == 12.3)
-        #expect(result.fable == .failed(Issue(.checkFailed, .error, ProbeReader.noFiveHour)))
+        #expect(
+            result.fable
+                == .failed(Issue(.checkFailed, .error, ReadingStore.noFiveHourText)))
         #expect(try ReadingStore(context: t.context).load(label: "main")?.fable?.source != "probe")
+    }
+
+    /// Only the Fable probe runs over a fresh reading, so its reply must know the setting too.
+    @Test func aFableReplyWithoutFiveHourIsReadForAnAccountWithNoSuchLimit() throws {
+        let t = try setUp()
+        let store = ReadingStore(context: t.context)
+        let reset = Self.start.addingTimeInterval(86_400)
+        try store.save(
+            Reading(
+                readAt: Self.start,
+                windows: [
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: 10, resetsAt: reset, readAt: Self.start),
+                    WindowName.fiveHour: WindowReading(
+                        usedPercent: 10, resetsAt: Self.start.addingTimeInterval(3_600),
+                        readAt: Self.start),
+                ]), label: "main")
+        let fable = "\"\(WindowName.fable)\":{\"utilization\":0.31,\"resetsAt\":\(start + 86_400)}"
+        try t.fake("probe-\(ProbeForm.fableModel).jsonl", stream(sevenDayText + "," + fable))
+        var set = login()
+        set.noLimit = [WindowName.fiveHour]
+        let r = refresher(t, accounts: [set], clock: ClockBox(Self.start))
+        let result = r.refresh(account: set, force: false)
+        guard case .fresh = result.status else {
+            Issue.record("expected only the Fable probe to run, got \(result.status)")
+            return
+        }
+        #expect(result.fable == .probed)
+        let saved = try #require(try store.load(label: "main"))
+        #expect(saved.fable?.source == ReadingSource.probe)
+        #expect(saved.fiveHour == nil)
     }
 
     @Test func noWindowIsEvictedAfterAFailedProbeOrWhenOnlyTheFableProbeTimeIsSaved() throws {
@@ -1185,7 +1889,7 @@ import Testing
             Issue.record("expected a failure")
             return
         }
-        #expect(try Data(contentsOf: readingFile(t)) == before)
+        #expect(try Self.sameUse(Data(contentsOf: readingFile(t)), before))
     }
 
     @Test func aFableProbeTimeAheadOfTheClockStillLetsTheProbeRun() throws {
@@ -1196,6 +1900,110 @@ import Testing
         #expect(r.fableDue(stored, now: Self.start))
         stored.fableProbedAt = Self.start.addingTimeInterval(30)
         #expect(!r.fableDue(stored, now: Self.start))
+    }
+
+    @Test func aPickProbesAFableReadingADayOldOrMissingTenMinutesAfterTheLastTry() throws {
+        let t = try setUp()
+        let r = refresher(t, accounts: [login()], clock: ClockBox(Self.start))
+        var stored = Reading(readAt: Self.start)
+        stored.fable = FableReading(
+            source: ReadingSource.probe, usedPercent: 10, resetsAt: nil,
+            readAt: Self.start.addingTimeInterval(-25 * 3_600), weeklyUsedPercentAtRead: 5)
+        stored.fableProbedAt = Self.start.addingTimeInterval(-1_200)
+        #expect(r.fableDue(stored, now: Self.start, mode: .forPick))
+        #expect(!r.fableDue(stored, now: Self.start, mode: .daily))
+        stored.fableProbedAt = Self.start.addingTimeInterval(-300)
+        #expect(!r.fableDue(stored, now: Self.start, mode: .forPick))
+        // No Fable reading at all counts as one that is older than a day.
+        stored.fable = nil
+        stored.fableProbedAt = Self.start.addingTimeInterval(-1_200)
+        #expect(r.fableDue(stored, now: Self.start, mode: .forPick))
+        #expect(!r.fableDue(stored, now: Self.start, mode: .daily))
+        // A reading from the last day is not probed again.
+        stored.fable = FableReading(
+            source: ReadingSource.probe, usedPercent: 10, resetsAt: nil,
+            readAt: Self.start.addingTimeInterval(-3_600), weeklyUsedPercentAtRead: 5)
+        #expect(!r.fableDue(stored, now: Self.start, mode: .forPick))
+    }
+
+    /// A reply with the week at 50 and, when `fable` is given, the Fable window.
+    private func replyText(fable: Double?, at now: Date) -> String {
+        let reset = Int(now.timeIntervalSince1970) + 400_000
+        var windows =
+            "\"five_hour\":{\"utilization\":0.2,\"resetsAt\":\(Int(now.timeIntervalSince1970) + 10_000)},"
+            + "\"seven_day\":{\"utilization\":0.5,\"resetsAt\":\(reset)}"
+        if let fable {
+            windows +=
+                ",\"seven_day_overage_included\":{\"utilization\":\(fable),"
+                + "\"resetsAt\":\(reset)}"
+        }
+        return
+            "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"unifiedWindows\":{\(windows)}}}\n"
+            + "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"OK\"}\n"
+    }
+
+    /// The Fable limit alone resets: the first lower reply is held, and the refresh that comes
+    /// five minutes later reads the Fable meter again instead of waiting for the next day.
+    @Test func aFableOnlyResetIsConfirmedByTheNextRefreshAfterTheGap() throws {
+        let t = try setUp()
+        let clock = ClockBox(Self.start)
+        let r = refresher(t, accounts: [login()], clock: clock)
+        let reset = Self.start.addingTimeInterval(400_000)
+        let old = Self.start.addingTimeInterval(-25 * 3_600)
+        let store = ReadingStore(context: t.context)
+        try store.save(
+            Reading(
+                readAt: Self.start,
+                windows: [
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: 50, resetsAt: reset, readAt: Self.start),
+                    WindowName.fiveHour: WindowReading(
+                        usedPercent: 20, resetsAt: Self.start.addingTimeInterval(10_000),
+                        readAt: Self.start),
+                ],
+                fable: FableReading(
+                    source: ReadingSource.probe, usedPercent: 100, resetsAt: reset, readAt: old,
+                    weeklyUsedPercentAtRead: 50), fableProbedAt: old), label: "main")
+        try t.fake("probe.jsonl", replyText(fable: nil, at: Self.start))
+        try t.fake("probe-\(ProbeForm.fableModel).jsonl", replyText(fable: 0.03, at: Self.start))
+        func fableLines() -> Int {
+            t.fakeLines("models.log").filter { $0 == ProbeForm.fableModel }.count
+        }
+
+        let first = r.refresh(account: login(), force: false)
+        #expect(first.fable == .probed)
+        #expect(try store.load(label: "main")?.fable?.usedPercent == 100)
+        #expect(fableLines() == 1)
+
+        clock.advance(3_600)
+        let second = r.refresh(account: login(), force: false)
+        #expect(second.fable == .probed)
+        #expect(try store.load(label: "main")?.fable?.usedPercent == 3)
+        #expect(fableLines() == 2)
+
+        clock.advance(3_600)
+        let third = r.refresh(account: login(), force: false)
+        #expect(third.fable == .notRun)
+        #expect(fableLines() == 2)
+    }
+
+    @Test func oneLowFableReadingIsAskedAgainOnlyOnceAndOnlyAfterTheGap() throws {
+        let t = try setUp()
+        let r = refresher(t, accounts: [login()], clock: ClockBox(Self.start))
+        var stored = Reading(readAt: Self.start)
+        stored.fable = FableReading(
+            source: ReadingSource.probe, usedPercent: 100, resetsAt: nil,
+            readAt: Self.start.addingTimeInterval(-3_600), weeklyUsedPercentAtRead: 50)
+        stored.fable?.lowerSince = Self.start.addingTimeInterval(-3_600)
+        stored.fableProbedAt = Self.start.addingTimeInterval(-7_200)
+        #expect(r.fableDue(stored, now: Self.start, mode: .daily))
+        // A failed second probe moves the try past the low reading, so it is not asked again.
+        stored.fableProbedAt = Self.start.addingTimeInterval(-60)
+        #expect(!r.fableDue(stored, now: Self.start, mode: .daily))
+        // Inside the gap the first low reading is not yet confirmable.
+        stored.fable?.lowerSince = Self.start.addingTimeInterval(-60)
+        stored.fableProbedAt = Self.start.addingTimeInterval(-120)
+        #expect(!r.fableDue(stored, now: Self.start, mode: .daily))
     }
 }
 
@@ -1312,6 +2120,7 @@ private final class RefreshSteps {
         case .usedStored(let reading): return "usedStored [\(windows(reading))]"
         case .failed(let issue): return "failed \(issue.code.rawValue): \(issue.text)"
         case .notStarted: return "notStarted"
+        case .notShared: return "notShared"
         }
     }
 
@@ -1332,5 +2141,21 @@ private final class FirstClaim: @unchecked Sendable {
         if claimed { return false }
         claimed = true
         return true
+    }
+}
+
+private final class LookCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var looks = 0
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return looks
+    }
+    func next() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        looks += 1
+        return looks
     }
 }

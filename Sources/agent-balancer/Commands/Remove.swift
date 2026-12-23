@@ -5,7 +5,10 @@ import Foundation
 struct RemoveCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "remove",
-        abstract: "Remove an account and the files the tool made for it.")
+        abstract: "Remove an account and the files the tool made for it.",
+        discussion:
+            "A folder account's folder stays, with its chats and its login. To take its links out too, run `agent-balancer unlink <label>` first."
+    )
 
     @Argument(help: "The label of the account.") var label: String
 
@@ -20,7 +23,7 @@ struct RemoveCommand: ParsableCommand {
             try index == nil && ConfigValidator.isValidLabel(label)
             && TokenAccounts.hasLeftovers(context: context, label: label)
         guard index != nil || leftovers else {
-            throw ToolError("No account is labelled '\(Display.safe(label))'.")
+            throw ToolError(Messages.noAccountLabelled(label))
         }
         let kind = index.map { config.accounts[$0].kind }
         let key = index.map { config.accounts[$0].accountKey }
@@ -51,13 +54,15 @@ struct RemoveCommand: ParsableCommand {
                 signedOut = true
             }
         }
+        // With no entry, a reading or a lease of the label is something to remove too.
+        let holdsMore =
+            index == nil && TokenAccounts.holdsReadingOrLease(context: context, label: label)
         var forgot = false
         var sharing = SessionsLink.Change.unchanged
         let removed: TokenAccounts.Removed
         do {
             removed = try TokenAccounts.removeAccount(
-                context: context, label: label, config: config,
-                keepsRecentPicks: kind != Kind.folder
+                context: context, label: label, config: config
             ) { fresh in
                 // Again under the pick lock, which every registry writer takes, before anything
                 // is written.
@@ -101,7 +106,7 @@ struct RemoveCommand: ParsableCommand {
         } catch let error as TokenAccounts.LeasesKept where kind == Kind.folder {
             // The registry no longer holds the account, so its links cannot be recorded again.
             let said = [
-                try? Self.folderStaysText(context, label),
+                Self.folderStaysText(context, label, linksListed: forgot),
                 Messages.sessionsLinkLeft(label, sharing),
             ].compactMap { $0 }
             guard !said.isEmpty else { throw error }
@@ -109,26 +114,43 @@ struct RemoveCommand: ParsableCommand {
         } catch let error where forgot || sharing != .unchanged {
             // A stop before the registry save keeps the account, so it says how to record those
             // links again.
+            // Read again: another account may hold the label by now, and what was said of the old
+            // one is then false. An unreadable registry keeps both sentences.
+            let current = try? ConfigStore(context: context).loadRequired()
+            let now = current?.account(label)
+            let linkable =
+                current == nil || (now?.kind == Kind.folder && now?.resolvedEngine == Engine.claude)
+            let same = current == nil || now?.accountKey == key
             let said = [
-                forgot ? Self.linksForgottenText(label) : nil,
-                sharing == .off ? Messages.sharingOffBeforeStop(label) : nil,
+                forgot && linkable ? Self.linksForgottenText(label) : nil,
+                sharing == .off && same ? Messages.sharingOffBeforeStop(label) : nil,
                 Messages.sessionsLinkLeft(label, sharing),
             ].compactMap { $0 }
             guard !said.isEmpty else { throw error }
             throw ToolError.adding(said.joined(separator: " "), to: error)
         }
+        let onlyOthersPicksLeft =
+            !holdsMore && removed.otherPicksLeft > 0 && !removed.tokenFile
+            && removed.launchFiles == 0 && removed.launchFilesKept == 0
+            && removed.temporariesLeft == 0 && removed.launchEntriesSkipped == 0
         if index != nil {
             print("Removed '\(Display.safe(label))'.")
+        } else if onlyOthersPicksLeft {
+            // Another account's open pick stays as written, so a rerun has nothing to remove.
+            print("Nothing of '\(Display.safe(label))' was left to remove.")
         } else {
             print("Removed what was left of '\(Display.safe(label))'.")
         }
         if removed.launchFiles > 0 {
-            print("Deleted \(removed.launchFiles) launch files.")
+            print("Deleted \(Display.count(removed.launchFiles, "launch file")).")
         }
         if removed.launchFilesKept > 0 {
-            print(
-                "Kept \(removed.launchFilesKept) launch files that a session still names or a recent pick returned. They hold no token and go once nothing needs them."
-            )
+            let kept = Display.count(removed.launchFilesKept, "launch file")
+            let tail =
+                removed.launchFilesKept == 1
+                ? "It holds no token and goes once nothing needs it."
+                : "They hold no token and go once nothing needs them."
+            print("Kept \(kept) that a session still names or a recent pick returned. \(tail)")
         }
         if removed.otherPicksLeft > 0 {
             print(
@@ -159,8 +181,13 @@ struct RemoveCommand: ParsableCommand {
             if sharing != .unchanged, sharing != .forgotten {
                 for line in Shared.sharingEndedLines(context, label) { print(line) }
             }
-            print(try Self.folderStaysText(context, label))
+            if let stays = Self.folderStaysText(context, label, linksListed: forgot) {
+                print(stays)
+            }
             if let left = Messages.sessionsLinkLeft(label, sharing) { print(left) }
+        }
+        if TokenStore.holdsNoTokenFileButAnEntry(context: context, label: label) {
+            print(TokenStore.notAFileText(label: label))
         }
         if kind == Kind.token || removed.tokenFile {
             print(
@@ -171,12 +198,23 @@ struct RemoveCommand: ParsableCommand {
     }
 
     /// What stays of a folder account once its registry entry is gone: the folder, with the
-    /// account's chats and links and its login, which the tool never deletes. Deleting it by hand
-    /// deletes the chats.
-    static func folderStaysText(_ context: ToolContext, _ label: String) throws -> String {
-        let folder = try FolderPaths.configDir(context: context, label: label)
+    /// account's chats and its login, which the tool never deletes, and the links only when some
+    /// were listed. Nil when there is no folder. Deleting the folder deletes the chats, unless
+    /// `projects` in it is a link of the person's own; only that name is looked at.
+    static func folderStaysText(_ context: ToolContext, _ label: String, linksListed: Bool)
+        -> String?
+    {
+        guard FolderPaths.state(context: context, label: label) != .missing,
+            let folder = try? FolderPaths.configDir(context: context, label: label)
+        else { return nil }
+        let links = linksListed ? " and the links in it" : ""
+        let chats =
+            FolderPaths.projectsIsALink(folder)
+            ? "Its chats lie in the folder that its projects link leads to, and they stay."
+            : "Deleting that folder deletes those chats for good."
+        let lead = linksListed ? " What the links lead to stays." : ""
         return
-            "The folder \(context.display(folder)) stays, with the account's chats and the links in it, and so does its login. Deleting that folder deletes those chats for good. What the links lead to stays."
+            "The folder \(context.display(folder)) stays, with the account's chats\(links), and so does its login. \(chats)\(lead)"
     }
 
     /// What `remove` says of a Codex folder account's folder once the account is gone: what

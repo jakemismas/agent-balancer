@@ -25,7 +25,7 @@ import Testing
         return StatusBuilder.build(
             config: Config(accounts: [account]), readings: [:], previous: CurrentFile(),
             observations: observations, sessions: .empty, tokens: tokens,
-            launchExists: { _ in true }, now: now
+            launchExists: { _ in true }, now: now, settingsFile: statusFileShown
         ).document.accounts[0]
     }
 
@@ -91,7 +91,7 @@ import Testing
         let first = StatusBuilder.build(
             config: Config(accounts: [account]), readings: [:], previous: CurrentFile(),
             observations: good, sessions: .empty, tokens: [:], launchExists: { _ in true },
-            now: now)
+            now: now, settingsFile: statusFileShown)
         var bad = StatusObservations()
         bad.auth["acct"] = AuthObservation(
             error: Self.rejection, planTier: nil, loginExpiresAt: nil, signedIn: false)
@@ -99,7 +99,7 @@ import Testing
             StatusBuilder.build(
                 config: Config(accounts: [account]), readings: [:], previous: first.current,
                 observations: bad, sessions: .empty, tokens: [:], launchExists: { _ in true },
-                now: now
+                now: now, settingsFile: statusFileShown
             ).document.accounts[0].signIn)
         #expect(sign.level == "error" && sign.endsAt != nil && sign.endsSource == "auth-json")
     }

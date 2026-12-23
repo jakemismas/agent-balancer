@@ -141,6 +141,35 @@ import Testing
         #expect(rig.service.calls.isEmpty)
     }
 
+    /// Opening App Settings shows the tool as it is now: a refusal from before is dropped, and an
+    /// ordinary failure of the setting stays, since the tool did not refuse it.
+    @Test func openingAppSettingsDropsAStandingRejectionAndOnlyThat() async throws {
+        let tool = try ToolInterfaceCLITests.FakeCLI(
+            version: "1.4.0\ninterface 5", body: ToolInterfaceCLITests.usageBody)
+        defer { tool.cleanup() }
+        let runner = tool.runner
+        _ = await Task.detached { runner.checkTool() }.value
+        let model = ManageViewModel(context: tool.context, runner: runner)
+        model.reload()
+        let opener = AppSettingsOpener(
+            model: model, loginItem: LoginItem(service: LoginItemTests.Service()), copy: { _ in },
+            make: { _ in SettingsWindow { _ in } })
+        await model.setShowFable(true)
+        #expect(model.fableRejection == ToolInterfaceCLITests.rejection)
+        opener.present()
+        #expect(model.fableRejection == nil && model.fableError == nil)
+        // A new refusal after the open shows again.
+        await model.setShowFable(true)
+        #expect(model.fableRejection == ToolInterfaceCLITests.rejection)
+        // An ordinary failure of the setting is no refusal and stays through an open.
+        try tool.install(version: "1.4.0\ninterface 5", body: "echo 'disk full' >&2\nexit 1")
+        await model.setShowFable(true)
+        #expect(model.fableRejection == nil && model.fableError != nil)
+        let line = model.fableError
+        opener.present()
+        #expect(model.fableError == line)
+    }
+
     /// Closing Manage accounts closes App Settings before the app leaves the Dock; a close that
     /// arrives after a reopen closes neither, and App Settings closed alone leaves Manage open.
     @Test func closingManageAccountsClosesAppSettings() throws {
@@ -434,6 +463,39 @@ import Testing
         return host.fittingSize.height
     }
 
+    /// The strongest ink of the Show Fable meter title, as the distance of its pixels from the
+    /// window background, drawn in `mode`.
+    static func titleInk(canChange: Bool, _ mode: String) throws -> Double {
+        let view = Self.view(olderTool: nil, canChange: canChange, fableBlocked: false)
+        let size = CGSize(width: AppSettingsView.width, height: Self.height(view))
+        let drawn = try ManageLookTests.drawn(view, size: size, mode)
+        let scale = Double(drawn.scale)
+        let background = drawn.background
+        func luma(_ c: RGBA) -> Double { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+        var top = 0.0
+        // The first row, past its box: the title of the setting.
+        let top0 = Int(AppSettingsView.padding * scale)
+        for y in top0..<(top0 + Int(18 * scale)) {
+            for x in Int(44 * scale)..<drawn.picture.width {
+                top = max(top, abs(luma(drawn.picture.color(x, y)) - luma(background)))
+            }
+        }
+        return top
+    }
+
+    /// A setting that cannot be changed shows its title dimmed, not only its box: the strongest
+    /// ink of the title has at most 60 percent of the strength it has when the setting is on, and
+    /// still enough to read.
+    @Test func theFableTitleIsDimmedWhileTheSettingCannotBeChanged() throws {
+        for mode in ["light", "dark"] {
+            let on = try Self.titleInk(canChange: true, mode)
+            let off = try Self.titleInk(canChange: false, mode)
+            #expect(on > 0.3, "\(mode): the title is drawn when on (\(on))")
+            #expect(off <= 0.6 * on, "\(mode): dimmed (\(off) of \(on))")
+            #expect(off >= 0.1 * on, "\(mode): still readable (\(off) of \(on))")
+        }
+    }
+
     /// The notice is one view in both places: the menu draws it under the title and App Settings
     /// under the Fable checkbox, with the same words, mark and Copy button.
     @Test func theMenuAndAppSettingsDrawTheSameNotice() throws {
@@ -490,7 +552,7 @@ import Testing
         // The Fable setting needs interface 2; the notice shows for any tool below the app's.
         let cases: [(String, Bool, Bool)] = [
             ("1.3.0", true, true), ("1.3.0\ninterface 1", true, true),
-            ("1.3.0\ninterface 2", false, true), ("1.4.0\ninterface 4", false, false),
+            ("1.3.0\ninterface 2", false, true), ("1.4.0\ninterface 5", false, false),
         ]
         for (version, outOfDate, noticed) in cases {
             let home = try Support.makeTempDir()
@@ -691,7 +753,7 @@ import Testing
         chip.copy(chip.text)
         #expect(copied == ["brew upgrade agent-balancer"])
         // Now current, and the setting refused.
-        try tool.install(version: "1.4.0\ninterface 4", body: ToolInterfaceCLITests.usageBody)
+        try tool.install(version: "1.4.0\ninterface 5", body: ToolInterfaceCLITests.usageBody)
         _ = await Task.detached { runner.checkTool() }.value
         model.reload()
         await model.setShowFable(true)
@@ -849,6 +911,50 @@ import Testing
         window.close()
     }
 
+    /// With another app in front, one click on the gear opens App Settings and one on Open at
+    /// login changes it: each takes the first mouse and acts on the release. The rest of both
+    /// windows takes no first click.
+    @Test func theGearAndOpenAtLoginTakeTheFirstClick() throws {
+        var opened = 0
+        let gear = TipMarkTests.idleWindow(
+            around: SettingsGearButton(action: { opened += 1 }), size: SettingsGearButton.size)
+        defer { gear.window.close() }
+        let centre = NSPoint(x: 14, y: 9)
+        let target = try #require(TipMarkTests.hit(gear.host, at: centre) as? FirstClickView)
+        #expect(
+            target.acceptsFirstMouse(
+                for: TipMarkTests.click(.leftMouseDown, at: centre, in: gear.window)))
+        target.mouseUp(with: TipMarkTests.click(.leftMouseUp, at: centre, in: gear.window))
+        #expect(opened == 1)
+
+        var toggled = 0
+        var fable: [Bool] = []
+        let size = CGSize(width: AppSettingsView.width, height: 120)
+        let settings = TipMarkTests.idleWindow(
+            around: AppSettingsView(
+                actions: AppSettingsActions(
+                    setShowFable: { fable.append($0) }, toggleLogin: { toggled += 1 })
+            ).frame(width: size.width, height: size.height),
+            size: size)
+        defer { settings.window.close() }
+        let taking = Self.firstClickViews(in: settings.host)
+        #expect(taking.count == 1)
+        let login = try #require(taking.first)
+        let at = login.convert(NSPoint(x: 4, y: 4), to: nil)
+        #expect(login.acceptsFirstMouse(for: nil))
+        login.mouseUp(with: TipMarkTests.click(.leftMouseUp, at: at, in: settings.window))
+        #expect(toggled == 1 && fable.isEmpty)
+        // A click on the empty window takes no first click.
+        let empty = NSPoint(x: size.width - 4, y: size.height - 4)
+        #expect(TipMarkTests.hit(settings.host, at: empty) is FirstClickView == false)
+    }
+
+    static func firstClickViews(in view: NSView) -> [FirstClickView] {
+        view.subviews.flatMap { sub in
+            (sub as? FirstClickView).map { [$0] } ?? Self.firstClickViews(in: sub)
+        }
+    }
+
     @Test func theGearOpensAppSettingsThroughTheOpener() throws {
         let rig = try Rig()
         rig.opener.present()
@@ -969,6 +1075,31 @@ extension AppSettingsTests {
 /// Manage accounts window hears each window's resign notice by its title, so an edit typed here
 /// and one typed in a test running beside it would end each other.
 extension ManageCloseSavesDateTests {
+    /// Command-comma opens App Settings from Manage accounts too, as it opens Manage accounts from
+    /// the menu, so the settings have a way in that needs no pointer.
+    @Test func commandCommaInTheManageWindowOpensAppSettings() async throws {
+        let rig = try AppSettingsTests.GearRig(start: Self.start)
+        _ = try await rig.openOnPicker()
+        _ = try await rig.gear()
+        func comma(_ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                    windowNumber: rig.window.windowNumber, context: nil, characters: ",",
+                    charactersIgnoringModifiers: ",", isARepeat: false, keyCode: 43))
+        }
+        // Another key chord is not this one.
+        let others: [NSEvent.ModifierFlags] = [
+            [], .option, [.command, .shift], [.command, .option],
+        ]
+        for flags in others {
+            #expect(!rig.window.performKeyEquivalent(with: try comma(flags)), "\(flags)")
+        }
+        #expect(rig.presents == 0)
+        #expect(rig.window.performKeyEquivalent(with: try comma(.command)))
+        #expect(rig.presents == 1)
+    }
+
     @Test func theGearEndsAnEndDateEditWithTheDateTheFieldShows() async throws {
         let place = Place()
         await Self.clearOfMidnight(place)

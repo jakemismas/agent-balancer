@@ -1,7 +1,7 @@
 exit 0
 --- stdout
 claude: ~/.local/bin/claude
-version: 2.1.0 (Claude Code)
+version: 2.1.341 (Claude Code)
 account main (login, pool)
   sign-in: signed in
   login expires: Jan 1

@@ -62,7 +62,7 @@ extension ManageViewModelTests {
                 "Sign-in not confirmed \u{00B7} ended Jan 1",
                 ", ended", "Account ended"
             ),
-            ("hook-now", "Signed in", true, "Signed in", "", ""),
+            ("hook-now", "Signed in", true, "Signed in", "", "Settings changed"),
             (
                 "over-now", "Signed in", true, "Signed in \u{00B7} ended Jan 1", ", ended",
                 "Account ended"

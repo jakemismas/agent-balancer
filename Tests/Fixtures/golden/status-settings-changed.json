@@ -90,6 +90,7 @@
   "schemaVersion" : 1,
   "settings" : {
     "limitedAtPercent" : 95,
+    "maxReadingAgeMinutes" : 15,
     "showFable" : false
   }
 }

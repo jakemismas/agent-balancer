@@ -12,10 +12,14 @@ import Testing
     static let wrongField =
         "The status file has a missing or wrong-typed field. Run agent-balancer status to save it again."
 
+    /// The fixture status, saved just now, so the line carries no age mark.
     static func fixture() throws -> Data {
-        try Data(
+        let saved = try String(
             contentsOf: Support.root.appendingPathComponent(
-                "Tests/Fixtures/state/status-line.json"))
+                "Tests/Fixtures/state/status-line.json"),
+            encoding: .utf8)
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        return Data(saved.replacing("2026-12-14T12:01:00Z", with: stamp).utf8)
     }
 
     static func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
@@ -82,9 +86,30 @@ import Testing
         for mark in ["|", ";", "&", "$", "`", ">", "<", "(", "\\", "\"", "'", "\n"] {
             #expect(!command.contains(mark), "\(mark)")
         }
-        let text = ReadmeTests.flat(
-            try ReadmeTests.section(Self.section, of: ReadmeTests.read(ReadmeTests.guide)))
-        #expect(text.contains("On an Intel Mac, the path is `\(CLIRunner.fixedPaths[1])`."))
+        // The release is built for Apple silicon only, so no document names Intel.
+        let package = try String(
+            contentsOf: Support.root.appendingPathComponent("packaging/agent-balancer.rb"),
+            encoding: .utf8)
+        #expect(package.contains("depends_on arch: :arm64"))
+        for file in [
+            "README.md", ReadmeTests.guide, "docs/ORCHESTRATORS.md", "docs/CONTRACT.md", "llms.txt",
+        ] {
+            let text = try ReadmeTests.read(file)
+            #expect(!text.contains("Intel"), "\(file)")
+        }
+    }
+
+    @Test func aStatusFileSavedLongAgoEndsTheLineWithItsAge() throws {
+        let old = try Data(
+            contentsOf: Support.root.appendingPathComponent(
+                "Tests/Fixtures/state/status-line.json"))
+        let cli = try Self.home(status: old)
+        defer { cli.cleanup() }
+        let out = try cli.run(["status", "--line"])
+        #expect(out.status == 0)
+        let line = Self.text(out.stdout)
+        #expect(line.hasPrefix(Self.fixtureLine + " | "), "\(line)")
+        #expect(line.hasSuffix(" h old\n"), "\(line)")
     }
 
     @Test func theSnippetsCallPrintsTheLineOfTheFixtureStatusFile() throws {
@@ -195,7 +220,7 @@ import Testing
         let emailNext =
             #"{ "all": { "label": "\#(email)", "reason": "r" }, "fable": { "label": null, "reason": "r" } }"#
         let cases: [(Data?, String)] = [
-            (nil, "No status is saved yet. Run agent-balancer status to save one."),
+            (nil, "Setup has not run. Run `agent-balancer init`."),
             (
                 Data("not a status \(email)".utf8),
                 "The status file is not a status document. Run agent-balancer status to save it again."
@@ -218,6 +243,24 @@ import Testing
             #expect(!Self.text(out.stderr).contains(email), "\(said)")
             #expect(TreeSnapshot.differences(before, TreeSnapshot.take(cli.home)).isEmpty)
         }
+    }
+
+    /// With setup done and no status saved, the line says to save one. Without a config the same
+    /// run says setup has not run, since `status` would say that too.
+    @Test func aSetUpHomeWithNoSavedStatusSaysToSaveOne() throws {
+        let cli = try Self.home(status: nil)
+        defer { cli.cleanup() }
+        let context = ToolContext(home: cli.home, ambient: [:])
+        try ConfigStore(context: context).save(
+            Config(accounts: [
+                Account(
+                    label: "main", kind: Kind.login, role: Role.pool, email: "main@example.com")
+            ]))
+        let out = try cli.run(["status", "--line"])
+        #expect(out.status == 1 && out.stdout.isEmpty)
+        #expect(
+            Self.text(out.stderr)
+                == "Error: No status is saved yet. Run agent-balancer status to save one.\n")
     }
 
     /// The saved status is read through the no-follow reader: a link in its place is refused,
@@ -382,8 +425,8 @@ import Testing
         let branch = try #require(AppSurfaceTests.block(after: "if line", in: run))
         #expect(
             Self.calls(in: branch) == [
-                "ToolError", "ToolContext.current", "print", "OneLineStatus.text", "StatusReader",
-                "load",
+                "ToolError", "ToolContext.current", "StatusReader", "load", "Self.setupHasNotRun",
+                "print", "OneLineStatus.text", "Date",
             ])
         let line = try String(
             contentsOf: Support.root.appendingPathComponent(
@@ -391,7 +434,7 @@ import Testing
         #expect(
             Self.calls(in: line) == [
                 "text", "ToolError", "unreadable", "loaded", "shown", "percent",
-                "ConfigValidator.isValidLabel", "used.map",
+                "ConfigValidator.isValidLabel", "used.map", "MenuBuilder.trueAge",
             ])
     }
 

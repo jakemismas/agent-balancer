@@ -127,7 +127,7 @@ import Testing
         let unchecked = place + "/l-00000002.json"
         #expect(
             discard("l-00000002")
-                == "The launch file `\(unchecked)` that `pick` wrote could not be checked, so it was not deleted and may still hold the token of 'pool-a'. Run `chmod -h -N \(place)` and `chmod -h -N \(unchecked)`. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `agent-balancer pick` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)"
+                == "The launch file `\(unchecked)` that `pick` wrote could not be checked, so it was not deleted and may still hold the token of 'pool-a'. Run `chmod -h -N \(place)`, `chmod -h 700 \(place)` and `chmod -h -N \(unchecked)`. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `agent-balancer pick` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)"
         )
         let listed = try FileManager.default.contentsOfDirectory(
             atPath: hidden.deletingLastPathComponent().path)
@@ -157,7 +157,7 @@ import Testing
         let refused = place + "/l-00000004.json"
         #expect(
             discard("l-00000004")
-                == "The launch file `\(refused)` that `pick` wrote could not be checked, so it was not deleted and may still hold the token of 'pool-a'. Run `chmod -h -N \(place)` and `chmod -h -N \(refused)`. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `agent-balancer pick` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)"
+                == "The launch file `\(refused)` that `pick` wrote could not be checked, so it was not deleted and may still hold the token of 'pool-a'. Run `chmod -h -N \(place)`, `chmod -h 700 \(place)` and `chmod -h -N \(refused)`. Run `chflags -h nouchg,nouappnd \(place)` first if it is locked. Then run your `agent-balancer pick` command again. The upkeep that `agent-balancer pick` and `agent-balancer refresh` run deletes the file later, as it deletes the file of any pick that holds no lease. \(OwnList.one)"
         )
         #expect(FileManager.default.fileExists(atPath: wide.path))
         #expect(try tool("/bin/chmod", ["700", folder.path]) == 0)

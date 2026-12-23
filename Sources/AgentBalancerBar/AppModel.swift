@@ -27,6 +27,7 @@ final class AppModel {
         manage = ManageViewModel(context: context, runner: runner, dock: dock)
         manageOpener = ManageOpener(model: manage, copy: { AppModel.place($0) }, host: host)
         controller.afterFileRead = { [manage] in manage.statusMayHaveChanged() }
+        manage.afterRun = { [controller] _, _ in controller.reload() }
         controller.start()
     }
 
@@ -52,6 +53,9 @@ final class AppModel {
                 if let label { manage.select(label) } else { manage.reload() }
             },
             openManage: { [manageOpener] in manageOpener.present() },
+            reviewHooks: { [manage, manageOpener] in
+                ReviewHooks.show(model: manage, present: { manageOpener.present() })
+            },
             addAccount: { [manage, manageOpener] in
                 AddAccount.show(model: manage, present: { manageOpener.present() })
             })
@@ -66,6 +70,16 @@ enum AddAccount {
         present()
         guard model.add == nil, model.removeSheet == nil, !model.busy else { return }
         model.openAdd()
+    }
+}
+
+/// The menu's Review hooks: Manage accounts first, then the list of the changed hooks. The model
+/// starts nothing while a command runs or another question is up.
+@MainActor
+enum ReviewHooks {
+    static func show(model: ManageViewModel, present: () -> Void) {
+        present()
+        Task { await model.openHooks() }
     }
 }
 
@@ -95,6 +109,8 @@ final class LoginItem {
     private(set) var isOn = false
     private var needsApproval = false
     private var failure: String?
+    /// The state the last click asked for, so a failure ends once the system has it.
+    private var asked: Bool?
 
     /// The line under the checkbox: the last change's failure, else the approval it waits for.
     var error: String? { failure ?? (needsApproval ? Self.approvalText : nil) }
@@ -114,7 +130,15 @@ final class LoginItem {
         needsApproval = service.needsApproval
     }
 
+    /// Reads the state alone, as the window does each time it becomes key: a failure goes once
+    /// the system has what the click asked for or waits for approval, and stays before that.
+    func readState() {
+        read()
+        if failure != nil, reachedOrWaiting() { failure = nil }
+    }
+
     func toggle() {
+        asked = !isOn
         do {
             if isOn {
                 try service.unregister()
@@ -123,10 +147,16 @@ final class LoginItem {
             }
             failure = nil
         } catch {
-            failure = Self.failureText
+            // The system refuses an item that waits for approval and one that is already as
+            // asked, and neither is a failure, so the state is read before a failure is kept.
+            read()
+            failure = reachedOrWaiting() ? nil : Self.failureText
+            return
         }
         read()
     }
+
+    private func reachedOrWaiting() -> Bool { needsApproval || isOn == asked }
 }
 
 /// The app has no scene that shows anything: the menu and the Manage accounts window are the
@@ -152,6 +182,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    /// A quit with an end date being typed saves it first, and gives up after ten seconds.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        QuitSave.reply(model: model.manage, windows: sender.windows) {
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         menu = StatusMenu.inMenuBar { [model] heightChanged in
             MenuPanel(model: model, heightChanged: heightChanged)
@@ -170,7 +207,8 @@ struct MenuPanel: View {
     var body: some View {
         PanelView(
             screen: model.controller.screen, refreshState: model.controller.refreshState,
-            actions: model.actions, heightChanged: heightChanged
+            refreshKept: model.controller.refreshKeptFailure, actions: model.actions,
+            heightChanged: heightChanged
         )
     }
 }

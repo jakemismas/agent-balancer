@@ -109,6 +109,8 @@ struct ChangeReveal: ViewModifier {
 struct ValueRoll: ViewModifier {
     let text: String
     let value: Double?
+    /// What the animation is keyed to; the words when nil.
+    var key: AnyHashable?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.menuIsShown) private var menuIsShown
 
@@ -117,7 +119,7 @@ struct ValueRoll: ViewModifier {
         let style = ChangeMotion.style(
             changed: true, reduceMotion: reduceMotion, shown: menuIsShown())
         content.contentTransition(ChangeMotion.valueTransition(style, value: value))
-            .animation(ChangeMotion.valueAnimation(style), value: text)
+            .animation(ChangeMotion.valueAnimation(style), value: key ?? AnyHashable(text))
     }
 }
 
@@ -126,7 +128,7 @@ extension View {
     func changeReveal(trigger: Int) -> some View { modifier(ChangeReveal(trigger: trigger)) }
 
     /// Rolls the view's words when `text` changes; `value` is the number they show, if any.
-    func valueRoll(_ text: String, value: Double? = nil) -> some View {
-        modifier(ValueRoll(text: text, value: value))
+    func valueRoll(_ text: String, value: Double? = nil, key: AnyHashable? = nil) -> some View {
+        modifier(ValueRoll(text: text, value: value, key: key))
     }
 }

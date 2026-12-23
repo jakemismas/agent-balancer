@@ -179,7 +179,96 @@ import Testing
         #expect(d.reason.hasPrefix("No account has room."))
     }
 
+    @Test func eachAccountOfARefusalEndsWithItsOwnPeriod() {
+        let d = decide([
+            PickInput(account: pool("a"), reading: reading(week: 10), skip: "excluded by caller"),
+            PickInput(account: pool("b"), reading: reading(week: 10), skip: "excluded by caller"),
+            PickInput(account: pool("c"), reading: reading(week: 99)),
+        ])
+        let head = "No account has room. a: excluded by caller. b: excluded by caller. c: "
+        #expect(d.reason.hasPrefix(head))
+    }
+
+    @Test func aRegistryOfOtherEnginesOnlyNamesTheFlagsForThem() {
+        var codex = pool("cx")
+        codex.engine = Engine.codex
+        let d = decide([]) { $0.accounts = [codex] }
+        #expect(d.chosen == nil)
+        #expect(d.reason.hasPrefix("No account has room. No Claude Code account is configured."))
+        #expect(d.reason.contains("--engine"))
+        #expect(d.reason.contains("--task"))
+        #expect(
+            decide([]).reason
+                == "No account is configured. Run `agent-balancer init`, or `agent-balancer add <label>`."
+        )
+    }
+
+    // MARK: Checks that failed
+
+    @Test func aFailedCheckEndsTheStaleReasonAndTheAnswerSaysNoAccountWasChecked() {
+        let old = reading(week: 10, readAge: 1_200)
+        let d = decide([
+            PickInput(account: pool("a"), reading: old, checkFailure: "no answer from the service"),
+            PickInput(account: pool("b"), reading: old, checkFailure: ""),
+            PickInput(account: pool("c"), reading: nil, skip: "login rejected"),
+        ])
+        #expect(d.unchecked)
+        #expect(
+            reason(d, "a") == "stale reading, refresh failed: no answer from the service")
+        #expect(reason(d, "b") == "stale reading, refresh failed")
+        #expect(d.reason.hasPrefix("No account could be checked. a: "))
+    }
+
+    @Test func anAccountRefusedForItsUseKeepsTheOldWords() {
+        let d = decide([
+            PickInput(
+                account: pool("a"), reading: reading(week: 10, readAge: 1_200),
+                checkFailure: "no answer from the service"),
+            PickInput(account: pool("b"), reading: reading(week: 99)),
+        ])
+        #expect(!d.unchecked)
+        #expect(d.reason.hasPrefix("No account has room."))
+    }
+
+    @Test func noFailedCheckLeavesTheOldWords() {
+        let d = decide([PickInput(account: pool("a"), reading: reading(week: 10, readAge: 1_200))])
+        #expect(!d.unchecked)
+        #expect(d.reason.hasPrefix("No account has room. a: stale reading, refresh failed"))
+    }
+
+    @Test func onlyTheToolsOwnTextsSayWhyACheckFailed() {
+        func why(_ text: String) -> String {
+            Messages.checkFailureWhy(Issue(.checkFailed, .error, text))
+        }
+        #expect(why(ProbeReader.noAnswer) == "no answer from the service")
+        // The first sentence of the vendor's error that follows is never kept.
+        #expect(
+            why(ProbeReader.noAnswer + " Cannot load the settings of Example Org.")
+                == "no answer from the service")
+        #expect(
+            why("Check failed: the service answered HTTP 503.") == "the service answered HTTP 503")
+        #expect(
+            why("Could not write pool-a.json. " + Messages.diskFull)
+                == "Could not write pool-a.json. The disk is full.")
+        #expect(why("Check failed: Cannot load the settings of Example Org.") == "")
+        #expect(why("Login rejected for someone@example.com") == "")
+    }
+
     // MARK: Stale readings
+
+    @Test func aWindowResetBeforeAnotherEnginesPickNamesTheRefreshStep() {
+        var passed = reading(week: 10, readAge: 20 * 60)
+        passed.windows[WindowName.fiveHour]?.resetsAt = Self.now.addingTimeInterval(-5 * 60)
+        let other = decide([
+            PickInput(account: pool("a"), reading: passed, maxAgeMinutes: 75)
+        ])
+        #expect(
+            reason(other, "a")
+                == "a window reset since the reading; run `agent-balancer refresh`")
+        // A pick that refreshes by itself keeps its words.
+        let own = decide([PickInput(account: pool("a"), reading: passed)])
+        #expect(reason(own, "a") == "window reset, refresh failed")
+    }
 
     @Test func staleReadingsAreSkippedWithTheDocumentedReasons() {
         let old = decide([PickInput(account: pool("a"), reading: reading(week: 10, readAge: 1_000))]
@@ -364,10 +453,112 @@ import Testing
         #expect(soon.reason == "Soonest expiry: ends \(ends). 5-hour use unknown.")
         let leased = decide(lone(80), leases: ["a": 3])
         #expect(leased.chosen == nil)
-        #expect(reason(leased, "a") == "Only 0.0% of the week is left, and 5% is needed.")
+        #expect(
+            reason(leased, "a")
+                == "Only 0.0% of the week is left, and 5% is needed (use 80.0% plus 15 points for 3 open picks). Open picks count; try again in a few minutes."
+        )
         let tight = decide(lone(90.1))
         #expect(tight.chosen == nil)
         #expect(reason(tight, "a") == "Only 4.9% of the week is left, and 5% is needed.")
+    }
+
+    @Test func aFiveHourReasonNamesTheOpenPicksThatRaisedTheUse() {
+        let pooled = decide(
+            [PickInput(account: pool("a"), reading: reading(week: 10, five: 91))],
+            leases: ["a": 1])
+        #expect(
+            reason(pooled, "a")
+                == "5-hour use 91.0% plus 5 points for 1 open pick leaves no room. Open picks count; try again in a few minutes."
+        )
+        let primary = decide(
+            [PickInput(account: main(), reading: reading(week: 10, five: 86))],
+            leases: ["main": 2])
+        #expect(
+            reason(primary, "main")
+                == "5-hour use 86.0% plus 10 points for 2 open picks leaves no room for a run. Open picks count; try again in a few minutes."
+        )
+        let plainMain = decide([PickInput(account: main(), reading: reading(week: 10, five: 92))])
+        #expect(reason(plainMain, "main") == "5-hour use 92.0% leaves no room for a run.")
+    }
+
+    @Test func aLimitReasonNamesTheLaterOfTheTwoResets() {
+        func limited(week: Double, five: Double, weekHours: Double, fiveHours: Double)
+            -> PickInput
+        {
+            PickInput(
+                account: pool("a"),
+                reading: Reading(
+                    source: ReadingSource.probe, readAt: Self.now.addingTimeInterval(-60),
+                    windows: [
+                        WindowName.sevenDay: WindowReading(
+                            usedPercent: week,
+                            resetsAt: Self.now.addingTimeInterval(weekHours * 3_600),
+                            readAt: Self.now),
+                        WindowName.fiveHour: WindowReading(
+                            usedPercent: five,
+                            resetsAt: Self.now.addingTimeInterval(fiveHours * 3_600),
+                            readAt: Self.now),
+                    ]))
+        }
+        let both = decide([limited(week: 97, five: 97, weekHours: 2.5, fiveHours: 3)])
+        #expect(
+            reason(both, "a")
+                == "Limited until \(Picker.shortTime(Self.now.addingTimeInterval(3 * 3_600))).")
+        // The weekly reset is the later one, or the 5-hour window is below the limit.
+        let weekLater = decide([limited(week: 97, five: 97, weekHours: 4, fiveHours: 3)])
+        #expect(
+            reason(weekLater, "a")
+                == "Limited until \(Picker.shortTime(Self.now.addingTimeInterval(4 * 3_600))).")
+        let weekOnly = decide([limited(week: 97, five: 50, weekHours: 2.5, fiveHours: 3)])
+        #expect(
+            reason(weekOnly, "a")
+                == "Limited until \(Picker.shortTime(Self.now.addingTimeInterval(2.5 * 3_600))).")
+    }
+
+    @Test func aReasonNamesTheOpenPicksThatRaisedTheUse() {
+        let one = decide(
+            [PickInput(account: main(), reading: reading(week: 41, resetDays: 7))],
+            leases: ["main": 1])
+        #expect(one.chosen == nil)
+        #expect(
+            reason(one, "main")
+                == "Weekly use 41.0% plus 5 points for 1 open pick (46.0%) is above the reserve line of 50.0% minus a 5 point margin."
+        )
+        let pooled = decide(
+            [PickInput(account: pool("a"), reading: reading(week: 88))], leases: ["a": 1])
+        #expect(
+            reason(pooled, "a")
+                == "Only 2.0% of the week is left, and 5% is needed (use 88.0% plus 5 points for 1 open pick). Open picks count; try again in a few minutes."
+        )
+        let none = decide([PickInput(account: pool("a"), reading: reading(week: 91))])
+        #expect(reason(none, "a") == "Only 4.0% of the week is left, and 5% is needed.")
+    }
+
+    @Test func aRefusalThatOpenPicksDoNotCauseDoesNotBlameThem() {
+        let pooled = decide(
+            [PickInput(account: pool("a"), reading: reading(week: 91))], leases: ["a": 1])
+        #expect(reason(pooled, "a") == "Only 4.0% of the week is left, and 5% is needed.")
+        let reserve = decide(
+            [PickInput(account: main(), reading: reading(week: 60, resetDays: 7))],
+            leases: ["main": 1])
+        #expect(
+            reason(reserve, "main")
+                == "Weekly use 60.0% is above the reserve line of 50.0% minus a 5 point margin.")
+        let five = decide(
+            [PickInput(account: main(), reading: reading(week: 10, five: 91))],
+            leases: ["main": 1])
+        #expect(reason(five, "main") == "5-hour use 91.0% leaves no room for a run.")
+    }
+
+    @Test func sixPoolAccountsWithOpenPicksAreAllNamedInTheRefusal() {
+        let labels = ["a", "b", "c", "d", "e", "f"]
+        let d = decide(
+            labels.map { PickInput(account: pool($0), reading: reading(week: 88)) },
+            leases: Dictionary(uniqueKeysWithValues: labels.map { ($0, 1) }))
+        #expect(d.chosen == nil)
+        #expect(d.reason.count > 800)
+        #expect(d.reason.contains("f: Only 2.0%"))
+        #expect(!d.reason.hasSuffix("..."))
     }
 
     @Test func aStoredFiveHourWindowThatResetStillRefusesBothRoles() {

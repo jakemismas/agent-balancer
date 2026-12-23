@@ -5,7 +5,7 @@ agent-balancer is a macOS menu bar app and command line tool for people with sev
 <div align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/hero-dark.png">
-  <img alt="The menu bar app open below its icon, with three made-up accounts and the next launch" src="docs/media/hero-light.png" width="457">
+  <img alt="The menu bar app open below its icon, with three made-up accounts and the next launch" src="docs/media/hero-light.png" width="429">
 </picture>
 
 *The menu with three made-up accounts.*
@@ -24,8 +24,10 @@ agent-balancer is a macOS menu bar app and command line tool for people with sev
 
 ## Quick start
 
-You need macOS 14 or later on Apple silicon, the GitHub CLI (signed in for the check), Claude Code
-signed in and two or more Claude accounts.
+You need macOS 14 or later on Apple silicon, Homebrew, the GitHub CLI (signed in for the check),
+Claude Code 2.1.169 or later signed in (2.1.268 for a folder account) and two or more Claude
+accounts. Typed picks and folder accounts need a home folder whose path holds only
+letters, digits, dots, hyphens and underscores.
 
 1. Install the tool, download `AgentBalancerBar.zip` and check it.
    Homebrew 7 refuses an untrusted tap's formula, so trust it:
@@ -34,17 +36,18 @@ signed in and two or more Claude accounts.
    brew tap jakemismas/tap
    brew trust --formula jakemismas/tap/agent-balancer
    brew install jakemismas/tap/agent-balancer
-   gh release download --repo jakemismas/agent-balancer --pattern AgentBalancerBar.zip
+   gh release download --repo jakemismas/agent-balancer --pattern AgentBalancerBar.zip --clobber
    gh attestation verify AgentBalancerBar.zip --repo jakemismas/agent-balancer
    ```
 
-2. Unzip it and drag `AgentBalancerBar.app` to Applications; its first open takes
-   [four steps](docs/GUIDE.md#install).
+2. Unzip it and drag `AgentBalancerBar.app` to Applications. The app is not notarized, so
+   opening it takes [four steps](docs/GUIDE.md#install).
 3. Register the signed-in account, then the others;
    `agent-balancer login <label>` opens the browser to approve as that account.
 
    ```
    agent-balancer init --label main
+   agent-balancer refresh
    agent-balancer add personal
    agent-balancer login personal
    agent-balancer add lab
@@ -70,8 +73,7 @@ signed in and two or more Claude accounts.
    mkdir -p ~/.claude/skills && ln -s "$(brew --prefix)/share/agent-balancer/skill/agent-balancer" ~/.claude/skills/agent-balancer
    ```
 
-Upgrade with `brew upgrade agent-balancer` and the new zip. To uninstall, run
-`agent-balancer uninstall`, turn off Open at login in App Settings, drag the app to the Trash, then `brew uninstall agent-balancer`. The
+Upgrade with `brew upgrade agent-balancer` and the new zip. To uninstall, take the MCP entry and the skill link out, turn off Open at login in App Settings, choose Quit agent-balancer, run `agent-balancer uninstall` (twice if told), drag the app to the Trash, then `brew uninstall agent-balancer`. The
 [guide](docs/GUIDE.md) covers the rest: where `claude` must be, privacy and limits.
 
 ## Engines
@@ -108,7 +110,7 @@ Without the engine or task flag, a pick offers Claude accounts only.
 
 ## The app
 
-The menu groups accounts by engine once you add a Codex account. An "Expiring soon" line names up to
+With a Codex account, the menu groups accounts by engine, and an "Expiring soon" line names up to
 two accounts whose weekly limit resets within a day with at least 20% left.
 
 <div align="center">
@@ -117,7 +119,7 @@ two accounts whose weekly limit resets within a day with at least 20% left.
   <img alt="Manage accounts with made-up token accounts, one ending soon" src="docs/media/manage-tokens-light.png" width="752">
 </picture>
 
-*Manage accounts shows the `agent-balancer` command behind each change.*
+*A token account: its usage, sign-in and end date.*
 
 </div>
 
@@ -134,7 +136,7 @@ two accounts whose weekly limit resets within a day with at least 20% left.
 <div align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/menu-dark.png">
-  <img alt="The menu with four made-up accounts, one limited and one whose sign-in was rejected" src="docs/media/menu-light.png" width="441">
+  <img alt="The menu with four made-up accounts, one limited and one whose sign-in was rejected" src="docs/media/menu-light.png" width="429">
 </picture>
 
 *A weekly limit and a rejected sign-in: the pick skips both.*
@@ -143,8 +145,9 @@ two accounts whose weekly limit resets within a day with at least 20% left.
 
 ## MCP server
 
-`agent-balancer mcp` serves two read-only tools, status and pick, to an MCP client such as Claude
-Code or Codex. It never runs a recipe, and its status answer leaves out emails and plan names.
+`agent-balancer mcp` serves two tools to an MCP client: status only
+reads; pick holds an account for one launch. It never runs a recipe, and its status answer leaves
+out emails and plan names.
 `agent-balancer mcp --print-config` prints the setup lines and writes nothing: you run them yourself.
 See [Use the MCP server](docs/ORCHESTRATORS.md#use-the-mcp-server).
 
@@ -162,8 +165,8 @@ use. To show it in Claude Code, paste this into your own Claude Code settings:
 }
 ```
 
-The tool never writes this setting. The [guide](docs/GUIDE.md#show-it-in-your-status-line) covers Intel
-Macs, keeping a status line you already have and removing the setting when you uninstall.
+The tool never writes this setting. The [guide](docs/GUIDE.md#show-it-in-your-status-line) covers keeping
+a status line you already have and removing the setting when you uninstall.
 
 ## Privacy
 

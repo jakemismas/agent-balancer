@@ -102,6 +102,14 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         return try #require(accounts.first { $0["label"] as? String == label })
     }
 
+    /// The row as `state/status.json` holds it, with no rebuild a reader could add.
+    func storedRow(_ cli: CLIHome, _ label: String) throws -> [String: Any] {
+        let data = Data(cli.read("state/status.json").utf8)
+        let top = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let accounts = try #require(top["accounts"] as? [[String: Any]])
+        return try #require(accounts.first { $0["label"] as? String == label })
+    }
+
     // MARK: add
 
     @Test func addFolderMakesAnEmptyPrivateFolderAndPrintsTheStepsInOrder() throws {
@@ -112,7 +120,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         let shown = text(out.stdout)
         let steps = [
             "agent-balancer link spare", "agent-balancer login spare",
-            "MCP servers and plugins do not carry over", Messages.oneAccountPerFolder,
+            "MCP servers do not carry over", Messages.oneAccountPerFolder,
         ].map { shown.range(of: $0)?.lowerBound }
         #expect(!steps.contains { $0 == nil })
         // Trust follows each folder by itself, so no step asks for it.
@@ -131,6 +139,26 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(!cli.read("state/status.json").isEmpty)
         #expect(privateModes(cli).isEmpty)
         #expect(!shown.contains(Self.email))
+    }
+
+    /// A folder account with no email never gets a reading, so the first next step sets it. The
+    /// command still adds the account: a script may set the email later.
+    @Test func addFolderWithNoEmailPrintsTheCommandThatSetsItAsTheFirstStep() throws {
+        let cli = try setUp(folder: false)
+        defer { cli.cleanup() }
+        let out = try cli.run(["add", "spare", "--kind", "folder"])
+        #expect(out.status == 0, "\(text(out.stderr))")
+        let shown = text(out.stdout)
+        let steps = [
+            "  1. agent-balancer config set spare email <address>",
+            "  2. agent-balancer link spare",
+            "  3. agent-balancer login spare",
+        ].map { shown.range(of: $0)?.lowerBound }
+        #expect(!steps.contains { $0 == nil })
+        let positions = steps.compactMap { $0 }
+        #expect(positions == positions.sorted())
+        let config = try ConfigStore(context: context(cli)).loadRequired()
+        #expect(config.account("spare")?.email == nil)
     }
 
     @Test func addFolderRecordsTheEndDateAndTheEndingSoonFlag() throws {
@@ -273,6 +301,76 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(try row(cli, "spare")["linked"] as? Bool == false)
     }
 
+    @Test func unlinkThatCannotSaveItsRecordStillRebuildsTheStatus() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        #expect(try storedRow(cli, "spare")["linked"] as? Bool == true)
+        // The record lives in the data folder itself, so its save fails after the links went.
+        let data = cli.dataRoot.path
+        #expect(chmod(data, 0o500) == 0)
+        defer { _ = chmod(data, 0o700) }
+        let out = try cli.runOnTerminal(["unlink", "spare"], typing: "spare\n")
+        _ = chmod(data, 0o700)
+        #expect(out.status == 1)
+        #expect(text(out.stderr).contains("already removed"), "\(text(out.stderr))")
+        #expect(try storedRow(cli, "spare")["linked"] as? Bool == false)
+    }
+
+    // MARK: a refresh in a folder without shared settings
+
+    func probes(_ cli: CLIHome) -> Int {
+        cli.fakeRecord("models.log").split(separator: "\n").count
+    }
+
+    @Test func aRefreshStartsNothingInAnUnlinkedFolderAndKeepsItsReading() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        #expect(try cli.run(["refresh", "--label", "spare", "--force"]).status == 0)
+        let before = probes(cli)
+        #expect(before == 1)
+        let stored = cli.read("state/readings/spare.json")
+        #expect(try cli.runOnTerminal(["unlink", "spare"], typing: "spare\n").status == 0)
+        let out = try cli.run(["refresh", "--label", "spare", "--force"])
+        #expect(out.status == 0)
+        #expect(text(out.stdout).contains(Messages.notSharedNoCheck("spare")))
+        #expect(probes(cli) == before)
+        #expect(cli.read("state/readings/spare.json") == stored)
+    }
+
+    @Test func aBrokenSettingsLinkStartsNoCheckEither() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        #expect(try cli.run(["refresh", "--label", "spare", "--force"]).status == 0)
+        let before = probes(cli)
+        try FileManager.default.removeItem(
+            atPath: URL(fileURLWithPath: try folderPath(cli)).appendingPathComponent(
+                "settings.json"
+            )
+            .path)
+        let out = try cli.run(["refresh", "--label", "spare", "--force"])
+        #expect(out.status == 0)
+        // A broken link is not an unshared folder, and the command it names must work.
+        #expect(text(out.stdout).contains(Messages.notSharedNoCheck("spare", .broken("a link"))))
+        #expect(text(out.stdout).contains("`agent-balancer link --repair spare`"))
+        #expect(!text(out.stdout).contains("settings are not shared"))
+        #expect(probes(cli) == before)
+    }
+
+    @Test func theSignInCheckGoesOnForAnUnlinkedFolderAndItsFailureStillShows() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        #expect(try cli.runOnTerminal(["unlink", "spare"], typing: "spare\n").status == 0)
+        try signedIn(cli, loggedIn: false)
+        let out = try cli.run(["refresh", "--label", "spare", "--force"])
+        #expect(probes(cli) == 0)
+        #expect(text(out.stdout).contains("spare:"))
+        #expect(text(out.stdout).contains(Messages.notSharedNoCheck("spare")))
+    }
+
     // MARK: accept-source-change
 
     @Test func aRemovedHookFailsEveryAccountAndAllClearsThemWithOneBanner() throws {
@@ -340,6 +438,29 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
                 .status == 0)
     }
 
+    @Test func addAndConfigSetRefuseAnEmailAnotherAccountHas() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let before = cli.read("config.json")
+        for args in [
+            ["add", "twin", "--kind", "folder", "--email", "MAIN@example.com"],
+            ["add", "twin", "--email", Self.email],
+        ] {
+            let out = try cli.run(args)
+            #expect(out.status == 1, "\(args)")
+            let said = text(out.stderr)
+            #expect(said.contains("'main'") || said.contains("'spare'"))
+            #expect(said.contains("agent-balancer remove"))
+        }
+        let set = try cli.run(["config", "set", "spare", "email", "Main@Example.com"])
+        #expect(set.status == 1)
+        #expect(text(set.stderr).contains("'main'") && text(set.stderr).contains("remove main"))
+        #expect(cli.read("config.json") == before)
+        // An account keeps its own email, and a new one is taken.
+        #expect(try cli.run(["config", "set", "spare", "email", Self.email]).status == 0)
+        #expect(try cli.run(["add", "twin", "--email", "twin@example.com"]).status == 0)
+    }
+
     // MARK: verify
 
     @Test func verifyPassesAndFailsOnEachDrift() throws {
@@ -372,6 +493,21 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(try cli.run(["verify", "main"]).status == 1)
     }
 
+    @Test func verifyFailsWhileTheSettingsCarryAKey() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        try cli.settings(
+            #"{"apiKeyHelper":"x","hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo one"}]}]}}"#
+        )
+        let verify = try cli.run(["verify", "spare", "--no-reading"])
+        #expect(verify.status == 1)
+        #expect(text(verify.stdout).contains("key_in_settings"))
+        #expect(!text(verify.stdout).contains("passed"))
+        try cli.settings(Self.hookSettings)
+        #expect(try cli.run(["verify", "spare", "--no-reading"]).status == 0)
+    }
+
     @Test func verifyFailsOnAStaleReadingAndNamesTheRefreshCommand() throws {
         let cli = try setUp()
         defer { cli.cleanup() }
@@ -388,6 +524,21 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(text(stale.stdout).contains("agent-balancer refresh --label spare"))
         #expect(!text(stale.stdout).contains("passed"))
         #expect(try cli.run(["verify", "spare", "--no-reading"]).status == 0)
+    }
+
+    @Test func repairWithAnUnsearchableDefaultFolderGivesOneCureAndNamesNoItemCommand() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        let folder = cli.home.appendingPathComponent(".claude").path
+        #expect(chmod(folder, 0) == 0)
+        defer { chmod(folder, 0o700) }
+        let out = try cli.runOnTerminal(["link", "--repair", "spare"], typing: "spare\n")
+        let said = text(out.stderr) + text(out.stdout)
+        #expect(out.status == 1, "\(said)")
+        #expect(said.contains("chmod u+rx ~/.claude"), "\(said)")
+        #expect(!said.contains("chmod -h"), "\(said)")
+        #expect(said.components(separatedBy: "chmod").count == 2, "\(said)")
     }
 
     @Test func aSourceThatAppearsAfterLinkFailsVerifyAndRepairWithTheTypedLabelClearsIt() throws {
@@ -464,6 +615,53 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(offered.first { $0["label"] as? String == "spare" }?["eligible"] as? Bool == true)
     }
 
+    @Test func aDefaultItemMovedAndLinkedBackToTheSameFileKeepsTheAccountsInThePool() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let fm = FileManager.default
+        try linked(cli)
+        #expect(try cli.run(["verify", "spare", "--no-reading"]).status == 0)
+        // The default folder's items move into a dotfiles folder and are linked back.
+        let dotfiles = cli.home.appendingPathComponent("dotfiles")
+        try fm.createDirectory(at: dotfiles, withIntermediateDirectories: true)
+        for name in ["settings.json", "CLAUDE.md"] {
+            let shared = cli.home.appendingPathComponent(".claude/\(name)")
+            let moved = dotfiles.appendingPathComponent(name)
+            try fm.moveItem(at: shared, to: moved)
+            try fm.createSymbolicLink(at: shared, withDestinationURL: moved)
+        }
+        let verify = try cli.run(["verify", "spare", "--no-reading"])
+        #expect(verify.status == 0, "\(text(verify.stdout))")
+        let pick = try cli.run(["pick", "--json", "--dry-run"])
+        let candidates = try #require(try json(pick)["candidates"] as? [[String: Any]])
+        let spare = try #require(candidates.first { $0["label"] as? String == "spare" })
+        #expect(spare["eligible"] as? Bool == true)
+    }
+
+    @Test func aMovedAccountFolderIsNamedAsMissingInStatusPickAndRun() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        let folder = cli.dataRoot.appendingPathComponent("accounts/spare")
+        let away = cli.home.appendingPathComponent("elsewhere-spare")
+        try FileManager.default.moveItem(at: folder, to: away)
+        let repair = "link --repair"
+        let status = try row(cli, "spare")["error"] as? [String: Any]
+        let shown = try #require(status?["text"] as? String)
+        #expect(shown.contains("The folder of 'spare' is missing."))
+        #expect(!shown.contains(repair))
+        let pick = try cli.run(["pick", "--json", "--dry-run"])
+        let candidates = try #require(try json(pick)["candidates"] as? [[String: Any]])
+        let spare = try #require(candidates.first { $0["label"] as? String == "spare" })
+        let reason = try #require(spare["reason"] as? String)
+        #expect(reason.contains("The folder of 'spare' is missing."))
+        #expect(!reason.contains(repair))
+        let run = try cli.run(["run", "--print-command", "spare"])
+        #expect(run.status != 0)
+        #expect(text(run.stderr).contains("The folder of 'spare' is missing."))
+        #expect(!text(run.stderr).contains(repair))
+    }
+
     @Test func verifyFailsWhenTheSignInFolderIsNotReported() throws {
         let cli = try setUp()
         defer { cli.cleanup() }
@@ -475,6 +673,20 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(out.status == 1)
         #expect(text(out.stdout).contains("could not be confirmed"))
         #expect(!text(out.stdout).contains("passed"))
+    }
+
+    @Test func aSignInWithNoFolderSaysWhatAnOldClaudeCodeNeeds() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        try cli.fake(
+            "auth.json",
+            #"{"loggedIn":true,"email":"\#(Self.email)","planTier":"max_20x"}"#)
+        let out = try cli.run(["verify", "spare", "--no-reading"])
+        let shown = text(out.stdout)
+        #expect(shown.contains("could not be confirmed"))
+        #expect(shown.contains("If your Claude Code is too old, run `claude update`"))
+        #expect(shown.contains("2.1.268"))
     }
 
     @Test func unlinkPrintsNoControlCharacterFromTheRecord() throws {
@@ -614,6 +826,18 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(account?.expectedPlanTier == "max_20x")
     }
 
+    @Test func runAndPickNameTheLinkStepForAnUnlinkedFolderAccount() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try signedIn(cli, loggedIn: true)
+        let step = "agent-balancer link spare"
+        let run = try cli.run(["run", "spare"])
+        #expect(run.status == 1 && text(run.stderr).contains(step), "\(text(run.stderr))")
+        let pick = try cli.run(["pick", "--dry-run"])
+        #expect(
+            text(pick.stdout).contains("spare: skipped, not linked. Run `\(step)` in Terminal."))
+    }
+
     @Test func loginRefusesAnUnlinkedFolderASignedInFolderATokenAndAChatShell() throws {
         let cli = try setUp()
         defer { cli.cleanup() }
@@ -655,7 +879,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
 
     // MARK: remove
 
-    @Test func removeDeletesTheEntryItsLaunchFilesAndLeasesButNeverTheFolder() throws {
+    @Test func removeDeletesTheEntryAndLeasesKeepsARecentPicksFileAndNeverTheFolder() throws {
         let cli = try setUp()
         defer { cli.cleanup() }
         try linked(cli)
@@ -681,12 +905,131 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(FileManager.default.fileExists(atPath: chatFile))
         #expect(FileManager.default.fileExists(atPath: try folderPath(cli)))
         #expect(try destination(cli, "CLAUDE.md") != nil)
-        #expect(!cli.dataEntries().contains { $0.lastPathComponent.hasPrefix("l-") })
+        #expect(cli.dataEntries().contains { $0.lastPathComponent.hasPrefix("l-") })
         #expect(!cli.read("state/leases.json").contains("spare"))
         #expect(try ConfigStore(context: context(cli)).loadRequired().account("spare") == nil)
         // Added again, the account is not linked until `link` runs again.
         #expect(try cli.run(["add", "spare", "--kind", "folder"]).status == 0)
         #expect(try row(cli, "spare")["linked"] as? Bool == false)
+    }
+
+    /// After the links are taken out, the text speaks of no links and names no command that the
+    /// label no longer answers to.
+    @Test func removeAfterAnUnlinkSaysNothingOfLinks() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        let unlinked = try cli.runOnTerminal(["unlink", "spare"], typing: "spare\n")
+        #expect(unlinked.status == 0, "\(text(unlinked.stderr))")
+        let out = try cli.run(["remove", "spare"])
+        #expect(out.status == 0, "\(text(out.stderr))")
+        let shown = text(out.stdout)
+        #expect(
+            shown.contains(
+                "The folder ~/.agent-balancer/accounts/spare/.claude stays, with the account's chats, and so does its login. Deleting that folder deletes those chats for good."
+            ), "\(shown)")
+        #expect(!shown.contains("links"))
+        #expect(!shown.contains("agent-balancer unlink"))
+    }
+
+    /// A pick that names a folder account has a recent lease, so a remove at once keeps its launch
+    /// file as it keeps a token account's: a chat that starts from the pick still finds it. Upkeep
+    /// deletes it once the lease has ended.
+    @Test func removeKeepsTheLaunchFileOfARecentPickOfAFolderAccount() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        let pick = try cli.run(["pick", "--json", "--exclude", "main"])
+        #expect(pick.status == 0, "\(text(pick.stderr))")
+        let files = cli.dataEntries().filter {
+            $0.path.contains("/" + LaunchFiles.folder + "/spare/")
+        }
+        #expect(files.count == 1, "\(files)")
+        let out = try cli.run(["remove", "spare"])
+        #expect(out.status == 0, "\(text(out.stderr))")
+        #expect(text(out.stdout).contains("Kept 1 launch file"), "\(text(out.stdout))")
+        #expect(files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        let gone = Upkeep.run(
+            context: context(cli), snapshot: .empty, openLeases: [], leaseMinutes: 1, keepDays: 1,
+            now: Date().addingTimeInterval(3_600))
+        #expect(gone == 1)
+        #expect(files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+    }
+
+    /// There is no folder to stay when a person deleted it by hand.
+    @Test func removeOfAMissingFolderSaysNothingStays() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try FileManager.default.removeItem(atPath: try folderPath(cli))
+        let out = try cli.run(["remove", "spare"])
+        #expect(out.status == 0, "\(text(out.stderr))")
+        #expect(text(out.stdout).contains("Removed 'spare'."))
+        #expect(!text(out.stdout).contains("stays"), "\(text(out.stdout))")
+        #expect(try ConfigStore(context: context(cli)).loadRequired().account("spare") == nil)
+    }
+
+    /// A folder below `accounts/` that no account names is listed as a warning: it is what `remove`
+    /// leaves on purpose, and what a label changed by hand in config.json leaves. Nothing in it is
+    /// opened and the exit code does not change.
+    @Test func doctorListsAnAccountsFolderThatBelongsToNoAccountAndOpensNothingInIt() throws {
+        let cli = try setUp(login: false)
+        defer { cli.cleanup() }
+        let place = "~/.agent-balancer/accounts/spare"
+        #expect(!text(try cli.run(["doctor"]).stdout).contains(place))
+        // A label changed by hand in config.json leaves the folder of the old one.
+        let store = ConfigStore(context: context(cli))
+        var config = try store.loadRequired()
+        config.accounts[0].label = "bench"
+        try store.save(config)
+        let folder = URL(fileURLWithPath: try folderPath(cli))
+        let canary = Canary(name: "left-chat", value: EngineHomes.token("eyJ"))
+        try canary.value.write(
+            to: folder.appendingPathComponent("chat.jsonl"), atomically: true, encoding: .utf8)
+        let snapshot = TreeSnapshot.take(folder.deletingLastPathComponent())
+        let renamed = try cli.run(["doctor"])
+        let lines = text(renamed.stdout).split(separator: "\n").filter { $0.contains(place) }
+        #expect(
+            lines == [
+                "Warning: `\(place)` belongs to no account. A folder is left like this by `agent-balancer remove`, on purpose, with its chats and login. If you changed an account's label in config.json, change it back: the folder is named for the label. Delete the folder yourself once you no longer need it."
+            ], "\(lines)")
+        #expect(Gathered.found([canary], in: renamed.stdout + renamed.stderr).isEmpty)
+        #expect(TreeSnapshot.take(folder.deletingLastPathComponent()) == snapshot)
+        // With no account left the folder is still listed, and the warning alone does not fail.
+        config.accounts.removeAll()
+        try store.save(config)
+        let removed = try cli.run(["doctor"])
+        #expect(removed.status == 0, "\(text(removed.stdout))")
+        #expect(text(removed.stdout).contains(place))
+    }
+
+    /// A projects link of the person's own leads somewhere else, so deleting the folder deletes
+    /// no chats. Nothing behind the link is read.
+    @Test func removeNamesWhereTheChatsLieWhenProjectsIsALink() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let elsewhere = cli.home.appendingPathComponent("chats-elsewhere")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: try folderPath(cli) + "/projects", withDestinationPath: elsewhere.path)
+        let out = try cli.run(["remove", "spare"])
+        #expect(out.status == 0, "\(text(out.stderr))")
+        let shown = text(out.stdout)
+        #expect(
+            shown.contains(
+                "Its chats lie in the folder that its projects link leads to, and they stay."),
+            "\(shown)")
+        #expect(!shown.contains("Deleting that folder"))
+    }
+
+    @Test func theHelpOfRemoveNamesTheLinkStep() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        // The page wraps its lines.
+        let help = try LeakMatrixTests.help(["remove"]).split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        #expect(
+            help.contains(
+                "To take its links out too, run `agent-balancer unlink <label>` first."), "\(help)")
     }
 
     // MARK: share-sessions
@@ -853,6 +1196,20 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         }
     }
 
+    @Test func aDamagedJobRecordOfAnotherAccountDoesNotStopSharing() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try cli.run(["add", "alone", "--kind", "folder"]).status == 0)
+        let alone = try FolderPaths.configDir(context: context(cli), label: "alone")
+        let job = alone.appendingPathComponent("jobs/j1")
+        try FileManager.default.createDirectory(at: job, withIntermediateDirectories: true)
+        try "not json".write(
+            to: job.appendingPathComponent("state.json"), atomically: true, encoding: .utf8)
+        let done = try share(cli, "on")
+        #expect(done.status == 0, "\(text(done.stderr))")
+        #expect(try destination(cli, "sessions") != nil)
+    }
+
     /// The Manage accounts window on this build's own tool. The window starts one file, whose
     /// interpreter stands in for the menu app and stays the tool's parent.
     @MainActor func manageWindow(_ cli: CLIHome) throws -> ManageViewModel {
@@ -886,7 +1243,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
             #expect(try row(cli, "spare")["inUse"] != nil)
             window.reload()
             window.openSharing(on)
-            #expect(window.sharingSheet.sessions == ["build (c0ffee00)"], "\(on)")
+            #expect(window.sharingSheet.list == ["build (c0ffee00)"], "\(on)")
             await window.confirmSharing()
             let refusal = try #require(window.bar)
             #expect(!refusal.ok && refusal.text.contains("chat c0ffee00"), "\(refusal.text)")
@@ -917,6 +1274,8 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
             url = folder.appendingPathComponent("stand-in").appendingPathComponent(path)
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            // A second stand-in of the same name in one home replaces the first.
+            try? FileManager.default.removeItem(at: url)
             try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/bash"), to: url)
             // macOS ends a copy that still has the system's own signature.
             let signed = try Support.run(
@@ -968,6 +1327,71 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(try share(cli, "on").status == 0)
         try refused("off")
         #expect(try destination(cli, "sessions") != nil)
+    }
+
+    @Test func aChatProgramAboveTheToolIsRefusedForTheOlderConsentCommands() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let chat = try StandIn("codex", in: cli.home)
+        let before = cli.read("config.json")
+        let commands = [
+            ["config", "set", "spare", "email", "other@example.com"],
+            ["config", "set-main", "spare"], ["config", "clear-main", "main"], ["remove", "spare"],
+        ]
+        for args in commands {
+            for out in [try chat.run(cli, args), try chat.run(cli, args, typing: "spare\n")] {
+                #expect(out.status == 1 && out.stdout.isEmpty, "\(args): \(text(out.stdout))")
+                #expect(text(out.stderr) == "Error: \(Messages.startedByChat)\n", "\(args)")
+            }
+        }
+        #expect(cli.read("config.json") == before)
+    }
+
+    @Test func aDeletedSharedFolderIsNotInPlaceAndRepairTakesItOutOfTheList() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let commands = cli.home.appendingPathComponent(".claude/commands")
+        try FileManager.default.createDirectory(at: commands, withIntermediateDirectories: true)
+        try linked(cli)
+        #expect(try destination(cli, "commands") != nil)
+        try FileManager.default.removeItem(at: commands)
+        let plain = try cli.runOnTerminal(["link", "spare"], typing: "spare\n")
+        #expect(plain.status == 1, "\(text(plain.stdout))")
+        #expect(!text(plain.stdout).contains("every link is in place"))
+        #expect(text(plain.stderr).contains("link --repair spare"), "\(text(plain.stderr))")
+        #expect(try cli.run(["verify", "spare", "--no-reading"]).status == 1)
+        // The link itself is gone too, so only the list still names it.
+        try FileManager.default.removeItem(atPath: folderPath(cli) + "/commands")
+        let repair = try cli.runOnTerminal(["link", "--repair", "spare"], typing: "spare\n")
+        #expect(repair.status == 0, "\(text(repair.stderr))")
+        #expect(try cli.run(["verify", "spare", "--no-reading"]).status == 0)
+        #expect(try destination(cli, "CLAUDE.md") != nil)
+    }
+
+    @Test func aRightLinkThatTheListDoesNotNameIsAChangeToMake() throws {
+        for repair in [false, true] {
+            let cli = try setUp()
+            defer { cli.cleanup() }
+            try linked(cli)
+            let skills = cli.home.appendingPathComponent(".claude/skills")
+            try FileManager.default.createDirectory(at: skills, withIntermediateDirectories: true)
+            let real = try #require(realpath(skills.path, nil))
+            defer { free(real) }
+            // The person made the right link by hand, so the list does not name it.
+            try FileManager.default.createSymbolicLink(
+                atPath: folderPath(cli) + "/skills", withDestinationPath: String(cString: real))
+            #expect(try cli.run(["verify", "spare", "--no-reading"]).status == 1)
+            let args = repair ? ["link", "--repair", "spare"] : ["link", "spare"]
+            let dry = try cli.run(args + ["--dry-run"])
+            #expect(dry.status == 0, "\(repair) \(text(dry.stderr))")
+            #expect(!text(dry.stdout).contains("Nothing to change"), "\(repair)")
+            #expect(text(dry.stdout).contains("Plan digest: "), "\(repair)")
+            let out = try cli.runOnTerminal(args, typing: "spare\n")
+            #expect(out.status == 0, "\(repair) \(text(out.stderr))")
+            #expect(try cli.run(["verify", "spare", "--no-reading"]).status == 0, "\(repair)")
+            // Listed now, so the next run has nothing to change.
+            #expect(text(try cli.run(args + ["--dry-run"]).stdout).contains("Nothing to change"))
+        }
     }
 
     @Test func onlyTheAppItselfOrATerminalMayAsk() throws {
@@ -1060,7 +1484,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(one.status == 1 && one.stdout.isEmpty)
         #expect(
             text(one.stderr)
-                == "Error: 'spare' has a live session: chat 0f8fad5b. End it, then try again. Nothing was changed.\n"
+                == "Error: 'spare' has a live session: chat 0f8fad5b. End it, then try again. If you know of no such chat, a usage check may be running. Try again in a moment. Nothing was changed.\n"
         )
         try liveSession(cli, "7c9e6679-7425-40de", name: secret, job: "7c9e6679")
         let two = text(try share(cli, "on").stderr)
@@ -1168,7 +1592,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(out.status == 1 && out.stdout.isEmpty, "\(text(out.stdout))")
         #expect(
             text(out.stderr)
-                == "Error: The tool cannot show that these sessions run on another account than 'spare': chat 0f8fad5b. Accounts that share sessions are listed together. End them, then try again. Nothing was changed.\n"
+                == "Error: The tool cannot show that these sessions run on another account than 'spare': chat 0f8fad5b. Accounts that share sessions are listed together. End them, then try again. If you know of no such chat, a usage check may be running. Try again in a moment. Nothing was changed.\n"
         )
         #expect(try destination(cli, "sessions") != nil)
     }
@@ -1283,6 +1707,26 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(try destination(cli, "sessions") != nil)
     }
 
+    @Test func verifyAndDoctorNameASessionsLinkThatNoListNames() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try share(cli, "on").status == 0)
+        let url = cli.dataRoot.appendingPathComponent("links.json")
+        var list = try #require(
+            JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        list["sessionsLinks"] = nil
+        try JSONSerialization.data(withJSONObject: list).write(to: url)
+        let line =
+            "sessions: `~/.agent-balancer/accounts/spare/.claude/sessions` is a link that links.json does not list, so the tool left it. The chats of 'spare' share the sessions it leads to."
+        let verify = try cli.run(["verify", "spare", "--no-reading"])
+        #expect(verify.status == 0, "\(text(verify.stderr))")
+        #expect(text(verify.stdout).contains(line), "\(text(verify.stdout))")
+        let doctor = try cli.run(["doctor"])
+        #expect(text(doctor.stdout).contains("  " + line), "\(text(doctor.stdout))")
+        // The line is a note, not an error.
+        #expect(!text(verify.stdout + doctor.stdout).contains("Error sessions"))
+    }
+
     /// A link that a person put in place of the tool's own, which links.json still lists. The
     /// refusal is one line, the same in the window, and following it ends the sharing.
     @Test @MainActor func offSaysHowToFinishWhenAnotherLinkTookThePlaceOfTheToolsOwn()
@@ -1325,6 +1769,27 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(try hasOwnSessions(cli))
     }
 
+    /// A link that a person put in place of the tool's own stays on a `remove`, with the text that
+    /// says so, as one that no list names does.
+    @Test func removeLeavesALinkThatTookThePlaceOfTheToolsOwnAndSaysSo() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        #expect(try share(cli, "on").status == 0)
+        let path = try folderPath(cli) + "/sessions"
+        let other = cli.home.appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+        try FileManager.default.removeItem(atPath: path)
+        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: other.path)
+        let out = try cli.run(["remove", "spare"])
+        #expect(out.status == 0, "\(text(out.stderr))")
+        #expect(
+            text(out.stdout).contains(
+                "The `sessions` link of 'spare' stays in its folder, because links.json does not list it."
+            ), "\(text(out.stdout))")
+        #expect(try destination(cli, "sessions") == other.path)
+        #expect(!text(out.stdout).contains("no longer shares"))
+    }
+
     /// The link is out by the time the list is saved, so a stop there never reads as no change.
     @Test(arguments: [
         ["share-sessions", "spare", "off"], ["unlink", "spare"], ["remove", "spare"],
@@ -1340,7 +1805,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(out.status == 1)
         #expect(
             text(out.stderr)
-                == "Error: Could not write links.json. 'spare' no longer shares its sessions, but links.json still lists the link. Run `agent-balancer share-sessions spare off` again to finish.\n"
+                == "Error: Refused `~/.agent-balancer/links.json`: it has the `uchg` flag set, so the tool cannot replace or delete it. Run `chflags nouchg ~/.agent-balancer/links.json` in Terminal. 'spare' no longer shares its sessions, but links.json still lists the link. Run `agent-balancer share-sessions spare off` again to finish.\n"
         )
         #expect(try hasOwnSessions(cli))
         #expect(chflags(list, 0) == 0)
@@ -1454,6 +1919,54 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(try destination(cli, "sessions") != nil && destination(cli, "CLAUDE.md") != nil)
     }
 
+    @Test func unlinkAndUninstallSayThatAnOpenChatLosesTheLinksBeforeTheyAsk() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let loses = "loses your hooks, permission rules and instructions as soon as this runs"
+        try liveSession(cli, "0f8fad5b-d9cb-469f", name: "n")
+        let unlink = try cli.runOnTerminal(["unlink", "spare"], typing: "no\n")
+        let shown = text(unlink.stdout)
+        let line = "1 chat runs on 'spare'. It \(loses). End it first."
+        #expect(unlink.status == 1 && shown.contains(line), "\(shown)")
+        let line1 = try #require(shown.range(of: line))
+        let ask = try #require(shown.range(of: "Type the label"))
+        #expect(line1.lowerBound < ask.lowerBound)
+        let uninstall = try cli.run(["uninstall"], stdin: "no\n")
+        #expect(
+            text(uninstall.stdout).contains(
+                "1 chat runs on an account whose links this removes. It \(loses). End it first."
+            ), "\(text(uninstall.stdout))")
+        #expect(try destination(cli, "CLAUDE.md") != nil)
+
+        // Records that cannot be read make it a chat that may run.
+        try FileManager.default.removeItem(
+            atPath: folderPath(cli) + "/sessions/0f8fad5b-d9cb-469f.json")
+        try "not json".write(
+            toFile: folderPath(cli) + "/sessions/damaged.json", atomically: true, encoding: .utf8)
+        let unsure = try cli.runOnTerminal(["unlink", "spare"], typing: "no\n")
+        #expect(
+            text(unsure.stdout).contains(
+                "A chat may run on 'spare', because some session records cannot be read. It would lose your hooks, permission rules and instructions as soon as this runs. End it first."
+            ), "\(text(unsure.stdout))")
+        // No chat, no line.
+        try FileManager.default.removeItem(atPath: folderPath(cli) + "/sessions/damaged.json")
+        let quiet = try cli.runOnTerminal(["unlink", "spare"], typing: "no\n")
+        #expect(!text(quiet.stdout).contains("End it first"))
+    }
+
+    @Test func aRecordThatNamesNoSessionButIsNamedForALiveProcessStopsSharing() throws {
+        let cli = try setUpSessions()
+        defer { cli.cleanup() }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        try "{\"pid\":\"\(pid)\"}".write(
+            toFile: folderPath(cli) + "/sessions/\(pid).json", atomically: true, encoding: .utf8)
+        let manifest = cli.read("links.json")
+        let out = try share(cli, "on")
+        #expect(out.status == 1, "\(text(out.stdout))")
+        #expect(text(out.stderr) == "Error: \(Messages.sessionRecordsUnclean)\n")
+        #expect(try hasOwnSessions(cli) && cli.read("links.json") == manifest)
+    }
+
     @Test func removeTakesTheSessionsLinkOutAndPutsTheFolderBack() throws {
         let cli = try setUpSessions()
         defer { cli.cleanup() }
@@ -1464,7 +1977,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(live.status == 1)
         #expect(
             text(live.stderr).contains(
-                "'spare' has a live session: chat 0f8fad5b. End it, then try again. Nothing was changed."
+                "'spare' has a live session: chat 0f8fad5b. End it, then try again. If you know of no such chat, a usage check may be running. Try again in a moment. Nothing was changed."
             ))
         #expect(cli.read("links.json") == manifest)
         #expect(try ConfigStore(context: context(cli)).loadRequired().account("spare") != nil)
@@ -1490,6 +2003,8 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         // A launch file that cannot be cleared stops the remove once the links are out.
         let launch = try #require(
             cli.dataEntries().first { $0.lastPathComponent.hasPrefix("l-") })
+        // Bytes that are not exactly a pick's may hold a token, so the remove must stop on it.
+        try (Data(contentsOf: launch) + Data([0x0A])).write(to: launch)
         #expect(chflags(launch.path, UInt32(UF_IMMUTABLE)) == 0)
         defer { chflags(launch.path, 0) }
         let out = try cli.run(["remove", "spare"])
@@ -1508,7 +2023,10 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(try cli.run(["pick", "--json", "--exclude", "main"]).status == 0)
         let launch = try #require(
             cli.dataEntries().first { $0.lastPathComponent.hasPrefix("l-") })
-        if stops { #expect(chflags(launch.path, UInt32(UF_IMMUTABLE)) == 0) }
+        if stops {
+            try (Data(contentsOf: launch) + Data([0x0A])).write(to: launch)
+            #expect(chflags(launch.path, UInt32(UF_IMMUTABLE)) == 0)
+        }
         defer { chflags(launch.path, 0) }
         let folder = try folderPath(cli)
         chmod(folder, 0o755)
@@ -1570,6 +2088,40 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(chat.status == 1)
         #expect(text(chat.stdout).contains("agent-balancer run spare -- --model opus"))
         #expect(cli.fakeRecord("args.log").count == count)
+    }
+
+    /// The check of the sign-in that `run` makes before it starts holds no pick lock, so a check
+    /// that hangs does not keep every other launch from choosing an account.
+    @Test func aSignInCheckOfRunThatHangsHoldsNoPickLock() throws {
+        let cli = try setUp(login: false)
+        defer { cli.cleanup() }
+        try linked(cli)
+        try cli.fake("default.exit", "0")
+        // The first check of `run` answers, the second takes the hold until `go-auth` exists.
+        let earlier = cli.fakeRecord("args.log").split(separator: "\n")
+            .filter { $0.hasPrefix("auth status") }.count
+        try cli.fake("hold-auth", "\(earlier + 1)")
+        let task = Process()
+        task.executableURL = cli.exe
+        task.arguments = ["run", "spare"]
+        task.environment = ["HOME": cli.home.path, "PATH": "/usr/bin:/bin"]
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        try task.run()
+        defer { if task.isRunning { task.terminate() } }
+        let held = cli.home.appendingPathComponent(".ab-fake/held-auth").path
+        let limit = Date().addingTimeInterval(30)
+        while !FileManager.default.fileExists(atPath: held), Date() < limit { usleep(50_000) }
+        #expect(FileManager.default.fileExists(atPath: held), "the check was never held")
+        let began = Date()
+        let pick = try cli.run(["pick", "--json", "--dry-run"])
+        let took = Date().timeIntervalSince(began)
+        try cli.fake("go-auth", "")
+        #expect(pick.status == 0 && took < 15, "status \(pick.status) after \(took)")
+        let ended = Date().addingTimeInterval(30)
+        while task.isRunning, Date() < ended { usleep(50_000) }
+        #expect(!task.isRunning && task.terminationStatus == 0)
     }
 
     // MARK: doctor, status, uninstall

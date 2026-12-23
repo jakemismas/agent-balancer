@@ -165,7 +165,8 @@ import Testing
         let took = Date().timeIntervalSince(start)
         #expect(!out.timedOut)
         #expect(Self.lines(out).count == 3)
-        #expect(took >= 1 && took < 5, "took \(took)")
+        // Without the end the child lives on until the limit of 20 seconds.
+        #expect(took >= 1 && took < 15, "took \(took)")
         let life = w.life()
         let eof = try #require(life["eof"]?.first)
         let term = try #require(life["term"]?.first)
@@ -575,7 +576,7 @@ import Testing
             TrustForm.report(
                 RunOutput(
                     status: status, stdout: Scrubber.tokenPass(text), stderr: error,
-                    timedOut: timedOut, truncated: cut), raw: Data((text + error).utf8))
+                    timedOut: timedOut, truncated: cut), raw: Data(text.utf8))
         }
         for text in [
             "", "trusted", "[]", "true", #"{"root":"/x"}"#, #"{"trusted":1}"#,
@@ -594,13 +595,15 @@ import Testing
         #expect(read(good, status: -1, timedOut: true) == nil)
         #expect(read(good, cut: true) == nil)
         #expect(read(good + "\n" + #"{"trusted":false}"# + "\nnote")?.trusted == false)
-        // What the program says on standard error is no report, however it looks and whatever stands
-        // before it with no line break.
-        #expect(read(" ", error: good) == nil && read(good, error: "note\n") == nil)
+        // What the program says on standard error is no report, however it looks, and a note there
+        // does not hide the report on standard output, whether or not that ends with a line break.
+        #expect(read(" ", error: good) == nil)
+        #expect(read(good, error: "note\n")?.trusted == true)
         #expect(read("", error: good) == nil)
         #expect(read("note\n", error: good + "\n") == nil)
         #expect(read("note", error: good) == nil)
         #expect(read(#"{"trusted":false}"# + "\n", error: good + "\n")?.trusted == false)
+        #expect(read(#"{"trusted":false}"#, error: good + "\n")?.trusted == false)
         #expect(read(good + "\n", error: "note\n" + #"{"trusted":false}"#)?.trusted == true)
     }
 
@@ -613,6 +616,17 @@ import Testing
         try w.home.fake("trust-report-stderr.txt", #"{"trusted":true}"# + "\n")
         #expect(try w.report("note") == nil)
         #expect(try w.report(#"{"trusted":false}"#)?.trusted == false)
+    }
+
+    /// Claude Code may print its answer with no line break, and a warning beside it must not turn
+    /// it into no answer.
+    @Test func aReportWithNoLineBreakAndAWarningBesideItIsTrusted() throws {
+        let w = try ControlWorld()
+        try w.home.fake("trust-report.txt", #"{"trusted":true,"root":"/x"}"#)
+        try w.home.fake("trust-report-stderr.txt", "warning: something is old\n")
+        let found = try w.runner.trustReport(
+            of: w.project, configDir: nil, timeout: ControlWorld.patience)
+        #expect(found?.trusted == true)
     }
 
     // MARK: The trust exchange

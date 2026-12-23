@@ -340,7 +340,7 @@ import Testing
     @Test func everySheetKeepsCancelAndEscapeOffWhileACommandRuns() throws {
         let window = try Self.source("Manage/ManageWindow.swift")
         let sheets = window.components(separatedBy: ".sheet(").count - 1
-        #expect(sheets == 3)
+        #expect(sheets == 4)
         // One per sheet: Esc stays off while its command runs.
         #expect(
             window.components(separatedBy: ".interactiveDismissDisabled(model.busy)").count - 1
@@ -350,6 +350,23 @@ import Testing
         #expect(content.contains("ChromeButton(title: \"Cancel\", enabled: !busy"))
         #expect(content.contains("enabled: canConfirm && !busy"))
         #expect(content.contains(".disabled(busy)"))
+    }
+
+    /// The question about linking and the hooks draws in place of the Add sheet's form, or as its
+    /// own sheet, and only the model starts the tool for it: no view builds a `link` command.
+    @Test func theReviewQuestionHasOneSheetAndTheViewsNeverBuildALinkCommand() throws {
+        let window = ColorSchemeTests.folded(try Self.source("Manage/ManageWindow.swift"))
+        #expect(window.contains("if model.review != nil { reviewSheet } else {"))
+        #expect(window.contains("get: { model.review != nil && model.add == nil }"))
+        #expect(window.contains("set: { if !$0 { model.closeReview() } }"))
+        #expect(window.contains("cancel: { model.closeReview() }"))
+        #expect(
+            window.contains("confirm: { Task { await answer { await model.confirmReview() } } }"))
+        for (path, text) in try Self.appSources() {
+            for name in [".checkSettings", ".acceptHooks(", ".shareSettings(", "--plan-digest"] {
+                #expect(!text.contains(name), "\(path): \(name)")
+            }
+        }
     }
 
     @Test func everyControlTurnsOffWithDisabledSoVoiceOverAndTheKeyboardSeeIt() throws {
@@ -422,6 +439,25 @@ extension AppSurfaceTests {
         return nil
     }
 
+    @Test func theNotifierIsTheCentersDelegateAndShowsANoticeWhileTheAppIsInFront() throws {
+        let notifier = try Self.source("SignInNotifier.swift")
+        #expect(notifier.contains("NSObject, SignInNotifier, UNUserNotificationCenterDelegate"))
+        #expect(notifier.contains("UNUserNotificationCenter.current().delegate = self"))
+        let answer = try #require(Self.block(after: "willPresent notification", in: notifier))
+        #expect(answer.contains("[.banner, .list, .sound]"))
+        // A click on a notice keeps opening the app as before.
+        #expect(!notifier.contains("didReceive"))
+        // The delegate is weak in the center, so the app holds the notifier through its center.
+        let app = try Self.source("AppModel.swift")
+        #expect(app.contains("SignInNoticeCenter(notifier: SystemSignInNotifier())"))
+    }
+
+    @Test func aCommandOfTheWindowReloadsTheMenuAtOnce() throws {
+        let app = try Self.source("AppModel.swift")
+        let setUp = try #require(Self.block(after: "init(dock:", in: app))
+        #expect(setUp.contains("manage.afterRun = { [controller] _, _ in controller.reload() }"))
+    }
+
     @Test func theOpenWindowReadsTheStatusOnTheFileLoopWhenKeyAndFromWhenItOpens() throws {
         let app = try Self.source("AppModel.swift")
         let setUp = try #require(Self.block(after: "init(dock:", in: app))
@@ -484,7 +520,14 @@ extension AppSurfaceTests {
         let content = try Self.source("Manage/ManageContent.swift")
         #expect(content.contains("changed: actions.stepEndDate,"))
         #expect(content.contains("ended: actions.finishEndDate)"))
-        #expect(content.contains(".onChange(of: editing) { _, now in if !now { ended() } }"))
+        // The field itself ends the edit, once AppKit has handed on the digits.
+        let view = try #require(Self.block(after: "final class EndDateNSPicker", in: content))
+        let resign = try #require(
+            Self.block(after: "override func resignFirstResponder()", in: view))
+        let handed = try #require(resign.range(of: "super.resignFirstResponder()"))
+        let reported = try #require(resign.range(of: "onEnd()"))
+        #expect(handed.lowerBound < reported.lowerBound)
+        #expect(!content.contains("@FocusState"))
         // No date the picker passes through reaches a command on its own.
         #expect(!content.contains("actions.changeEnds(.on($0))"))
         let window = try Self.source("Manage/ManageWindow.swift")
@@ -494,7 +537,7 @@ extension AppSurfaceTests {
         // window goes away, when the window stops being key, and before another account is
         // selected.
         let field = try #require(Self.block(after: "struct EndDateField: View", in: content))
-        #expect(field.contains(".focused($editing)"))
+        #expect(field.contains("EndDatePicker("))
         #expect(field.contains(".onDisappear { ended() }"))
         let save = "Task { await model.finishEndDate() }"
         let gone = try #require(Self.block(after: ".onDisappear", in: window))

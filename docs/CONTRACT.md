@@ -13,7 +13,9 @@ agent-balancer pick --json [--model <model>] [--settings '<your settings JSON>']
 ```
 
 Use a command timeout of at least 90 seconds. `pick` can refresh stale readings for up to 45
-seconds and wait up to 30 seconds for the pick lock.
+seconds, wait up to 30 seconds for the pick lock and then check sign-ins again for up to 10 seconds.
+At its end it waits up to 5 seconds for the status lock, or up to 30 seconds when it found a sign-in
+rejected, and never past the 90 seconds.
 
 ### Exit codes
 
@@ -44,15 +46,22 @@ the text 5 minutes after the first busy answer. Report any other exit 1 text and
 | `unsetEnv` | list of strings or null | A list under `--caller launcher`; null otherwise, at exit 2 and with `--dry-run` |
 | `backgroundOnly` | boolean | When true, a typed line must be a `claude --bg` launch |
 | `candidates` | list | Each entry has `label` and `eligible` (stable) and `reason` (informational) |
+| `model` | string | The model you asked for. Informational |
+| `pickedAt` | string | When the pick was made, as a UTC time. Informational |
+| `dryRun` | boolean | Present, and true, only with `--dry-run`; absent otherwise |
 | `warnings` | list of strings | Present only when the status rebuild at the end of the pick was skipped because another command holds the status lock; absent otherwise |
 
 A recipe is returned only for an account that passed its checks at pick time.
 
-When the status rebuild at the end of a pick is skipped because another command holds the status lock, the answer carries a `warnings` list with one line saying so, and the text form prints it as a `Warning:` line. The key is absent otherwise, and the exit code and the other fields do not change. A failed rebuild carries no warning, and a pick that exits 1 carries none either.
+When the status rebuild at the end of a pick is skipped because another command holds the status lock, the answer carries a `warnings` list with one line saying so, and the text form prints it as a `Warning:` line. A pick waits up to 5 seconds for that lock; a pick that found a sign-in rejected waits up to 30 seconds, because only that rebuild keeps the finding. Neither wait runs past the 90 seconds that a caller waits for a pick: it takes what is left of them after the checks, the probes and the pick lock. The key is absent otherwise, and the exit code and the other fields do not change. A failed rebuild carries no warning, and a pick that exits 1 carries none either.
+
+`refresh` exits 1 and prints a line that names the file and the fix when the status rebuild at its end cannot write one, such as a locked `state/status.json` or an events file that is a folder, because the status is the purpose of a refresh. A pick stays silent in that case. It also exits 1 when a sign-in check fails or the service refuses a sign-in, but not for `plan_changed` or a login account with no recorded email, which wait for your decision in the row. A folder account with no recorded email still exits 1, from its usage check.
 
 A typed pick offers a `login` or `token` account only where your own session is shown to run in
 the default folder; from inside another folder it offers folder accounts, each with its own
-`launchPrefix`, or exits 2.
+`launchPrefix`, or exits 2. The `reason` of an exit 2 begins `No account has room.`, or
+`No account could be checked.` when a check failed and no account was refused for its use; then
+pick again later.
 
 A folder account is offered only when its folder is shown to be its own: the sign-in must report
 an absolute `configDirectory` that is that folder, and a missing or unclear report refuses the
@@ -64,6 +73,8 @@ which write nothing and name the command that clears it. It also stops `share-se
 does not share from a file it cannot read. When the whole file cannot be read, the text also says
 to end the chats of each account that shares, delete its `sessions` link and rename its earlier
 folder back to `sessions`, since the tool no longer knows that link once the file is moved aside.
+When several earlier folders are kept, the newest has the highest number: `sessions-before-sharing`
+is the oldest, then `sessions-before-sharing-2` and up.
 
 `configDir` is not a contract field. A caller never builds an account folder path from anything it
 reads.
@@ -74,15 +85,20 @@ reads.
 - `--settings '<json>'`: your own settings for the session, as one JSON object. The tool checks
   them against an allowlist, merges them into the launch file and exits 1 with the offending key
   name, never its value, when they do not pass. A caller never passes `--settings` to `claude`.
+  Only `env` and `crossSessionInbound` can pass, and `crossSessionInbound` only when a person added
+  it to `launch.settingsKeys` in config.json. A name inside `env` passes only when a person listed
+  it under `launch.envNames`. That list starts empty, so a new setup takes no `env` name at all. Any
+  other key is refused with exit 1.
 - `--full-login`: offer only accounts with a full login, for a session that needs claude.ai
   connectors, Remote Control or claude.ai skills.
 - `--caller typed|launcher`: how the recipe is applied. The default is `typed`.
 - `--exclude <label>`: leave that account out of this pick. Repeat the flag for more labels. Use
-  it for a label your own check refused, or one whose worker just hit a limit. When your labels
-  leave a `--caller launcher` pick exactly one of the accounts it judges, open leases do not count
-  against that account. Its own limits still do. This holds for a main account too, so several
+  it for a label your own check refused, or one whose worker just hit a limit. After a limit hit,
+  leave the label out of every pick until the reset time that the worker's message names. When your
+  labels leave a `--caller launcher` pick exactly one of the accounts it judges, open leases do not
+  count against that account. Its own limits still do. This holds for a main account too, so several
   workers started on one reading can fill its 5-hour window. A pick that judges no Claude Code
-  account, such as `--engine codex`, always counts leases.
+  account, such as `--engine codex`, follows the same rule for the accounts it judges.
 - `--dry-run`: decide only. It writes no lease and no launch file and returns no recipe. A dry run
   refuses a `claude` the tool refuses, as a pick does.
 - `--model <name>`: the model the session starts with. Start `claude` with the same model, or leave
@@ -90,7 +106,10 @@ reads.
   with `opus`, `sonnet` or `haiku` in it is another model's. With no `--model`, or a name `pick`
   cannot place, such as `default` or `best`, the session may run a Fable model, so `pick` skips
   every account set to refuse Fable launches, does not check Fable room, and says so in `reason`.
-  `pick` trusts the name: it does not read what a model name maps to.
+  `pick` trusts the name: it does not read what a model name maps to. Some plans have a limit for
+  Opus or Sonnet alone, and `pick` cannot see it. When a worker stops with
+  `You've hit your Opus limit`, leave that label out for this model until the reset time in the
+  message.
 
 The main account refuses Fable launches unless
 `agent-balancer config set <label> fable-launches true` allows them, and a pool account takes them
@@ -165,6 +184,7 @@ alone keeps the bytes it has. `accounts[]` stays the accounts of `claude`.
 | `engines.<engine>.accounts[].signIn` | string | `ok`, `signed_out` or `unknown` |
 | `engines.<engine>.accounts[].windows` | list | The stored windows, in the shape of `accounts[].windows` |
 | `engines.<engine>.accounts[].allowed` | boolean or null | Whether the vendor says ordinary use is allowed. Null when the engine does not say |
+| `engines.<engine>.accounts[].limited` | object, only when set | A Codex window at or past `picker.limitedAtPercent`: `window` (`weekly` or `fiveHour`) and `resetsAt`. Absent when no window is |
 | `engines.<engine>.accounts[].plan` | string or null | The plan the account is expected to hold |
 | `engines.<engine>.accounts[].vendorVersion` | string or null | The program version of the reading |
 | `engines.<engine>.accounts[].unavailable` | object or null | Null, or a `code` and the `command` that mends it |
@@ -203,13 +223,21 @@ cx [codex, login] sign-in ok week 34.0% 5h 12.0% resets Mon 9:00 AM
   unavailable no_reading: run agent-balancer refresh
 ```
 
-The second line shows only when Codex says ordinary use is closed, which counts as limited. The
-third shows when the account cannot be picked: `no_reading` (never read, or the last read failed;
-`refresh` prints why), `signed_out` (run `codex login`; for a folder account, which signs in only
-in its own folder, `agent-balancer login <label>`), `version_untested` (the program is
-outside the tested versions) or `unknown`. A failed read is `unavailable`: its stored reading is
-removed and `pick` offers no recipe for it. The same fields are in `engines.codex.accounts[]` of
-`status --json`. No account id, email or plan name of Codex is stored anywhere.
+The second line shows when Codex says ordinary use is closed, which counts as limited. A window at
+or past `picker.limitedAtPercent` adds a line of its own, `limited (weekly) until <time>` or
+`limited (fiveHour) until <time>`, with the later reset of the windows over the percent. Only `run`
+records an event for it. The third shows when the account cannot be picked: `no_reading` (never
+read, or the last read failed; `refresh` prints why), `signed_out` (the last read found it signed
+out, within the age a reading counts for, and the next good read clears this; run `codex login`; for
+a folder account, which signs in only in its own folder, `agent-balancer login <label>`),
+`version_untested` (the program is outside the tested versions, or prints a version this tool cannot
+read), `account_ended` (the end date of the account has passed; `config set <label> ends none`
+clears it), `reading_stale` (the reading is older than a pick accepts, or a window of it has reset;
+run `agent-balancer refresh`), `folder_unusable` (the folder of a folder account is missing or cannot
+be used; `agent-balancer doctor` names why) or `unknown`. A failed read is `unavailable`: its stored
+reading is removed and `pick` offers no recipe for it. The same fields are in
+`engines.codex.accounts[]` of `status --json`. No account id, email or plan name of Codex is stored
+anywhere.
 
 ```
 agent-balancer add <label> --engine codex --kind folder
@@ -286,7 +314,10 @@ prints `codex`, for a folder account `CODEX_HOME='<folder>' codex`, and starts n
 refuses and exits 1 while your shell holds `CODEX_HOME`, `OPENAI_API_KEY` or `CODEX_API_KEY`, which
 a typed line cannot remove; another vendor's key does not refuse it. A background read of a Codex
 account waits as long as one of Claude Code does: a reading younger than
-`picker.maxReadingAgeMinutes` is kept.
+`picker.maxReadingAgeMinutes` is kept, unless one of its windows has reset. A pick of a Codex
+account reads nothing: it uses a stored reading up to 75 minutes old with the defaults, and an
+older one leaves the account out with the reason `reading is <n> minutes old`, which names
+`agent-balancer refresh`.
 
 When a task lists `claude` and another engine and only Claude is refused (hooks off, a stored login
 name in the shell, or a `claude` program the tool refuses), `pick --task` leaves Claude out with
@@ -384,15 +415,31 @@ a substitution.
 `claude` with your own environment, minus every name in `unsetEnv` and each name of the protected
 families your environment holds, plus every entry of `env`, and with `args` after your own flags,
 as an argument array. The protected families are every `ANTHROPIC_*` name, every `CLAUDE_CODE_*`
-name but `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`, and every
-`CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name. Keep
-the second of those two, which `unsetEnv` never names: an editor sets it to turn file checkpoints
-on, and without it "Rewind code" fails in the chat you start. `unsetEnv` names every account home
-variable `env` does not set and every credential and sign-in name the tool lists by name, whatever
-any environment holds, but any other family name only when the environment `pick` runs in holds it,
-and the MCP `pick` runs in the server's.
-Never paste any of it into a shell string. When your environment has no `USER`, set it to your user
-name: without it, Claude Code calls a signed-in account signed out.
+name but `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING` and, for an
+editor's chat, `CLAUDE_CODE_ENTRYPOINT` with the exact value `claude-vscode`, and every
+`CLAUDE_BG_*`, `CLAUDE_BRIDGE_*`, `CLAUDE_RUNNER_*`, `CCR_*` and `CLAUDE_LOCAL_OAUTH_*` name.
+`unsetEnv` names every account home variable `env` does not set and every credential and sign-in
+name the tool lists by name, whatever any environment holds, but any other family name only when the
+environment `pick` runs in holds it, and the MCP `pick` runs in the server's.
+Never paste any of it into a shell string. When your environment has no `USER`, or an empty one, set
+it to your user name: without it, Claude Code calls a signed-in account signed out.
+
+An editor sets two of the kept names:
+
+- `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING` turns file checkpoints on. Keep it: without it, "Rewind
+  code" fails in the chat you start. `unsetEnv` never names it.
+- `CLAUDE_CODE_ENTRYPOINT` says which kind of program starts the chat. Keep `CLAUDE_CODE_ENTRYPOINT`
+  only in a chat that you start for the editor, as its process wrapper does, and only with the exact
+  value `claude-vscode`. Without it, Claude Code records the chat as if a script had started it, and
+  the Claude Code documentation says that the session picker and `claude --continue` leave such a
+  chat out. With it, the managed settings of an organization may not load in the chat, as in a chat
+  that the editor starts by itself.
+  - `unsetEnv` names it when the environment `pick` runs in holds any other value. Your own value
+    decides: when it is exactly `claude-vscode`, keep it in an editor's chat even when `unsetEnv`
+    names it.
+  - Remove it from a worker of your own, also when `unsetEnv` does not name it: a program that runs
+    in the shell of an editor's chat can inherit the value, and Claude Code then records the worker
+    as an editor's chat.
 
 The tool checks only the `claude` it would start itself, the first of its fixed list that exists
 (docs/ARCHITECTURE.md section 6.2), not the one your typed line or your launcher starts.
@@ -407,7 +454,8 @@ Claude Code keeps one list of trusted folders for the login account and the toke
 for each folder account. `pick` does not check them. From
 version 2.1.281 on, a `claude --bg` launch that cannot ask a person stops in a folder its account does
 not trust. A `claude -p` launch goes on there. Between the pick and the launch, run this command in
-the folder the session starts in, with the `label` of the answer. It copies the trust that the person
+the folder the session starts in, with the `label` of the answer, and skip this command only when the
+answer's `engine` is present and is not `claude`. It copies the trust that the person
 gave the folder on another of their accounts. It takes no path, and the rule is the same inside a
 Claude Code chat shell and outside one. For a launch with `claude --add-dir <folder>`, run it in each
 added folder too: from 2.1.326 on, `claude --bg` refuses an added folder that the account does not
@@ -439,7 +487,8 @@ the command for the new account too. When that pick exits 2, start nothing more 
 the last line of `trust ensure`. With Claude Code older than 2.1.353, no account gets an exit 0, so try
 no other one for a launch that needs it: start nothing and show the line. For more sessions in the
 same folder, keep the refused labels: every pick reserves part of its account for
-`picker.leaseMinutes` (10 minutes by default), launched or not.
+`picker.leaseMinutes` (10 minutes by default), launched or not. A lease that has ended still
+counts until the account is read again.
 
 When none of the accounts trusts the folder, the command records nothing. It copies only an answer
 that a person gave Claude Code: they run `agent-balancer run <label>` in this folder once, for any of
@@ -479,20 +528,26 @@ does not tell, because the menu app does not use the command.
 - Open, copy, print or keep a launch file, or read anything else under `~/.agent-balancer/`.
 - Build a folder or file path yourself.
 - Reuse a recipe. One pick is one launch, within the lease window. A pick you did not launch needs
-  no action: the lease lapses by itself, and you pick again.
+  no action: the lease ends by itself, and the next pick reads the account again.
 
 ## Check the launch
 
-List the sessions with the environment the recipe gave you and find the new one by its session
-id. A short worker may have finished before the check. If the session is missing, the launch did
-not land where the recipe pointed: stop launching onto that account and report it. A `claude --bg`
-launch that ended for lack of trust is no such case: [Copy a folder's trust](#copy-a-folders-trust)
+List the sessions in the environment you started the session with, and find the new one by its
+session id. For a typed line, type `launchPrefix` in front of `claude agents --json --all`. A
+launcher runs `claude agents --json --all` in the environment it built for `claude`, not in its
+own. `--all` (Claude Code 2.1.169 or later) also lists a session that has finished, as a short
+worker may have before the check. If a `claude --bg` session is missing there, the launch did not
+land where the recipe pointed: stop launching onto that account and report it. A `claude -p`
+session is on no list once it has ended, so a missing one says nothing about the account. A
+`claude --bg` launch that ended for lack of trust is no such case:
+[Copy a folder's trust](#copy-a-folders-trust)
 says what to do.
 
 Unless `accounts[].sessionsShared` is false for the account, the list may also hold sessions of
-other accounts. That was not checked, so a session you find there does not show where the launch
-landed. For a background session, `agent-balancer status --json --cached` does: `inUse.sessions` of
-the account that runs its job names it by the first 8 characters of its id.
+other accounts. A session you find there does not show where the launch landed, and the list of
+another account leaves out that account's background sessions, so list in the environment the
+session was started with. For a background session, `agent-balancer status --json --cached` does:
+`inUse.sessions` of the account that runs its job names it by the first 8 characters of its id.
 
 ## Read state
 
@@ -519,18 +574,24 @@ next: personal week 47.0% 5h 9.0% | next for fable: lab
 
 It holds the label of `next.all`, that account's weekly and five-hour `usedPercent` with one
 decimal (`n/a` when there is none), then the label of `next.fable`. A null label shows as none,
-with no use after it. It names an account by its label only, never by an email, token, account id
+with no use after it. When the file was saved more than two hours ago, the line ends with
+` | <n> h old`, with the whole hours since the save. It names an account by its label only, never by an email, token, account id
 or plan. It exits 1 with no line when the file is missing, cannot be read, is newer than the tool
 reads, has no `next`, or holds a label the tool could not have made, and when `--json` or
 `--cached` comes with it.
 
 A row's `readingsAge` is the age of its reading in seconds, null with no reading, and 0 for a
 reading stamped in the future. A `main` account's row carries `reserve`, and `reserve.daysLeft` is
-the days to the reset of its weekly window with one decimal, null when no reset time is stored, and
-negative when that time has passed.
+the days to the reset of its weekly window with one decimal, null when no reset time is stored or
+that time has passed. The reserve is judged on the reading that `next` uses, in which a window whose
+reset has passed counts as empty.
+
+`next` counts the open picks of each account as `pick` does. A login or folder account whose probe
+the service rejected is left out of `next`, while `pick` runs the sign-in check and takes the account
+when the check passes, so `next` and `pick` can differ there.
 
 A `folder` account's row also carries `signInCheck`: what the last sign-in check of that folder that
-got an answer saw. `signed_in` is the expected account (any account when no email is set) signed in
+got an answer saw. `signed_in` is the expected account (a folder account with no email is never confirmed) signed in
 in its own folder, `signed_out` is no account, `other_account` is another account in that folder,
 and `not_confirmed` is an account signed in that the check could not place in that folder, or
 could not confirm as the expected account because the sign-in reported no email. It is
@@ -542,19 +603,39 @@ it was made for: after an account's email changes, by `config set <label> email`
 `config.json`, or by `remove` and `add` of the same label, its row has a null `planTier`, and a
 null `signInCheck` where the last check saw `signed_in`, until a check of the new email. A `login`
 account's `planTier` follows the same rule. These commands record a check: `status` (not
-`status --cached`), `pick`, `run` (once it has written its launch file), `verify`, `refresh` (for
+`status --cached`), `doctor`, `pick`, `run` (once it has written its launch file), `verify`, `refresh` (for
 each `login` and `folder` account whose reading did not fail, every time it runs), `init`,
-`login` for a folder account, `link <label>` (once its links are made), `signin-check` and
-`config set <label> email`. `refresh` also probes again an account whose sign-in a probe found
-rejected, as the status records it, even when its reading is fresh. When a row's `login_rejected`
+`login` for a folder account, `link <label>` (once its links are made), `signin-check`,
+`config set <label> email` and `config set <label> plan`. `refresh` also probes again an account
+whose five-hour or weekly reset time has passed, or whose sign-in a probe found rejected, as the
+status records it, even when its reading is fresh. It does not probe an account whose last day is
+over, and prints `<label>: not read: the account has ended` for it, unless you name it with
+`--label`.
+When a row's `login_rejected`
 error names an `agent-balancer` command, it is one of these, to run once the account is signed in
 again: `refresh`, or `login <label>` for a `folder` account, which signs the folder in itself.
-`doctor` shows each sign-in but records no check.
 
-A row also carries `noLimit`, a list of usage window names (`["five_hour"]` in this version),
-while a person has set with `config set <label> no-limit five_hour` that the account's plan has no
-limit on them; rows without the setting have no such key. While such an account's reading holds no
-5-hour window, `pick` and `next` judge it on its weekly use.
+A row also carries `noLimit`, a list of usage window names, as a person set it with `config set
+<label> no-limit`: `["five_hour"]` says the account's plan has no 5-hour limit. The row has no key
+for `no-limit none`, which says the plan has the limit and the tool does not guess, and none for
+`no-limit auto`, the default that leaves the decision to the tool. While an account's reading holds
+no 5-hour window and the plan is set or detected as having no limit, `pick` and `next` judge it on
+its weekly use. A stored 5-hour window counts until a probe reply comes without it. That reply is
+stored and the window goes when the person set `five_hour`, or when the tool detected the missing
+limit of a pool account and another Claude account still shows a window at its last check; otherwise it is refused
+with `check_failed`, and the error text names the command, with `<label>` for the account's label.
+
+A pool account whose plan the tool detected as having no 5-hour limit also carries
+`noLimitDetected`, the list `["five_hour"]`, and `noLimitDetectedSince`, the ISO 8601 time of the
+first reading the decision counts. Other rows have neither key, and `noLimit` never shows a
+detection. The tool works the decision out from the stored readings each time and writes nothing
+to `config.json`. It takes the full readings of the account's current key and sign-in that are
+newer than its last reading with a 5-hour window, none dated after now, and the plan has no
+limit when the first is at least 3 days old, there are at least 12, and the weekly use rose by
+at least 10 points over them. A reading with a window dated after now holds the decision back
+until that time has passed. The first reading with a window, a new sign-in, another account
+key or a changed plan ends it at once. A wrong guess costs one chat, which meets the limit, and
+the next reading with a window ends the guess. A main account is never decided this way.
 
 ### Usage, sign-in state and settings in one document
 
@@ -574,16 +655,19 @@ keeps its name and meaning:
 | `accounts[].signIn.endsAt` | string or null | ISO 8601 time of the earliest end that Claude Code documents. Null only when `level` is `error` and no end is known |
 | `accounts[].signIn.latestEndsAt` | string or null | The later end, when Claude Code documents a range. Null when no range is documented, and always null when `endsAt` is null |
 | `accounts[].signIn.endsSource` | string or null | `auth-text`, `auth-json` or `token-estimate`. Null exactly when `endsAt` is null |
-| `accounts[].signIn.level` | string | `ok`, `notice`, `warning` or `error` |
+| `accounts[].signIn.level` | string | `ok`, `notice`, `warning` or `error`. It is `ok` when the account's own end, at the end of its last day, is not after `endsAt`, because the account is gone before the sign-in is. This does not apply to an ended or rejected sign-in, which keeps level `error` and its command |
 | `accounts[].signIn.command` | string or null | The command to run, set whenever `level` is not `ok` |
 | `accounts[].signIn.notifiedEndsAt` | string or null | ISO 8601 time of the notice key (`latestEndsAt`, or `endsAt` when that is null) of the sign-in the menu app last gave a notice for, as `agent-balancer signin-noted <label> --ends-at <instant>` recorded it. Null until a notice is recorded for the label, and after a change of the account's sign-in. It differs from the row's notice key once the sign-in's end moves |
-| `accounts[].fiveHourSuggestion` | object or null | Null unless the tool suggests that this account's plan has no 5-hour window |
+| `accounts[].noLimitDetected` | array | Only on a pool row where the tool detected that the plan has no 5-hour limit: `["five_hour"]` |
+| `accounts[].noLimitDetectedSince` | string | Only with `noLimitDetected`: ISO 8601 time of the first reading the decision counts |
+| `accounts[].fiveHourSuggestion` | object or null | Null unless the tool suggests that this main account's plan has no 5-hour window |
 | `accounts[].fiveHourSuggestion.since` | string | ISO 8601 time of the first reading of the span |
 | `accounts[].fiveHourSuggestion.command` | string | The exact command to run |
 | `accounts[].sessionsShared` | boolean or null | True while a folder account shares its sessions, so they and the sessions of your login account, your token accounts and any other account that shares can message each other. False for any other folder account. Null for a login or token account, whose sessions are in the default folder, and when the tool cannot say: it refuses the account's folder while `links.json` lists a sessions link for it, or `links.json` lists none while the account's `sessions` is a link. Do not read null as not shared |
 | `settings` | object | The display settings |
 | `settings.showFable` | boolean | The `menu.showFable` setting, false by default |
 | `settings.limitedAtPercent` | number | The `picker.limitedAtPercent` setting, 95 by default. A usage bar turns critical at it or at 95, whichever is lower |
+| `settings.maxReadingAgeMinutes` | number | The `picker.maxReadingAgeMinutes` setting, 15 by default. The menu marks a reading of another engine stale after this many minutes plus the engine's read interval, as a pick does |
 
 The `windows` list holds every window the last probe stored: `five_hour`, `seven_day`, the Fable
 window and up to 14 others. The Fable window is listed only while a probe has read it; the estimate that stands in for it is
@@ -616,34 +700,39 @@ line; a signed-out answer is a finished check and exits 0.
 
 `agent-balancer signin-noted <label> --ends-at <instant>` records `<instant>` as the notice key of
 the sign-in a notice was given for. `--ends-at` is required and takes an ISO 8601 instant in the
-form `status.json` writes. The command records exactly that instant, the key the notice was for
-and not the row's current one, rebuilds the status and prints `<label>: sign-in notice recorded
-for <yyyy-MM-dd>.` (UTC) on exit 0. It exits 1 with a plain line for a label no account holds, and
-with the usage line for a missing or unreadable `--ends-at`, and then changes nothing. It starts
-no `claude`, checks no sign-in and reads no credential, and it runs in a chat shell like `refresh`
-and `signin-check`, since it changes no consent or account setting. The menu app runs it after it
-posts a notice, so the app itself writes no file. A `login` account's rename carries the record to
-the new label; a change of its sign-in, or its removal, drops it.
+form `status.json` writes. The command records that instant, the key the notice was for and not the
+row's current one, and never lowers a later instant already stored for the label, unless the instant
+is the key of the sign-in the account has now. It rebuilds the status and prints `<label>: sign-in
+notice recorded for <yyyy-MM-dd>.` (UTC) on exit 0. It exits 1 with a plain line for a label no
+account holds, and with the usage line for a missing or unreadable `--ends-at`, and then changes
+nothing. It starts no `claude`, checks no sign-in and reads no credential, and it runs in a chat
+shell like `refresh` and `signin-check`, since it changes no consent or account setting. The menu
+app runs it after macOS takes a notice, so the app itself writes no file. A `login` account's rename
+carries the record to the new label; a change of its sign-in, or its removal, drops it.
 
 A sign-in's notice key is its `latestEndsAt`, or its `endsAt` when `latestEndsAt` is null: the
 date both of Claude Code's sources agree on, so a failed `--text` read does not repeat a notice
 and a new sign-in does. `notifiedEndsAt` holds the notice key of the sign-in the last notice was
 given for, or null when none was. The menu app posts a notice when `level` is `warning` or `error`
-and `notifiedEndsAt` differs from the row's notice key; a row with no end has no key and no notice.
+and `notifiedEndsAt` differs from the row's notice key; a row with no end has no key and no notice,
+and a row whose `state` is `ended` gets no notice.
 The app runs `signin-check` once a day, tries again after an hour when a check fails, and never
 runs one at the same time as its own refresh.
 
 A row's `login_expiring` warning, and the `login_expiring` event, follow `signIn.endsAt` and show
 while the level is `notice` or `warning`: "Login expires Dec 7." names the earliest end, even after
-that day has passed and before the later end. Once the later end has passed, the text is
+that day has passed and before the later end. With `endsSource` `auth-text` that is the day Claude
+Code prints, in every time zone; otherwise it is the local day. Once the later end has passed, the text is
 "Login ended Dec 7." with that date. A sign-in that Claude Code reports as ended or rejected shows
 its own error on the row instead. The event is written once for each earliest end day.
 
-`fiveHourSuggestion` is set when the account's stored readings span at least 7 days, none of them
-carried a 5-hour window, and its `noLimit` does not already list `five_hour`. Its `since` is the
+`fiveHourSuggestion` is set for a main account whose stored readings span at least 7 days, none of
+them carried a 5-hour window, and whose `noLimit` does not already list `five_hour`. A pool
+account has none: the tool decides it. Its `since` is the
 time of the first reading, and its `command` is
 `agent-balancer config set <label> no-limit five_hour`. Nothing sets the limit for the user: the
-text is advice, and a person who knows the plan has no 5-hour limit runs the command. Stored
+text is advice, and a person who knows the plan has no 5-hour limit runs the command. A new email or a new token drops the account's reading, and the seven days then
+start again from the first reading of the new sign-in. Stored
 readings are pruned to `history.retentionDays` at most once a day, so a short retention can keep the
 span under 7 days and the suggestion unset.
 
@@ -655,7 +744,8 @@ change the `fable` field.
 5-hour use is at or above it counts as limited. The menu turns a usage bar critical at it or at 95,
 whichever is lower, and warning from 80 below that, so a setting of 80 or less leaves no warning
 band. The Fable bar keeps its own look. A status without the field, or with a value outside 1 to
-100, reads as 95.
+100, reads as 95. A status without `settings.maxReadingAgeMinutes`, or with a value outside 1 to
+10080, reads as 15.
 
 ## What changed
 
@@ -683,11 +773,12 @@ version 1.4.0 or earlier hid behind an error can end with `recovered` alone: aft
 label's last event and `status --json` can disagree; either can be behind until the label's next
 event, and `pick` decides from live checks and, for a token account, from the probe rejection that
 `state/current.json` or `state/token-rejections.json` records. A rejection
-that only the second holds, as after a `refresh` the menu ended, shows in `status --json` only
-after the account's next probe. A `~/.agent-balancer/state/token-rejections.json` that cannot be
-read keeps every token account out of `pick`, as `login rejected`, and of `run`; `status --json`
-and the menu do not show it, and `agent-balancer status` and `agent-balancer doctor` name it with
-its fix. `history` gives the readings over time, for a chart
+that only the second holds, as after a `refresh` the menu ended or a clock set back, stays until
+a probe stores a reading newer than it or a new token or sign-in comes, and `status --json` shows
+that account's row as `login_rejected`. A `~/.agent-balancer/state/token-rejections.json` that
+cannot be read, or that a newer version wrote, keeps every token account out of `pick`, as
+`login rejected`, and of `run`; `status --json` (in `banner`), the menu, `agent-balancer status`
+and `agent-balancer doctor` name it with its fix, which drops that version's records. `history` gives the readings over time, for a chart
 or a burn-rate estimate. The fields of each answer that the schema documents are stable in
 version 1.
 
@@ -750,6 +841,7 @@ yourself:
 ```
 # Claude Code: run this line in your own terminal.
 claude mcp add --scope user agent-balancer -- /opt/homebrew/bin/agent-balancer mcp
+# A folder account keeps its own list: run the line once more for each, with CLAUDE_CONFIG_DIR='<its folder>' in front.
 
 # Codex: add these lines to ~/.codex/config.toml yourself.
 [mcp_servers.agent-balancer]
@@ -770,7 +862,8 @@ revision outside that list gets error -32022, "Unsupported protocol version", wi
 revisions and the `requested` one in its `data`. An unknown method gets -32601; an unknown tool,
 or an input the tool's schema does not allow, gets -32602; a line that is not JSON, or that nests
 arrays or objects more than 64 deep, gets -32700; and a line longer than 1048576 bytes, a batch or
-another message that is not one request object gets -32600.
+another message that is not one request object gets -32600. A response object from the client
+that carries an id is ignored without a reply.
 
 What the server writes is what the pick and the status rebuild write, under `~/.agent-balancer/`,
 as the commands write it: never a vendor home, a config file or another tool's settings.
@@ -781,24 +874,31 @@ as the commands write it: never a vendor home, a config file or another tool's s
 agent-balancer --version
 ```
 
-prints two lines: the release, such as `1.3.0`, then `interface 4`. The interface number names
+prints two lines: the release, such as `1.6.0`, then `interface 5`. The interface number names
 the commands, keys and options the tool answers. It rises when a release adds one that the menu
 app runs, and a later number keeps every call of an earlier one. A tool from before the number
 prints only the release and counts as interface 1. Interface 2 adds `signin-check`,
 `signin-noted` and `config set menu.showFable`. Interface 3 adds `pick --engine`, `pick --task`,
 `refresh --engine`, `config set task.<name>`, the `engines` and `tasks` keys of `status --json` and
 the `modelGroup` and `modelGroups` keys of its Antigravity rows. Interface 4 adds
-`share-sessions` and the `sessionsShared` key of `status --json`. The release alone cannot tell them
+`share-sessions` and the `sessionsShared` key of `status --json`. Interface 5 adds the `Plan digest:`
+line that `link --dry-run` prints, the `--plan-digest` option of `link`, and
+`config set <label> plan <plan>`. Interface 5 also carries, with no new number, the additive
+`noLimitDetected` and `noLimitDetectedSince` keys of `status --json`, the `detectNoLimit` key of
+`config.json` and `config set <label> no-limit auto`. A caller of 1.5.0 never sends `auto`, and
+1.5.0 keeps a key of `config.json` that it does not know, so the way back needs no step. The
+release alone cannot tell them
 apart: 1.3.0 rc1 and later builds of 1.3.0 all print `1.3.0`.
 
-The menu app asks the tool it found at launch and before each command it runs. When the tool speaks
+The menu app checks the tool it found at launch and before each command it runs, and asks it for
+its version once while the same file is at the path. When the tool speaks
 an older interface than the app, the menu and the App Settings window show one notice, the same in
 both: "The command line tool is out of date. Update it to use every feature:", then
-`brew upgrade agent-balancer` with a Copy button, then both versions, such as "Tool 1.3.0 (interface
-1), app 1.3.0 (interface 4).". The app does not run the calls that need the newer interface: the
-Fable meter setting, the daily sign-in check, the record of a sign-in notice, and Share sessions and
-Stop sharing in Manage accounts. Its other calls run
-as before. A tool at the app's interface or a later one is never told to update.
+`brew upgrade agent-balancer` with a Copy button, then both versions, such as "Tool 1.4.0 (interface
+3), app 1.5.0 (interface 4).". The app does not run the calls that need the newer interface: the
+Fable meter setting, the daily sign-in check, the record of a sign-in notice, Share sessions and
+Stop sharing in Manage accounts (interface 4), and Share settings, Review hooks, Accept hooks and
+Accept new plan in Manage accounts (interface 5). Its other calls run as before. A tool at the app's interface or a later one is never told to update.
 
 When a failed command answers with the tool's own usage text, a line that is its parser's
 `Usage: agent-balancer` line or that starts `Error: Usage:`, no screen shows that text. For a tool
@@ -815,22 +915,25 @@ tool printed it.
 
 A tool that gives no answer to `--version` within 2 seconds, an answer without a release on its
 first line, or a line that starts with `interface` and that the app cannot read as `interface` and
-a number, such as `interfaces 2`, is not judged, and its calls run. Such an answer keeps what the
-last one said while the same file is at the path.
+a number, such as `interfaces 2`, is not judged, and its calls run. Such an answer is not kept:
+the next command asks again. An answer that judged something stands while the same file is at the
+path, and a replaced file is asked again at the next command.
 
 ## Commands for people
 
 `run`, `uninstall`, `remove`, `login` and `link` are for a person in their own terminal. Inside a
-Claude Code chat shell each of them refuses before it starts a session or changes anything,
-and so does a form that changes nothing, such as `link --dry-run`. A caller
-applies the recipe from `pick` and does not use them. In a chat shell `run`
-writes nothing, starts nothing and prints the line to type in your own terminal,
-`agent-balancer run <label> -- <arguments>`, then exits 1. `uninstall` exits 0 once the removal
-is done or when there is nothing to remove, and 1 when it refuses, stops, is not confirmed, could
-not check or delete a token file or a temporary file that may hold a token, or leaves unopened an
-entry that may hold one: one named like a token file or a launch folder in other letter case, or a
-link, a file, another user's folder or an entry it cannot check where a label's launch folder
-belongs.
+Claude Code chat shell, each of them refuses before it starts a session or changes anything. Below a
+Claude Code, Codex or Antigravity program that the tool recognizes, `uninstall`, `remove`, `login`
+and `link` refuse too, but `run` does not look at the programs above it. A form that changes
+nothing, such as `link --dry-run`, refuses the same way. A caller applies the recipe from `pick` and
+does not use them, except `run <label> --report-limit` from a script's own terminal (see [Report a
+limit hit after a run](#report-a-limit-hit-after-a-run)). In a chat shell `run` writes nothing,
+starts nothing and prints the line to type in your own terminal, `agent-balancer run <label> --
+<arguments>`, then exits 1. `uninstall` exits 0 once the removal is done or when there is nothing to
+remove, and 1 when it refuses, stops, is not confirmed, could not check or delete a token file or a
+temporary file that may hold a token, or leaves unopened an entry that may hold one: one named like
+a token file or a launch folder in other letter case, or a link, a file, another user's folder or an
+entry it cannot check where a label's launch folder belongs.
 
 `run`, and `login` when it starts Claude Code or `codex login` for a folder account, start the
 program with your terminal attached. When standard input is a terminal and `agent-balancer` is its
@@ -838,10 +941,14 @@ foreground job, the program's process group becomes the terminal's foreground gr
 starts, so the program can set the terminal's mode and read keys, and Ctrl-C and Ctrl-\ reach the
 program, not `agent-balancer`. When the program ends, `agent-balancer` takes the terminal back
 before it prints or exits; an interrupt, terminate or hangup signal sent to `agent-balancer` itself
-takes the terminal back first, then ends it as before. With input from a pipe or a file, or with
-`agent-balancer` in the background, the start is as before. Ctrl-Z stops the program, not
-`agent-balancer`, so the shell does not get the terminal back until the program continues, for
-example after `kill -CONT` with its process id from another terminal, or ends.
+takes the terminal back first, then ends it as before. With no terminal, plain `run` ends on a
+terminate or hangup signal only after the program has ended, and the program does not receive the
+signal; with `--report-limit` both end at once. With input from a pipe or a file, or with
+`agent-balancer` in the background, the start is as before, except that a Ctrl-C or Ctrl-\ that
+reaches `agent-balancer` is sent on to the program, which `agent-balancer` goes on waiting for.
+Ctrl-Z stops the program, and `agent-balancer` stops with it when a shell that controls jobs is
+above it, so the shell gets the terminal back and typing fg goes on with the program. With no such
+shell, `agent-balancer` continues the program at once, so Ctrl-Z changes nothing.
 
 Before it starts Claude Code, `run` copies the folder's trust to the account, as `trust ensure` does
 (see [Copy a folder's trust](#copy-a-folders-trust)). No failure of the copy stops the start. When
@@ -849,10 +956,87 @@ standard output is a terminal, `run` first prints at most one line, with what it
 could not. Otherwise it adds nothing to the output of the session. When `run` refuses to start after
 the copy, its error ends with what the copy changed.
 
+### Report a limit hit after a run
+
+```
+agent-balancer run <label> --report-limit [-- <program arguments>]
+```
+
+starts the program as `run` does and waits for it. The recipe, the environment, the folder's trust,
+the lease and the terminal's hand-over are those of `run` without the option; its signals are not,
+see below. When the program has ended, `run` reads the account's usage once, through the source that
+its engine's entry in the engine table names: for a Claude Code account the plain probe, forced, for
+this one account and without the Fable probe, and for a Codex account the read that `run` makes
+after a Codex session. The reading, its event and the status are kept as after every read. A limit
+is hit by the rule that the status uses for `limited`, and for Codex also when the vendor says
+ordinary use is closed. Without the option `run` reads nothing and prints nothing more than before.
+
+Then `run` prints one line on standard error, after the last output of the program, and nothing on
+standard output, which belongs to the program. The line has one of three forms:
+
+```
+limit: hit <label> <window> resets <time> (program exit <status>)
+limit: none <label> (program exit <status>)
+limit: unknown <label> (program exit <status>): <reason>
+```
+
+For example, `limit: hit work five_hour resets 2026-12-22T18:00:00Z (program exit 1)`, `limit: none work (program exit 0)` and `limit: unknown work (program exit 0): the read failed`.
+
+- `<window>` is `five_hour` or `seven_day`, the window that is hit and resets later when both are,
+  or `usage` when the vendor says ordinary use is closed without naming a window.
+- `<time>` is the reset time in UTC, written `yyyy-MM-ddTHH:mm:ssZ`, or `unknown`.
+- `<status>` is the exit status of the program, or 128 plus the signal number when a signal ended
+  it, as `run` tells it without the option.
+- `<reason>` is one of `the read failed`, `the read timed out`, `the read was interrupted` and
+  `no reading was made`.
+
+The line holds the label, the window name, the time in UTC and the exit status, and no email, no
+text of the vendor and no path. It is the last line of standard error, so read the last line that
+begins `limit:`: the program may print one of that form itself.
+
+The exit status of `run --report-limit` is 75 when a limit is hit, whatever the exit status of the
+program was; the line holds that status. Otherwise it is the exit status of the program, as without the
+option. `unknown` never becomes `none` and keeps the exit status of the program. No other status of
+`run` or of `pick` means 75, which is `EX_TEMPFAIL` of sysexits. A program may also exit 75 by
+itself, so read the line and not the status alone.
+
+The read after the program ends has a deadline of its own, the probe timeout plus 5 seconds, which
+is 65 seconds by default and no more than one account's check takes in a refresh. When it passes,
+the line says `unknown` with `the read timed out`. A `claude` that is renewing its sign-in at the
+deadline gets up to 22 more seconds to save it, so the line can follow the deadline by that long.
+Ctrl-C during the read ends it at once with `the read was interrupted`. The program has no deadline.
+With `--report-limit` the program never outlives `agent-balancer`: the terminate or hangup signal sent
+to `agent-balancer` ends the program and the programs it started within 2 seconds, then ends
+`agent-balancer` as the signal does, with no line. Plain `run` does not end the program on that
+signal: it leaves the program to the terminal's own hangup.
+
+`run --report-limit` never restarts the task, never moves it to another account, never starts a
+second program, never reads a vendor's session, log or transcript file and never looks at the output of the
+program. It refuses with a plain text, starts nothing and exits 1 together with `--print-command`,
+which waits for nothing, and for an engine that is read only on a click, such as Antigravity. In a chat
+shell it keeps the rules of `run`: it prints the line to type, `agent-balancer run <label>
+--report-limit`, and exits 1.
+
 Applying a link change (`link`, `link --repair`, `link --accept-source-change`, `unlink`) also needs a
 person at an interactive terminal who types the label (or `accept`) back. Input from a pipe is
 refused before the prompt and nothing changes; `link --dry-run` needs no interactive terminal, but
 it still refuses inside a chat shell.
+
+`link <label>`, `link <label> --repair` and `link --accept-source-change`, with or without `--all`,
+print their plan with `--dry-run` and end it with the line `Plan digest: ` and 64 hexadecimal
+digits. The menu app applies that plan, from the Manage accounts window after the person confirmed
+the list and with no terminal, when it gives the digest back with `--plan-digest <digest>`. The tool
+works out the plan again under its lock, right before the change. It applies the plan only while the
+digest still stands for it, and for any difference it changes nothing and prints "The list changed
+after you saw it, so nothing was changed. Open it again." The digest covers the label, the account
+behind it, every link and target and the hooks, and not the time stamp of the settings file. `link
+<label>` uses the saved settings check and never opens the file, so a file written again since the
+list stops it until a reader saves a new check, which the window does right before it gives the
+digest back. The list names each hook by its event, its matcher and a short hash, never by its
+command. The option counts only when the menu app started the tool itself and no Claude Code, Codex
+or Antigravity program is above it. In a chat shell, and below a chat program, it is refused like
+every other form. In a terminal each command still asks for the typed answer, also when a digest is
+given, and `--yes` is no option.
 
 `share-sessions` is for a person too, in their own terminal or with Share sessions and Stop sharing
 in Manage accounts. A caller never runs it. It joins the chats of a Claude Code folder account to
@@ -926,3 +1110,15 @@ flag, `config set <label> ending-soon true` also clears its date, `config set <l
 clears both, and `ending-soon false` clears only the flag; each is one save. `add` refuses
 `--ends` together with `--ending-soon` and writes nothing. A config saved earlier with both keeps
 working, the date first, until the next change clears one.
+
+An account whose plan changes shows `plan_changed`, whose text names the commands for a person but no
+plan, and `pick` skips it until a person accepts the new plan in their own terminal with
+`config set <label> plan <plan>`, where `<plan>` is the row's `planTier`. When the check read no
+plan, the text names `config set <label> plan none` instead, which forgets the recorded plan so that
+the next check records one; it works only after a check that stored `plan_changed` and read no
+plan. While a probe's `check_failed` leaves `planTier` null,
+`config show --emails` still prints the plan that the last sign-in check saw. The command exits 1
+and changes nothing when that check saw another plan, no plan or another account, when the sign-in
+was rejected, or when the plan has not changed. On success it exits 0 and deletes the account's
+stored reading, so the next `pick` or `refresh` reads the account on its new plan. It names no plan
+in its output. It refuses inside a chat shell, and nothing accepts a plan by itself.

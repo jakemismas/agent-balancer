@@ -346,7 +346,7 @@ import Testing
     static func status(
         used: Double, five: Double = 20, reset: String = "2026-11-13T17:00:00Z",
         generated: String = "2026-11-09T21:11:00Z", age: Int = 120, inUse: Int = 0,
-        email: String = "lab@example.com"
+        email: String = "lab@example.com", fiveReset: String = "2026-11-09T23:00:00Z"
     ) -> String {
         """
         { "schemaVersion": 1, "generatedAt": "\(generated)", "banner": null,
@@ -355,7 +355,7 @@ import Testing
           "accounts": [
             { "label": "lab", "email": "\(email)", "role": "pool", "state": "ok",
               "weekly": { "usedPercent": \(used), "resetsAt": "\(reset)", "source": "probe" },
-              "fiveHour": { "usedPercent": \(five), "resetsAt": "2026-11-09T23:00:00Z" },
+              "fiveHour": { "usedPercent": \(five), "resetsAt": "\(fiveReset)" },
               "fable": { "usedPercent": 12.0, "resetsAt": "\(reset)", "source": "probe" },
               "readingsAge": \(age), "inUse": { "count": \(inUse), "sessions": [] } } ] }
         """
@@ -409,5 +409,26 @@ import Testing
             #expect(Self.change(before.row, same) == .none)
         }
         #expect(try Self.built(Self.status(used: 41, age: 8000)).row.dimmed)
+    }
+
+    /// A reset that only changes its words because the day turned keeps the row still: at local
+    /// midnight "5 hours resets Tue 12:30 AM" becomes "5 hours resets 12:30 AM". A reset that
+    /// moves to another time still counts, in the words or not.
+    @Test func aResetLineThatOnlyChangesBecauseTheDayTurnedIsNoChange() throws {
+        let reset = "2026-11-10T08:30:00Z"
+        // 11:50 PM and 12:10 AM in Los Angeles, either side of midnight.
+        let before = try Self.built(Self.status(used: 41, fiveReset: reset), minutesLater: 637)
+        let after = try Self.built(Self.status(used: 41, fiveReset: reset), minutesLater: 657)
+        #expect(RowValues.of(before.row)?.resetText?.contains("Tue 12:30 AM") == true)
+        #expect(RowValues.of(after.row)?.resetText?.contains("Tue") == false)
+        #expect(Self.change(before.row, after.row) == .none)
+        #expect(Self.change(after.row, before.row) == .none)
+        let moved = try Self.built(
+            Self.status(used: 41, fiveReset: "2026-11-10T08:45:00Z"), minutesLater: 657)
+        #expect(Self.change(after.row, moved.row) == RowChange(meters: [], reset: true))
+        // A reset that comes or goes is a change.
+        var bare = Self.base
+        bare[.fiveHour] = nil
+        #expect(Self.change(before.row, Self.row(bare, reset: nil)).reset)
     }
 }

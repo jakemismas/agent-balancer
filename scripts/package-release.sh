@@ -78,8 +78,8 @@ mkdir -p "$OUT"
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/ab-package.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 
-swift build -c release --product agent-balancer
-CLI_BIN="$(swift build -c release --product agent-balancer --show-bin-path)/agent-balancer"
+swift build -c release --force-resolved-versions --product agent-balancer
+CLI_BIN="$(swift build -c release --force-resolved-versions --product agent-balancer --show-bin-path)/agent-balancer"
 [ -x "$CLI_BIN" ] || die "no built binary at $CLI_BIN"
 # Only a debug build may hold what tests use to stand in for a person or for time. The strings go
 # into a file first, so a failed read stops the run.
@@ -95,10 +95,14 @@ APP="build/AgentBalancerBar.app"
 # The command line archive holds one folder, which Homebrew unpacks into its build folder.
 mkdir -p "$STAGE/$CLI_NAME/bin" "$STAGE/$CLI_NAME/skill"
 cp -f "$CLI_BIN" "$STAGE/$CLI_NAME/bin/agent-balancer"
+# Debug symbols name the builder's folders. Strip them, then sign again: a stripped program has no valid signature.
+strip -S "$STAGE/$CLI_NAME/bin/agent-balancer"
+codesign --force --sign - --timestamp=none "$STAGE/$CLI_NAME/bin/agent-balancer"
 cp -R skill/agent-balancer "$STAGE/$CLI_NAME/skill/agent-balancer"
-tar -czf "$OUT/$CLI_ARCHIVE" -C "$STAGE" "$CLI_NAME"
+# No extended attributes (they become ._ files for plain unzip and non-macOS tar) and a neutral owner.
+COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 --uname root --gname wheel -czf "$OUT/$CLI_ARCHIVE" -C "$STAGE" "$CLI_NAME"
 
-ditto -c -k --keepParent "$APP" "$OUT/$APP_ZIP"
+ditto -c -k --keepParent --norsrc --noextattr "$APP" "$OUT/$APP_ZIP"
 
 (cd "$OUT" && shasum -a 256 "$CLI_ARCHIVE" "$APP_ZIP" > SHA256SUMS)
 SHA="$(awk -v f="$CLI_ARCHIVE" '$2 == f { print $1 }' "$OUT/SHA256SUMS")"
@@ -117,7 +121,7 @@ sed -e "s|@OWNER@|$OWNER|g" \
 if grep -q '@[A-Z0-9]*@' "$OUT/agent-balancer.rb"; then die "the formula still holds a placeholder"; fi
 if command -v ruby >/dev/null 2>&1; then ruby -c "$OUT/agent-balancer.rb" >/dev/null; fi
 # The formula installs the prebuilt tool: no build step and no dependency that needs developer tools.
-if grep -nE 'swift|xcode|:build|system "' "$OUT/agent-balancer.rb" | grep -v '^[0-9]*: *#' | grep . >/dev/null; then
+if grep -nE 'swift|xcode|:build|system "' "$OUT/agent-balancer.rb" | grep -v '^[0-9]*: *#' | awk 'END { exit NR == 0 }'; then
   die "the formula builds from source or needs developer tools"
 fi
 
@@ -145,7 +149,7 @@ min="$(plutil -extract LSMinimumSystemVersion raw "$CHECK/app/AgentBalancerBar.a
 
 # The tool links only system libraries, so a Mac with no developer tools runs it.
 if otool -L "$CHECK/cli/$CLI_NAME/bin/agent-balancer" | tail -n +2 | awk '{ print $1 }' \
-  | grep -vE '^(/usr/lib/|/System/Library/)' | grep . >/dev/null; then
+  | grep -vE '^(/usr/lib/|/System/Library/)' | awk 'END { exit NR == 0 }'; then
   die "the packaged tool links a library outside /usr/lib and /System/Library"
 fi
 

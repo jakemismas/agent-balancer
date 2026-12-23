@@ -96,6 +96,42 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         }
     }
 
+    /// A binary that group can write is refused by `doctor`, with the `chmod` that fixes it.
+    @Test func doctorNamesAGroupWritableBinaryWithItsFix() throws {
+        let cli = try base.setUp()
+        defer { base.finish(cli) }
+        try link(cli)
+        let path = cli.home.appendingPathComponent(versions + "/2.1.0").path
+        #expect(try base.runTool("/bin/chmod", ["775", path]) == 0)
+        let doctor = try cli.run(["doctor"])
+        let said = text(doctor.stdout)
+        #expect(doctor.status == 1, "\(said)")
+        #expect(
+            said.contains("not writable by group or others. Run `chmod go-w ~/\(versions)/2.1.0`"))
+        // The refusal of `claude` is said once, not again as the check of each account.
+        #expect(
+            said.components(separatedBy: "not writable by group or others").count == 2, "\(said)")
+    }
+
+    /// A binary with no execute bit is refused by `doctor` and `run`, with the `chmod` that fixes it.
+    @Test func doctorAndRunNameTheFixForABinaryThatIsNotExecutable() throws {
+        let cli = try base.setUp()
+        defer { base.finish(cli) }
+        try link(cli)
+        let path = cli.home.appendingPathComponent(versions + "/2.1.0").path
+        #expect(try base.runTool("/bin/chmod", ["644", path]) == 0)
+        let fix = "Run `chmod u+x ~/\(versions)/2.1.0` in Terminal."
+        let doctor = try cli.run(["doctor"])
+        let said = text(doctor.stdout)
+        #expect(doctor.status == 1, "\(said)")
+        #expect(said.contains("or others. \(fix)"), "\(said)")
+        let run = try cli.run(["run", "main"])
+        #expect(text(run.stderr).contains("or others. \(fix)"), "\(text(run.stderr))")
+        #expect(try base.runTool("/bin/chmod", ["664", path]) == 0)
+        let both = text(try cli.run(["doctor"]).stdout)
+        #expect(both.contains("chmod go-w") && both.contains("chmod u+x"), "\(both)")
+    }
+
     /// A home with the fake linked into `versions` and one token account, whose token file holds
     /// a value the token check takes.
     func tokenHome() throws -> CLIHome {
@@ -137,7 +173,8 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         return [
             (
                 versions + "/2.1.0", ["775"],
-                "Refused ~/.local/bin/claude: it must be an executable owned by you or root and not writable by others."
+                "Refused ~/.local/bin/claude: it must be an executable owned by you or root and not writable by group or others. "
+                    + run("chmod go-w \(target)")
             ),
             (
                 versions + "/2.1.0", ["+a", "everyone allow write"],
@@ -310,7 +347,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
             #expect(run.status == 1)
             #expect(
                 text(run.stderr)
-                    == "Error: The claude program was not found in ~/.local/bin, /opt/homebrew/bin or /usr/local/bin.\n"
+                    == "Error: The claude program was not found in ~/.local/bin, /opt/homebrew/bin or /usr/local/bin. Install Claude Code, or link it into ~/.local/bin, then run this command again.\n"
             )
             #expect(run.stdout.isEmpty)
             #expect(launchFiles(cli) == files)

@@ -13,7 +13,7 @@ import Testing
             case none
             /// Moves a valid config.json into place, as an `init` that ends during the run.
             case setUp
-            /// Sleeps past any refresh timeout a test sets.
+            /// Sleeps 30 seconds before it prints or exits, past the refresh timeouts the tests set.
             case hang
             /// Once config.json is there, waits for `release()` and then succeeds.
             case holdOnceSetUp
@@ -62,6 +62,9 @@ import Testing
                 #!/bin/sh
                 echo "$*" >> "\(log.path)"
                 env | cut -d= -f1 | sort > "\(home.path)/env-names.txt"
+                if [ "$1" = "config" ] && [ -f '\(home.path)/onconfig' ]; then
+                  cp '\(home.path)/onconfig' '\(root)/state/status.json'
+                fi
                 if [ "$1" = "signin-noted" ]; then
                   n=0
                   while [ -f '\(home.path)/notedhold' ] && [ ! -f '\(home.path)/notedgo' ] && [ $n -lt \(Self.holdSteps) ]; do
@@ -84,6 +87,10 @@ import Testing
                     echo "check failed" >&2
                     exit 1
                   fi
+                fi
+                if [ "$1" = "status" ] && [ -f '\(home.path)/statusfail' ]; then
+                  echo "Error: ~/.agent-balancer/config.json is not valid JSON. Fix the file. \(Messages.configBackupAdvice)" >&2
+                  exit 1
                 fi
                 if [ "$1" = "refresh" ]; then
                   n=0
@@ -126,7 +133,7 @@ import Testing
             try writer.put(data ?? JSONEncoder().encode(registered), folders: [], name: name)
         }
 
-        /// The two files `init` leaves.
+        /// The config and status files `init` leaves, without the `state/current.json` it also writes.
         func writeConfigAndStatus() throws {
             try writeConfig()
             try writeStatus(generatedAt: Date())
@@ -140,6 +147,12 @@ import Testing
             } else {
                 try? FileManager.default.removeItem(at: flag)
             }
+        }
+
+        /// Puts `text` in place of the status file when the tool runs a `config` command, as the
+        /// tool's own rebuild does.
+        func rebuildOnConfig(_ text: String) throws {
+            try Data(text.utf8).write(to: home.appendingPathComponent("onconfig"))
         }
 
         /// Makes `signin-check` exit 1, or succeed again.
@@ -178,6 +191,9 @@ import Testing
 
         func releaseCheck() throws { try flag("checkgo", true) }
 
+        /// Makes `status --cached` exit 1 with the tool's line for a config that cannot be read.
+        func statusFails(_ fails: Bool) throws { try flag("statusfail", fails) }
+
         private func flag(_ name: String, _ on: Bool) throws {
             let url = home.appendingPathComponent(name)
             if on {
@@ -191,14 +207,14 @@ import Testing
             try Data().write(to: home.appendingPathComponent("go"))
         }
 
-        func writeStatus(generatedAt: Date) throws {
+        func writeStatus(generatedAt: Date, used: Int = 10) throws {
             let writer = NoFollowWriter(root: context.dataRoot)
             let stamp = ISO8601DateFormatter().string(from: generatedAt)
             let text = """
                 { "schemaVersion": 1, "generatedAt": "\(stamp)", "banner": null,
                   "next": { "all": { "label": null, "reason": "r" }, "fable": { "label": null, "reason": "r" } },
                   "accounts": [ { "label": "main", "role": "main", "state": "ok",
-                    "weekly": { "usedPercent": 10, "resetsAt": "2030-01-01T00:00:00Z", "source": "probe" } } ] }
+                    "weekly": { "usedPercent": \(used), "resetsAt": "2030-01-01T00:00:00Z", "source": "probe" } } ] }
                 """
             try writer.put(Data(text.utf8), folders: ["state"], name: "status.json")
         }
@@ -269,6 +285,89 @@ import Testing
         }
         controller.stop()
         #expect(saw)
+    }
+
+    @Test @MainActor func aBrokenConfigShowsTheToolsLineAsTheBanner() async throws {
+        let fake = try Fake()
+        try fake.writeConfigAndStatus()
+        try fake.statusFails(true)
+        try fake.writeConfig(Data("{".utf8))
+        var timing = MenuTiming()
+        timing.statusPollSeconds = 0.05
+        timing.refreshSecondsOverride = 3600
+        let controller = MenuController(context: fake.context, runner: fake.runner, timing: timing)
+        defer { controller.stop() }
+        func accounts() -> AccountsScreen? {
+            if case .accounts(let a) = controller.screen { return a }
+            return nil
+        }
+        controller.start()
+        let shown = await Self.waitFor(MainActorWait.ceiling) {
+            accounts()?.banner?.text
+                == "Error: ~/.agent-balancer/config.json is not valid JSON. Fix the file. \(Messages.configBackupAdvice)"
+        }
+        #expect(shown)
+        #expect(accounts()?.rows.count == 1)
+        #expect(accounts()?.banner?.command == nil)
+        #expect(accounts()?.next == nil)
+        // The config loads again while the poll still fails: the banner goes.
+        try fake.writeConfig()
+        let gone = await Self.waitFor(MainActorWait.ceiling) {
+            accounts() != nil && accounts()?.banner == nil
+        }
+        #expect(gone)
+        #expect(fake.calls().contains("status --cached"))
+    }
+
+    @Test @MainActor func aToolThatGoesAndComesBackKeepsTheRowsAndMovesTheBanner() throws {
+        let fake = try Fake()
+        try fake.writeConfigAndStatus()
+        let controller = MenuController(context: fake.context, runner: fake.runner)
+        func accounts() -> AccountsScreen? {
+            if case .accounts(let a) = controller.screen { return a }
+            return nil
+        }
+        #expect(accounts()?.banner == nil)
+        let away = fake.tool.appendingPathExtension("away")
+        try FileManager.default.moveItem(at: fake.tool, to: away)
+        controller.reload()
+        #expect(accounts()?.rows.count == 1)
+        #expect(accounts()?.banner?.text == "agent-balancer not found.")
+        try FileManager.default.moveItem(at: away, to: fake.tool)
+        controller.reload()
+        #expect(accounts()?.rows.count == 1)
+        #expect(accounts()?.banner == nil)
+    }
+
+    @Test @MainActor func theMenuAndManageAccountsAgreeWhetherTheToolIsPresent() throws {
+        /// What each says now: the menu's banner over its rows and the window's off line.
+        func says(_ fake: Fake, _ runner: CLIRunner) -> (menu: String?, manage: String?) {
+            let controller = MenuController(context: fake.context, runner: runner)
+            let window = ManageViewModel(context: fake.context, runner: runner)
+            guard case .accounts(let screen) = controller.screen else { return (nil, nil) }
+            return (screen.banner?.text, window.offReason)
+        }
+        // Present: neither says anything.
+        let fake = try Fake()
+        try fake.writeConfigAndStatus()
+        var shown = says(fake, fake.runner)
+        #expect(shown.menu == nil && shown.manage == nil)
+        // Missing, then back again, with the same status file and its rows.
+        let away = fake.tool.appendingPathExtension("away")
+        try FileManager.default.moveItem(at: fake.tool, to: away)
+        shown = says(fake, fake.runner)
+        #expect(shown.menu == "agent-balancer not found.")
+        #expect(shown.manage == "Management is off: agent-balancer was not found.")
+        try FileManager.default.moveItem(at: away, to: fake.tool)
+        shown = says(fake, fake.runner)
+        #expect(shown.menu == nil && shown.manage == nil)
+        // Refused: both carry the tool's refusal in the same words.
+        let refusedFake = try Fake(mode: 0o777)
+        try refusedFake.writeConfigAndStatus()
+        shown = says(refusedFake, refusedFake.runner)
+        let refusal = try #require(shown.menu)
+        #expect(refusal.hasPrefix("Refused"))
+        #expect(shown.manage == "Management is off: " + refusal)
     }
 
     @Test @MainActor func refreshNowShowsProgressThenTheRebuiltStatus() async throws {
@@ -396,6 +495,9 @@ import Testing
         try fake.writeConfig()
         controller.reload()
         #expect(controller.refreshState == .idle)
+        // A refresh started from the clear would run in a task, so the main actor gets turns.
+        for _ in 0..<100 { await Task.yield() }
+        #expect(controller.refreshState == .idle)
         #expect(fake.calls() == ["refresh"])
     }
 
@@ -409,6 +511,64 @@ import Testing
         try fake.writeConfig()
         controller.reload()
         #expect(controller.refreshState == .idle)
+    }
+
+    /// A `config.json` that is JSON but fails the schema or a value check does not clear the
+    /// setup failure, so the clear uses the tool's own load.
+    @Test(arguments: [
+        #"{"schemaVersion": 999, "accounts": []}"#,
+        #"{"schemaVersion": 1, "accounts": [{"label": "bad label", "kind": "login", "role": "main"}]}"#,
+        #"{"refresh": {"backgroundMinutes": "often"}}"#,
+    ]) @MainActor func aSetupFailureStaysWhileTheConfigIsJSONThatDoesNotLoad(
+        text: String
+    ) async throws {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.setupError)
+        let controller = MenuController(context: fake.context, runner: fake.runner)
+        await controller.refreshNow()
+        try fake.writeConfig(Data(text.utf8))
+        #expect((try? ConfigStore(context: fake.context).load()) == nil)
+        controller.reload()
+        #expect(controller.refreshState == .failed(Self.setupError))
+    }
+
+    /// The setup mark is reset when a refresh starts: a later refresh that times out stays failed
+    /// once the config loads, since it did not fail for want of setup.
+    @Test @MainActor func aRefreshThatStartsAfterASetupFailureResetsTheSetupMark() async throws {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.setupError)
+        var timing = MenuTiming()
+        timing.refreshTimeoutSeconds = 1
+        let controller = MenuController(context: fake.context, runner: fake.runner, timing: timing)
+        await controller.refreshNow()
+        #expect(controller.refreshState == .failed(Self.setupError))
+        try fake.writeConfig(Data("{".utf8))
+        try fake.holdRefresh()
+        await controller.refreshNow()
+        #expect(controller.refreshState == .failed("Refresh timed out."))
+        try fake.writeConfig()
+        controller.reload()
+        #expect(controller.refreshState == .failed("Refresh timed out."))
+    }
+
+    /// The screen's stale bound is two intervals of the `config.json` the reload reads, and a new
+    /// interval in the file reaches the next reload.
+    @Test @MainActor func aReloadGivesTheScreenTheIntervalTheConfigSets() async throws {
+        let fake = try Fake()
+        let clock = StepClock(Self.failedStart)
+        try fake.writeConfig(minutes: 10)
+        try fake.writeStatus(
+            generatedAt: clock.now, rows: [.init(age: 25 * 60)])
+        let controller = Self.controller(fake, clock)
+        func dimmed() -> Bool? {
+            guard case .accounts(let a) = controller.screen else { return nil }
+            return a.rows.first?.dimmed
+        }
+        #expect(dimmed() == true)
+        try fake.writeConfig(minutes: 60)
+        controller.reload()
+        #expect(dimmed() == false)
+        try fake.writeConfig(minutes: 10)
+        controller.reload()
+        #expect(dimmed() == true)
     }
 
     @Test @MainActor func aToolNotFoundBeforeSetupStaysOnceAValidConfigIsThere() async throws {
@@ -519,6 +679,29 @@ import Testing
         #expect(controller.refreshState == .idle)
     }
 
+    @Test @MainActor func aReadDuringAnEngineClickAfterASetupFailureAndInitKeepsItRunning()
+        async throws
+    {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.setupError)
+        var timing = MenuTiming()
+        timing.refreshTimeoutSeconds = MainActorWait.ceiling
+        let controller = MenuController(context: fake.context, runner: fake.runner, timing: timing)
+        await controller.refreshNow()
+        #expect(controller.refreshState == .failed(Self.setupError))
+        try fake.writeConfig()
+        try fake.refreshSucceeds(held: true)
+        let task = Task { await controller.refreshEngine(Engine.antigravity) }
+        let running = await Self.waitFor(MainActorWait.ceiling) {
+            controller.refreshState == .running
+        }
+        controller.reload()
+        #expect(running)
+        #expect(controller.refreshState == .running)
+        try fake.releaseRefresh()
+        await task.value
+        #expect(controller.refreshState == .idle)
+    }
+
     @Test @MainActor func aStatusFileChangeAndAReloadNotifyAnObserverOfTheScreen() throws {
         let fake = try Fake()
         try fake.writeConfig()
@@ -593,6 +776,99 @@ import Testing
         await controller.refreshEngine(Engine.antigravity)
         #expect(fake.calls().filter { $0 == "refresh --engine antigravity" }.count == 1)
         #expect(controller.refreshState == .idle)
+    }
+
+    /// A click on an engine's refresh button during a running refresh waits for it and then runs;
+    /// clicks on one engine that pile up make one run.
+    @Test @MainActor func anEngineClickDuringARefreshWaitsAndRunsOnce() async throws {
+        let fake = try Fake()
+        try fake.writeConfig()
+        try fake.holdRefresh()
+        let controller = MenuController(context: fake.context, runner: fake.runner)
+        let full = Task { await controller.refreshNow() }
+        _ = await Self.waitFor(MainActorWait.ceiling) { controller.refreshState == .running }
+        let clicks = [
+            Task { await controller.refreshEngine(Engine.antigravity) },
+            Task { await controller.refreshEngine(Engine.antigravity) },
+        ]
+        _ = await Task { controller.refreshState }.value
+        try fake.releaseRefresh()
+        await full.value
+        for click in clicks { await click.value }
+        #expect(
+            fake.calls() == ["refresh", "refresh --engine antigravity"], "\(fake.calls())")
+        #expect(controller.refreshState == .idle)
+    }
+
+    /// An engine's success is no success of the full refresh: a failed refresh keeps its line and
+    /// its time, and the next full refresh clears it.
+    @Test @MainActor func anEngineSuccessKeepsTheFailureOfAFullRefresh() async throws {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.probeError)
+        try fake.writeConfig()
+        let clock = StepClock(Self.failedStart)
+        try fake.writeStatus(generatedAt: clock.now)
+        let controller = Self.controller(fake, clock)
+        await controller.refreshNow()
+        #expect(controller.refreshState == .failed(Self.probeError))
+        try fake.refreshSucceeds()
+        clock.now += 3 * 60
+        await controller.refreshEngine(Engine.antigravity)
+        #expect(fake.calls().last == "refresh --engine antigravity")
+        #expect(controller.refreshState == .failed(Self.probeError))
+        try fake.writeStatus(generatedAt: clock.now)
+        controller.reload()
+        #expect(Self.title(controller) == "Refresh failed 3 min ago")
+        await controller.refreshNow()
+        #expect(controller.refreshState == .idle)
+        #expect(Self.title(controller) == "Updated just now")
+    }
+
+    /// The click that worked puts the older failure back, and says that it did, so the app can
+    /// announce an update and not a failure.
+    @Test @MainActor func anEngineSuccessThatKeepsAFailureSaysSo() async throws {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.probeError)
+        try fake.writeConfig()
+        let clock = StepClock(Self.failedStart)
+        try fake.writeStatus(generatedAt: clock.now)
+        let controller = Self.controller(fake, clock)
+        await controller.refreshNow()
+        #expect(controller.refreshKeptFailure == false)
+        try fake.refreshSucceeds()
+        await controller.refreshEngine(Engine.antigravity)
+        #expect(controller.refreshState == .failed(Self.probeError))
+        #expect(controller.refreshKeptFailure == true)
+        await controller.refreshNow()
+        #expect(controller.refreshState == .idle)
+        #expect(controller.refreshKeptFailure == false)
+    }
+
+    /// A later click on the engine that worked ends the failure of the click before it, since
+    /// only the failure of a full refresh stays.
+    @Test @MainActor func anEngineSuccessEndsTheFailureOfAnEarlierEngineClick() async throws {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.probeError)
+        try fake.writeConfig()
+        let clock = StepClock(Self.failedStart)
+        try fake.writeStatus(generatedAt: clock.now)
+        let controller = Self.controller(fake, clock)
+        await controller.refreshEngine(Engine.antigravity)
+        #expect(controller.refreshState == .failed(Self.probeError))
+        try fake.refreshSucceeds()
+        clock.now += 3 * 60
+        await controller.refreshEngine(Engine.antigravity)
+        #expect(controller.refreshState == .idle)
+        #expect(controller.refreshKeptFailure == false)
+        try fake.writeStatus(generatedAt: clock.now)
+        controller.reload()
+        #expect(Self.title(controller) == "Updated just now")
+    }
+
+    /// An engine call that fails shows its own failure, as a full refresh does.
+    @Test @MainActor func anEngineFailureShowsItsOwnLine() async throws {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.probeError)
+        try fake.writeConfig()
+        let controller = MenuController(context: fake.context, runner: fake.runner)
+        await controller.refreshEngine(Engine.antigravity)
+        #expect(controller.refreshState == .failed(Self.probeError))
     }
 
     @Test func toolIsRefusedWhenWritableByOthers() throws {
@@ -774,10 +1050,10 @@ import Testing
             })
         let refresh = Task { await controller.refreshNow() }
         // The main actor runs jobs in the order they were queued, so the refresh waits by now.
-        let waiting = await Task { controller.refreshState != .running }.value
+        let waiting = await Task { controller.refreshState == .running }.value
         #expect(waiting)
         controller.reload()
-        #expect(controller.refreshState == .failed(Self.probeError))
+        #expect(controller.refreshState == .running)
         #expect(Self.title(controller) == "Refresh failed just now")
         clock.now += 2 * 60
         try fake.writeStatus(generatedAt: clock.now)
@@ -789,6 +1065,49 @@ import Testing
         #expect(fake.calls() == ["refresh", "signin-check", "signin-check-done", "refresh"])
         #expect(controller.refreshState == .failed(Self.probeError))
         #expect(Self.title(controller) == "Refresh failed just now")
+    }
+
+    /// A refresh that waited for a check ends in the same state as one that did not: the rebuilt
+    /// status, the tool's error text, or the timeout text.
+    @Test(arguments: [0, 1, 2]) @MainActor func aRefreshThatWaitedEndsInTheStatesOfOneThatDidNot(
+        kind: Int
+    ) async throws {
+        func run(waiting: Bool) async throws -> RefreshState {
+            let fake =
+                switch kind {
+                case 0: try Fake()
+                case 1: try Fake(refreshExit: 1, refreshError: Self.probeError)
+                default: try Fake(first: .hang)
+                }
+            try fake.writeConfig()
+            try fake.writeStatus(generatedAt: Date())
+            var timing = MenuTiming()
+            timing.refreshTimeoutSeconds = 1
+            let controller = MenuController(
+                context: fake.context, runner: fake.runner, timing: timing)
+            guard waiting else {
+                await controller.refreshNow()
+                return controller.refreshState
+            }
+            try fake.holdCheck(true)
+            let check = Task { await controller.checkSignInsIfDue() }
+            #expect(
+                await Self.waitFor(MainActorWait.ceiling) { fake.calls() == ["signin-check"] })
+            let refresh = Task { await controller.refreshNow() }
+            #expect(await Task { controller.refreshState == .running }.value)
+            try fake.releaseCheck()
+            await check.value
+            await refresh.value
+            return controller.refreshState
+        }
+        let direct = try await run(waiting: false)
+        let waited = try await run(waiting: true)
+        #expect(direct == waited, "\(direct) \(waited)")
+        switch kind {
+        case 0: #expect(waited == .idle)
+        case 1: #expect(waited == .failed(Self.probeError))
+        default: #expect(waited == .failed("Refresh timed out."))
+        }
     }
 
     /// The failure time is when the refresh ended, so a refresh that runs for minutes before it

@@ -55,21 +55,47 @@ public enum ConsentCaller {
     private static func pass(
         from start: pid_t, parent: (pid_t) -> pid_t?, file: (pid_t) -> String?
     ) -> [String]? {
+        let walk = climb(from: start, parent: parent, file: file)
+        return walk.whole ? walk.found : nil
+    }
+
+    /// One walk up from `start`: the programs seen, and whether it reached the top. A parent that
+    /// cannot be read ends the walk with what it saw so far.
+    private static func climb(
+        from start: pid_t, parent: (pid_t) -> pid_t?, file: (pid_t) -> String?
+    ) -> (found: [String], whole: Bool) {
         var found: [String] = []
         var child = start
         for _ in 0..<64 {
-            guard let above = parent(child) else { return nil }
-            if above <= 1 { return found }
+            guard let above = parent(child) else { return (found, false) }
+            if above <= 1 { return (found, true) }
             // Read again: once a parent ends, its id may name another program.
-            guard let path = file(above), parent(child) == above else { return nil }
+            guard let path = file(above), parent(child) == above else { return (found, false) }
             #if DEBUG
                 // A test gives the same answer whether a chat or a person started the test run.
-                if path.hasSuffix("/swiftpm-testing-helper") { return found }
+                if path.hasSuffix("/swiftpm-testing-helper") { return (found, true) }
             #endif
             found.append(path)
             child = above
         }
-        return nil
+        return (found, false)
+    }
+
+    /// How many programs above `start` are `agent-balancer`, by the last part of the program's
+    /// path, so a copy kept elsewhere counts too. It never fails: when a parent cannot be read it
+    /// counts what the best of three walks saw.
+    static func agentBalancersAbove(
+        of start: pid_t = getpid(), parent: (pid_t) -> pid_t? = parentId,
+        file: (pid_t) -> String? = programFile
+    ) -> Int {
+        var most = 0
+        for _ in 0..<3 {
+            let walk = climb(from: start, parent: parent, file: file)
+            let ours = walk.found.filter { $0.split(separator: "/").last == "agent-balancer" }
+            most = max(most, ours.count)
+            if walk.whole { break }
+        }
+        return most
     }
 
     /// Whether the program file at `path` is one of an engine's command line tool or desktop app.

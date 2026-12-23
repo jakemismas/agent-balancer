@@ -557,3 +557,41 @@ import Testing
                 == [Messages.doctorFileProblem(place, .shared)])
     }
 }
+
+/// A log file that refuses the user is named, not the folder that holds it.
+extension LogRotationTests {
+    @Test(arguments: ["mode", "flag"])
+    func aLogFileThatRefusesTheAppendIsNamedAndTheFolderIsNot(how: String) throws {
+        let t = try TestHome()
+        try writer(t).append(
+            Data("first\n".utf8), folders: Layout.logsFolders, name: Layout.logName)
+        let live = url(t, Layout.logsFolders, Layout.logName)
+        let command =
+            how == "mode"
+            ? ["/bin/chmod", "0400", live.path] : ["/usr/bin/chflags", "uchg", live.path]
+        let undo =
+            how == "mode"
+            ? ["/bin/chmod", "0600", live.path] : ["/usr/bin/chflags", "nouchg", live.path]
+        func run(_ words: [String]) throws {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: words[0])
+            task.arguments = Array(words.dropFirst())
+            try task.run()
+            task.waitUntilExit()
+            #expect(task.terminationStatus == 0)
+        }
+        try run(command)
+        defer { try? run(undo) }
+        var said = ""
+        do {
+            try writer(t).append(
+                Data("second\n".utf8), folders: Layout.logsFolders, name: Layout.logName)
+        } catch {
+            said = (error as? ToolError)?.message ?? "\(error)"
+        }
+        #expect(said.contains("Could not write \(Layout.logName)."), "\(said)")
+        #expect(said.contains("\(Layout.logName)`"), "\(said)")
+        #expect(!said.contains("make and delete what it writes in it"), "\(said)")
+        #expect(!said.contains("chmod 700"), "\(said)")
+    }
+}

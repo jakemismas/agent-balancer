@@ -107,4 +107,69 @@ extension ManageViewModelTests {
         vm.windowOpened()
         #expect(vm.endsDate == "2027-03-01")
     }
+
+    @Test @MainActor func aStepToALaterDayMovesTheOfferedDateAndAPastDayNeverDoes() async throws {
+        let fake = try Fake()
+        let clock = SteppingClock(Self.now)
+        let vm = Self.steppingModel(fake, clock)
+        let today = vm.endsDate
+        vm.stepEndDate(label: "tok-ok", to: "2027-03-01")
+        #expect(vm.endsDate == "2027-03-01")
+        vm.stepEndDate(label: "tok-ok", to: "2025-03-01")
+        #expect(vm.endsDate == "2027-03-01")
+        vm.endsDate = today
+        // A past day typed, then On: nobody typed today, so nothing is saved.
+        vm.stepEndDate(label: "tok-ok", to: "2025-03-01")
+        #expect(vm.endsDate == today)
+        await vm.changeEnds(label: "tok-ok", to: .on("2025-03-01"))
+        #expect(fake.calls().isEmpty)
+    }
+
+    @Test @MainActor func anAddSheetOpenOverMidnightOffersTodayAndAChosenDayStays() async throws {
+        let fake = try Fake()
+        let clock = SteppingClock(Self.now)
+        let vm = Self.steppingModel(fake, clock)
+        vm.openAdd()
+        vm.add?.kind = Kind.token
+        vm.add?.label = "spare"
+        let opened = try #require(vm.add).endDate
+        clock.advance(days: 1)
+        let today = ManageFormat.isoDay(clock.now)
+        #expect(today > opened)
+        vm.reload()
+        let offered = try #require(vm.add).endDate
+        #expect(offered == today)
+        vm.add?.end = .on(offered)
+        #expect(vm.add.flatMap { vm.addProblem($0) } == nil)
+        await vm.submitAdd()
+        #expect(fake.calls() == ["add spare --ends \(today)"])
+        // A day that was picked is not moved on.
+        vm.openAdd()
+        vm.add?.kind = Kind.token
+        vm.add?.label = "spare-b"
+        vm.add?.endDate = "2027-03-01"
+        clock.advance(days: 1)
+        vm.reload()
+        #expect(vm.add?.endDate == "2027-03-01")
+        // A past day that was typed is kept, and the sheet says why it refuses it.
+        vm.add?.endDate = "2020-01-01"
+        vm.add?.end = .on("2020-01-01")
+        vm.reload()
+        #expect(vm.add?.endDate == "2020-01-01")
+        #expect(vm.add.flatMap { vm.addProblem($0) } == "Pick today or a later day.")
+    }
+
+    @Test @MainActor func aPastDayHeldByAnEditIsExplainedAndTheStoredDayIsNot() async throws {
+        let fake = try Fake()
+        let vm = Self.steppingModel(fake, SteppingClock(Self.now))
+        vm.select("tok-ok")
+        vm.stepEndDate(label: "tok-ok", to: "2025-03-01")
+        #expect(vm.panel?.ends == .on("2025-03-01"))
+        #expect(vm.panel?.endDateNote == "Pick today or a later day.")
+        vm.stepEndDate(label: "tok-ok", to: "2027-03-01")
+        #expect(vm.panel?.endDateNote == nil)
+        await vm.finishEndDate()
+        vm.select("tok-date")
+        #expect(vm.panel?.endDateNote == nil)
+    }
 }

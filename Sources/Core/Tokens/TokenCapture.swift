@@ -17,6 +17,9 @@ public enum TokenCapture {
     static let setupTokenTimeout: TimeInterval = 300
     static let minimumLength = 50
     static let maximumLength = 400
+    /// A real setup-token has 108 characters. The paste form asks for more than the 80 that one
+    /// line of a narrow window holds, so a token cut at a line break is never saved.
+    static let pastedMinimumLength = 100
 
     private static let tokenPattern = try? NSRegularExpression(
         pattern: "sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]+")
@@ -71,6 +74,7 @@ public enum TokenCapture {
         announce: () -> Void
     ) throws -> Result {
         try ready()
+        let key = Self.accountKey(context: context, label: label)
         announce()
         var found: String?
         let output = try runner.runSetupToken(timeout: setupTokenTimeout) { raw in
@@ -85,7 +89,13 @@ public enum TokenCapture {
                 "No token was found in the output of `claude setup-token`. Run `agent-balancer login \(label) --paste` instead."
             )
         }
-        return try store(context: context, label: label, token: token)
+        return try store(context: context, label: label, token: token, accountKey: key)
+    }
+
+    /// The key of the account the label stands for when the sign-in starts, so a save can tell
+    /// that a `remove` and an `add` gave the label to another account meanwhile.
+    private static func accountKey(context: ToolContext, label: String) -> String? {
+        (try? ConfigStore(context: context).load())?.account(label)?.accountKey
     }
 
     /// The fallback form: reads one line from standard input, with echo off on a terminal, and
@@ -109,6 +119,7 @@ public enum TokenCapture {
         context: ToolContext, label: String, terminal: PasteTerminal, ready: () throws -> Void
     ) throws -> Result {
         try ready()
+        let key = Self.accountKey(context: context, label: label)
         let line = try readHidden(prompt: "Paste the token, then press Enter: ", terminal: terminal)
         let token = (line ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard hasTokenShape(token) else {
@@ -116,16 +127,25 @@ public enum TokenCapture {
                 "That is not shaped like a setup-token from `claude setup-token`. Nothing was saved."
             )
         }
-        return try store(context: context, label: label, token: token)
+        guard token.count >= pastedMinimumLength else {
+            throw ToolError(
+                "This looks like part of a token. A narrow window prints it on two lines: make the window wider, run `claude setup-token` again and copy it as one line. Nothing was saved."
+            )
+        }
+        return try store(context: context, label: label, token: token, accountKey: key)
     }
 
-    private static func store(context: ToolContext, label: String, token: String) throws -> Result {
+    private static func store(
+        context: ToolContext, label: String, token: String, accountKey: String?
+    ) throws -> Result {
         let installed: TokenAccounts.Installed
         do {
             installed = try TokenAccounts.install(
-                context: context, label: label, token: token, requireAccount: true)
+                context: context, label: label, token: token, requireAccount: true,
+                accountKey: accountKey)
         } catch let error as ToolError
             where error.message != Messages.accountGoneTokenNotSaved(label)
+            && error.message != Messages.accountChangedTokenNotSaved(label)
         {
             // The checks before the sign-in passed, so the token is lost to a later change.
             throw ToolError(error.message + " " + Messages.tokenNotSaved(label), code: error.code)
@@ -182,6 +202,10 @@ struct PasteTerminal: Sendable {
             restore: { saved in
                 var settings = saved
                 tcsetattr(STDIN_FILENO, TCSANOW, &settings)
+                // Drops what is still unread, so the rest of a cut token never reaches the shell.
+                // TCSAFLUSH would also wait for all output to be sent, which a terminal that is
+                // not read keeps from ever finishing.
+                tcflush(STDIN_FILENO, TCIFLUSH)
             },
             readLine: { Swift.readLine(strippingNewline: true) })
     }

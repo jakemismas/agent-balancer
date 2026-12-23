@@ -20,20 +20,26 @@ struct SignInCheckCommand: ParsableCommand {
         var failures: [String: String] = [:]
         var signedOut: Set<String> = []
         let runner = ProviderSeam.make(context: context).runner
-        let now = Date()
         // The checks share one end, earlier than the menu's, so the rebuild below still runs.
         let end = CommandDeadline.end(
             context: context, started: started, seconds: CommandDeadline.signInCheckSeconds)
+        // A check may renew the sign-in, so none starts with too little time left to finish it.
+        let lastStart = CommandDeadline.lastStart(
+            context: context, started: started, seconds: CommandDeadline.signInCheckSeconds,
+            leaving: CommandDeadline.signInStartLeaving)
         ChildDeadline.within(until: end) {
             for account in config.claudeOnly.accounts
             where Kind.signInChecked.contains(account.kind) {
                 guard let handler = AccountKinds.handler(for: account.kind) else { continue }
-                guard Date() < end else {
-                    failures[account.label] = "the deadline passed before this check started."
+                guard Date() < lastStart else {
+                    failures[account.label] =
+                        "the check was not finished: too little time was left to start it."
                     continue
                 }
-                let check = handler.check(account: account, runner: runner, now: now)
-                let observation = AuthObservation(check)
+                // The check is dated when it began, since a slow one may end after a `login`.
+                let began = Date()
+                let check = handler.check(account: account, runner: runner, now: began)
+                let observation = AuthObservation(check, now: began)
                 observations.auth[account.label] = observation
                 if let why = SignInCheckReport.failure(observation) {
                     failures[account.label] = why
@@ -86,13 +92,15 @@ struct SignInCheckCommand: ParsableCommand {
     static func stateText(_ sign: SignInStatus) -> String {
         var text = "sign-in \(Display.safe(sign.level))"
         if let ends = sign.endsAt {
-            text += ", ends \(day(ends))"
-            if let latest = sign.latestEndsAt { text += " to \(day(latest))" }
+            let zone = Core.SignIn.firstEndZone(sign.endsSource)
+            text += ", ends \(day(ends, in: zone))"
+            // The later end is an instant, so it shows on the person's own day, as `status` does.
+            if let latest = sign.latestEndsAt { text += " to \(day(latest, in: LocalTime.zone))" }
         }
         return text
     }
 
-    static func day(_ date: Date) -> String {
-        TimeFormat.day(date, in: TimeFormat.utc)
+    static func day(_ date: Date, in zone: TimeZone = TimeFormat.utc) -> String {
+        TimeFormat.day(date, in: zone)
     }
 }

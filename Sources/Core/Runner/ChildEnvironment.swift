@@ -2,7 +2,9 @@ import Foundation
 
 /// The two environments a child process can get (docs/ARCHITECTURE.md section 6.2).
 public enum ChildEnvironment {
-    static let fixedPathTail = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    /// The system folders come first: an admin group can write the Homebrew ones, so a program
+    /// planted there must not shadow a system one such as `security`.
+    static let fixedPathTail = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
     static let proxyNames = [
         "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE",
     ]

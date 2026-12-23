@@ -44,8 +44,11 @@ enum Shared {
         if let warning = Verifier.sessionsWarning(context: context, label: label) {
             return line(warning)
         }
-        return SessionsLink(context: context).isShared(label)
-            ? "sessions: shared with the default folder" : nil
+        let link = SessionsLink(context: context)
+        if link.isShared(label) { return "sessions: shared with the default folder" }
+        return link.unlistedNote(label).map {
+            "sessions: " + Display.safe($0, limit: issueLimit)
+        }
     }
 
     /// What a command that ended an account's sharing adds: whose chats still reach each other,
@@ -58,8 +61,18 @@ enum Shared {
         }
     }
 
-    /// Consent commands refuse in a chat shell. The message never suggests unsetting a variable.
+    /// Consent commands refuse in a chat shell, and below a chat program that dropped the variable.
+    /// A kernel that gives no answer about the programs above lets the command go on: refusing
+    /// would lock out every shell started under a program that was replaced while it ran. The
+    /// message never suggests unsetting a variable.
     static func requireOwnTerminal(_ context: ToolContext) throws {
+        try requireNoChatVariable(context)
+        #if !README_CAPTURE
+            if ConsentCaller.look() == .chat { throw ToolError(Messages.startedByChat) }
+        #endif
+    }
+
+    private static func requireNoChatVariable(_ context: ToolContext) throws {
         if context.inChatShell { throw ToolError(Messages.chatShellRefusal) }
     }
 
@@ -76,7 +89,7 @@ enum Shared {
     /// menu bar app nor at a terminal. It is advisory against code that runs as the user
     /// (docs/ARCHITECTURE.md section 5.1).
     static func requirePerson(_ context: ToolContext) throws -> Asker {
-        try requireOwnTerminal(context)
+        try requireNoChatVariable(context)
         switch ConsentCaller.look() {
         case .chat: throw ToolError(Messages.startedByChat)
         case .unknown: throw ToolError(Messages.callerUnknown)
@@ -113,11 +126,14 @@ enum Shared {
     /// Ends a command that wrote under the data folder: rebuilds `state/status.json`. A failure is
     /// logged and never changes the command's exit code. With `warn`, a rebuild that saved
     /// nothing prints a warning line, so a caller can tell a skipped rebuild from a finished one.
+    /// The outcome is returned for the one command, `refresh`, whose purpose is the status.
+    @discardableResult
     static func rebuildStatus(
         _ context: ToolContext, observations: StatusObservations = StatusObservations(),
         warn: Bool = false
-    ) {
+    ) -> StatusBuilder.RebuildOutcome {
         let outcome = StatusBuilder.rebuildOutcome(context: context, observations: observations)
         if warn && outcome == .lockBusy { print("Warning: " + Messages.statusNotRebuilt) }
+        return outcome
     }
 }

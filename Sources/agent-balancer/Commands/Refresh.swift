@@ -7,7 +7,7 @@ struct RefreshCommand: ParsableCommand {
         commandName: "refresh",
         abstract: "Read each account's usage with a one-turn probe and store the reading.",
         discussion:
-            "A reading younger than picker.maxReadingAgeMinutes is kept without a plain probe, except for an account whose sign-in a probe found rejected, as the status records it, which is probed again; while fable.probe is on, its default, the daily Fable probe still runs on a fresh reading. It also checks the sign-in of each login and folder account whose probe did not fail, with `claude auth status`, which spends no usage. An Antigravity account, not verified with a real account yet and off unless you turn it on, waits for a tested agy version; once one is recorded, it is read only with --engine antigravity, in your own terminal or from the menu's refresh button beside Antigravity. A refresh without it never starts agy."
+            "A reading younger than picker.maxReadingAgeMinutes is kept without a plain probe, except when its five-hour or weekly reset time has passed, or when a probe found the account's sign-in rejected, as the status records it: then the account is probed again; while fable.probe is on, its default, the daily Fable probe still runs on a fresh reading. It also checks the sign-in of each login and folder account whose probe did not fail, with `claude auth status`, which spends no usage, and prints the error a check finds. An account whose last day is over is not probed unless you name it with --label. An Antigravity account, not verified with a real account yet and off unless you turn it on, waits for a tested agy version; once one is recorded, it is read only with --engine antigravity, in your own terminal or from the menu's refresh button beside Antigravity. A refresh without it never starts agy."
     )
 
     @Option(name: .long, help: "Refresh only this account.")
@@ -49,7 +49,7 @@ struct RefreshCommand: ParsableCommand {
         var accounts = config.accounts
         if let label {
             guard let one = config.account(label) else {
-                throw ToolError("No account is labelled '\(Display.safe(label))'.")
+                throw ToolError(Messages.noAccountLabelled(label))
             }
             if let engine, one.resolvedEngine != engine {
                 throw ToolError("'\(Display.safe(label))' is not an account of \(engine).")
@@ -63,17 +63,21 @@ struct RefreshCommand: ParsableCommand {
             print("No accounts to refresh.")
             return
         }
+        // No pick takes an account whose last day is over, so only a person who names it reads it.
+        let ended = Set(
+            accounts.filter { label == nil && Refresher.hasEnded($0, now: started) }.map(\.label))
         // Another engine's accounts are read by that engine's own reader, further down. An
         // Antigravity account is read only when this run names its engine.
         let codexAccounts = accounts.filter { $0.resolvedEngine == Engine.codex }
         let agyAccounts = accounts.filter { $0.resolvedEngine == Engine.antigravity }
         accounts = accounts.filter { $0.resolvedEngine == Engine.claude }
+        let probed = accounts.filter { !ended.contains($0.label) }
 
         // A sign-in check that sees the old sign-in leaves a probe's rejection standing, so such
         // an account is probed again even while its reading is fresh. The rest keep the
         // freshness rule.
         var rejected: [String: Date] = [:]
-        for account in accounts {
+        for account in probed {
             if let at = StatusBuilder.probeRejection(context: context, account: account) {
                 rejected[account.label] = at
             }
@@ -86,7 +90,7 @@ struct RefreshCommand: ParsableCommand {
         refresher.recorded = recorded
         refresher.keepsRejections = true
         let results = refresher.refresh(
-            accounts: accounts, force: force, reprobe: rejected,
+            accounts: probed, force: force, reprobe: rejected,
             watch: RefreshWatch(record: { recorder.record($0) }))
         var failed = false
         for result in results {
@@ -99,7 +103,9 @@ struct RefreshCommand: ParsableCommand {
             case .failed(let issue):
                 print("\(name): " + Shared.line(issue))
             case .notStarted:
-                print("\(name): not checked: the account changed while the check waited")
+                print("\(name): " + Messages.refreshNotChecked)
+            case .notShared(let verdict):
+                print("\(name): " + Messages.notSharedNoCheck(result.label, verdict))
             }
             switch result.fable {
             case .notRun: break
@@ -108,12 +114,15 @@ struct RefreshCommand: ParsableCommand {
             }
             if result.failed { failed = true }
         }
+        for account in accounts + codexAccounts where ended.contains(account.label) {
+            print("\(Display.safe(account.label)): not read: the account has ended")
+        }
         // The checks share one end, earlier than the menu's, so the rebuild below still runs.
         let end = CommandDeadline.end(
             context: context, started: started, seconds: CommandDeadline.refreshSignInSeconds)
         let codexResults = ChildDeadline.within(until: end) {
             CodexReader(context: context, config: config).refresh(
-                accounts: codexAccounts, force: force)
+                accounts: codexAccounts.filter { !ended.contains($0.label) }, force: force)
         }
         for result in codexResults {
             print("\(Display.safe(result.label)): " + result.line)
@@ -136,26 +145,45 @@ struct RefreshCommand: ParsableCommand {
         Self.upkeep(context, config, recorded)
         var observations = StatusObservations()
         observations.add(recorder.unrecorded(results))
-        // What the probes found is recorded however the refresh ends, after any plan is saved.
-        defer { Shared.rebuildStatus(context, observations: observations, warn: true) }
         // Every refresh checks the sign-in, which costs no usage, so a sign-in that is back clears
         // a check's `login_rejected` without waiting for the reading to age.
         var tiers: [String: (tier: String, emailDigest: String?)] = [:]
         let runner = ProviderSeam.make(context: context).runner
         var cutOff: [String] = []
+        // A check may renew the sign-in, so none starts with too little time left to finish it.
+        let lastStart = CommandDeadline.lastStart(
+            context: context, started: started, seconds: CommandDeadline.refreshSignInSeconds,
+            leaving: CommandDeadline.signInStartLeaving)
         ChildDeadline.within(until: end) {
             for account in accounts where Kind.signInChecked.contains(account.kind) {
-                guard let outcome = results.first(where: { $0.label == account.label }),
-                    !outcome.failed, let handler = AccountKinds.handler(for: account.kind)
+                // An ended account that was not probed has no outcome and still gets its check.
+                let outcome = results.first { $0.label == account.label }
+                guard outcome?.failed != true,
+                    let handler = AccountKinds.handler(for: account.kind)
                 else { continue }
-                guard Date() < end else {
+                guard Date() < lastStart else {
                     cutOff.append(account.label)
                     continue
                 }
-                let check = handler.check(account: account, runner: runner, now: Date())
-                let observation = AuthObservation(check)
+                // The check is dated when it began, since a slow one may end after a `login`.
+                let began = Date()
+                let check = handler.check(account: account, runner: runner, now: began)
+                let observation = AuthObservation(check, now: began)
                 observations.auth[account.label] = observation
-                if Date() >= end, observation.seen == nil { cutOff.append(account.label) }
+                if Date() >= end, observation.seen == nil {
+                    cutOff.append(account.label)
+                } else if let found = observation.error, outcome?.status != .notStarted,
+                    let issue = shownError(found, of: account, started: started, context: context)
+                {
+                    // A check of an account that changed meanwhile compared the old email.
+                    print("\(Display.safe(account.label)): " + Shared.line(issue))
+                    // A plan change or a missing email waits for the person, not for a retry.
+                    if issue.severity == .error, issue.code != .planChanged,
+                        issue.text != Messages.emailNotRecorded
+                    {
+                        failed = true
+                    }
+                }
                 // Only the first check that placed the expected sign-in in its own folder fixes
                 // the plan; a later one that sees another plan reports `plan_changed`, as
                 // `status` does.
@@ -167,7 +195,12 @@ struct RefreshCommand: ParsableCommand {
             }
         }
         if !cutOff.isEmpty { print("Warning: " + Messages.signInChecksCutOff(cutOff)) }
-        try Shared.recordExpectedTiers(context: context, tiers: tiers)
+        // What the probes found is recorded however the refresh ends, after any plan is saved.
+        let plan = Result { try Shared.recordExpectedTiers(context: context, tiers: tiers) }
+        let outcome = Shared.rebuildStatus(context, observations: observations, warn: true)
+        try plan.get()
+        // The status is the purpose of a refresh, so one that could not save it fails.
+        if case .notSaved(let cause) = outcome { throw ToolError(Messages.statusNotSaved(cause)) }
         if failed { throw ExitCode.failure }
     }
 
@@ -186,6 +219,23 @@ struct RefreshCommand: ParsableCommand {
             // The tool's own text, so a list of files in one prints whole.
             print("Warning: " + Display.safe(text, limit: Int.max))
         }
+    }
+
+    /// The error a sign-in check found, as the account's row words it, or nil when the row reads as
+    /// ended instead.
+    private func shownError(
+        _ found: Issue, of account: Account, started: Date, context: ToolContext
+    ) -> Issue? {
+        if Refresher.hasEnded(account, now: started) { return nil }
+        guard account.endingSoon == true else { return found }
+        if found.code == .loginRejected {
+            return Issue(found.code, found.severity, Messages.loginRejectedEnding)
+        }
+        if found.code == .planChanged { return nil }
+        // A plan that has dropped keeps the row ended whatever a later check finds.
+        let last = PlanChange.lastCheck(of: account, context: context)
+        let ended = last?.endedByPlan == true && last?.emailDigest == account.emailDigest
+        return ended ? nil : found
     }
 
     static func summary(_ reading: Reading, prefix: String) -> String {

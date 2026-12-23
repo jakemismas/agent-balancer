@@ -56,6 +56,28 @@ import Testing
         return r
     }
 
+    @Test func theOutcomeOfTheLastFableCheckIsOptionalAndSurvivesAMerge() throws {
+        let old =
+            #"{"schemaVersion":1,"source":"probe","readAt":"2027-01-15T08:00:00Z","windows":{}}"#
+        let plain = try #require(ReadingStore.reading(in: Data(old.utf8)))
+        #expect(plain.fableCheck == nil)
+        // A file of a newer tool, with a field this one does not know, still reads.
+        let newer =
+            #"{"schemaVersion":1,"source":"probe","readAt":"2027-01-15T08:00:00Z","windows":{},"fableCheck":"worked","someFutureField":3}"#
+        #expect(ReadingStore.reading(in: Data(newer.utf8))?.fableCheck == FableCheck.worked)
+
+        let failed =
+            #"{"schemaVersion":1,"source":"probe","readAt":"2027-01-15T08:00:00Z","windows":{},"plainFailedAt":"2027-01-15T08:05:00Z"}"#
+        #expect(ReadingStore.reading(in: Data(failed.utf8))?.plainFailedAt != nil)
+
+        var stored = reading(week: 40, at: t0)
+        stored.fableCheck = FableCheck.refused
+        let merged = ReadingMerge.merge(
+            stored: stored, incoming: reading(week: 41, at: t0.addingTimeInterval(60)),
+            fableSettings: fable, now: t0.addingTimeInterval(60))
+        #expect(merged.fableCheck == FableCheck.refused)
+    }
+
     @Test func oneLowerValueReplacesNothingAndReadAtDoesNotMove() throws {
         let t = try TestHome()
         let store = ReadingStore(context: t.context)
@@ -147,8 +169,9 @@ import Testing
     @Test func aHeldWindowAPickReadsTakesAHigherUseButKeepsItsResetTime() {
         let later = t0.addingTimeInterval(1_200)
         let stored = everyWindow(40, at: t0)
-        // The stored resets have not passed; the reply names a later one, an earlier one or none.
-        for moved in [2 * 86_400, -1_800, nil] as [TimeInterval?] {
+        // The stored resets have not passed; the reply names none, and a moved one is taken
+        // by aHeldWindowAPickReadsTakesAMovedResetThatIsAhead.
+        for moved in [nil] as [TimeInterval?] {
             func after(_ used: Double) -> Reading {
                 ReadingMerge.merge(
                     stored: stored, incoming: everyWindow(used, at: later, moved: moved),
@@ -178,6 +201,68 @@ import Testing
         }
     }
 
+    @Test func aHeldWindowAPickReadsTakesAMovedResetThatIsAhead() {
+        let later = t0.addingTimeInterval(1_200)
+        let stored = everyWindow(40, at: t0)
+        for moved in [2 * 86_400, -1_800] as [TimeInterval] {
+            let merged = ReadingMerge.merge(
+                stored: stored, incoming: everyWindow(41, at: later, moved: moved),
+                fableSettings: fable, now: later)
+            for name in [WindowName.fiveHour, WindowName.sevenDay] {
+                #expect(
+                    merged.windows[name]
+                        == WindowReading(
+                            usedPercent: 41,
+                            resetsAt: everyReset[name]?.addingTimeInterval(moved), readAt: later),
+                    "\(name), moved by \(moved)")
+            }
+            #expect(merged.fable?.resetsAt == reset.addingTimeInterval(moved), "moved \(moved)")
+            #expect(merged.fable?.usedPercent == 41 && merged.fable?.readAt == later)
+        }
+    }
+
+    @Test func aMovedResetThatHasPassedOrIsMissingKeepsTheStoredOne() {
+        let later = t0.addingTimeInterval(1_200)
+        let stored = everyWindow(40, at: t0)
+        for moved in [-200_000, nil] as [TimeInterval?] {
+            let merged = ReadingMerge.merge(
+                stored: stored, incoming: everyWindow(41, at: later, moved: moved),
+                fableSettings: fable, now: later)
+            for name in [WindowName.fiveHour, WindowName.sevenDay] {
+                #expect(merged.windows[name]?.resetsAt == everyReset[name], "\(name)")
+                // A reply of an ended window changes nothing; one with no reset time gives its use.
+                #expect(merged.windows[name]?.usedPercent == (moved == nil ? 41 : 40), "\(name)")
+            }
+            #expect(merged.fable?.resetsAt == reset)
+        }
+    }
+
+    @Test func anOlderReplyNeverMovesTheResetOfANewerReading() {
+        let newer = t0.addingTimeInterval(1_200)
+        let stored = everyWindow(40, at: newer)
+        let merged = ReadingMerge.merge(
+            stored: stored, incoming: everyWindow(41, at: t0, moved: 2 * 86_400),
+            fableSettings: fable, now: newer)
+        for name in [WindowName.fiveHour, WindowName.sevenDay] {
+            #expect(merged.windows[name]?.resetsAt == everyReset[name], "\(name)")
+        }
+    }
+
+    @Test func aLateReplyOfAnEndedWindowChangesNothingInTheNewOne() {
+        let ended = t0.addingTimeInterval(-16)
+        let stored = everyWindow(1, at: t0)
+        var late = everyWindow(97, at: t0, moved: nil)
+        for name in [WindowName.fiveHour, WindowName.sevenDay] {
+            late.windows[name]?.resetsAt = ended
+        }
+        late.fable?.resetsAt = ended
+        let merged = ReadingMerge.merge(
+            stored: stored, incoming: late, fableSettings: fable, now: t0)
+        #expect(merged.windows[WindowName.fiveHour] == stored.windows[WindowName.fiveHour])
+        #expect(merged.windows[WindowName.sevenDay] == stored.windows[WindowName.sevenDay])
+        #expect(merged.fable?.usedPercent == 1)
+    }
+
     /// The service reset the week early at 0 percent use, so no reply shows less than the stored
     /// use, and each names a reset time the tool does not take before the old one has passed.
     @Test func aFableReplyWithTheSameUseAndANewResetTimeKeepsAFablePickOpen() throws {
@@ -187,7 +272,7 @@ import Testing
         for days in [1.0, 2, 5] {
             let at = t0 + days * day + 600
             let read = try record(reading(week: 0, at: at, resets: new, fableUsed: 0))
-            #expect(read.fable?.readAt == at && read.fable?.resetsAt == old, "day \(days)")
+            #expect(read.fable?.readAt == at && read.fable?.resetsAt == new, "day \(days)")
             let d = fablePick(read, at: at)
             #expect(d.chosen == 0, "day \(days): \(d.candidates.first?.reason ?? "")")
         }
@@ -316,7 +401,7 @@ import Testing
         #expect(replaced.fable == second.fable)
     }
 
-    @Test(arguments: [96, 97], [0, 2 * 86_400] as [TimeInterval])
+    @Test(arguments: [96, 97], [0, 1_800] as [TimeInterval])
     func aReadingAtOrAboveTheStoredUseDropsTheLowOneBeforeIt(
         high: Double, moved: TimeInterval
     ) throws {
@@ -344,7 +429,14 @@ import Testing
         }
         _ = try plain(2, after: 600)
         let late = try plain(high, after: 1_800)
-        #expect(late.windows.mapValues(\.resetsAt) == stored.windows.mapValues(\.resetsAt))
+        for name in [WindowName.fiveHour, WindowName.sevenDay] {
+            #expect(
+                late.windows[name]?.resetsAt
+                    == stored.windows[name]?.resetsAt?
+                    .addingTimeInterval(moved))
+        }
+        #expect(
+            late.windows["monthly_extra"]?.resetsAt == stored.windows["monthly_extra"]?.resetsAt)
         #expect(late.fable == stored.fable && late.fableProbedAt == t0)
     }
 
@@ -861,7 +953,12 @@ import Testing
         let url = t.context.dataRoot.appendingPathComponent("state/readings/a.json")
         let before = try Data(contentsOf: url)
         let later = t0.addingTimeInterval(7200)
-        #expect(throws: ToolError(ProbeReader.noFiveHour, code: .checkFailed)) {
+        // The refusal is the only place that can advise the setting while a window is stored.
+        #expect(
+            throws: ToolError(
+                "Check failed: the probe reply carried no 5-hour usage. If the plan has no 5-hour limit, run `agent-balancer config set <label> no-limit five_hour` in Terminal.",
+                code: .checkFailed)
+        ) {
             try store.record(
                 reading(week: 45, at: later), label: "a", callsHook: false, fable: fable,
                 now: later)
@@ -881,6 +978,50 @@ import Testing
         let recorded = try store.record(
             reading(week: 45, at: later), label: "b", callsHook: false, fable: fable, now: later)
         #expect(recorded.sevenDay?.usedPercent == 45)
+    }
+
+    /// `no-limit five_hour` is the person's word that the plan has no such window, so a reply
+    /// without one takes the stored one away, also one that a low reading holds.
+    @Test(arguments: [false, true])
+    func aReplyWithoutFiveHourDropsTheStoredOneWhenTheAccountHasNoSuchLimit(held: Bool) throws {
+        let t = try TestHome()
+        let store = ReadingStore(context: t.context)
+        let set = [WindowName.fiveHour]
+        func five(_ used: Double, at: Date) -> WindowReading {
+            WindowReading(usedPercent: used, resetsAt: t0.addingTimeInterval(3_600), readAt: at)
+        }
+        var both = reading(week: 40, at: t0)
+        both.windows[WindowName.fiveHour] = five(97, at: t0)
+        if held { both.windows[WindowName.fiveHour]?.lowerSince = t0 }
+        both.windows["monthly_extra"] = WindowReading(usedPercent: 5, resetsAt: nil, readAt: t0)
+        try store.save(both, label: "a")
+        let url = t.context.dataRoot.appendingPathComponent("state/readings/a.json")
+        let before = try Data(contentsOf: url)
+
+        // The setting says nothing about the weekly use, so a reply without that is refused.
+        let later = t0.addingTimeInterval(600)
+        #expect(throws: ToolError(ProbeReader.noWeekly, code: .checkFailed)) {
+            try store.record(
+                Reading(readAt: later, windows: [WindowName.fiveHour: five(98, at: later)]),
+                label: "a", callsHook: false, fable: fable, noLimit: set, now: later)
+        }
+        #expect(try Data(contentsOf: url) == before)
+
+        try store.record(
+            reading(week: 45, at: later), label: "a", callsHook: false, fable: fable,
+            noLimit: set, now: later)
+        let saved = try #require(try store.load(label: "a"))
+        #expect(saved.sevenDay?.usedPercent == 45)
+        #expect(saved.fiveHour == nil)
+        #expect(saved.windows["monthly_extra"]?.usedPercent == 5)
+
+        // A window that comes back is stored as it is read, and nothing of the old one holds it.
+        let last = later.addingTimeInterval(600)
+        var back = reading(week: 46, at: last)
+        back.windows[WindowName.fiveHour] = five(12, at: last)
+        try store.record(
+            back, label: "a", callsHook: false, fable: fable, noLimit: set, now: last)
+        #expect(try store.load(label: "a")?.fiveHour == five(12, at: last))
     }
 
     // Eviction: a stored window that the new probe reading does not carry goes once its value is
@@ -1017,5 +1158,54 @@ import Testing
         #expect(
             !ResetBounds.contains(
                 Date(timeIntervalSince1970: .nan), window: "seven_day", readAt: now))
+    }
+}
+
+// MARK: a change whose save fails keeps the reading it deleted first
+
+extension ReadingStoreTests {
+    @Test func anEmailChangeWhoseSaveRunsOutOfDiskPutsTheReadingBack() throws {
+        let t = try TestHome()
+        let context = t.context
+        try FileManager.default.createDirectory(
+            at: context.dataRoot, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        let main = Account(
+            label: "main", kind: Kind.login, role: Role.pool, email: "main@example.com",
+            expectedPlanTier: "max_20x", accountKey: "key-main")
+        try ConfigStore(context: context).save(Config(accounts: [main]))
+        try HookRecord(context: context).record(.empty)
+        let store = ReadingStore(context: context)
+        try store.save(reading(week: 40, at: t0), label: "main")
+        let before = try #require(try store.load(label: "main"))
+
+        // The seam is keyed by file name only, so it fails just the writes under this test's data root.
+        let real = try #require(realpath(context.dataRoot.path, nil))
+        defer { free(real) }
+        let root = String(cString: real)
+        NoFollowWriter.writeCall.seam.set(ConfigStore.fileName) { fd, bytes, count in
+            var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
+            let named = path.withUnsafeMutableBytes { fcntl(fd, F_GETPATH, $0.baseAddress!) == 0 }
+            guard named, String(decoding: path.prefix { $0 != 0 }, as: UTF8.self).hasPrefix(root)
+            else {
+                return Darwin.write(fd, bytes, count)
+            }
+            errno = ENOSPC
+            return -1
+        }
+        defer { NoFollowWriter.writeCall.seam.set(ConfigStore.fileName, nil) }
+        var said: String?
+        do {
+            _ = try TokenAccounts.changeAccount(context: context, label: "main") { config in
+                config.accounts[0].email = "m2@example.com"
+            }
+        } catch { said = ToolError.text(of: error) }
+        NoFollowWriter.writeCall.seam.set(ConfigStore.fileName, nil)
+
+        #expect(said?.contains(Messages.diskFull) == true, "\(said ?? "nil")")
+        #expect(
+            try ConfigStore(context: context).loadRequired().accounts[0].email == "main@example.com"
+        )
+        #expect(try store.load(label: "main") == before)
     }
 }

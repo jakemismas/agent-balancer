@@ -445,7 +445,9 @@ extension SignInChangeReadingCLITests {
         try cli.fake("go-lab", "")
         #expect(SignInRace.waitUntil { first.isDone && second.isDone })
         let out = String(decoding: second.value?.stdout ?? Data(), as: UTF8.self)
-        #expect(out.contains("main: not checked: the account changed while the check waited"))
+        #expect(
+            out.contains(
+                "main: not checked: the account or the data folder changed while the check waited"))
         #expect(out.contains("lab: read"))
     }
 }

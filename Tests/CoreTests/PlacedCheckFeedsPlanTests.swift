@@ -24,7 +24,7 @@ import Testing
             loginExpiresAt: Date().addingTimeInterval(3 * 86_400),
             configDirectory: dir ?? folder.path)
         let check = AuthObservation(
-            FolderKind.evaluate(status, account: account, folder: folder, now: Date()))
+            FolderKind.evaluate(status, account: account, folder: folder, now: Date()), now: Date())
         let document = try StatusBuilder.rebuild(
             context: context, observations: StatusObservations(auth: ["spare": check]))
         let row = try #require(document?.accounts.first { $0.label == "spare" })

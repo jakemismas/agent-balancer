@@ -62,17 +62,23 @@ import Testing
                 #!/bin/sh
                 echo "$*" >> "\(log.path)"
                 echo "$PPID" >> "\(home.path)/parents.log"
+                while [ -f "\(home.path)/hold" ] && [ "$1" != "--version" ]; do sleep 0.02; done
                 if [ -f "\(home.path)/refusal" ] && [ "$1" != "--version" ]; then
                   cat "\(home.path)/refusal" >&2
                   exit 1
                 fi
                 if [ -f "\(home.path)/fail-on" ] && [ "$*" = "$(cat "\(home.path)/fail-on")" ]; then
-                  echo "Could not save that." >&2
+                  if [ -f "\(home.path)/fail-out" ]; then cat "\(home.path)/fail-out"; fi
+                  if [ -f "\(home.path)/fail-say" ]; then cat "\(home.path)/fail-say" >&2
+                  else echo "Could not save that." >&2; fi
                   exit 1
                 fi
                 if [ -f "\(home.path)/fail" ]; then
                   echo "Something went wrong with \(leak)" >&2
                   exit 1
+                fi
+                if [ -f "\(home.path)/listing" ] && [ "$1" = "link" ]; then
+                  case "$*" in *--dry-run*) cat "\(home.path)/listing"; exit 0;; esac
                 fi
                 if [ -f "\(home.path)/answer" ] && [ "$1" != "--version" ]; then
                   cat "\(home.path)/answer"
@@ -130,6 +136,38 @@ import Testing
                 to: home.appendingPathComponent("refusal"), atomically: true, encoding: .utf8)
         }
 
+        /// Makes the one call with exactly these arguments fail with this line.
+        func failOn(_ arguments: String, saying line: String) throws {
+            try failOn(arguments)
+            try (line + "\n").write(
+                to: home.appendingPathComponent("fail-say"), atomically: true, encoding: .utf8)
+        }
+
+        /// Makes the one call with exactly these arguments print these lines and then fail with
+        /// the error line, as `link` prints its refused items before it stops.
+        func failOn(_ arguments: String, printing lines: String, saying line: String) throws {
+            try failOn(arguments, saying: line)
+            try lines.write(
+                to: home.appendingPathComponent("fail-out"), atomically: true, encoding: .utf8)
+        }
+
+        /// Makes every call but the version check wait until `release()`, so a test can look at the
+        /// window while a command runs.
+        func hold() {
+            FileManager.default.createFile(
+                atPath: home.appendingPathComponent("hold").path, contents: Data())
+        }
+
+        func release() {
+            try? FileManager.default.removeItem(at: home.appendingPathComponent("hold"))
+        }
+
+        /// Makes every `link` dry run print these lines, as the tool lists what it would do.
+        func listing(_ lines: String) throws {
+            try lines.write(
+                to: home.appendingPathComponent("listing"), atomically: true, encoding: .utf8)
+        }
+
         /// Makes every call work and print these lines.
         func answer(_ lines: String) throws {
             try lines.write(
@@ -167,20 +205,24 @@ import Testing
         }
     }
 
+    /// A test that holds a command passes the ceiling as `timeout`, so the model's own 60 seconds
+    /// never ends a command that other suites keep waiting for the main actor.
     @MainActor static func model(
-        _ fake: Fake, settings: ManageSettings = ManageSettings()
+        _ fake: Fake, settings: ManageSettings = ManageSettings(), timeout: Double = 60
     ) -> ManageViewModel {
         return ManageViewModel(
-            context: fake.context, runner: fake.runner, settings: settings, clock: { Self.now })
+            context: fake.context, runner: fake.runner, settings: settings, clock: { Self.now },
+            timeoutSeconds: timeout)
     }
 
-    // MARK: The ten command shapes
+    // MARK: The thirteen command shapes
 
     /// Every argument array the window builds, and the boundary of its consent rule: it may run
     /// `config set-main`, which only gives an account the main role and its reserve,
-    /// `no-limit five_hour`, which it offers for pool accounts only, where no guard is lifted, and
-    /// `share-sessions`, which it asks about in a sheet first. It may run nothing that shares
-    /// hooks or moves protection, `config clear-main` included, and no other command that links.
+    /// `no-limit five_hour`, which it offers for pool accounts only, where no guard is lifted,
+    /// `share-sessions`, which it asks about in a sheet first, and the three forms of `link`, which
+    /// list first and apply only with the digest of the list a sheet showed. It may run nothing
+    /// else that shares hooks or moves protection, `config clear-main` and `unlink` included.
     @Test func everyArgumentArrayTheWindowCanBuild() {
         let day = "2026-11-16"
         let built: [[String]?] = [
@@ -202,10 +244,16 @@ import Testing
             ManageCommand.login(label: "spare").arguments(now: Self.now),
             ManageCommand.loginBrowser(label: "spare").arguments(now: Self.now),
             ManageCommand.setMain(label: "spare").arguments(now: Self.now),
-            ManageCommand.setNoFiveHourLimit(label: "spare").arguments(now: Self.now),
             ManageCommand.shareSessions(label: "spare", on: true).arguments(now: Self.now),
             ManageCommand.shareSessions(label: "spare", on: false).arguments(now: Self.now),
             ManageCommand.setShowFable(true).arguments(now: Self.now),
+            ManageCommand.checkSettings.arguments(now: Self.now),
+            ManageCommand.shareSettings(label: "spare", digest: nil).arguments(now: Self.now),
+            ManageCommand.shareSettings(label: "spare", digest: Self.planDigest).arguments(
+                now: Self.now),
+            ManageCommand.acceptHooks(digest: nil).arguments(now: Self.now),
+            ManageCommand.acceptHooks(digest: Self.planDigest).arguments(now: Self.now),
+            ManageCommand.acceptPlan(label: "spare", plan: "max_5x").arguments(now: Self.now),
         ]
         let expected: [[String]] = [
             ["add", "spare"],
@@ -220,32 +268,43 @@ import Testing
             ["login", "spare"],
             ["login", "spare", "--browser"],
             ["config", "set-main", "spare"],
-            ["config", "set", "spare", "no-limit", "five_hour"],
             ["share-sessions", "spare", "on"], ["share-sessions", "spare", "off"],
             ["config", "set", "menu.showFable", "true"],
+            ["link", "--accept-source-change"],
+            ["link", "spare", "--repair", "--dry-run"],
+            ["link", "spare", "--repair", "--plan-digest", Self.planDigest],
+            ["link", "--accept-source-change", "--all", "--dry-run"],
+            ["link", "--accept-source-change", "--all", "--plan-digest", Self.planDigest],
+            ["config", "set", "spare", "plan", "max_5x"],
         ]
         #expect(built.compactMap { $0 } == expected)
         let forbidden: Set<String> = [
-            "link", "unlink", "clear-main", "--paste", "email", "label", "init", "uninstall",
-            "run", "refresh", "--repair", "--accept-source-change", "--yes",
+            "unlink", "clear-main", "--paste", "email", "label", "init", "uninstall", "run",
+            "refresh", "--yes",
         ]
         for args in built.compactMap({ $0 }) {
             #expect(forbidden.isDisjoint(with: Set(args)))
-            #expect(["add", "remove", "config", "login", "share-sessions"].contains(args[0]))
+            #expect(
+                ["add", "remove", "config", "login", "share-sessions", "link"].contains(args[0]))
+        }
+        // A `link` that applies something carries the digest of a list, and nothing else is a yes.
+        for args in built.compactMap({ $0 }) where args[0] == "link" {
+            let applies = !args.contains("--dry-run") && args != ["link", "--accept-source-change"]
+            #expect(applies == args.contains("--plan-digest"), "\(args)")
         }
         // set-main is the one role change, as the window's whole call: nothing rides along.
         let roles = built.compactMap { $0 }.filter { $0.contains("set-main") }
         #expect(roles == [["config", "set-main", "spare"]])
-        // no-limit has one form, which sets it: the window never takes it back or names another.
-        let limits = built.compactMap { $0 }.filter { $0.contains("no-limit") }
-        #expect(limits == [["config", "set", "spare", "no-limit", "five_hour"]])
+        // The window never sets no-limit: the tool decides it, and a person's word is typed.
+        #expect(built.compactMap { $0 }.filter { $0.contains("no-limit") }.isEmpty)
     }
 
     /// Over every shape and labels that could act as options or name other commands: every
     /// argument array the window can build runs `add`, `remove`, `login`, `config set` of an end
     /// marker, `no-limit five_hour` or the Fable setting, `config set-main <one plain label>` or
-    /// `share-sessions <one plain label> on|off`, and never `config clear-main`, `link`, `unlink`, a
-    /// change of email or label, or `--paste`. A label that spells a command stays an argument.
+    /// `share-sessions <one plain label> on|off` or one of three forms of `link`, and never
+    /// `config clear-main`, `unlink`, a change of email or label, or `--paste`. A label that spells
+    /// a command stays an argument.
     @Test func theWindowsConsentBoundaryHoldsForEveryInput() {
         let labels = [
             "spare", "lab-2", "--paste", "-x", "Spare", "a b", "clear-main", "link", "unlink",
@@ -253,7 +312,7 @@ import Testing
         ]
         let allowed: Set<[String]> = [
             ["add"], ["remove"], ["login"], ["config", "set"], ["config", "set-main"],
-            ["share-sessions"],
+            ["share-sessions"], ["link"],
         ]
         var verbs: Set<[String]> = []
         var built = 0
@@ -264,8 +323,12 @@ import Testing
                 .removeAccount(label: label), .setEnds(label: label, date: nil),
                 .setEndingSoon(label: label, on: true), .login(label: label),
                 .loginBrowser(label: label), .setMain(label: label),
-                .setNoFiveHourLimit(label: label), .setShowFable(false),
+                .setShowFable(false),
                 .shareSessions(label: label, on: true), .shareSessions(label: label, on: false),
+                .checkSettings, .shareSettings(label: label, digest: nil),
+                .shareSettings(label: label, digest: Self.planDigest), .acceptHooks(digest: nil),
+                .acceptHooks(digest: Self.planDigest),
+                .acceptPlan(label: label, plan: "max_5x"),
             ]
             for command in commands {
                 guard let args = command.arguments(now: Self.now) else { continue }
@@ -278,9 +341,12 @@ import Testing
                     let key = args.count > 3 ? args[3] : ""
                     #expect(
                         args[2] == MenuSettings.showFableKey
-                            || ["ends", "ending-soon", "no-limit"].contains(key), "\(args)")
+                            || ["ends", "ending-soon", "no-limit", "plan"].contains(key), "\(args)")
                     if key == "no-limit" {
                         #expect(args.count == 5 && args[4] == "five_hour", "\(args)")
+                    }
+                    if key == "plan" {
+                        #expect(args.count == 5 && args[4] == "max_5x", "\(args)")
                     }
                 }
                 if verb == ["config", "set-main"] {
@@ -289,7 +355,15 @@ import Testing
                 if verb == ["share-sessions"] {
                     #expect(args.count == 3 && ["on", "off"].contains(args[2]), "\(args)")
                 }
+                if verb == ["link"] {
+                    #expect(
+                        args.contains("--dry-run") || args.contains("--plan-digest")
+                            || args == ["link", "--accept-source-change"], "\(args)")
+                }
                 // The account a command acts on is the label it was given, never a command.
+                if verb == ["link"] && args[1] == "--accept-source-change" {
+                    continue
+                }
                 if verb != ["config", "set"] || args[2] != MenuSettings.showFableKey {
                     let at = verb.count
                     #expect(args[at] == label && ConfigValidator.isValidLabel(label), "\(args)")
@@ -299,10 +373,6 @@ import Testing
         #expect(built > 0 && verbs == allowed)
         #expect(
             ManageCommand.setMain(label: "lab").display() == "agent-balancer config set-main lab")
-        // The button runs exactly the command the status advises.
-        #expect(
-            ManageCommand.setNoFiveHourLimit(label: "lab").display()
-                == FiveHourSuggestion.command(label: "lab"))
     }
 
     @Test func inputsThatCouldActAsOptionsOrOtherCommandsBuildNothing() {
@@ -313,7 +383,6 @@ import Testing
             #expect(ManageCommand.removeAccount(label: label).arguments() == nil)
             #expect(ManageCommand.setEnds(label: label, date: nil).arguments() == nil)
             #expect(ManageCommand.setMain(label: label).arguments() == nil)
-            #expect(ManageCommand.setNoFiveHourLimit(label: label).arguments() == nil)
             #expect(ManageCommand.shareSessions(label: label, on: true).arguments() == nil)
             #expect(ManageCommand.shareSessions(label: label, on: false).arguments() == nil)
             #expect(
@@ -342,7 +411,7 @@ import Testing
         let commands: [ManageCommand] = [
             .add(label: token, email: nil, kind: Kind.token, end: .never),
             .login(label: token), .loginBrowser(label: token), .removeAccount(label: token),
-            .setMain(label: token), .setNoFiveHourLimit(label: token),
+            .setMain(label: token),
             .shareSessions(label: token, on: true),
         ]
         for command in commands { #expect(command.arguments() == nil) }
@@ -379,29 +448,12 @@ import Testing
         Account(label: label, kind: Kind.token, role: role, email: "\(label)@example.com")
     }
 
-    /// A login, a token and a folder account in the pool each get the button with the advice, and
-    /// one click runs the advised command once.
-    @Test @MainActor func theAdvisedSettingRunsOnceForAPoolAccountAndTheBarNamesIt() async throws {
-        for label in ["main", "tok-ok", "fol-ok"] {
-            let fake = try Self.advisedFake(label)
-            let vm = Self.model(fake)
-            vm.selection = label
-            #expect(vm.panel?.setNoFiveHourLimit == true, "\(label)")
-            await vm.setNoFiveHourLimit(label)
-            #expect(fake.calls() == ["config set \(label) no-limit five_hour"], "\(label)")
-            #expect(
-                vm.bar?.command == "agent-balancer config set \(label) no-limit five_hour",
-                "\(label)")
-            #expect(vm.bar?.ok == true && !vm.busy, "\(label)")
-        }
-    }
-
-    /// Over every role, kind and form of the advice: only a pool account whose status carries
-    /// exactly its own command gets the button. Any other account with the advice keeps the
-    /// command to copy, the main account above all, whose 5-hour guard the setting lifts. An
-    /// account whose week was never read shows neither: its history can be an earlier sign-in's.
+    /// Over every role, kind and form of the advice: only a main account whose status carries
+    /// exactly its own command gets it, with the command to copy and no button. The tool decides
+    /// the setting for a pool account, so a stale advice on a pool row shows nothing. An account
+    /// whose week was never read shows neither: its history can be an earlier sign-in's.
     @Test(arguments: [true, false])
-    func onlyAPoolAccountWithTheAdviceGetsTheButton(weekWasRead: Bool) throws {
+    func onlyAMainAccountWithTheAdviceGetsIt(weekWasRead: Bool) throws {
         let good = FiveHourSuggestion.command(label: "lab")
         let commands: [String?] = [
             nil, good, good + " --force", FiveHourSuggestion.command(label: "other"),
@@ -421,113 +473,15 @@ import Testing
                     let account = try ManageDetailTests.account(
                         #""label": "lab", "role": "\#(role)", "kind": "\#(kind)", "state": "ok""#
                             + week + advice)
-                    for canAct in [true, false] {
-                        let panel = ManageBuilder.panel(
-                            account, settings: ManageSettings(), now: Self.now, checked: nil,
-                            canAct: canAct)
-                        let place = "\(role) \(kind) \(command ?? "none") \(canAct)"
-                        let advised = weekWasRead && command == good
-                        #expect(
-                            panel.setNoFiveHourLimit
-                                == (advised && role == Role.pool ? canAct : nil), "\(place)")
-                        #expect(panel.fiveHour?.command == (advised ? good : nil), "\(place)")
-                    }
+                    let panel = ManageBuilder.panel(
+                        account, settings: ManageSettings(), now: Self.now, checked: nil,
+                        canAct: true)
+                    let place = "\(role) \(kind) \(command ?? "none")"
+                    let advised = weekWasRead && command == good && role == Role.main
+                    #expect(panel.fiveHour?.command == (advised ? good : nil), "\(place)")
                 }
             }
         }
-    }
-
-    /// The role, the listing and the advice are read again before the command runs: an account
-    /// made main in Terminal, set already or removed since the panel was drawn runs nothing.
-    @Test @MainActor func theSettingReadsTheStatusAgainBeforeItRuns() async throws {
-        let fake = try Self.advisedFake()
-        let vm = Self.model(fake)
-        vm.selection = "tok-ok"
-        #expect(vm.panel?.setNoFiveHourLimit == true)
-        var main = Self.advice("tok-ok")
-        main["role"] = "main"
-        try fake.status(changing: "tok-ok", main)
-        await vm.setNoFiveHourLimit("tok-ok")
-        #expect(fake.calls().isEmpty)
-        #expect(vm.panel?.setNoFiveHourLimit == nil && vm.panel?.fiveHour != nil)
-        try fake.status(
-            changing: "tok-ok", ["fiveHourSuggestion": NSNull(), "noLimit": ["five_hour"]])
-        await vm.setNoFiveHourLimit("tok-ok")
-        #expect(vm.panel?.setNoFiveHourLimit == nil && vm.panel?.noLimit.value == "On")
-        try fake.status(changing: "tok-ok", nil)
-        await vm.setNoFiveHourLimit("tok-ok")
-        await vm.setNoFiveHourLimit("nobody")
-        #expect(fake.calls().isEmpty && vm.bar == nil)
-    }
-
-    /// `config set-main` saves the role before the status is written again, so the saved role
-    /// counts too: while the status still says pool, an account that `config.json` holds as
-    /// main, no longer lists, or cannot be read for runs nothing, and the bar says why.
-    @Test @MainActor func theSettingRunsNothingUntilTheSavedRoleIsPool() async throws {
-        let fake = try Self.advisedFake()
-        let vm = Self.model(fake)
-        vm.selection = "tok-ok"
-        let saves: [(String, () throws -> Void)] = [
-            (
-                "main",
-                {
-                    var main = Self.saved("tok-ok", role: Role.main)
-                    main.reserve = .standard
-                    try fake.writeConfig(accounts: [main])
-                }
-            ),
-            ("gone", { try fake.writeConfig(accounts: [Self.saved("fol-ok")]) }),
-            ("unreadable", { try fake.write(.unreadable) }),
-        ]
-        for (place, save) in saves {
-            try fake.deleteConfig()
-            try save()
-            await vm.setNoFiveHourLimit("tok-ok")
-            #expect(vm.panel?.isMain == false, "\(place)")
-            #expect(fake.calls().isEmpty, "\(place)")
-            #expect(
-                vm.bar?.ok == false
-                    && vm.bar?.text
-                        == "Nothing was changed: the saved settings do not show tok-ok as a pool account.",
-                "\(place): \(vm.bar?.text ?? "no text")")
-        }
-        try fake.deleteConfig()
-        try fake.writeConfig(accounts: [Self.saved("tok-ok")])
-        await vm.setNoFiveHourLimit("tok-ok")
-        #expect(fake.calls() == ["config set tok-ok no-limit five_hour"] && vm.bar?.ok == true)
-    }
-
-    @Test @MainActor func aFailedSettingShowsTheToolsErrorLineAndKeepsTheButton() async throws {
-        let fake = try Self.advisedFake()
-        try fake.failOn("config set tok-ok no-limit five_hour")
-        let vm = Self.model(fake)
-        vm.selection = "tok-ok"
-        await vm.setNoFiveHourLimit("tok-ok")
-        #expect(vm.bar?.ok == false && vm.bar?.text == "Could not save that.")
-        #expect(vm.panel?.setNoFiveHourLimit == true && vm.canAct)
-    }
-
-    /// While a command runs the button is off and a click runs nothing more.
-    @Test @MainActor func theSettingIsOffWhileACommandRuns() async throws {
-        let fake = try Self.advisedFake()
-        let vm = Self.model(fake)
-        vm.selection = "tok-ok"
-        let change = Task { await vm.setNoFiveHourLimit("tok-ok") }
-        await Self.waitUntilBusy(vm)
-        #expect(vm.busy && vm.panel?.setNoFiveHourLimit == false)
-        await vm.setNoFiveHourLimit("tok-ok")
-        await change.value
-        #expect(fake.calls() == ["config set tok-ok no-limit five_hour"])
-        #expect(vm.panel?.setNoFiveHourLimit == true)
-    }
-
-    @Test @MainActor func inAChatShellTheSettingIsOffAndRunsNothing() async throws {
-        let fake = try Self.advisedFake(ambient: ["CLAUDE_CODE_CHILD_SESSION": "1"])
-        let vm = Self.model(fake)
-        vm.selection = "tok-ok"
-        #expect(vm.panel?.setNoFiveHourLimit == false)
-        await vm.setNoFiveHourLimit("tok-ok")
-        #expect(fake.calls().isEmpty)
     }
 
     // MARK: Shared sessions
@@ -673,9 +627,9 @@ import Testing
             vm.openSharing(true)
             #expect(
                 vm.sharingSheet
-                    == SharingSheet(
+                    == ConfirmSheet(
                         title: #"Share sessions of "fol-ok"?"#, text: Self.allows("fol-ok"),
-                        closeFirst: nil, sessions: [], button: "Share sessions"))
+                        listTitle: nil, list: [], button: "Share sessions"))
             vm.closeSharing()
         }
         try fake.status(changing: "fol-ok", Self.sessions(shared: true))
@@ -683,11 +637,11 @@ import Testing
         vm.openSharing(false)
         #expect(
             vm.sharingSheet
-                == SharingSheet(
+                == ConfirmSheet(
                     title: #"Stop sharing sessions of "fol-ok"?"#,
                     text:
                         "This account's chats then list and message only each other. Chats on your other accounts no longer see them.",
-                    closeFirst: nil, sessions: [], button: "Stop sharing"))
+                    listTitle: nil, list: [], button: "Stop sharing"))
     }
 
     /// While another account still shares, the sheet for stopping also says which chats still reach
@@ -745,15 +699,15 @@ import Testing
                     live: [("1a2b3c4d", "build-worker-1"), ("5e6f7a8b", nil)]))
             vm.reload()
             vm.openSharing(!shared)
-            #expect(vm.sharingSheet.closeFirst == two, "\(shared)")
+            #expect(vm.sharingSheet.listTitle == two, "\(shared)")
             #expect(
-                vm.sharingSheet.sessions == ["build-worker-1 (1a2b3c4d)", "5e6f7a8b"], "\(shared)")
+                vm.sharingSheet.list == ["build-worker-1 (1a2b3c4d)", "5e6f7a8b"], "\(shared)")
             // The person closed one, and the next status says so.
             try fake.status(
                 changing: "fol-ok", Self.sessions(shared: shared, live: [("5e6f7a8b", "docs")]))
             vm.reload()
-            #expect(vm.sharingSheet.closeFirst == one, "\(shared)")
-            #expect(vm.sharingSheet.sessions == ["docs (5e6f7a8b)"], "\(shared)")
+            #expect(vm.sharingSheet.listTitle == one, "\(shared)")
+            #expect(vm.sharingSheet.list == ["docs (5e6f7a8b)"], "\(shared)")
             await vm.confirmSharing()
             #expect(
                 fake.calls() == ["share-sessions fol-ok " + (shared ? "off" : "on")], "\(shared)")
@@ -872,18 +826,20 @@ import Testing
     /// nor another sheet starts anything.
     @Test @MainActor func theSharingSheetStaysUpWhileItsCommandRuns() async throws {
         let fake = try Fake()
-        let vm = Self.model(fake)
+        let vm = Self.model(fake, timeout: MainActorWait.ceiling)
         vm.selection = "fol-ok"
         vm.openSharing(true)
         // The menu's Add account opens no second sheet over this one.
         vm.openAdd()
         #expect(vm.add == nil && vm.sharing != nil)
+        fake.hold()
         let answer = Task { await vm.confirmSharing() }
         await Self.waitUntilBusy(vm)
         #expect(vm.busy && vm.panel?.sharedSessions?.enabled == false)
         vm.closeSharing()
         #expect(vm.sharing != nil)
         await vm.confirmSharing()
+        fake.release()
         await answer.value
         #expect(fake.calls() == ["share-sessions fol-ok on"])
         #expect(vm.sharing == nil && vm.panel?.sharedSessions?.enabled == true)
@@ -993,7 +949,7 @@ import Testing
         vm.selection = "fol-unlinked"
         let panel = try #require(vm.panel)
         #expect(panel.signIn?.enabled == false)
-        #expect(panel.linkCommand == "agent-balancer link fol-unlinked")
+        #expect(panel.linkButton == "Share settings")
         await vm.signIn("fol-unlinked")
         #expect(fake.calls().isEmpty)
     }
@@ -1021,7 +977,7 @@ import Testing
         #expect(panel.kind == .token)
         #expect(panel.folderPath == nil)
         #expect(panel.sharedText == nil)
-        #expect(panel.linkCommand == nil)
+        #expect(panel.linkButton == nil)
         #expect(panel.expires.value == "Oct 27, 2027, estimated")
         #expect(panel.signIn != nil)
     }
@@ -1113,6 +1069,7 @@ import Testing
         let fake = try Fake()
         let vm = Self.model(fake, settings: ManageSettings(tokenSignIn: .run))
         vm.openAdd()
+        vm.add?.kind = Kind.token
         vm.add?.label = "spare"
         vm.add?.email = "spare@example.com"
         await vm.submitAdd()
@@ -1124,6 +1081,7 @@ import Testing
         let fake = try Fake()
         let vm = Self.model(fake, settings: ManageSettings(tokenSignIn: .showCommand))
         vm.openAdd()
+        vm.add?.kind = Kind.token
         vm.add?.label = "spare"
         await vm.submitAdd()
         #expect(fake.calls() == ["add spare"])
@@ -1140,17 +1098,20 @@ import Testing
         let vm = Self.model(fake)
         vm.openAdd()
         vm.add?.label = "spare"
-        vm.add?.kind = Kind.folder
+        vm.add?.email = "spare@example.com"
         vm.add?.end = .on("2026-12-01")
         vm.add?.endDate = "2026-12-01"
         await vm.submitAdd()
-        #expect(fake.calls() == ["add spare --kind folder --ends 2026-12-01"])
-        let steps = vm.addSteps(try #require(vm.add))
         #expect(
-            steps.map(\.title) == ["Create the folder", "Share settings, in Terminal", "Sign in"])
+            fake.calls() == [
+                "add spare --kind folder --email spare@example.com --ends 2026-12-01"
+            ])
+        let steps = vm.addSteps(try #require(vm.add))
+        #expect(steps.map(\.title) == ["Create the folder", "Share settings", "Sign in"])
         #expect(steps.map(\.id) == [1, 2, 3])
         #expect(steps[0].state == .done)
-        #expect(steps[1].command == "agent-balancer link spare")
+        // The window shares the settings by its own button, which lists first, and names no command.
+        #expect(steps[1].command == nil && steps[1].actionTitle == "Share settings")
         #expect(steps[2].actionEnabled == false)
     }
 
@@ -1198,6 +1159,7 @@ import Testing
         fake.failNext()
         let vm = Self.model(fake)
         vm.openAdd()
+        vm.add?.kind = Kind.token
         vm.add?.label = "spare"
         await vm.submitAdd()
         #expect(vm.add?.stage == .form)
@@ -1211,6 +1173,7 @@ import Testing
         let fake = try Fake()
         let vm = Self.model(fake)
         var draft = AddDraft(endDate: "2026-11-09")
+        draft.kind = Kind.token
         #expect(vm.addProblem(draft) != nil)
         draft.label = "Bad Label"
         #expect(vm.addProblem(draft) != nil)
@@ -1235,6 +1198,7 @@ import Testing
         let fake = try Fake()
         let vm = Self.model(fake)
         vm.openAdd()
+        vm.add?.kind = Kind.token
         vm.add?.label = "spare"
         for day in [dayBefore, "2020-01-01", "2026-13-45", "soon", ""] {
             vm.add?.end = .on(day)
@@ -1300,6 +1264,7 @@ import Testing
         // Once the account is added, the steps show.
         let vm = Self.model(fake)
         vm.openAdd()
+        vm.add?.kind = Kind.token
         vm.add?.label = "spare"
         await vm.submitAdd()
         let added = try #require(vm.add)
@@ -1336,13 +1301,27 @@ import Testing
         #expect(vm.removeSheet?.text.contains("folder") == true)
     }
 
+    /// The sheet says what the owner loses in the guide's words, and uses no word of the tool's
+    /// inside.
+    @Test @MainActor func removeSheetSaysWhatIsLostWithoutTheWordWorkers() throws {
+        let fake = try Fake()
+        for label in ["fol-ok", "tok-ok"] {
+            let vm = Self.model(fake)
+            vm.selection = label
+            vm.openRemove()
+            let text = try #require(vm.removeSheet?.text)
+            #expect(!text.lowercased().contains("worker"), "\(label): \(text)")
+            #expect(text.hasPrefix("No new chat starts on it"), "\(label): \(text)")
+        }
+    }
+
     /// `remove` also takes the sessions link out of a folder account, so while the account shares,
     /// the sheet says that this ends too.
     @Test @MainActor func removeSheetSaysThatSharingEndsForAFolderThatShares() throws {
         let fake = try Fake()
         for (shared, first) in [
-            (true, "It stops getting workers and sharing its sessions."),
-            (false, "It stops getting workers."),
+            (true, "No new chat starts on it, and it stops sharing its sessions."),
+            (false, "No new chat starts on it."),
         ] {
             try fake.status(changing: "fol-ok", Self.sessions(shared: shared))
             let vm = Self.model(fake)
@@ -1541,24 +1520,55 @@ import Testing
 
     // MARK: Add sheet closed while its command runs
 
-    @MainActor static func waitUntilBusy(_ vm: ManageViewModel) async {
-        for _ in 0..<10_000 {
-            if vm.busy { return }
-            await Task.yield()
+    /// Waits until a command runs. Records an issue at the caller's line when none does.
+    @MainActor static func waitUntilBusy(
+        _ vm: ManageViewModel, seconds: Double = MainActorWait.ceiling,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) async {
+        await waitUntil(seconds: seconds) { vm.busy }
+        if !vm.busy {
+            Issue.record(
+                "No command ran within \(seconds) seconds.", sourceLocation: sourceLocation)
         }
+    }
+
+    @Test @MainActor func aFolderDraftNeedsTheEmailAndATokenDraftDoesNot() throws {
+        let fake = try Fake()
+        let vm = Self.model(fake)
+        var draft = AddDraft()
+        draft.label = "spare"
+        // The sheet opens on a folder account.
+        #expect(draft.kind == Kind.folder)
+        #expect(vm.addProblem(draft) == "Type the email this account signs in with.")
+        draft.kind = Kind.token
+        #expect(vm.addProblem(draft) == nil)
+        draft.kind = Kind.folder
+        draft.email = "spare@example.com"
+        #expect(vm.addProblem(draft) == nil)
+        draft.email = "not an address"
+        #expect(vm.addProblem(draft) == "That is not an email address.")
+    }
+
+    @Test @MainActor func aWaitThatSeesNoCommandFailsTheTest() async throws {
+        let fake = try Fake()
+        let vm = Self.model(fake)
+        await withKnownIssue { await Self.waitUntilBusy(vm, seconds: 0.2) }
     }
 
     @Test @MainActor func neitherSheetClosesWhileItsCommandRuns() async throws {
         let fake = try Fake()
-        let vm = Self.model(fake)
+        let vm = Self.model(fake, timeout: MainActorWait.ceiling)
         vm.openAdd()
+        vm.add?.kind = Kind.token
         vm.add?.label = "spare"
+        fake.hold()
         let submit = Task { await vm.submitAdd() }
         await Self.waitUntilBusy(vm)
         #expect(vm.busy)
         // What Cancel or Esc would do, refused while `add` runs.
         vm.closeAdd()
         #expect(vm.add != nil)
+        fake.release()
         await submit.value
         #expect(vm.add?.stage == .added)
         vm.closeAdd()
@@ -1567,11 +1577,13 @@ import Testing
         vm.selection = "tok-ok"
         vm.openRemove()
         vm.removeSheet?.typed = "tok-ok"
+        fake.hold()
         let confirm = Task { await vm.confirmRemove() }
         await Self.waitUntilBusy(vm)
         #expect(vm.busy)
         vm.closeRemove()
         #expect(vm.removeSheet != nil)
+        fake.release()
         await confirm.value
         #expect(fake.calls() == ["add spare", "remove tok-ok"])
         #expect(vm.removeSheet == nil)
@@ -1579,13 +1591,17 @@ import Testing
 
     @Test @MainActor func aSheetReopenedWhileAddRunsKeepsTheNewEmptyForm() async throws {
         let fake = try Fake()
-        let vm = Self.model(fake, settings: ManageSettings(tokenSignIn: .run))
+        let vm = Self.model(
+            fake, settings: ManageSettings(tokenSignIn: .run), timeout: MainActorWait.ceiling)
         vm.openAdd()
+        vm.add?.kind = Kind.token
         vm.add?.label = "spare"
+        fake.hold()
         let submit = Task { await vm.submitAdd() }
         await Self.waitUntilBusy(vm)
         vm.closeAdd()
         vm.openAdd()
+        fake.release()
         await submit.value
         #expect(vm.add?.stage == .form)
         #expect(vm.add?.label == "")
@@ -1624,7 +1640,10 @@ import Testing
     @Test @MainActor func inAChatShellEveryActionIsOff() async throws {
         let fake = try Fake(ambient: ["CLAUDE_CODE_CHILD_SESSION": ""])
         let vm = Self.model(fake, settings: ManageSettings(tokenSignIn: .run))
-        #expect(vm.offReason != nil)
+        #expect(
+            vm.offReason
+                == "Management is off: this app was started from a chat. Quit it and open it again from Applications."
+        )
         #expect(vm.canAct == false)
         vm.selection = "tok-out"
         let panel = try #require(vm.panel)

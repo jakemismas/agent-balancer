@@ -167,8 +167,8 @@ import Testing
 
     static let failures: [Failure] = [
         Failure(name: "missing reading", reason: "no weekly reading") { _, _ in },
-        Failure(name: "stale reading", reason: "stale reading") { w, label in
-            try w.read(label, age: 16 * 60)
+        Failure(name: "stale reading", reason: "minutes old") { w, label in
+            try w.read(label, age: 76 * 60)
         },
         Failure(name: "unreadable reading", reason: "no weekly reading") { w, label in
             try w.read(label)
@@ -267,7 +267,7 @@ import Testing
         #expect(!result.candidates.contains { $0.engine == engine })
         // With the listed engine failing too, nothing is chosen from the unlisted one.
         let listedLabel = listed == Self.alpha ? "a1" : "b1"
-        try w.read(listedLabel, age: 3600)
+        try w.read(listedLabel, age: 80 * 60)
         #expect(try w.service.pick(PickRequest(task: "t")).label == nil)
     }
 
@@ -278,7 +278,9 @@ import Testing
         try w.read("a1")
         let result = try w.service.pick(PickRequest(engine: Self.alpha))
         #expect(result.label == nil)
-        #expect(result.candidates.first?.reason.contains("cannot be the main account") == true)
+        let reason = result.candidates.first?.reason ?? ""
+        #expect(reason.contains("cannot be the main account"), "\(reason)")
+        #expect(reason.hasSuffix("Run `agent-balancer config clear-main a1`."), "\(reason)")
     }
 
     @Test(arguments: ["CODEX_HOME"])
@@ -445,7 +447,7 @@ import Testing
                 // Ageing past the engine's limit makes the reading stale.
                 if var reading = f.readings[account.label] {
                     var aged = f
-                    reading.readAt = Self.now.addingTimeInterval(-3600)
+                    reading.readAt = Self.now.addingTimeInterval(-80 * 60)
                     aged.readings[account.label] = reading
                     #expect(
                         Self.place(
@@ -506,8 +508,9 @@ import Testing
     // MARK: Clock steps
 
     @Test func aStoredReadingsAgeIsJudgedAgainstTheClockAtEachStep() throws {
-        // maxReadingAgeMinutes is 15: eligible one second before, stale at it, and a clock that
-        // moves back keeps a reading dated up to 60 seconds ahead, no further.
+        // The limit is the table's 60 minutes plus maxReadingAgeMinutes, 15: eligible one second
+        // before, stale at it, and a clock that moves back keeps a reading dated up to 60 seconds
+        // ahead, no further.
         let w = try two()
         try w.read("a1", age: 0)
         let t0 = w.now
@@ -516,8 +519,8 @@ import Testing
             service.clock = { t0.addingTimeInterval(offset) }
             return try service.pick(PickRequest(dryRun: true, engine: Self.alpha))
         }
-        #expect(try pick(at: 15 * 60 - 1).label == "a1")
-        #expect(try pick(at: 15 * 60).label == nil)
+        #expect(try pick(at: 75 * 60 - 1).label == "a1")
+        #expect(try pick(at: 75 * 60).label == nil)
         #expect(try pick(at: -59).label == "a1")
         #expect(try pick(at: -61).label == nil)
         // Across a day boundary and a zone change the age is the same absolute span.

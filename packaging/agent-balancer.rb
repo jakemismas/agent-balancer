@@ -1,7 +1,6 @@
-# Template for the tap formula. scripts/package-release.sh fills the three @...@ values and writes
-# the result next to the release files. The formula installs the prebuilt command line tool from
-# the release: building from source needs Swift tools 6.2, which a Mac with only the Command Line
-# Tools of macOS 14 lacks, so the formula has no build step and no build dependency.
+# Installs the prebuilt command line tool and its skill from the release archive. Building from
+# source needs Swift tools 6.2, which a Mac with only the Command Line Tools of macOS 14 lacks, so
+# the formula has no build step and no build dependency.
 class AgentBalancer < Formula
   desc "Pick the Claude Code subscription account for your next launch"
   homepage "https://github.com/@OWNER@/agent-balancer"

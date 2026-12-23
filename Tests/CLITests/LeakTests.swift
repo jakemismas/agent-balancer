@@ -29,7 +29,8 @@ struct Canary: Sendable {
 
     static func all() -> [Canary] {
         [
-            Canary(name: "oauth-token", value: "sk-" + "ant-" + "oat01-" + randomTail(40)),
+            // Over 100 characters, since the paste form refuses a shorter piece of a token.
+            Canary(name: "oauth-token", value: "sk-" + "ant-" + "oat01-" + randomTail(90)),
             Canary(name: "api-key", value: "sk-" + "ant-" + "api03-" + randomTail(40)),
             Canary(
                 name: "email",

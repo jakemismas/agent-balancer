@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","apiKeySource":"none","cwd":"/tmp/probe","owner":"someone@example.com"}
+{"type":"result","subtype":"success","is_error":true,"api_error_status":503,"result":"Service unavailable"}

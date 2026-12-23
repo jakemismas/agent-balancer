@@ -27,6 +27,21 @@ public enum ProtectedEnv {
     /// protected, but a launcher keeps it: it holds no account, address, credential or hook setting.
     public static let checkpointVariable = "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"
 
+    /// Names the kind of program that started a chat. Claude Code stores it with the chat, and its
+    /// documentation says that the session picker leaves out a chat a script started. It is
+    /// protected.
+    public static let entryPointVariable = "CLAUDE_CODE_ENTRYPOINT"
+
+    /// The editor's value of `entryPointVariable`. On Claude Code 2.1.354 it changed neither the
+    /// sign-in nor the start hooks of one folder account's chat. Managed settings and other values
+    /// were not checked, so a launcher keeps the name only with this one.
+    public static let editorEntryPoint = "claude-vscode"
+
+    /// The one rule for the protected names `unsetEnv` leaves out because a launcher can keep them.
+    public static func launcherKeeps(_ name: String, value: String) -> Bool {
+        name == checkpointVariable || (name == entryPointVariable && value == editorEntryPoint)
+    }
+
     /// Claude Code's variable for the job folder of the session a command runs in.
     public static let jobDirVariable = "CLAUDE_JOB_DIR"
 
@@ -147,6 +162,15 @@ public enum ProtectedEnv {
     /// The config folder also names the stored login's entry, so a settings file may not move it.
     public static func isKeyInSettings(_ name: String) -> Bool {
         carriesCredential(name) || name == configDirVariable
+    }
+
+    /// A name of capitals, digits and underscores as it is, up to 128 characters, so a long
+    /// hooks-off name is told whole. Any other shape goes through the scrubber, which hides what
+    /// looks like a token, and the shorter cut.
+    public static func displayName(_ name: String) -> String {
+        name.range(of: #"\A[A-Z][A-Z0-9_]*\z"#, options: .regularExpression) != nil
+            ? Display.safe(name, limit: 128)
+            : Display.safe(Scrubber.scrubText(name), limit: 64)
     }
 
     public static func isProtected(_ name: String) -> Bool {

@@ -150,13 +150,19 @@ struct AddSheetContent: View {
         .padding(.top, 10)
     }
 
+    /// The button signs in only in the `run` mode; otherwise it adds the account and shows the command.
+    static func submitTitle(token: Bool, mode: SignInMode) -> String {
+        guard token else { return "Create folder" }
+        return mode == .run ? "Sign in and add\u{2026}" : "Add account"
+    }
+
     private var buttons: some View {
         HStack(spacing: 8) {
             Spacer(minLength: 0)
             // Closing while a command runs would let its result open the sheet again.
             ChromeButton(title: added ? "Close" : "Cancel", enabled: !busy, action: actions.close)
             ChromeButton(
-                title: isToken ? "Sign in and add\u{2026}" : "Create folder", style: .primary,
+                title: Self.submitTitle(token: isToken, mode: tokenMode), style: .primary,
                 enabled: !added && !busy && problem == nil, action: actions.submit)
             if isToken {
                 TipMark(
@@ -186,7 +192,7 @@ struct StepMarker: View {
             Circle().fill(done ? palette.good : .clear)
             Circle().stroke(done ? Color.clear : palette.text2, lineWidth: 1)
             if done {
-                Text("\u{2713}").font(.ui(10, .bold)).foregroundStyle(palette.triangleMark)
+                Text("\u{2713}").font(.ui(10, .bold)).foregroundStyle(palette.markInk)
             } else {
                 Text("\(number)").font(.ui(10)).foregroundStyle(palette.text2)
             }
@@ -244,14 +250,14 @@ struct RemoveSheetActions {
     var confirm: () -> Void = {}
 }
 
-/// The sheet that asks whether a folder account starts or stops sharing its sessions: what that lets
-/// chats do, the live sessions to close first, and one button for yes.
-struct SharingSheetContent: View {
-    /// The list of sessions is as tall as they need up to this, then it scrolls, so the sheet stays
-    /// inside the window.
+/// A sheet that asks one question: a title, what a yes lets happen, a line over a list, the list
+/// (the live sessions to close first, or what a tool will do) and one button for yes.
+struct ConfirmSheetContent: View {
+    /// The list is as tall as it needs up to this, then it scrolls, so the sheet stays inside the
+    /// window.
     static let listHeight: CGFloat = 150
 
-    let sheet: SharingSheet
+    let sheet: ConfirmSheet
     /// False while management is off.
     let canConfirm: Bool
     var busy = false
@@ -267,10 +273,10 @@ struct SharingSheetContent: View {
         VStack(alignment: .leading, spacing: 0) {
             SheetTitle(text: sheet.title)
             Text(sheet.text).font(.ui(12)).fixedSize(horizontal: false, vertical: true)
-            if let closeFirst = sheet.closeFirst {
-                Text(closeFirst).font(.ui(12)).fixedSize(horizontal: false, vertical: true)
+            if let listTitle = sheet.listTitle {
+                Text(listTitle).font(.ui(12)).fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 10)
-                if !sheet.sessions.isEmpty { sessions.padding(.top, 5).padding(.leading, 10) }
+                if !sheet.list.isEmpty { items.padding(.top, 5).padding(.leading, 10) }
             }
             WorkingLine(busy: busy, palette: palette)
             HStack(spacing: 8) {
@@ -285,9 +291,9 @@ struct SharingSheetContent: View {
         .sheetRoom(palette)
     }
 
-    @ViewBuilder private var sessions: some View {
+    @ViewBuilder private var items: some View {
         let list = VStack(alignment: .leading, spacing: 3) {
-            ForEach(Array(sheet.sessions.enumerated()), id: \.offset) { _, session in
+            ForEach(Array(sheet.list.enumerated()), id: \.offset) { _, session in
                 Text(session).font(.ui(12)).fixedSize(horizontal: false, vertical: true)
             }
         }

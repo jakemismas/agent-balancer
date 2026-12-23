@@ -132,7 +132,8 @@ import Testing
                 StatusBuilder.build(
                     config: Config(accounts: [account]), readings: ["pool-a": Self.reading(now)],
                     previous: CurrentFile(), observations: seen, sessions: .empty, tokens: [:],
-                    launchExists: { _ in true }, launchUnchecked: { _ in false }, now: now)
+                    launchExists: { _ in true }, launchUnchecked: { _ in false }, now: now,
+                    settingsFile: statusFileShown)
             }
             let row = try #require(built.document.accounts.first)
             #expect(row.state == (step.ended ? "ended" : "ok"), "\(step.offset)")

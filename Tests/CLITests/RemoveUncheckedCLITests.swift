@@ -23,6 +23,18 @@ private func runChmodTool(_ arguments: [String]) throws -> Int32 {
 extension PersonCommandsCLITests {
     static let removePlace = "~/.agent-balancer/" + LaunchFiles.folder + "/pool-a"
 
+    /// The cause the writer names when it cannot make a file in the launch folder.
+    static func folderCause(_ mark: String) -> String {
+        switch mark {
+        case "500 on the folder":
+            return Messages.folderNotWritable(removePlace) + " "
+        case "lock on the folder":
+            return
+                "Refused `\(removePlace)`: it has the `uchg` flag set, so the tool cannot make and delete what it writes in it. Run `chflags nouchg \(removePlace)` in Terminal. "
+        default: return ""
+        }
+    }
+
     /// What a stop says when it comes before anything is deleted.
     static let nothingDeleted = " Nothing was deleted."
 
@@ -358,7 +370,7 @@ extension PersonCommandsCLITests {
         }
         let again = try cli.run(["remove", "pool-a"])
         #expect(again.status == 0)
-        #expect(said(again.stdout).contains("Kept 1 launch files"))
+        #expect(said(again.stdout).contains("Kept 1 launch file"))
         #expect(!FileManager.default.fileExists(atPath: token.path))
         #expect(try registryHoldsPoolA(cli) == false)
         let holding = launchFilesHolding(cli, secret)
@@ -683,7 +695,7 @@ extension PersonCommandsCLITests {
             #expect(FileManager.default.fileExists(atPath: token.path), "\(item.mark)")
             let again = try cli.run(["remove", "pool-a"])
             #expect(again.status == 0, "\(item.mark)")
-            #expect(said(again.stdout).contains("Kept 1 launch files"), "\(item.mark)")
+            #expect(said(again.stdout).contains("Kept 1 launch file"), "\(item.mark)")
             #expect(!FileManager.default.fileExists(atPath: token.path), "\(item.mark)")
             let holding = launchFilesHolding(cli, secret)
             #expect(holding == 0, "\(item.mark)")
@@ -757,8 +769,8 @@ extension PersonCommandsCLITests {
         #expect(again.status == 0)
         #expect(
             said(again.stdout).contains(
-                "Kept 1 launch files that a session still names or a recent pick returned."))
-        #expect(!said(again.stdout).contains("Deleted 1 launch files."))
+                "Kept 1 launch file that a session still names or a recent pick returned."))
+        #expect(!said(again.stdout).contains("Deleted 1 launch file."))
         #expect(FileManager.default.fileExists(atPath: launch.path))
         #expect(try poolALeases(cli) == 0)
         let holding = launchFilesHolding(cli, secret)
@@ -849,8 +861,8 @@ extension ContractAndArchitectureTextTests {
             "When the label has leases, a lease file or a `state/` folder in which the writer could not save it, such as a locked one, stops it before it deletes anything too, with the writer's refusal for it, and a `folder` account keeps its links there as well.",
             "That check makes and deletes an empty file in `state/`, and where it cannot delete that file, its text names it. So a refusal the check can see never comes after the token file is deleted;",
             "Each of the writer's folder refusals that names a `chmod` names `chflags nouchg,nouappnd` first on the folder that `chmod` changes, if it is locked",
-            "except two that come only after the tool made an entry in that folder, which a lock prevents: those for a folder whose new entries take an access list that keeps the tool out and for one in which a probe folder cannot be locked, which name `chmod -N` alone.",
-            "An append-only flag does not prevent that entry: the first still never meets an append-only folder, since deleting that entry fails there first, with a refusal that names `chflags`, but the second can, and its `chmod -N` then fails until `chflags nouchg,nouappnd` runs on that folder.",
+            "except one that comes only after the tool made an entry in that folder, which a lock prevents: the one for a folder whose new entries take an access list that keeps the tool out, which names `chmod -N` alone.",
+            "The refusal for a folder in which a probe folder cannot be locked names `chflags nouchg,nouappnd` first too, since an append-only folder can meet it.",
             "the remove stops when one still holds a token or when a launch file that (a) could not overwrite is still there, whatever it holds,",
             "names `chflags -h nouchg,nouappnd` first on the folder and on each file directly in it that is locked, then `chmod -h -N` and `chmod -h 700` on the folder and `chmod -h -N` on each file directly in it, after which a rerun clears the file;",
             "The texts name no command that clears a lock a program set on an entry whose access list denies you `readattr`",
@@ -861,7 +873,7 @@ extension ContractAndArchitectureTextTests {
             "(f) the config entry is deleted, still under the pick lock, and a config save that refuses, such as while another folder account's folder is wider than 0700, stops the remove with the leases kept, so the account it keeps still counts its open picks,",
             "(g) the label's leases are dropped last, and a lease save that fails after its check passed, such as on a full disk or after a change to `state/` made since the check, stops the remove there with a text that says what it deleted by then, such as the token file and the account, that the label's open picks stay in `~/.agent-balancer/state/leases.json`, where an account labelled `<label>` counts them until they end on their own within the lease time (`picker.leaseMinutes`), and that while no account has taken the label, a rerun of `agent-balancer remove <label>` once the lease file can be saved drops them sooner.",
             "A `folder` account that was linked has its links forgotten just before (a) (5.1), so each stop from (a) to (f) also says that they were forgotten and that `agent-balancer link <label>` records them again.",
-            "Stop (g) is the exception: the registry no longer holds the account, so for a `folder` account it says instead, as a remove that finishes does, that the folder stays, with the account's chats and the links in it, that its login stays too, and that deleting the folder deletes those chats.",
+            "Stop (g) is the exception: the registry no longer holds the account, so for a `folder` account it says instead, as a remove that finishes does, that the folder stays, with the account's chats, and the links in it when some were listed, that its login stays too, and that deleting the folder deletes those chats, unless `projects` in it is a link, which leads to where the chats lie. It names no folder that is gone.",
             "A stop at (c) or (d) keeps the leases, so a rerun still keeps a recent pick's file as a tombstone, and its text says it kept the token file or the config entry only when that one is there.",
             "a name of a launch file's shape that `lstat` cannot check is not among them, since the remove stops on it",
         ] {
@@ -907,7 +919,7 @@ extension PersonCommandsCLITests {
     static func removeNotCleared(_ kept: String, label: String = "pool-a") -> String {
         let place = "~/.agent-balancer/" + LaunchFiles.folder + "/" + label
         return
-            "A launch file of '\(label)' could not be cleared.\(kept) Run `chflags -h nouchg,nouappnd "
+            "A launch file of '\(label)' could not be cleared.\(kept) If the disk is full, no lock or permission command below helps: free space on it first. Run `chflags -h nouchg,nouappnd "
             + place
             + "` first if it is locked, and `chflags -h nouchg,nouappnd` on each file directly in it that is locked. Then run `chmod -h -N "
             + place + "` and `chmod -h 700 " + place
@@ -1003,8 +1015,15 @@ extension PersonCommandsCLITests {
                             Messages.temporaryLeft(place: Self.removePlace, name: $0, holding: nil)
                                 + " "
                         }
+                    // A flag on the file itself is named, with the command that clears it.
+                    let flag = ["lock on the file": "uchg", "append-only on the file": "uappnd"][
+                        mark]
+                    let shownPath = Self.removePlace + "/" + launch.lastPathComponent
                     let refusal =
-                        "Error: Could not write \(launch.lastPathComponent). "
+                        (flag.map {
+                            "Error: Refused `\(shownPath)`: it has the `\($0)` flag set, so the tool cannot replace or delete it. Run `chflags no\($0) \(shownPath)` in Terminal. "
+                        } ?? "Error: Could not write \(launch.lastPathComponent). "
+                            + Self.folderCause(mark))
                         + temporaries.joined()
                     #expect(shown.contains(refusal + stop), "\(name)")
                 } else {
@@ -1050,9 +1069,10 @@ extension PersonCommandsCLITests {
             let stopped = try cli.run(["remove", "pool-a"])
             #expect(stopped.status == 1, "\(shape)")
             let kept = " The token file and the account were kept."
+            let shownPath = Self.removePlace + "/" + launch.lastPathComponent
             #expect(
                 said(stopped.stderr).contains(
-                    "Error: Could not write \(launch.lastPathComponent). "
+                    "Error: Refused `\(shownPath)`: it has the `uchg` flag set, so the tool cannot replace or delete it. Run `chflags nouchg \(shownPath)` in Terminal. "
                         + Self.removeNotCleared(kept) + "\n"), "\(shape)")
             #expect(FileManager.default.fileExists(atPath: token.path), "\(shape)")
             #expect(try registryHoldsPoolA(cli), "\(shape)")
@@ -1267,7 +1287,7 @@ extension PersonCommandsCLITests {
         } catch let error as TokenAccounts.LeasesKept {
             #expect(
                 error.message
-                    == "Could not write leases.json. The token file was deleted and the account was removed. Its open picks stay in `~/.agent-balancer/state/leases.json`, where an account labelled 'pool-a' counts them until they end on their own within the lease time, 10 minutes. While no account has taken the label, run `agent-balancer remove pool-a` again once the lease file can be saved to drop them sooner."
+                    == "Could not write leases.json. \(Messages.folderNotWritable("~/.agent-balancer/state")) The token file was deleted and the account was removed. Its open picks stay in `~/.agent-balancer/state/leases.json`, where an account labelled 'pool-a' counts them until they end on their own within the lease time, 10 minutes. While no account has taken the label, run `agent-balancer remove pool-a` again once the lease file can be saved to drop them sooner."
             )
         }
         #expect(!FileManager.default.fileExists(atPath: token.path))
@@ -1296,8 +1316,7 @@ extension PersonCommandsCLITests {
         let spareConfig = try ConfigStore(context: context(spare)).loadRequired()
         do {
             _ = try TokenAccounts.removeAccount(
-                context: context(spare), label: "spare", config: spareConfig,
-                keepsRecentPicks: false
+                context: context(spare), label: "spare", config: spareConfig
             ) { _ in
                 let narrowed = try runChmod(["500", spareState.path])
                 #expect(narrowed == 0)
@@ -1306,7 +1325,7 @@ extension PersonCommandsCLITests {
         } catch let error as TokenAccounts.LeasesKept {
             #expect(
                 error.message
-                    == "Could not write leases.json. The account was removed. Its open picks stay in `~/.agent-balancer/state/leases.json`, where an account labelled 'spare' counts them until they end on their own within the lease time, 10 minutes. While no account has taken the label, run `agent-balancer remove spare` again once the lease file can be saved to drop them sooner."
+                    == "Could not write leases.json. \(Messages.folderNotWritable("~/.agent-balancer/state")) The account was removed. Its open picks stay in `~/.agent-balancer/state/leases.json`, where an account labelled 'spare' counts them until they end on their own within the lease time, 10 minutes. While no account has taken the label, run `agent-balancer remove spare` again once the lease file can be saved to drop them sooner."
             )
         }
         #expect(try ConfigStore(context: context(spare)).loadRequired().account("spare") == nil)
@@ -1339,16 +1358,23 @@ extension PersonCommandsCLITests {
         #expect(had.linked && !had.entries.isEmpty)
         #expect(try cli.run(["pick", "--json", "--exclude", "main"]).status == 0)
         let launch = try #require(launchFiles(cli).first)
+        // Bytes that are not exactly a pick's may hold a token, so the remove must stop on it.
+        try (Data(contentsOf: launch) + Data([0x0A])).write(to: launch)
         try lockEntry(launch)
         defer { _ = try? runNamedCapturing(["chflags", "nouchg,nouappnd", launch.path]) }
 
         let stopped = try cli.run(["remove", "spare"])
         #expect(stopped.status == 1)
+        // The pick is recent, so its file is overwritten, and the flag on it is named first.
+        let shownPath =
+            "~/.agent-balancer/" + LaunchFiles.folder + "/spare/" + launch.lastPathComponent
+        let refusal =
+            "Error: Refused `\(shownPath)`: it has the `uchg` flag set, so the tool cannot replace or delete it. Run `chflags nouchg \(shownPath)` in Terminal. "
         let forgot =
             "The links of 'spare' were forgotten, so the account counts as not linked until `agent-balancer link spare` records them again."
         #expect(
             said(stopped.stderr).contains(
-                "Error: " + Self.removeNotCleared(" The account was kept.", label: "spare") + " "
+                refusal + Self.removeNotCleared(" The account was kept.", label: "spare") + " "
                     + forgot + "\n"))
         let left = HookRecord(context: context(cli)).linkState(for: "spare")
         #expect(!left.linked && left.entries.isEmpty)
@@ -1433,7 +1459,8 @@ extension PersonCommandsCLITests {
         #expect(try cli.run(["add", "main", "--kind", Kind.folder]).status == 0)
         // A launch file of the label's own that the remove cannot delete.
         let own = file.deletingLastPathComponent().appendingPathComponent("l-0000beef.json")
-        try written.write(to: own)
+        // Bytes that are not exactly a pick's may hold a token.
+        try (written + Data([0x0A])).write(to: own)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: own.path)
         try denyOwnerOf(own, "delete")
 

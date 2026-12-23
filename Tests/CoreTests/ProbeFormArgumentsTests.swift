@@ -66,4 +66,23 @@ import Testing
             #expect(args.contains("1.23") == fable)
         }
     }
+
+    @Test func aProbeThatDoesNotKnowSafeModeNamesTheOldClaudeCode() {
+        let out = RunOutput(
+            status: 1, stdout: "", stderr: "error: unknown option '--safe-mode'\n",
+            timedOut: false, truncated: false)
+        let text = ProbeForm.failure(for: out)?.text ?? ""
+        #expect(text.contains("unknown option"))
+        #expect(!text.contains("--safe-mode"))
+        #expect(text.contains("Your Claude Code is too old"))
+        #expect(text.contains("`claude update`"))
+        #expect(text.contains("then `agent-balancer refresh`"))
+        // Another unknown option says nothing of the age.
+        let other = RunOutput(
+            status: 1, stdout: "", stderr: "error: unknown option '--x'\n", timedOut: false,
+            truncated: false)
+        let otherText = ProbeForm.failure(for: other)?.text ?? ""
+        #expect(!otherText.contains("too old"))
+        #expect(!otherText.contains("--x"))
+    }
 }

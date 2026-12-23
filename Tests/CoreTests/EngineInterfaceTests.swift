@@ -27,16 +27,17 @@ import Testing
     /// Fails when a new verb needs a later interface than the build speaks, or when the build
     /// speaks a later one than any call needs.
     @Test func theInterfaceIsRaisedExactlyForTheNewCalls() {
-        let calls = Self.newCalls + [["share-sessions", "lab", "on"]]
+        let calls =
+            Self.newCalls + [["share-sessions", "lab", "on"], ["link", "lab", "--dry-run"]]
         let highest = calls.map(ToolInterface.needed).max() ?? 0
         #expect(ToolInterface.current >= highest)
         #expect(ToolInterface.current == highest)
-        #expect(ToolInterface.versionText == "\(Version.current)\ninterface 4")
+        #expect(ToolInterface.versionText == "\(Version.current)\ninterface 5")
     }
 
     @Test func aToolThatSpeaksInterface2IsNotCurrent() {
         #expect(!ToolVersion(release: "1.3.0", interface: 2).isCurrent)
-        #expect(ToolVersion(release: "1.4.0", interface: 4).isCurrent)
+        #expect(ToolVersion(release: "1.4.0", interface: 5).isCurrent)
     }
 
     @Test func theContractNamesTheInterfaceAndTheCallsItAdded() throws {
@@ -46,7 +47,7 @@ import Testing
             contentsOf: root.appendingPathComponent("docs/CONTRACT.md"), encoding: .utf8)
         let section = try #require(text.components(separatedBy: "## Version and interface").last)
         let body = try #require(section.components(separatedBy: "\n## ").first)
-        #expect(body.contains("then `interface \(ToolInterface.current)`"))
+        #expect(body.contains("Interface \(ToolInterface.current) adds"))
         #expect(body.contains("Interface 3 adds"))
         for name in [
             "pick --engine", "pick --task", "`refresh --engine`", "config set task.<name>",

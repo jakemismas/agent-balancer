@@ -14,9 +14,12 @@ public enum MCPTool: String, CaseIterable, Sendable {
                 "Every account's saved usage, sign-in state and next launch: the JSON document `agent-balancer status --json --cached` prints, without any account's email or plan name and without the names of running sessions. Starts no child process. It informs; only pick decides a launch."
         case .pick:
             return
-                "Choose the account for the next launch: the pick of `agent-balancer pick --json --caller launcher` with the same inputs, run in this server's environment, with the same lease, the same picks.log line and the same JSON answer. A pick runs the same sign-in checks and usage probes that command runs, and the server never runs the recipe. Start the program the answer names with your own environment minus every name in unsetEnv and each name of the protected families your environment holds (\(Self.families)), plus every entry of env, and with args after your own flags. When your environment has no USER, set it to your user name: without it, Claude Code calls a signed-in account signed out. unsetEnv names a family name the tool does not list by name only when this server's environment holds it, and never \(ProtectedEnv.checkpointVariable), without which an editor's chat cannot rewind code. One pick is for one launch; never reuse a recipe. A null label means nothing fits: do not launch."
+                "Choose the account for the next launch: the pick of `agent-balancer pick --json --caller launcher` with the same inputs, run in this server's environment, with the same lease, the same picks.log line and the same JSON answer. A pick runs the same sign-in checks and usage probes that command runs, and the server never runs the recipe. Start the program the answer names with your own environment minus every name in unsetEnv and each name of the protected families your environment holds (\(Self.families)), plus every entry of env, and with args after your own flags. When your environment has no USER, or an empty one, set it to your user name: without it, Claude Code calls a signed-in account signed out. unsetEnv names a family name the tool does not list by name only when this server's environment holds it, and never \(ProtectedEnv.checkpointVariable), without which an editor's chat cannot rewind code, nor \(Self.editorEntry). Keep \(ProtectedEnv.entryPointVariable) only with that value and only in a chat you start for the editor, even when unsetEnv names it: your own value decides, not this server's. Without it, Claude Code records the chat as if a script had started it, and its documentation says that the session picker leaves such a chat out. With it, the managed settings of an organization may not load, as in a chat that the editor starts by itself. Remove it from a worker of your own, also when unsetEnv does not name it: the shell of an editor's chat can hand it down. One pick is for one launch; never reuse a recipe. A null label means nothing fits: do not launch."
         }
     }
+
+    private static let editorEntry =
+        "\(ProtectedEnv.entryPointVariable) with the exact value \(ProtectedEnv.editorEntryPoint)"
 
     /// The protected families a launcher removes from its own environment, named from the group
     /// itself, since `unsetEnv` can list only the names the code knows.
@@ -24,7 +27,8 @@ public enum MCPTool: String, CaseIterable, Sendable {
         let plumbing = ProtectedEnv.plumbingPrefixes
         let code = ProtectedEnv.codePrefix
         return "every \(ProtectedEnv.anthropicPrefix) name, every \(code) name but "
-            + "\(ProtectedEnv.childSessionVariable) and \(ProtectedEnv.checkpointVariable), and every "
+            + "\(ProtectedEnv.childSessionVariable), \(ProtectedEnv.checkpointVariable) and, for "
+            + "an editor's chat, \(editorEntry), and every "
             + plumbing.dropLast().joined(separator: ", ") + " and " + (plumbing.last ?? "")
             + " name"
     }

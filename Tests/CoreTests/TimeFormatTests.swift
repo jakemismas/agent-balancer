@@ -42,13 +42,14 @@ import Testing
             format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
         #expect(TimeFormat.system.identifier == TimeZone.current.identifier)
         #expect(TimeFormat.day(Self.instant, in: TimeFormat.system) == expected)
-        #expect(StatusBuilder.day(Self.instant) == expected)
     }
 
     @Test func theUtcZoneIsUtc() {
         #expect(TimeFormat.utc.secondsFromGMT() == 0)
         #expect(TimeFormat.day(Self.at("2026-11-16T23:30:00Z"), in: TimeFormat.utc) == "2026-11-16")
         #expect(TimeFormat.day(Self.at("2026-11-17T00:30:00Z"), in: TimeFormat.utc) == "2026-11-17")
+        // The status marks a stored end day, which is a UTC day.
+        #expect(StatusBuilder.day(Self.at("2026-11-17T00:30:00Z")) == "2026-11-17")
     }
 
     /// The callers that follow the app's own zone read what is bound to their task.

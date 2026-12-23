@@ -252,8 +252,13 @@ extension ManageViewModelTests {
 /// The file loop's passes and waits as a test sees them, and the test's own wait.
 @MainActor private final class LoopSteps {
     var passes = 0
-    var told: [Int] = []
+    /// The seconds each wait of the file loop was asked for.
+    var told: [Double] = []
+    /// The screen at the end of each pass, when the Manage window is told.
+    var screens: [MenuScreen] = []
     var waiting: CheckedContinuation<Void, Never>?
+    /// A wait that never ends, where a loop that kept going after `stop()` is held.
+    var stuck: CheckedContinuation<Void, Never>?
 
     /// Ends the test's wait once, whichever side calls first.
     func endWait() {
@@ -263,7 +268,11 @@ extension ManageViewModelTests {
 }
 
 extension MenuControllerTests {
-    @Test @MainActor func eachPassOfTheFileLoopAlsoTellsTheManageWindow() async throws {
+    /// The loop waits the interval that `fileReadSeconds` names, reads the files again and only
+    /// then tells the Manage window, and ends at `stop()` after exactly the passes before it.
+    @Test @MainActor func eachPassOfTheFileLoopReadsTheFilesAndThenTellsTheManageWindow()
+        async throws
+    {
         let fake = try Fake()
         // A fresh status and hour-long timers keep the refresh and status loops idle.
         try fake.writeConfigAndStatus()
@@ -271,24 +280,60 @@ extension MenuControllerTests {
         timing.refreshSecondsOverride = 3600
         timing.statusPollSeconds = 3600
         let controller = MenuController(context: fake.context, runner: fake.runner, timing: timing)
+        let first = controller.screen
         let steps = LoopSteps()
-        controller.afterFileRead = { steps.passes += 1 }
+        controller.afterFileRead = {
+            steps.passes += 1
+            steps.screens.append(controller.screen)
+        }
         // Stepping the loop by its own wait leaves no timer or deadline for a busy machine to miss.
-        controller.fileWait = {
-            steps.told.append(steps.passes)
-            if steps.told.count == 3 {
-                withUnsafeCurrentTask { $0?.cancel() }
+        // The first two waits change the status file, so a pass that tells the window before it
+        // reads, or does not read, shows the old screen. The third ends the loop, and a fourth
+        // means that it went on after `stop()`: that one holds the loop and ends the test's wait
+        // rather than return, so a loop that never checks cancellation fails and does not spin.
+        controller.fileWait = { seconds in
+            steps.told.append(seconds)
+            switch steps.told.count {
+            case 1, 2:
+                try? fake.writeStatus(generatedAt: Date(), used: 10 + 30 * steps.told.count)
+            case 3:
+                controller.stop()
                 steps.endWait()
+            default:
+                steps.endWait()
+                await withCheckedContinuation { steps.stuck = $0 }
             }
         }
         await withCheckedContinuation { waiting in
             steps.waiting = waiting
             controller.start()
-            // Runs after the loops start() queued, so it ends the wait only if no file loop ran.
-            Task { steps.endWait() }
+            // Start() queues its loops on the main actor in order, so this runs after them. It
+            // ends the wait early only when the file loop did not reach its third wait in its
+            // first turn, which the expectations below then report.
+            Task { @MainActor in steps.endWait() }
         }
         controller.stop()
-        #expect(steps.told == [0, 1, 2])
+        let every = timing.fileReadSeconds
+        #expect(steps.told == [every, every, every])
+        #expect(steps.passes == 2)
+        #expect(steps.screens.count == 2)
+        if steps.screens.count == 2 {
+            #expect(steps.screens[0] != first && steps.screens[1] != steps.screens[0])
+        }
+    }
+
+    /// Start() makes each loop as a task the language promises to start on the main actor in the
+    /// order made, which the test above relies on.
+    @Test func startMakesEachLoopAsAMainActorTask() throws {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/Core/ViewModels/MenuController.swift")
+        let text = try String(contentsOf: file, encoding: .utf8)
+        let start = try #require(text.range(of: "public func start()"))
+        let stop = try #require(text.range(of: "public func stop()"))
+        let body = String(text[start.upperBound..<stop.lowerBound])
+        #expect(body.components(separatedBy: "Task { @MainActor [weak self] in").count == 6)
+        #expect(!body.contains("Task {  ") && body.components(separatedBy: "Task {").count == 6)
     }
 }
 
@@ -309,11 +354,13 @@ extension ManageViewModelTests {
 
     @Test @MainActor func aSecondCommandWhileOneRunsIsRefused() async throws {
         let fake = try Fake()
-        let vm = Self.model(fake)
+        let vm = Self.model(fake, timeout: MainActorWait.ceiling)
+        fake.hold()
         let first = Task { await vm.run(.setEndingSoon(label: "tok-ok", on: true)) }
         await Self.waitUntilBusy(vm)
         #expect(vm.busy)
         #expect(await vm.run(.setEnds(label: "tok-ok", date: nil)) == false)
+        fake.release()
         #expect(await first.value)
         #expect(fake.calls() == ["config set tok-ok ending-soon true"])
     }
@@ -460,5 +507,33 @@ extension ManageViewModelTests {
         #expect(isatty(0) == 1)
         let out = try CLIRunner(context: fake.context, candidates: [probe.exe]).run(["x"])
         #expect(out.stdout == "pipe\n")
+    }
+
+    // MARK: A check that placed the sign-in is evidence without a plan
+
+    @Test @MainActor func aLinkedFolderWithNoPlanReadsSignedInWhenItsCheckPlacedTheSignIn()
+        throws
+    {
+        let fake = try Fake()
+        func text(_ fields: [String: Any]) throws -> String? {
+            try fake.status(changing: "fol-ok", fields)
+            let vm = Self.model(fake)
+            vm.selection = "fol-ok"
+            return vm.panel?.signInText
+        }
+        let noPlan: [String: Any] = ["planTier": NSNull()]
+        // The check saw the expected account signed in, whatever plan Claude Code reports.
+        #expect(try text(noPlan.merging(["signInCheck": "signed_in"]) { $1 }) == "Signed in")
+        // Without that result, or with another, there is no proof.
+        #expect(try text(noPlan) == "Not signed in")
+        #expect(
+            try text(noPlan.merging(["signInCheck": "not_confirmed"]) { $1 })
+                == "Sign-in not confirmed")
+        #expect(
+            try text(noPlan.merging(["signInCheck": "signed_out"]) { $1 }) == "Not signed in")
+        // A row that is not linked is never signed in.
+        #expect(
+            try text(noPlan.merging(["signInCheck": "signed_in", "linked": false]) { $1 })
+                != "Signed in")
     }
 }

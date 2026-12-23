@@ -21,10 +21,13 @@ public struct RowValues: Equatable, Sendable {
 
     public var meters: [MeterSlot: Meter]
     public var resetText: String?
+    /// The instants the reset line names; empty for a line given only as words.
+    public var resetMoments: [Date?]
 
-    public init(meters: [MeterSlot: Meter], resetText: String?) {
+    public init(meters: [MeterSlot: Meter], resetText: String?, resetMoments: [Date?] = []) {
         self.meters = meters
         self.resetText = resetText
+        self.resetMoments = resetMoments
     }
 
     /// The values of a row that draws meters, or nil for an error or a note, which have none.
@@ -37,7 +40,7 @@ public struct RowValues: Equatable, Sendable {
         for case (let slot, let meter?) in drawn {
             meters[slot] = Meter(kind: meter.kind, valueText: meter.valueText)
         }
-        return RowValues(meters: meters, resetText: m.resetText)
+        return RowValues(meters: meters, resetText: m.resetText, resetMoments: m.resetMoments)
     }
 }
 
@@ -45,7 +48,8 @@ public struct RowValues: Equatable, Sendable {
 public struct RowChange: Equatable, Sendable {
     /// The meters whose fill or words changed.
     public var meters: Set<MeterSlot>
-    /// True when the reset line's words changed, or the line came or went.
+    /// True when the reset line's instants changed, or the line came or went. A line whose words
+    /// changed with the same instants, as at midnight, did not change.
     public var reset: Bool
 
     public init(meters: Set<MeterSlot>, reset: Bool) {
@@ -67,6 +71,11 @@ public struct RowChange: Equatable, Sendable {
             guard let before = old.meters[slot], let after = new.meters[slot] else { return false }
             return before != after
         }
-        return RowChange(meters: Set(meters), reset: old.resetText != new.resetText)
+        let reset =
+            old.resetMoments.isEmpty && new.resetMoments.isEmpty
+            ? old.resetText != new.resetText
+            : old.resetMoments != new.resetMoments
+                || (old.resetText == nil) != (new.resetText == nil)
+        return RowChange(meters: Set(meters), reset: reset)
     }
 }

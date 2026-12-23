@@ -58,6 +58,23 @@ import Testing
         )
     }
 
+    /// A weekly reset exactly seven days on names the date: the weekday alone would read as today.
+    @Test func aWeeklyResetOnTheSameWeekdayNextWeekNamesTheDate() {
+        let la = Self.zone("America/Los_Angeles")
+        let tuesday = Self.at("2026-12-22T17:30:00Z")
+        func text(_ reset: String, now: Date) -> String? {
+            LocalTime.$taskZone.withValue(la) {
+                MenuBuilder.resetText(five: nil, weekly: Self.at(reset), now: now)
+            }
+        }
+        #expect(text("2026-12-29T16:00:00Z", now: tuesday) == "Resets Dec 29")
+        #expect(text("2026-12-22T22:00:00Z", now: tuesday) == "Resets Tue 2:00 PM")
+        #expect(text("2026-12-22T16:00:00Z", now: tuesday) == "Reset at 8:00 AM")
+        #expect(
+            text("2026-12-29T16:00:00Z", now: Self.at("2026-12-23T17:30:00Z"))
+                == "Resets Tue 8:00 AM")
+    }
+
     @Test func aBoundZoneChangeIsReadByTheNextCall() throws {
         let read = Self.at("2026-11-16T17:00:00Z")
         let now = Self.at("2026-11-16T19:00:00Z")

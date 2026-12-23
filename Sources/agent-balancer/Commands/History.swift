@@ -20,15 +20,19 @@ struct HistoryCommand: ParsableCommand {
 
     func run() throws {
         let context = try ToolContext.current()
-        let config = try ConfigStore(context: context).load()
+        let config = try ConfigStore(context: context).loadRequired()
         let answer = try ReadingHistory(context: context).answer(
             HistoryQuery(label: label, since: since, limit: limit), config: config)
+        // A label in no account and in no history file is a typo, not an empty history.
+        if let label, answer.accounts.isEmpty { throw ToolError(Messages.noAccountLabelled(label)) }
         if json {
             print(String(decoding: try StatusDocument.encoder().encode(answer), as: UTF8.self))
             return
         }
         for account in answer.accounts {
-            print("\(Display.safe(account.label)): \(account.readings.count) readings")
+            print(
+                "\(Display.safe(account.label)): \(Display.count(account.readings.count, "reading"))"
+            )
             for reading in account.readings {
                 let week = reading.weekly?.usedPercent.map { Display.percent1($0) } ?? "n/a"
                 let stamp = ISO8601DateFormatter().string(from: reading.at)

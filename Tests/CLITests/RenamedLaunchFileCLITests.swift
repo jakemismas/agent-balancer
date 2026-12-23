@@ -80,28 +80,27 @@ extension PersonCommandsCLITests {
                     let secret = Canary.realShapeToken()
                     try addUnderTheOldLabel(cli, kind: kind, secret: secret)
                     let own = try ownRecentPick(cli, kind: kind, secret: secret)
+                    let ownBytes = try Data(contentsOf: own)
                     if denied { try denyOwnerOf(file, "delete") }
 
                     let removed = try cli.run(["remove", "main"])
                     #expect(removed.status == 0, "\(name): \(said(removed.stderr))")
                     #expect((try? Data(contentsOf: file)) == written, "\(name)")
-                    // The label's own recent pick is cleared as before, and only its tombstone
-                    // counts among the files that hold no token.
+                    // The label's own recent pick is kept, as a tombstone when it held a token and
+                    // as it is written when it holds none.
                     let left = try? Data(contentsOf: own)
                     let shown = said(removed.stdout)
                     if kind == Kind.token {
                         #expect(
                             left.map { LaunchFiles.isTombstone($0, label: "main") } == true,
                             "\(name)")
-                        #expect(
-                            shown.contains(
-                                "Kept 1 launch files that a session still names or a recent pick returned."
-                            ), "\(name)")
                     } else {
-                        #expect(left == nil, "\(name)")
-                        #expect(shown.contains("Deleted 1 launch files."), "\(name)")
-                        #expect(!shown.contains("Kept "), "\(name)")
+                        #expect(left == ownBytes, "\(name)")
                     }
+                    #expect(
+                        shown.contains(
+                            "Kept 1 launch file that a session still names or a recent pick returned."
+                        ), "\(name)")
                     #expect(
                         shown.contains(
                             "Left 1 launch files of other accounts' open picks as they are. They go once nothing needs them.\n"
@@ -352,6 +351,84 @@ extension PersonCommandsCLITests {
         try expectStops(["allowed env value", "inbound string"], kinds: [Kind.token])
     }
 
+    @Test func aTokenPastedIntoAValueAPickMayWriteStopsTheRemoveFirstWhoseTokenItIs() throws {
+        // A folder account holds no token, so any token in the file counts.
+        try expectStops(["allowed env value", "inbound string"], kinds: [Kind.folder])
+    }
+
+    @Test func anotherAccountsTokenInAValueAPickMayWriteStopsTheRemoveFirst() throws {
+        let cli = try CLIHome()
+        defer { cli.cleanup() }
+        let (file, written) = try renamedLoginPick(cli)
+        var config = try ConfigStore(context: context(cli)).loadRequired()
+        config.picker.leaseMinutes = Self.renamedLeaseMinutes
+        try ConfigStore(context: context(cli)).save(config)
+        try addUnderTheOldLabel(cli, kind: Kind.token, secret: Canary.realShapeToken())
+        // The other account's token has no real token's shape, so only the comparison with the
+        // tokens the tool holds finds it.
+        let other = "held-token-" + String(repeating: "ab", count: 30)
+        #expect(try cli.run(["add", "other", "--kind", Kind.token]).status == 0)
+        _ = try TokenAccounts.install(context: context(cli), label: "other", token: other)
+        #expect(Scrubber.tokenPass(other) == other)
+        let planted = try plantedBytes("allowed env value", written: written, secret: other)
+        try planted.write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+
+        let removed = try cli.run(["remove", "main"])
+        #expect(removed.status == 1, "\(said(removed.stderr))")
+        let stop = Self.removeOthersNotAsWritten(
+            file, Self.nothingDeleted, kind: Kind.token, minutes: Self.renamedLeaseMinutes)
+        #expect(said(removed.stderr).contains("Error: " + stop + "\n"))
+        #expect(!said(removed.stdout + removed.stderr).contains("hold no token"))
+        #expect((try? Data(contentsOf: file)) == planted)
+        #expect(try ConfigStore(context: context(cli)).loadRequired().account("main") != nil)
+    }
+
+    @Test func twoRenamedPicksThatMayHoldATokenGetThePluralStopAndItsRerunClearsThem() throws {
+        let cli = try CLIHome()
+        defer { cli.cleanup() }
+        let (file, written) = try renamedLoginPick(cli)
+        var config = try ConfigStore(context: context(cli)).loadRequired()
+        config.picker.leaseMinutes = Self.renamedLeaseMinutes
+        try ConfigStore(context: context(cli)).save(config)
+        let secret = Canary.realShapeToken()
+        try addUnderTheOldLabel(cli, kind: Kind.folder, secret: secret)
+        // A second pick of the renamed account, whose file is not what a pick writes.
+        let second = file.deletingLastPathComponent().appendingPathComponent("l-0000cafe.json")
+        let planted = try plantedBytes("another credential name", written: written, secret: secret)
+        try planted.write(to: file)
+        try planted.write(to: second)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: second.path)
+        let store = LeaseStore(context: context(cli))
+        try store.save(
+            try store.current(now: Date(), leaseMinutes: 525_600) + [
+                Lease(id: "l-0000cafe", label: "primary", model: "opus", at: Date())
+            ])
+
+        let removed = try cli.run(["remove", "main"])
+        #expect(removed.status == 1, "\(said(removed.stderr))")
+        let place = "~/.agent-balancer/" + LaunchFiles.folder + "/main"
+        let paths = Messages.listed(
+            [file, second].map { $0.lastPathComponent }.sorted().map {
+                "`" + place + "/" + $0 + "`"
+            })
+        let stop =
+            "2 launch files of other accounts' open picks may hold a token: \(paths) are not byte for byte what the tool writes for a pick or a tombstone, or cannot be read. `remove` left them as they are.\(Self.nothingDeleted) Once those picks' leases end, \(Self.renamedLeaseMinutes) minutes after each pick, run `agent-balancer remove main` again."
+        #expect(said(removed.stderr).contains("Error: " + stop + "\n"), "\(said(removed.stderr))")
+        // What the text says: once both leases have ended, a rerun clears both files.
+        let ended = Date().addingTimeInterval(-Double(Self.renamedLeaseMinutes + 1) * 60)
+        try store.save(
+            try store.current(now: Date(), leaseMinutes: 525_600).map {
+                var lease = $0
+                if lease.label == "primary" { lease.at = ended }
+                return lease
+            })
+        let again = try cli.run(["remove", "main"])
+        #expect(again.status == 0, "\(said(again.stderr))")
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(!FileManager.default.fileExists(atPath: second.path))
+    }
+
     @Test func aRenamedAccountsLaunchFileChangedAfterTheCheckStopsTheReadBack() throws {
         for kind in [Kind.folder, Kind.token] {
             let cli = try CLIHome()
@@ -360,14 +437,15 @@ extension PersonCommandsCLITests {
             let secret = Canary.realShapeToken()
             try addUnderTheOldLabel(cli, kind: kind, secret: secret, linked: false)
             let token = try TokenPaths.fileURL(context: context(cli), label: "main")
-            let config = try ConfigStore(context: context(cli)).loadRequired()
+            var config = try ConfigStore(context: context(cli)).loadRequired()
+            // Not the default, so a stop that hard-codes the default length shows.
+            config.picker.leaseMinutes = Self.renamedLeaseMinutes
             let planted = try plantedBytes(
                 "another credential name", written: written, secret: secret)
 
             do {
                 _ = try TokenAccounts.removeAccount(
-                    context: context(cli), label: "main", config: config,
-                    keepsRecentPicks: kind != Kind.folder
+                    context: context(cli), label: "main", config: config
                 ) { _ in
                     // A change after the first check, which only the read-back meets.
                     try planted.write(to: file)
@@ -448,13 +526,38 @@ extension PersonCommandsCLITests {
         }
     }
 
+    @Test func aRerunOfRemoveWithOnlyARenamedAccountsPickLeftSaysNothingIsLeft() throws {
+        let cli = try CLIHome()
+        defer { cli.cleanup() }
+        let (file, written) = try renamedLoginPick(cli)
+        try addUnderTheOldLabel(cli, kind: Kind.token, secret: Canary.realShapeToken())
+        // The entry is gone and its token file stays, as after a remove that stopped.
+        var config = try ConfigStore(context: context(cli)).loadRequired()
+        config.accounts.removeAll { $0.label == "main" }
+        try ConfigStore(context: context(cli)).save(config)
+
+        let first = try cli.run(["remove", "main"])
+        #expect(first.status == 0, "\(said(first.stderr))")
+        #expect(said(first.stdout).contains("Removed what was left of 'main'."))
+        #expect(said(first.stdout).contains("Deleted the token file."))
+        #expect((try? Data(contentsOf: file)) == written)
+        // Only the open pick's file is left, which `remove` never changes, so each rerun says so.
+        for _ in 0..<2 {
+            let again = try cli.run(["remove", "main"])
+            #expect(again.status == 0, "\(said(again.stderr))")
+            #expect(said(again.stdout).contains("Nothing of 'main' was left to remove."))
+            #expect(!said(again.stdout).contains("Removed what was left"))
+            #expect((try? Data(contentsOf: file)) == written)
+        }
+    }
+
     @Test func removeUnderTheOldLabelClearsTheRenamedAccountsFileOnceItsLeaseHasEnded() throws {
         for kind in [Kind.folder, Kind.token] {
             for named in [false, true] {
                 let name = kind + (named ? ", a session names it" : "")
                 let cli = try CLIHome()
                 defer { cli.cleanup() }
-                let (file, _) = try renamedLoginPick(cli)
+                let (file, written) = try renamedLoginPick(cli)
                 try addUnderTheOldLabel(cli, kind: kind, secret: Canary.realShapeToken())
                 try endRenamedLease(cli, minutes: PickerSettings().leaseMinutes)
                 if named {
@@ -471,14 +574,18 @@ extension PersonCommandsCLITests {
                 #expect(removed.status == 0, "\(name): \(said(removed.stderr))")
                 let left = try? Data(contentsOf: file)
                 let shown = said(removed.stdout)
-                if named {
+                if named, kind == Kind.folder {
+                    // No token file: a tombstone would stop the renamed account's session.
+                    #expect(left == written, "\(name)")
+                    #expect(shown.contains("Kept 1 launch file"), "\(name)")
+                } else if named {
                     #expect(
                         left.map { LaunchFiles.isTombstone($0, label: "main") } == true,
                         "\(name)")
-                    #expect(shown.contains("Kept 1 launch files"), "\(name)")
+                    #expect(shown.contains("Kept 1 launch file"), "\(name)")
                 } else {
                     #expect(left == nil, "\(name)")
-                    #expect(shown.contains("Deleted 1 launch files."), "\(name)")
+                    #expect(shown.contains("Deleted 1 launch file."), "\(name)")
                 }
                 #expect(!shown.contains("open picks"), "\(name)")
                 #expect(

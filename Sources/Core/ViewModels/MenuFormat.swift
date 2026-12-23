@@ -6,6 +6,21 @@ public enum MenuFormat {
         TimeFormat.weekdayClock(date, in: LocalTime.zone)
     }
 
+    /// `when`, except that a moment exactly seven local days after the day of `now` reads as its
+    /// date ("Dec 29"), since the weekday alone would read as today.
+    public static func when(_ date: Date, now: Date?) -> String {
+        guard let now, isSevenDaysOn(date, now: now) else { return when(date) }
+        return TimeFormat.string(date, "MMM d", in: LocalTime.zone)
+    }
+
+    /// True when `date` falls on the same weekday one week after the local day of `now`.
+    public static func isSevenDaysOn(_ date: Date, now: Date) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = LocalTime.zone
+        guard let week = calendar.date(byAdding: .day, value: 7, to: now) else { return false }
+        return calendar.isDate(date, inSameDayAs: week)
+    }
+
     /// "2026-11-16" becomes "Nov 16". Anything else, which can come from a rewritten status file,
     /// goes through the display-safe pass.
     public static func day(_ isoDate: String) -> String {
@@ -96,6 +111,26 @@ public enum MenuFormat {
         calendar.timeZone = LocalTime.zone
         guard calendar.isDate(date, inSameDayAs: now) else { return when(date) }
         return TimeFormat.clock(date, in: LocalTime.zone)
+    }
+
+    /// A reset in the words of the row: "resets Mon 9:00 AM" while it is ahead, and "reset at 9:00 AM"
+    /// (with the day when it is not today) once `now` has reached it and no newer reading has come.
+    /// `short` shows a reset of today by its time alone.
+    public static func resetClause(_ date: Date, now: Date?, short: Bool) -> String {
+        if limitHasEnded(date, now: now) { return "reset at " + resetWhen(date, now: now) }
+        return "resets " + (short ? resetWhen(date, now: now) : when(date, now: now))
+    }
+
+    /// How a limit's end reads next to its time: "until Mon 9:00 AM", or "reset Mon 9:00 AM, not
+    /// read since" once that moment has passed and no new reading has said the limit is over.
+    public static func limitEnd(_ time: String, until: Date, now: Date?) -> String {
+        limitHasEnded(until, now: now) ? "reset \(time), not read since" : "until \(time)"
+    }
+
+    /// True when a limit's end is at or before `now`, so the state shown is the last one read.
+    public static func limitHasEnded(_ until: Date, now: Date?) -> Bool {
+        guard let now else { return false }
+        return until <= now
     }
 
     /// 41.0 becomes "41%", 12.5 stays "12.5%".

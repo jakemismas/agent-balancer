@@ -714,6 +714,62 @@ private struct TestContent: View {
         #expect(item.error == nil)
     }
 
+    /// A click while the system waits for approval fails with "launch denied", and the one step
+    /// that helps stays on screen.
+    @Test func aClickWhileTheSystemWaitsForApprovalKeepsTheApprovalLine() {
+        let service = Service()
+        service.needsApproval = true
+        service.fails = true
+        let item = LoginItem(service: service)
+        item.refresh()
+        item.toggle()
+        #expect(item.error == "Approve Open at login in System Settings.")
+        #expect(!item.isOn)
+    }
+
+    /// An item that System Settings turned on since the window was read refuses a second
+    /// registration; the box then shows the state and no failure.
+    @Test func aClickOnAnItemThatIsAlreadyOnShowsItOnWithNoFailure() {
+        let service = Service()
+        let item = LoginItem(service: service)
+        item.refresh()
+        service.isEnabled = true
+        service.fails = true
+        item.toggle()
+        #expect(item.isOn && item.error == nil)
+        // The same for turning it off when the system already has it off.
+        let on = Service()
+        on.isEnabled = true
+        let other = LoginItem(service: on)
+        other.refresh()
+        on.isEnabled = false
+        on.fails = true
+        other.toggle()
+        #expect(!other.isOn && other.error == nil)
+    }
+
+    /// A real failure stays while the state is not what was asked, however often the window
+    /// reads the state, and goes once the state is.
+    @Test func aFailureStaysWhileTheStateIsNotWhatWasAskedAndOnlyThenGoes() {
+        let service = Service()
+        service.fails = true
+        let item = LoginItem(service: service)
+        item.refresh()
+        item.toggle()
+        #expect(item.error == "Could not change Open at login.")
+        item.readState()
+        #expect(item.error == "Could not change Open at login.")
+        service.isEnabled = true
+        item.readState()
+        #expect(item.isOn && item.error == nil)
+    }
+
+    @Test func theSettingsWindowReadsTheLoginStateWhenItBecomesKey() throws {
+        let settings = try AppSurfaceTests.source("Manage/AppSettings.swift")
+        #expect(settings.contains("NSWindow.didBecomeKeyNotification"))
+        #expect(settings.contains("readLogin: { loginItem.readState() }"))
+    }
+
     @Test func aRefreshClearsAnOldFailureOnceTheStatusNoLongerFails() {
         let service = Service()
         let item = LoginItem(service: service)
@@ -751,6 +807,56 @@ private struct TestContent: View {
         for (path, text) in try AppSurfaceTests.appSources() {
             let calls = text.components(separatedBy: "SMAppService.mainApp").count - 1
             #expect(calls == (path == "AppModel.swift" ? 4 : 0), "\(path)")
+        }
+    }
+}
+
+/// The red banner of changed hooks has a button that opens the list of what accepting records.
+@Suite struct HooksBannerTests {
+    @MainActor static func banner(_ json: String) throws -> BannerModel {
+        guard case .accounts(let accounts) = RenderScenes.screen(json) else {
+            throw Failure()
+        }
+        return try #require(accounts.banner)
+    }
+
+    struct Failure: Error {}
+
+    @Test @MainActor func theHooksBannerHasAReviewButton() throws {
+        let model = try Self.banner(RenderScenes.moreStates)
+        #expect(model.reviewsHooks && model.command == "agent-balancer link --accept-source-change")
+        var opened = 0
+        let view = BannerView(
+            model: model, palette: Palette.of(.light), copy: { _ in }, review: { opened += 1 })
+        let buttons = ViewTree.all(ChromeButton.self, in: view.body)
+        let review = try #require(buttons.first { $0.title == "Review hooks" })
+        #expect(review.enabled)
+        review.action()
+        #expect(opened == 1)
+        // Its Copy button stays.
+        #expect(
+            TipMarkTests.strings(in: view.body).contains(
+                "agent-balancer link --accept-source-change"))
+    }
+
+    /// While a cause switches hooks off, accepting the hooks would change nothing, so the banner
+    /// names that cause and has no such button. Nor has a banner that names no accept command.
+    @Test @MainActor func aBannerWithoutTheAcceptCommandHasNoReviewButton() throws {
+        let file = "~/.claude/settings.json"
+        let texts = [
+            Messages.hooksOff(HooksOff(flag: true, envNames: []), file: file),
+            Messages.hooksOff(HooksOff(flag: false, envNames: ["CLAUDE_CODE_SIMPLE"]), file: file),
+            "Settings changed. Run `agent-balancer doctor` in Terminal.",
+        ]
+        let original =
+            "Settings changed. Run `agent-balancer link --accept-source-change` in Terminal."
+        for text in texts {
+            let json = RenderScenes.moreStates.replacingOccurrences(of: original, with: text)
+            let model = try Self.banner(json)
+            #expect(!model.reviewsHooks, "\(text)")
+            let view = BannerView(model: model, palette: Palette.of(.light), copy: { _ in })
+            let buttons = ViewTree.all(ChromeButton.self, in: view.body)
+            #expect(!buttons.contains { $0.title == "Review hooks" }, "\(text)")
         }
     }
 }
@@ -801,7 +907,28 @@ private struct TestContent: View {
             screens: screens)
         #expect(other.screen == Self.left)
         #expect(other.rect.minX == Self.left.frame.maxX - (Self.main.frame.maxX - Self.item.minX))
-        #expect(other.rect.minY == Self.left.frame.maxY - (Self.main.frame.maxY - Self.item.minY))
+        // The bars differ in height (33 and 25 points): the item hangs from the bar's lower edge.
+        #expect(other.rect.minY == Self.left.visible.maxY)
+        let there = MenuPlacement.frame(
+            size: NSSize(width: 404, height: 315), under: other.rect, visible: other.screen.visible)
+        #expect(there.maxY == 1053)
+        // The other way round, from a bar of 25 points to one of 33.
+        let small = NSRect(x: 100, y: 1055, width: 34, height: 25)
+        let back = MenuPlacement.anchor(
+            item: small, itemScreen: Self.left, pointer: NSPoint(x: 600, y: 970),
+            screens: [Self.main, Self.left])
+        #expect(back.screen == Self.main)
+        let down = MenuPlacement.frame(
+            size: NSSize(width: 404, height: 315), under: back.rect, visible: back.screen.visible)
+        #expect(down.maxY == 947)
+        // A menu bar that hides itself leaves no such edge: the distance is as it was.
+        let hidden = ScreenArea(
+            frame: Self.left.frame,
+            visible: NSRect(x: -1920, y: 0, width: 1920, height: 1080))
+        let kept = MenuPlacement.anchor(
+            item: Self.item, itemScreen: Self.main, pointer: NSPoint(x: -500, y: 1070),
+            screens: [Self.main, hidden])
+        #expect(kept.rect.minY == hidden.frame.maxY - (Self.main.frame.maxY - Self.item.minY))
         let nowhere = MenuPlacement.anchor(
             item: Self.item, itemScreen: Self.main, pointer: NSPoint(x: 9000, y: 9000),
             screens: screens)

@@ -243,16 +243,17 @@
   "next" : {
     "all" : {
       "label" : null,
-      "reason" : "No account has room. ok: no weekly reading notice: no weekly reading warning: no weekly reading ended: no weekly reading"
+      "reason" : "No account has room. ok: no weekly reading. notice: no weekly reading. warning: no weekly reading. ended: no weekly reading"
     },
     "fable" : {
       "label" : null,
-      "reason" : "No account has room. ok: no weekly reading notice: no weekly reading warning: no weekly reading ended: no weekly reading"
+      "reason" : "No account has room. ok: no weekly reading. notice: no weekly reading. warning: no weekly reading. ended: no weekly reading"
     }
   },
   "schemaVersion" : 1,
   "settings" : {
     "limitedAtPercent" : 95,
+    "maxReadingAgeMinutes" : 15,
     "showFable" : false
   }
 }

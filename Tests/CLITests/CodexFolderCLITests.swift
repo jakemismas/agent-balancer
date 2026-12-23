@@ -256,12 +256,19 @@ import Testing
     @Test func aLogoutThatCodexFailsSaysSoAndExitsOne() throws {
         let cli = try setUp()
         defer { cli.cleanup() }
+        #expect(try cli.run(["refresh"]).status == 0)
+        let started = lines(cli, "codex-args.log").count
         try cli.fake("codex-exit", "3")
         let out = try cli.run(["logout", Self.label])
         #expect(out.status == 1)
         #expect(
             text(out.stdout).contains("Codex did not sign 'cf' out: codex exited with status 3"))
-        #expect(lines(cli, "codex-args.log") == ["logout"])
+        // The text names the step and what pick does until then, and never the home path.
+        let shown = text(out.stdout)
+        #expect(shown.contains("Run `agent-balancer logout cf` again once Codex can sign it out"))
+        #expect(shown.contains("`pick` skips it until `agent-balancer refresh` reads it again"))
+        #expect(!shown.contains(cli.home.path))
+        #expect(Array(lines(cli, "codex-args.log").dropFirst(started)) == ["logout"])
     }
 
     @Test func loginLogoutAndRemoveStartNoProgramInAChatShell() throws {
@@ -595,6 +602,13 @@ import Testing
         #expect(try cli.run(["logout", Self.label]).status == 1)
         let refresh = try cli.run(["refresh"])
         #expect(text(refresh.stdout).contains("cf: unavailable"), "\(text(refresh.stdout))")
+        // The folder still holds the program's own files, which `add` refuses, so the text names
+        // it between the two commands.
+        let place = CodexFolder.place(label: Self.label)
+        #expect(
+            text(refresh.stdout).contains(
+                "Run `agent-balancer remove cf`, delete the folder `\(place)`, then add it again and sign it in."
+            ), "\(text(refresh.stdout))")
         let out = try cli.run(["remove", Self.label])
         #expect(out.status == 0, "\(text(out.stderr))")
         #expect(text(out.stdout).contains("was left as it is"))
@@ -659,6 +673,43 @@ import Testing
         #expect(TreeSnapshot.differences(before, after).isEmpty)
         #expect(
             (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == decoy.path)
+    }
+
+    @Test func aMovedFolderShowsInStatusAndMakesDoctorExitOne() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try EngineHomes.plant(EngineHomes.signIns(), under: cli.home)
+        #expect(try cli.run(["refresh"]).status == 0)
+        #expect(try cli.run(["doctor"]).status == 0)
+        try FileManager.default.moveItem(
+            at: folder(cli), to: cli.home.appendingPathComponent("moved"))
+        let status = try object(try cli.run(["status", "--cached", "--json"]))
+        let engines = try #require(status["engines"] as? [String: Any])
+        let row = try #require(
+            ((engines["codex"] as? [String: Any])?["accounts"] as? [[String: Any]])?.first)
+        let unavailable = try #require(row["unavailable"] as? [String: Any])
+        #expect(unavailable["code"] as? String == "folder_unusable")
+        let pick = try cli.run(["pick", "--engine", "codex", "--dry-run"])
+        let reason = text(pick.stdout) + text(pick.stderr)
+        let doctor = try cli.run(["doctor"])
+        #expect(doctor.status == 1, "\(text(doctor.stdout))")
+        let reasonText = try #require(
+            CodexFolder.unusableReason(
+                context: ToolContext(home: cli.home, ambient: [:]), label: Self.label))
+        #expect(text(doctor.stdout).contains(reasonText), "\(text(doctor.stdout))")
+        #expect(reason.contains(reasonText), "\(reason)")
+    }
+
+    @Test func aMissingFolderIsNamedByRefreshWithNoWordOfAReplyThatDidNotMatch() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        #expect(try cli.run(["refresh"]).status == 0)
+        try FileManager.default.moveItem(
+            at: folder(cli), to: cli.home.appendingPathComponent("moved"))
+        let out = text(try cli.run(["refresh", "--force", "--label", Self.label]).stdout)
+        #expect(out.contains("unavailable"), "\(out)")
+        #expect(!out.contains("reply did not match"), "\(out)")
+        #expect(out.contains("The folder of 'cf' is missing"), "\(out)")
     }
 
     @Test func aFolderSwappedForALinkToCodexsOwnFolderIsNeverUsed() throws {
@@ -827,9 +878,11 @@ import Testing
         func checks() -> Int { lines(cli, "args.log").filter { $0.hasPrefix("auth status") }.count }
         #expect(try cli.run(["add", "cx", "--engine", "codex"]).status == 0)
         let before = checks()
+        // An email belongs to a Claude Code account, so both are refused before any check.
         for label in ["cf", "cx"] {
             let email = try cli.run(["config", "set", label, "email", "\(label)@example.com"])
-            #expect(email.status == 0, "\(label): \(text(email.stderr))")
+            #expect(email.status == 1, "\(label): \(text(email.stderr))")
+            #expect(text(email.stderr).contains("email applies only to Claude Code accounts."))
         }
         // No Claude Code check ran for it and no folder of Claude Code's was made for it.
         #expect(checks() == before)

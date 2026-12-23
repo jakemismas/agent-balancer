@@ -33,6 +33,11 @@ public struct CurrentEntry: Codable, Equatable, Sendable {
     public var rejectedTokenStamp: String?
     public var planTier: String?
     public var loginExpiresAt: Date?
+    /// When the probe whose error `probeError` holds began. Nil when that is not known.
+    public var probeErrorAt: Date?
+    /// When the newest check that `login` made for a new sign-in began. A probe error that began
+    /// before it saw the old sign-in.
+    public var newSignInAt: Date?
     /// The earlier sign-in end the last placed check read from the text form, or nil.
     public var signInEndsFirst: Date?
     /// An account marked `endingSoon` whose plan tier dropped. It stays set until the mark is off
@@ -42,6 +47,9 @@ public struct CurrentEntry: Codable, Equatable, Sendable {
     public var expiringNotified: String?
     public var historyAt: Date?
     public var historySignature: String?
+    /// When the stored reading was dropped because the sign-in behind the label changed. The
+    /// advice to set no 5-hour limit counts history lines from this time on. Nil counts them all.
+    public var adviceFrom: Date?
     /// The other label the last duplicate check of a token account matched, from the
     /// `afterProbe` hook. It stays until the account's next probe checks again.
     public var possibleDuplicateOf: String?
@@ -50,6 +58,9 @@ public struct CurrentEntry: Codable, Equatable, Sendable {
     /// `Account.emailDigest` of the account that check was made for. While the account's own
     /// digest differs, as after a change of its email, the check stands for nothing.
     public var emailDigest: String?
+    /// When the newest sign-in check this entry folded in began. A check that began before it is
+    /// skipped; a time more than 60 seconds ahead of now counts as none.
+    public var authCheckedAt: Date?
 }
 
 /// What a sign-in check (`auth status`) saw of an account's sign-in.
@@ -68,16 +79,46 @@ public enum SignInSeen: String, CaseIterable, Sendable {
 
 /// What the default folder's settings showed the last time a command allowed to read them did.
 public struct SettingsMemory: Codable, Equatable, Sendable {
-    /// `missing` (no hook record), `changed` (a recorded hook is gone), or nil.
+    /// `missing` (no hook record), `changed` (a recorded hook is gone), `unreadable` (the file cannot
+    /// be read as Claude Code reads it), or nil. These are the three names that 1.5.0 knows, so a
+    /// file written here never holds another name under this key.
     public var issue: String?
+    /// The cause of an `unreadable` file when it is more exact, such as a link that goes nowhere.
+    /// 1.5.0 does not read this key.
+    public var problem: String?
     public var carriesKey: Bool
     /// What switches hooks off, when that is part of the issue.
     public var hooksOff: HooksOff?
 
-    public init(issue: String? = nil, carriesKey: Bool = false, hooksOff: HooksOff? = nil) {
+    public init(
+        issue: String? = nil, carriesKey: Bool = false, hooksOff: HooksOff? = nil,
+        problem: String? = nil
+    ) {
         self.issue = issue
         self.carriesKey = carriesKey
         self.hooksOff = hooksOff
+        self.problem = problem
+    }
+
+    /// The memory of what `seen` showed: a cause of an unreadable file goes under `problem`, and
+    /// `issue` says `unreadable`.
+    init(_ seen: SettingsObservation) {
+        let exact = seen.issue.flatMap(HookRecord.SettingsProblem.init(rawValue:))
+        self.init(
+            issue: exact == nil ? seen.issue : "unreadable", carriesKey: seen.carriesKey,
+            hooksOff: seen.hooksOff,
+            problem: exact == .unreadable ? nil : exact?.rawValue)
+    }
+
+    /// The memory with `issue` named by its exact cause, as a banner and the transitions read it.
+    var byCause: SettingsMemory {
+        var named = self
+        if issue == "unreadable", let problem, HookRecord.SettingsProblem(rawValue: problem) != nil
+        {
+            named.issue = problem
+        }
+        named.problem = nil
+        return named
     }
 }
 
@@ -139,11 +180,16 @@ public struct AuthObservation: Sendable {
     public var emailDigest: String?
     /// True for the check `login` makes once it completed a new sign-in of the folder.
     public var newSignIn: Bool
+    /// When the check began, to the second. A rebuild skips a check that began before one it has
+    /// already folded in; nil counts as no time and is never skipped.
+    public var checkedAt: Date?
 
     public init(
         error: Issue?, planTier: String?, loginExpiresAt: Date?, signedIn: Bool,
-        emailDigest: String? = nil, newSignIn: Bool = false, signInEndsFirst: Date? = nil
+        emailDigest: String? = nil, newSignIn: Bool = false, signInEndsFirst: Date? = nil,
+        checkedAt: Date? = nil
     ) {
+        self.checkedAt = checkedAt
         self.signInEndsFirst = signInEndsFirst
         self.error = error
         self.planTier = planTier
@@ -153,11 +199,14 @@ public struct AuthObservation: Sendable {
         self.newSignIn = newSignIn
     }
 
-    public init(_ check: AccountCheck) {
+    /// The observation of a check, dated `began`, the time it started, with no default so that no
+    /// caller dates a check at its end.
+    public init(_ check: AccountCheck, now: Date) {
         self.init(
             error: check.issues.first { $0.severity == .error }, planTier: check.planTier,
             loginExpiresAt: check.loginExpiresAt, signedIn: check.signedIn,
-            emailDigest: check.emailDigest, signInEndsFirst: check.signInEndsFirst)
+            emailDigest: check.emailDigest, signInEndsFirst: check.signInEndsFirst,
+            checkedAt: Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down)))
     }
 
     /// What the check saw of the sign-in, or nil when it read no status (it could not run, or
@@ -183,6 +232,8 @@ public struct ProbeObservation: Sendable {
     public var accountKey: String?
     /// The stamp of the token file the probe ran with (`AccountRefresh.tokenStamp`), or nil.
     public var tokenStamp: String?
+    /// For a probe that failed, plain or Fable, when it began. Nil when not known.
+    public var failedAt: Date?
 
     /// How new the reading of a probe that worked is.
     public enum ReadTime: Equatable, Sendable {
@@ -195,8 +246,9 @@ public struct ProbeObservation: Sendable {
 
     public init(
         error: Issue?, readAt: ReadTime? = nil, accountKey: String? = nil,
-        tokenStamp: String? = nil
+        tokenStamp: String? = nil, failedAt: Date? = nil
     ) {
+        self.failedAt = failedAt
         self.error = error
         self.readAt = readAt
         self.accountKey = accountKey
@@ -245,6 +297,13 @@ public struct StatusObservations: Sendable {
     /// What the duplicate check found for each token account a probe of this command read.
     public var duplicates: [String: DuplicateCheck] = [:]
 
+    /// True when a check or a probe of this command found a sign-in rejected. Only the rebuild
+    /// keeps that, so the command waits for it as long as it must.
+    var foundRejectedSignIn: Bool {
+        auth.values.contains { $0.error?.code == .loginRejected }
+            || probe.values.contains { $0.error?.code == .loginRejected }
+    }
+
     public init(
         auth: [String: AuthObservation] = [:], probe: [String: ProbeObservation] = [:],
         settings: SettingsObservation? = nil
@@ -264,17 +323,18 @@ public struct StatusObservations: Sendable {
             switch result.status {
             case .failed(let issue):
                 probe[result.label] = ProbeObservation(
-                    error: issue, accountKey: key, tokenStamp: stamp)
+                    error: issue, accountKey: key, tokenStamp: stamp, failedAt: result.failedAt)
             case .probed(let reading):
                 probe[result.label] = ProbeObservation(
                     error: nil, readAt: .at(reading.readAt), accountKey: key, tokenStamp: stamp)
-            case .fresh, .usedStored, .notStarted: break
+            case .fresh, .usedStored, .notStarted, .notShared: break
             }
             // A Fable probe runs last, so its rejection, or its working where no plain probe ran,
             // is the account's last probe; any other Fable failure says nothing on the sign-in.
             if case .failed(let issue) = result.fable, issue.code == .loginRejected {
                 probe[result.label] = ProbeObservation(
-                    error: issue, accountKey: key, tokenStamp: stamp)
+                    error: issue, accountKey: key, tokenStamp: stamp,
+                    failedAt: result.fableFailedAt)
             } else if case .fresh(let reading) = result.status, result.fable == .probed {
                 probe[result.label] = ProbeObservation(
                     error: nil, readAt: .after(reading.readAt), accountKey: key, tokenStamp: stamp)

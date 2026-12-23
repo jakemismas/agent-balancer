@@ -92,9 +92,9 @@ import Testing
         }
     }
 
-    /// A job folder of an id's characters but too long for an id is still read: its launch file
-    /// counts as named and the pass is unclean, so upkeep keeps the file.
-    @Test func aJobFolderTooLongForAnIdNamesItsFileAndIsUnclean() throws {
+    /// A job folder of an id's characters but too long for an id is still read, and the read is
+    /// clean: its launch file counts as named, so upkeep keeps the file.
+    @Test func aJobFolderTooLongForAnIdNamesItsFileAndIsClean() throws {
         let t = try TestHome()
         let file = try launchFile(t)
         let folder = String(repeating: "j", count: 129)
@@ -102,7 +102,7 @@ import Testing
             try json(["state": "running", "args": ["--settings", file.path]]),
             to: t.home.appendingPathComponent(".claude/jobs/\(folder)/state.json"))
         let snapshot = SessionsReader.read(context: t.context, isAlive: { _ in true })
-        #expect(!snapshot.clean)
+        #expect(snapshot.clean && snapshot.unread.isEmpty)
         #expect(snapshot.named == [LaunchRef(label: "pool-a", leaseId: leaseId)])
         #expect(upkeep(t, snapshot, keepDays: 60) == 0)
         #expect(FileManager.default.fileExists(atPath: file.path))

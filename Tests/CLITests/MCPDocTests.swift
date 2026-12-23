@@ -27,6 +27,9 @@ import Testing
         for (page, title) in Self.sections {
             let section = try Self.section(page, title)
             #expect(section.contains(block), "\(page)")
+            #expect(
+                section.contains("run the line once more for each, with CLAUDE_CONFIG_DIR="),
+                "\(page)")
             #expect(section.contains("`agent-balancer mcp --print-config` prints the setup"))
             #expect(ReadmeTests.flat(section).contains("writes nothing"), "\(page)")
         }

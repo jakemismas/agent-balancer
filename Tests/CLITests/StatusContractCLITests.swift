@@ -7,14 +7,14 @@ import Testing
 @Suite struct StatusContractCLITests {
     let day = 86_400.0
 
-    func setUp(noLimit: [String]? = nil) throws -> CLIHome {
+    func setUp(noLimit: [String]? = nil, role: String = Role.main) throws -> CLIHome {
         let cli = try CLIHome()
         try cli.fakeFixture("logged_in")
         try cli.fakeProbe("ok.jsonl")
         let context = ToolContext(home: cli.home, ambient: [:])
         var config = Config(accounts: [
             Account(
-                label: "main", kind: Kind.login, role: Role.pool, email: "main@example.com",
+                label: "main", kind: Kind.login, role: role, email: "main@example.com",
                 expectedPlanTier: "max_20x", accountKey: "key-main", noLimit: noLimit)
         ])
         config.fable.probe = false
@@ -55,7 +55,7 @@ import Testing
         let out = try cli.run(["status", "--cached"])
         #expect(out.status == 0)
         let lines = text(out)
-        let first = try #require(lines.firstIndex { $0.hasPrefix("main [login, pool]") })
+        let first = try #require(lines.firstIndex { $0.hasPrefix("main [login, main]") })
         let suggestion = lines[first + 1]
         #expect(
             suggestion.hasPrefix("  No five-hour window seen since ")
@@ -67,6 +67,57 @@ import Testing
         let since = try #require(found["since"] as? String)
         let date = try #require(ISO8601DateFormatter().date(from: since))
         #expect(abs(date.timeIntervalSinceNow + 9 * day) < 60)
+    }
+
+    /// A pool account has no advice: the tool decides it, and the row says so with since when.
+    @Test func aDetectedPoolAccountHasALineAndTheJsonKeysInsteadOfTheAdvice() throws {
+        let cli = try setUp(role: Role.pool)
+        defer { cli.cleanup() }
+        let context = ToolContext(home: cli.home, ambient: [:])
+        let now = Date()
+        try ReadingStore(context: context).save(
+            Reading(
+                readAt: now,
+                windows: [
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: 20, resetsAt: now.addingTimeInterval(3 * day), readAt: now)
+                ]), label: "main")
+        let store = ReadingHistory(context: context)
+        for index in 0..<14 {
+            let line = HistoryLine(
+                accountKey: "key-main",
+                at: now.addingTimeInterval(-5 * day + Double(index) * 3_600),
+                source: ReadingSource.probe, state: "ok",
+                weekly: HistoryWindow(usedPercent: Double(index) + 2, resetsAt: nil),
+                fiveHour: nil, fable: nil)
+            try store.append(line, label: "main")
+        }
+        let lines = text(try cli.run(["status", "--cached"]))
+        let first = try #require(lines.firstIndex { $0.hasPrefix("main [login, pool]") })
+        #expect(
+            lines[first + 1].hasPrefix("  No 5-hour limit, detected from the readings since ")
+                && lines[first + 1].hasSuffix(
+                    "If this plan has one, run: agent-balancer config set main no-limit none")
+        )
+        #expect(!lines.contains { $0.contains("five-hour window seen") })
+        let json = try row(try cli.run(["status", "--json", "--cached"]))
+        #expect(json["noLimitDetected"] as? [String] == ["five_hour"])
+        let since = try #require(json["noLimitDetectedSince"] as? String)
+        let date = try #require(ISO8601DateFormatter().date(from: since))
+        #expect(abs(date.timeIntervalSinceNow + 5 * day) < 60)
+        #expect(json["noLimit"] == nil && json["fiveHourSuggestion"] is NSNull)
+        // The person's word wins, in both directions.
+        #expect(try cli.run(["config", "set", "main", "no-limit", "none"]).status == 0)
+        let none = try row(try cli.run(["status", "--json", "--cached"]))
+        #expect(none["noLimitDetected"] == nil && none["noLimit"] == nil)
+        #expect(try cli.run(["config", "set", "main", "no-limit", "five_hour"]).status == 0)
+        let set = try row(try cli.run(["status", "--json", "--cached"]))
+        #expect(set["noLimitDetected"] == nil && set["noLimit"] as? [String] == ["five_hour"])
+        // A new email is a new sign-in, so the readings of the old one count for nothing.
+        #expect(try cli.run(["config", "set", "main", "no-limit", "auto"]).status == 0)
+        #expect(try cli.run(["config", "set", "main", "email", "other@example.com"]).status == 0)
+        let again = try row(try cli.run(["status", "--json", "--cached"]))
+        #expect(again["noLimitDetected"] == nil)
     }
 
     @Test func noSuggestionBeforeSevenDaysAndNoLineInTheText() throws {
@@ -97,6 +148,18 @@ import Testing
         #expect(text(try cli.run(["status", "--cached"])).contains { $0.contains("seen since") })
         #expect(try cli.run(["config", "set", "main", "no-limit", "five_hour"]).status == 0)
         #expect(!text(try cli.run(["status", "--cached"])).contains { $0.contains("seen since") })
+    }
+
+    /// A new email is a new sign-in, so the weeks the old one showed no window count for nothing.
+    @Test func aNewEmailEndsTheSuggestionOfTheOldSignIn() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try history(cli, days: [9, 5, 1])
+        #expect(text(try cli.run(["status", "--cached"])).contains { $0.contains("seen since") })
+        #expect(try cli.run(["config", "set", "main", "email", "other@example.com"]).status == 0)
+        #expect(!text(try cli.run(["status", "--cached"])).contains { $0.contains("seen since") })
+        #expect(
+            try row(try cli.run(["status", "--json", "--cached"]))["fiveHourSuggestion"] is NSNull)
     }
 
     @Test func aRowWithAFiveHourReadingGetsNoSuggestionWhateverTheHistory() throws {

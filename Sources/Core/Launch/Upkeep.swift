@@ -16,6 +16,10 @@ public enum Upkeep {
     /// `recorded`, the newest time the tool recorded before the caller began, ends no lease and
     /// ages no file by itself. With no `recorded`, they are judged at `now`.
     ///
+    /// A live launch file of a token label that holds a token other than the label's token file is
+    /// rewritten with it first, as a replace does, so no old token outlives a login that ended
+    /// early.
+    ///
     /// The writer's leftover temporary files in the token folder and in each launch folder go too:
     /// every writer of those folders holds the pick lock, so under it they belong to a write that
     /// stopped before its rename. So do the stale ones in the other folders a writer owns, and
@@ -30,6 +34,7 @@ public enum Upkeep {
         let writer = NoFollowWriter(root: context.dataRoot)
         let at = judgedAt(now: now, recorded: recorded)
         sweep(writer, at: at)
+        LaunchFiles.rewriteStaleTokens(context: context, snapshot: snapshot)
         guard let labels = try? writer.listNames(folders: [LaunchFiles.folder]) else { return 0 }
         let leaseSpan = Double(max(1, leaseMinutes)) * 60
         let keepSpan = Double(max(1, keepDays)) * 86_400

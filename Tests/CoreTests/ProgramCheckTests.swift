@@ -55,12 +55,41 @@ import Testing
         #expect(
             runner.uncheckedText("~/bin/tool", .policy(path: path), what: "its folder")
                 == check.uncheckedText("~/bin/tool", .policy(path: path), what: "its folder"))
-        #expect(
-            runner.clearCommand(path, ownerIsUser: false)
-                == check.clearCommand(path, ownerIsUser: false))
         #expect(runner.homeIdentity == check.homeIdentity)
         #expect(runner.typed(path) == check.typed(path))
         #expect(runner.typed(path) == "~/bin/tool")
+    }
+
+    /// The runner's names hand every argument on: an owner who is not the user, each lock and the
+    /// identity of a file or of the home folder each change the sentence, and the runner's
+    /// sentence changes with them.
+    @Test func theRunnersNamesHandEveryArgumentOnToTheCheck() throws {
+        let t = try TestHome()
+        let tool = t.home.appendingPathComponent("bin/tool")
+        try FileManager.default.createDirectory(
+            at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "#!/bin/sh\n".write(to: tool, atomically: true, encoding: .utf8)
+        guard case .found(let facts) = FileFacts.look(tool) else {
+            Issue.record("the tool file was not found")
+            return
+        }
+        let runner = ClaudeRunner(context: t.context)
+        let check = ProgramCheck(context: t.context)
+        let path = tool.path
+        let file = facts.identity
+        let home = try #require(runner.homeIdentity)
+        func both(_ identity: FileFacts.Identity?, _ owner: Bool, _ locks: [String]) -> String {
+            let ran = runner.clearSentence(path, identity, ownerIsUser: owner, unlocking: locks)
+            #expect(
+                ran == check.clearSentence(path, identity, ownerIsUser: owner, unlocking: locks))
+            return ran
+        }
+        let plain = both(file, true, [])
+        #expect(plain != both(file, false, []))
+        #expect(plain != both(file, true, ["uchg"]))
+        #expect(both(file, true, ["uchg"]) != both(file, true, ["uappnd"]))
+        #expect(plain != both(home, true, []))
+        #expect(plain.contains("chmod -N") && !plain.contains("chflags"))
     }
 
     /// Each program of the engine table, `agy` included, is looked for only in its three fixed

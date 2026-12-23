@@ -153,9 +153,9 @@ enum MainActorWait {
 /// The last sentence of a text for an entry the tool cannot check, as a person reads it.
 enum OwnList {
     static let one =
-        "If `chmod -h -N` says Permission denied, its own access list keeps you out too, and it may be a link, so no command named here clears that list."
+        "If `chmod -h -N` says Permission denied, a mode that denies you read is cleared by `chmod -h 600` (file) or `chmod -h 700` (folder), a list by plain `chmod -N` if `readlink` prints nothing; else move it aside."
     static let each =
-        "Where `chmod -h -N` says Permission denied, that entry's own access list keeps you out too, and it may be a link, so no command named here clears that list."
+        "Where `chmod -h -N` says Permission denied, a mode that denies you read is cleared by `chmod -h 600` (file) or `chmod -h 700` (folder), a list by plain `chmod -N` where `readlink` prints nothing; else move it aside."
 
     /// `text` without either sentence, whose `chmod -h -N` is no further command to run.
     static func cut(_ text: String) -> String {

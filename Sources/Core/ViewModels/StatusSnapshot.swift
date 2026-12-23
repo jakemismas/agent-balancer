@@ -117,29 +117,46 @@ public struct SnapshotFiveHourSuggestion: Decodable, Equatable, Sendable {
 
 /// The top-level `settings` object. A missing or odd `showFable` reads as false, so Fable stays
 /// hidden unless the file says otherwise. A missing or odd `limitedAtPercent`, or one outside 1
-/// to 100, reads as 95, the setting's default, so an older tool's status changes no bar.
+/// to 100, reads as 95, the setting's default, so an older tool's status changes no bar. A missing
+/// or odd `maxReadingAgeMinutes`, or one outside 1 to 10080, reads as 15.
 public struct SnapshotSettings: Decodable, Equatable, Sendable {
     public static let defaultLimitedAtPercent = 95.0
+    public static let defaultMaxReadingAgeMinutes = PickerSettings().maxReadingAgeMinutes
 
     public var showFable: Bool
     /// The `picker.limitedAtPercent` setting the status was written with, from 1 to 100.
     public var limitedAtPercent: Double
+    /// The `picker.maxReadingAgeMinutes` setting the status was written with, from 1 to 10080.
+    public var maxReadingAgeMinutes: Int
 
     public init(
         showFable: Bool = false,
-        limitedAtPercent: Double = SnapshotSettings.defaultLimitedAtPercent
+        limitedAtPercent: Double = SnapshotSettings.defaultLimitedAtPercent,
+        maxReadingAgeMinutes: Int = SnapshotSettings.defaultMaxReadingAgeMinutes
     ) {
         self.showFable = showFable
         self.limitedAtPercent = Self.limitedAt(limitedAtPercent)
+        self.maxReadingAgeMinutes = Self.readingMaxMinutes(maxReadingAgeMinutes)
     }
 
-    private enum CodingKeys: String, CodingKey { case showFable, limitedAtPercent }
+    private enum CodingKeys: String, CodingKey {
+        case showFable, limitedAtPercent, maxReadingAgeMinutes
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         showFable = ((try? c.decodeIfPresent(Bool.self, forKey: .showFable)) ?? nil) ?? false
         limitedAtPercent = Self.limitedAt(
             (try? c.decodeIfPresent(Double.self, forKey: .limitedAtPercent)) ?? nil)
+        maxReadingAgeMinutes = Self.readingMaxMinutes(
+            (try? c.decodeIfPresent(Int.self, forKey: .maxReadingAgeMinutes)) ?? nil)
+    }
+
+    static func readingMaxMinutes(_ value: Int?) -> Int {
+        guard let value, (1...ConfigLimits.spanMinutes).contains(value) else {
+            return defaultMaxReadingAgeMinutes
+        }
+        return value
     }
 
     static func limitedAt(_ value: Double?) -> Double {
@@ -221,6 +238,10 @@ public struct AccountSnapshot: Decodable, Equatable, Sendable {
     public var fiveHour: SnapshotWindow?
     /// The window names the account is set to have no limit on, such as `five_hour`.
     public var noLimit: [String]?
+    /// The window names the tool decided from the readings the plan has no limit on, and since
+    /// when. Only a row where the decision holds has them.
+    public var noLimitDetected: [String]?
+    public var noLimitDetectedSince: Date?
     public var signIn: SnapshotSignIn?
     public var windows: [SnapshotStoredWindow]?
     public var fiveHourSuggestion: SnapshotFiveHourSuggestion?
@@ -257,7 +278,8 @@ public struct AccountSnapshot: Decodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case label, email, role, endingSoon, state, limited, error, warnings, weekly, fable,
-            fiveHour, noLimit, signIn, windows, fiveHourSuggestion,
+            fiveHour, noLimit, noLimitDetected, noLimitDetectedSince, signIn, windows,
+            fiveHourSuggestion,
             readingsAge, inUse, endsAt, reserve, kind, fullLogin, configDir, linked,
             sessionsShared, loginExpiresAt, loginExpiresSource, stateSince, planTier, signInCheck
     }
@@ -277,6 +299,9 @@ public struct AccountSnapshot: Decodable, Equatable, Sendable {
         // A field added later that is malformed reads as missing, so the rest of the row loads.
         fiveHour = (try? c.decodeIfPresent(SnapshotWindow.self, forKey: .fiveHour)) ?? nil
         noLimit = (try? c.decodeIfPresent([String].self, forKey: .noLimit)) ?? nil
+        noLimitDetected = (try? c.decodeIfPresent([String].self, forKey: .noLimitDetected)) ?? nil
+        noLimitDetectedSince =
+            (try? c.decodeIfPresent(Date.self, forKey: .noLimitDetectedSince)) ?? nil
         signIn = (try? c.decodeIfPresent(SnapshotSignIn.self, forKey: .signIn)) ?? nil
         windows = (try? c.decodeIfPresent([SnapshotStoredWindow].self, forKey: .windows)) ?? nil
         fiveHourSuggestion =
@@ -406,6 +431,12 @@ public struct StatusSnapshot: Decodable, Equatable, Sendable {
         settings?.limitedAtPercent ?? SnapshotSettings.defaultLimitedAtPercent
     }
 
+    /// The setting that, with an engine's read interval, bounds a pick's reading: 15 unless the
+    /// status says.
+    public var maxReadingAgeMinutes: Int {
+        settings?.maxReadingAgeMinutes ?? SnapshotSettings.defaultMaxReadingAgeMinutes
+    }
+
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, generatedAt, banner, accounts, next, settings, engines
     }
@@ -468,9 +499,10 @@ public enum StatusLoad: Equatable, Sendable {
     case loaded(StatusSnapshot)
 }
 
-/// What the menu app reads from the data folder: `state/status.json`, and of `config.json` whether
-/// it is there, its number of accounts, the refresh interval and one account's role. Both reads go
-/// through the no-follow reader. The app writes no file.
+/// What the menu app reads from the data folder: `state/status.json`, and `config.json`, which it
+/// loads with the tool's own schema and value checks, for whether it is there and loads, its number
+/// of accounts, the refresh interval and one account's role. The reads go through the no-follow
+/// reader. The app writes no file.
 public struct StatusReader: Sendable {
     public let context: ToolContext
     private let reader: NoFollowReader

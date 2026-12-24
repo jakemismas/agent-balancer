@@ -115,6 +115,7 @@ public final class MenuController {
         // A refresh that runs, an engine click too, is not ended by a clear of an older failure.
         if failedBeforeSetup && config != nil && refreshState != .running {
             failedBeforeSetup = false
+            refreshKeptFailure = false
             refreshState = .idle
             refreshFailedAt = nil
         }
@@ -404,13 +405,18 @@ public final class MenuController {
         let timeout = timing.refreshTimeoutSeconds
         let result = await Self.runOffMain { try call(runner, timeout) }
         var kept = false
+        // An engine click that ends in its own failure replaces the setup failure, so the next
+        // read must not clear it.
         switch result {
         case .failure(let error as ToolRejection):
+            failedBeforeSetup = false
             refreshState = .rejected(error)
         case .failure(let error):
+            failedBeforeSetup = false
             refreshState = .failed(Display.firstLine(error.localizedDescription))
         case .success(let output):
             if output.timedOut {
+                failedBeforeSetup = false
                 refreshState = .failed("Refresh timed out.")
             } else if output.status != 0 {
                 let shown = Self.failedLine(output)

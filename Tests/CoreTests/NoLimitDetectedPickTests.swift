@@ -236,6 +236,141 @@ import Testing
             Set(keys) == ["accountKey", "at", "source", "state", "weekly", "fiveHour", "fable"])
     }
 
+    /// A window line dated after the readings, early in the file: the pick and the status read it
+    /// the same way, so neither names the account as detected.
+    @Test func aLaterDatedWindowLineEarlyInTheFileGivesPickAndStatusOneAnswer() throws {
+        let (t, service, now) = try setUp { $0.accounts.removeLast() }
+        try ReadingHistory(context: t.context).append(
+            HistoryLine(
+                accountKey: "key-pool-a", at: now.addingTimeInterval(Self.day),
+                source: ReadingSource.probe, state: "ok",
+                weekly: HistoryWindow(usedPercent: 5, resetsAt: nil),
+                fiveHour: HistoryWindow(usedPercent: 3, resetsAt: nil), fable: nil),
+            label: "pool-a")
+        // 30 readings: the newest 24 already show 4 days of use, so an early stop would say yes.
+        try put(t, label: "pool-a", lines: windowless("key-pool-a", now: now, count: 30))
+        let picked = try choice(service)
+        let reason = try #require(picked.candidates.first { $0.label == "pool-a" }?.reason)
+        #expect(reason.hasSuffix("5-hour use unknown."))
+        let document = try #require(
+            try StatusBuilder.rebuild(context: t.context, now: now, lockWait: 5))
+        #expect(document.accounts.first { $0.label == "pool-a" }?.noLimitDetected == nil)
+        #expect(document.next.all.label == picked.label)
+    }
+
+    func loginAccount() -> Account {
+        Account(label: "renamed", kind: Kind.login, role: Role.pool, accountKey: "key-moved")
+    }
+
+    func put(_ t: TestHome, label: String, lines: [HistoryLine]) throws {
+        let history = ReadingHistory(context: t.context)
+        for line in lines { try history.append(line, label: label) }
+    }
+
+    func windowless(_ key: String, now: Date, count: Int = 20, base: Double = 10) -> [HistoryLine] {
+        (0..<count).map { index in
+            let share = Double(index) / Double(count - 1)
+            return HistoryLine(
+                accountKey: key, at: now.addingTimeInterval(-5 * Self.day * (1 - share)),
+                source: ReadingSource.probe, state: "ok",
+                weekly: HistoryWindow(usedPercent: base + 30 * share, resetsAt: nil),
+                fiveHour: nil, fable: nil)
+        }
+    }
+
+    /// The history of a login account that was renamed stays in the old label's file; the
+    /// detection goes on from it, and from the lines that follow under the new label.
+    @Test func aRenamedLoginAccountKeepsItsDetection() throws {
+        let t = try TestHome()
+        let now = Date()
+        let lines = windowless("key-moved", now: now)
+        try put(t, label: "before", lines: Array(lines[0..<12]))
+        try put(t, label: "renamed", lines: Array(lines[12...]))
+        let found = NoLimitDetection.fromFile(
+            account: loginAccount(), context: t.context, now: now, from: nil, early: false)
+        #expect(found != nil)
+        // Only the old file: the new label has no file yet.
+        let t2 = try TestHome()
+        try put(t2, label: "before", lines: lines)
+        #expect(
+            NoLimitDetection.fromFile(
+                account: loginAccount(), context: t2.context, now: now, from: nil, early: false)
+                != nil)
+    }
+
+    /// Two lines of one time in the file of a renamed account are read in the order of a file that
+    /// was never renamed: the same lines give the same answer.
+    @Test func linesOfOneTimeInARenamedAccountsFileAreReadAsInAPlainFile() throws {
+        let now = Date()
+        func line(_ days: Double, _ weekly: Double) -> HistoryLine {
+            HistoryLine(
+                accountKey: "key-moved", at: now.addingTimeInterval(-days * Self.day),
+                source: ReadingSource.probe, state: "ok",
+                weekly: HistoryWindow(usedPercent: weekly, resetsAt: nil), fiveHour: nil,
+                fable: nil)
+        }
+        let flat = (0..<13).map { line(6 - Double($0) * 0.4, 20 - Double($0 % 2) * 0.1) }
+        let tie = [line(0.5, 25), line(0.5, 15)]
+        let plain = try TestHome()
+        try put(plain, label: "renamed", lines: flat + tie)
+        let moved = try TestHome()
+        try put(moved, label: "before", lines: [flat[0]])
+        try put(moved, label: "renamed", lines: Array(flat.dropFirst()) + tie)
+        let account = loginAccount()
+        // A login account with no other label's lines reads the plain way.
+        let alone = NoLimitDetection.fromFile(
+            account: account, context: plain.context, now: now, from: nil, early: false)
+        let joined = NoLimitDetection.fromFile(
+            account: account, context: moved.context, now: now, from: nil, early: false)
+        #expect(
+            (alone != nil) == (joined != nil),
+            "plain \(String(describing: alone)), joined \(String(describing: joined))")
+    }
+
+    /// Lines of another account under the label's old file never count, and a label that another
+    /// account used before keeps its own lines out of the answer.
+    @Test func linesOfAnotherKeyInAnotherFileDoNotCountForARenamedAccount() throws {
+        let t = try TestHome()
+        let now = Date()
+        try put(t, label: "before", lines: windowless("key-other", now: now))
+        try put(t, label: "renamed", lines: windowless("key-older", now: now))
+        #expect(
+            NoLimitDetection.fromFile(
+                account: loginAccount(), context: t.context, now: now, from: nil, early: false)
+                == nil)
+        // A window line of the account in the old file closes the case, whichever file holds it.
+        try put(
+            t, label: "before",
+            lines: [
+                HistoryLine(
+                    accountKey: "key-moved", at: now.addingTimeInterval(-Self.day),
+                    source: ReadingSource.probe, state: "ok",
+                    weekly: HistoryWindow(usedPercent: 5, resetsAt: nil),
+                    fiveHour: HistoryWindow(usedPercent: 3, resetsAt: nil), fable: nil)
+            ])
+        try put(t, label: "renamed", lines: windowless("key-moved", now: now, count: 12))
+        #expect(
+            NoLimitDetection.fromFile(
+                account: loginAccount(), context: t.context, now: now, from: nil, early: false)
+                == nil)
+    }
+
+    /// An hourly rebuild over an unchanged stored reading adds no copy of its line: the lines of a
+    /// window that reset are one for the reading and one for the reset, then none, as long as the
+    /// clock only runs forward.
+    @Test func hourlyRebuildsOfOneStoredReadingAddNoCopies() throws {
+        let (t, _, now) = try setUp {
+            $0.accounts = $0.accounts.filter { $0.label == "pool-b" }
+        }
+        for hour in 0..<30 {
+            _ = try StatusBuilder.rebuild(
+                context: t.context, now: now.addingTimeInterval(Double(hour) * 3_600 + 60),
+                lockWait: 5)
+        }
+        let lines = try ReadingHistory(context: t.context).read(label: "pool-b")
+        #expect(lines.count <= 2, "\(lines.count)")
+    }
+
     /// The picker alone: a detection counts for a pool account and for no main account, whatever
     /// the caller hands it.
     @Test func thePickerLiftsNoMainAccountOnADetection() {

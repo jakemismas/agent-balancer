@@ -21,6 +21,15 @@ public enum TokenCapture {
     /// line of a narrow window holds, so a token cut at a line break is never saved.
     static let pastedMinimumLength = 100
 
+    /// What the plain `login` says of a part of a token in the program's output. The paste form is
+    /// the way out when the window cannot be wider.
+    static func partInTheOutput(_ label: String) -> String {
+        "This looks like part of a token, so nothing was saved. Make the window wider and run `agent-balancer login \(label)` again, or run `agent-balancer login \(label) --paste`."
+    }
+
+    static let partOfATokenMessage =
+        "This looks like part of a token. A narrow window prints it on two lines: make the window wider, run `claude setup-token` again and copy it as one line. Nothing was saved."
+
     private static let tokenPattern = try? NSRegularExpression(
         pattern: "sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]+")
     private static let terminalCodes = try? NSRegularExpression(
@@ -37,22 +46,55 @@ public enum TokenCapture {
         return match.range == whole
     }
 
+    /// What the child's raw output holds: a whole token, a part of one, or neither.
+    enum Scan: Equatable {
+        case token(String)
+        case part
+        case none
+    }
+
     /// The token in the child's raw output, or nil. Terminal codes are dropped first. With more
     /// than one candidate the last well-shaped one wins, because the tool prints it last.
     static func extract(from raw: Data) -> String? {
+        if case .token(let token) = scan(raw) { return token }
+        return nil
+    }
+
+    /// `extract`, but a candidate that is too short to be a whole token, or that the terminal cut
+    /// at a line break, comes back as `.part` so the caller can say so.
+    static func scan(_ raw: Data) -> Scan {
         var text = String(decoding: raw, as: UTF8.self)
         if let codes = terminalCodes {
             text = codes.stringByReplacingMatches(
                 in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
         }
-        guard let pattern = tokenPattern else { return nil }
+        guard let pattern = tokenPattern else { return .none }
         let matches = pattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
         for match in matches.reversed() {
             if let range = Range(match.range, in: text), hasTokenShape(String(text[range])) {
-                return String(text[range])
+                // A candidate whose line goes on in token characters was cut by the terminal.
+                if continuesOnNextLine(text, after: range.upperBound) { return .part }
+                let candidate = String(text[range])
+                return candidate.count >= pastedMinimumLength ? .token(candidate) : .part
             }
         }
-        return nil
+        return .none
+    }
+
+    /// Whether the line break after `end` is followed at once by a line of token characters
+    /// only, which is how a terminal wraps a token it prints.
+    private static func continuesOnNextLine(_ text: String, after end: String.Index) -> Bool {
+        let lines = text[end...].split(
+            maxSplits: 2, omittingEmptySubsequences: false,
+            whereSeparator: { $0 == "\n" || $0 == "\r\n" || $0 == "\r" })
+        guard lines.count > 1, lines[0].allSatisfy({ $0 == " " || $0 == "\t" }) else {
+            return false
+        }
+        let line = lines[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        return !line.isEmpty
+            && line.allSatisfy {
+                $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_")
+            }
     }
 
     /// The default form: runs `claude setup-token` with its output piped, takes the token from
@@ -76,15 +118,16 @@ public enum TokenCapture {
         try ready()
         let key = Self.accountKey(context: context, label: label)
         announce()
-        var found: String?
+        var found: Scan = .none
         let output = try runner.runSetupToken(timeout: setupTokenTimeout) { raw in
-            found = extract(from: raw)
+            found = scan(raw)
         }
-        guard let token = found else {
+        guard case .token(let token) = found else {
             if output.timedOut {
                 throw ToolError(
                     "No approval arrived in time. Run `agent-balancer login \(label)` again.")
             }
+            if found == .part { throw ToolError(partInTheOutput(label)) }
             throw ToolError(
                 "No token was found in the output of `claude setup-token`. Run `agent-balancer login \(label) --paste` instead."
             )
@@ -128,9 +171,7 @@ public enum TokenCapture {
             )
         }
         guard token.count >= pastedMinimumLength else {
-            throw ToolError(
-                "This looks like part of a token. A narrow window prints it on two lines: make the window wider, run `claude setup-token` again and copy it as one line. Nothing was saved."
-            )
+            throw ToolError(partOfATokenMessage)
         }
         return try store(context: context, label: label, token: token, accountKey: key)
     }

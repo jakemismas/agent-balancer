@@ -241,4 +241,29 @@ import Testing
         let plain = try cli.run(["pick", "--json"], env: env)
         #expect(plain.status == 1)
     }
+
+    // MARK: an account whose end date has passed
+
+    @Test func anEndedCodexAccountIsRefusedByNameAsAClaudeAccountIs() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        let context = ToolContext(home: cli.home, ambient: [:])
+        var config = try ConfigStore(context: context).loadRequired()
+        let index = try #require(config.accounts.firstIndex { $0.label == "cx" })
+        config.accounts[index].endsAt = "2020-01-01"
+        try ConfigStore(context: context).save(config)
+        let before = launches(cli)
+        for args in [["run", "cx"], ["run", "--print-command", "cx"]] {
+            let out = try cli.run(args)
+            #expect(out.status == 1, "\(args)")
+            #expect(
+                text(out.stderr)
+                    == "Error: account ended. Run `agent-balancer config set cx ends none` to use it again.\n",
+                "\(text(out.stderr))")
+            #expect(out.stdout.isEmpty, "\(args)")
+        }
+        #expect(launches(cli) == before)
+        #expect(!cli.read("state/leases.json").contains("\"cx\""))
+        #expect(!cli.read("state/picks.log").contains("run by name"))
+    }
 }

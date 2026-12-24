@@ -225,7 +225,7 @@ import Testing
             #expect(held.status == 2, "\(role)")
             #expect(
                 try object(held)["reason"] as? String
-                    == "No account could be checked. main: stale reading, refresh failed: the reply had no 5-hour usage",
+                    == "No account could be checked. main: stale reading, refresh failed: the reply had no 5-hour usage. If the plan has no 5-hour limit, run `agent-balancer status` for the step.",
                 "\(role)")
             // A rename takes the reading along, window and all.
             #expect(try cli.run(["config", "set", "main", "label", "primary"]).status == 0)
@@ -233,7 +233,7 @@ import Testing
             #expect(moved.status == 2, "\(role)")
             #expect(
                 try object(moved)["reason"] as? String
-                    == "No account could be checked. primary: stale reading, refresh failed: the reply had no 5-hour usage",
+                    == "No account could be checked. primary: stale reading, refresh failed: the reply had no 5-hour usage. If the plan has no 5-hour limit, run `agent-balancer status` for the step.",
                 "\(role)")
             #expect(try store.load(label: "main") == nil, "\(role)")
             #expect(try store.load(label: "primary")?.fiveHour != nil, "\(role)")

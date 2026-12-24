@@ -321,6 +321,23 @@ extension FolderAccountsCLITests {
         #expect(out.status == 0, "\(shown)")
     }
 
+    @Test func aForcedRefreshReadsALoginAccountWithNoRecordedEmailAndExitsZero() throws {
+        let cli = try freshPair()
+        defer { cli.cleanup() }
+        try stageBothSignIns(cli, loggedIn: true)
+        let store = ConfigStore(context: context(cli))
+        var config = try store.loadRequired()
+        let index = try #require(config.accounts.firstIndex { $0.label == "main" })
+        config.accounts[index].email = nil
+        try store.save(config)
+        for arguments in [["refresh", "--force"], ["refresh", "--force", "--label", "main"]] {
+            let out = try cli.run(arguments)
+            let shown = String(decoding: out.stdout, as: UTF8.self)
+            #expect(shown.contains(Messages.emailNotRecorded), "\(shown)")
+            #expect(out.status == 0, "\(shown)")
+        }
+    }
+
     @Test func refreshRecordsTheExpectedPlanOfASignedInLoginAccount() throws {
         let cli = try setUp()
         defer { cli.cleanup() }

@@ -5,7 +5,7 @@ extension Messages {
     /// What `refresh` says of a folder account whose settings are not shared. A check would start
     /// Claude Code there with its own defaults, so none starts and the stored numbers stand.
     public static func notSharedNoCheck(_ label: String) -> String {
-        "not checked: its settings are not shared, so no check started and the stored numbers stand. Run `agent-balancer link \(Display.safe(label, limit: 32))` in Terminal."
+        "not checked: its settings are not shared, so no usage check started and the stored numbers stand. Run `agent-balancer link \(Display.safe(label, limit: 32))` in Terminal."
     }
 
     /// What `refresh` says of a folder account whose shared settings no check can start in: the
@@ -14,7 +14,7 @@ extension Messages {
         switch verdict {
         case .broken, .olderTarget:
             return
-                "not checked: its shared settings are broken, so no check started and the stored numbers stand. Run `agent-balancer link --repair \(Display.safe(label, limit: 32))` in Terminal."
+                "not checked: its shared settings are broken, so no usage check started and the stored numbers stand. Run `agent-balancer link --repair \(Display.safe(label, limit: 32))` in Terminal."
         case .unresolved(let name):
             return "not checked: " + unresolvedItem(label, name)
         case .refused(let text), .unchecked(let text):
@@ -61,6 +61,13 @@ extension Messages {
     static let passedOverWhy =
         "its last check failed less than a minute ago, so it was not asked again"
 
+    /// The short cause a pick names when a reply carried no 5-hour usage.
+    static let noFiveHourWhy = "the reply had no 5-hour usage"
+
+    /// The step a pick that checked nothing for that cause adds, since no account was refused for use.
+    static let noFiveHourStep =
+        "If the plan has no 5-hour limit, run `agent-balancer status` for the step."
+
     /// Why a check failed, in the tool's own short words, for the reason a pick gives an account
     /// whose reading is out of date. A failed check can hold facts of the account or the
     /// organization, so only a text the tool knows is kept, never the rest of the text. An empty
@@ -74,7 +81,7 @@ extension Messages {
             (ProbeReader.planRefused, "the plan was refused"),
             (ProbeReader.usageCredits, "the request needs usage credits"),
             (ProbeReader.noWeekly, "the reply had no weekly usage"),
-            (ProbeReader.noFiveHour, "the reply had no 5-hour usage"),
+            (ProbeReader.noFiveHour, noFiveHourWhy),
             ("Check failed: the refresh missed the deadline.", "the check missed its deadline"),
             (
                 "Check failed: another probe of this account is still running.",

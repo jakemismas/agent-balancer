@@ -20,6 +20,8 @@ public enum NoLimitDetection {
     public static let minimumRise = 10.0
     /// Another account must have shown a 5-hour window in a full reading this recently.
     public static let witnessSpan: TimeInterval = 3 * 86_400
+    /// A read of one history file goes back at most this many lines.
+    static let lineLimit = 100_000
 
     /// What a read of the history tells so far, as lines come newest first.
     struct Tally {
@@ -27,6 +29,9 @@ public enum NoLimitDetection {
         var weeklies: [Double] = []
         /// The newest time of a line that carries a 5-hour window.
         var windowAt: Date?
+        /// The window of that line, and whether the line records a refusal (state error).
+        var window: HistoryWindow?
+        var windowRefused = false
 
         mutating func add(at: Date, weekly: Double) {
             times.append(at)
@@ -51,7 +56,10 @@ public enum NoLimitDetection {
             for (a, b) in zip(readings, readings.dropFirst()) where b.weekly > a.weekly {
                 rise += b.weekly - a.weekly
             }
-            return rise >= NoLimitDetection.minimumRise ? NoLimitDetected(since: first) : nil
+            // Readings hold one decimal, so the sum is compared in tenths: a true rise of 10.0 can
+            // add up to 9.999999999999998.
+            return (rise * 10).rounded() >= NoLimitDetection.minimumRise * 10
+                ? NoLimitDetected(since: first) : nil
         }
     }
 
@@ -82,6 +90,15 @@ public enum NoLimitDetection {
     ) -> Step {
         guard line.accountKey == accountKey else { return .next }
         if let from, line.at < from { return .stop }
+        // A refused sign-in dates a copy of the old window when the refusal was found. The same
+        // window at an earlier time is the old one, so the count goes back to its time, once.
+        if let windowAt = tally.windowAt, tally.windowRefused, line.at < windowAt,
+            let window = line.fiveHour, window == tally.window
+        {
+            tally.windowAt = line.at
+            tally.windowRefused = false
+            return .next
+        }
         if let windowAt = tally.windowAt, line.at <= windowAt {
             // A rebuild writes the old window line again after each note, dated at its read time.
             if line.at == windowAt && line.fiveHour != nil { return .next }
@@ -89,6 +106,8 @@ public enum NoLimitDetection {
         }
         if line.fiveHour != nil {
             tally.windowAt = line.at
+            tally.window = line.fiveHour
+            tally.windowRefused = line.state == "error"
             return .next
         }
         guard line.source == ReadingSource.probe, let weekly = line.weekly?.usedPercent,
@@ -98,25 +117,28 @@ public enum NoLimitDetection {
         return .next
     }
 
-    /// The decision over the bytes of a history file, read from the end backwards. With `early`,
-    /// the read stops as soon as the rule holds, because older lines only add to it; the `since`
-    /// of that answer is then the oldest reading seen, not the first of the whole stretch. The
-    /// rule is asked after the 12th reading and after each doubling of it, and once at the end,
-    /// since each ask sorts the readings. `decoded` counts the lines decoded.
+    /// The decision over the bytes of a history file, read from the end backwards. A line that
+    /// does not hold the account key is passed over without a decode, and the read goes back at
+    /// most `lineLimit` lines. With `early`, the read stops as soon as the rule holds; the `since`
+    /// of that answer is then the oldest reading seen, not the first of the whole stretch, and a
+    /// window line dated later that stands earlier in the file is not met, so no caller that
+    /// shows the answer to a person uses it. The rule is asked after the 12th reading and after
+    /// each doubling of it, and once at the end, since each ask sorts the readings. `decoded`
+    /// counts the lines decoded.
     static func evaluate(
         accountKey: String, data: Data?, now: Date, from: Date? = nil, early: Bool,
-        decoded: inout Int
+        decoded: inout Int, lineLimit: Int = NoLimitDetection.lineLimit
     ) -> NoLimitDetected? {
         var asked = 0
         return evaluate(
             accountKey: accountKey, data: data, now: now, from: from, early: early,
-            decoded: &decoded, asked: &asked)
+            decoded: &decoded, asked: &asked, lineLimit: lineLimit)
     }
 
     /// `evaluate` that also counts how many times the rule was asked (`asked`).
     static func evaluate(
         accountKey: String, data: Data?, now: Date, from: Date? = nil, early: Bool,
-        decoded: inout Int, asked: inout Int
+        decoded: inout Int, asked: inout Int, lineLimit: Int = NoLimitDetection.lineLimit
     ) -> NoLimitDetected? {
         guard let data, !data.isEmpty else { return nil }
         var tally = Tally()
@@ -131,7 +153,8 @@ public enum NoLimitDetection {
             questions += 1
             return tally.holds(now: now)
         }
-        ReadingHistory.walkBack(data) { line in
+        let needle = try? EventLog.encoder().encode(accountKey)
+        ReadingHistory.walkBack(data, holding: needle, lineLimit: lineLimit) { line in
             count += 1
             guard let line else { return false }
             if step(line, accountKey: accountKey, now: now, from: from, tally: &tally) == .stop {
@@ -169,7 +192,7 @@ public enum NoLimitDetection {
     /// `from` is the time of the account's last new sign-in, key or plan, from which lines count.
     public static func detected(
         account: Account, reading: Reading?, context: ToolContext, now: Date,
-        from: @autoclosure () -> Date?, early: Bool = true
+        from: @autoclosure () -> Date?, early: Bool = false
     ) -> NoLimitDetected? {
         guard account.role == Role.pool, account.resolvedEngine == Engine.claude,
             account.toolDecidesNoLimit, ConfigValidator.isValidLabel(account.label),
@@ -194,14 +217,76 @@ public enum NoLimitDetection {
         decoded: inout Int
     ) -> NoLimitDetected? {
         let reader = NoFollowReader(root: context.dataRoot)
-        guard
-            let data = try? reader.read(
-                folders: ReadingHistory.folders, name: ReadingHistory.fileName(account.label),
-                limit: ReadingHistory.readLimit)
-        else { return nil }
-        return evaluate(
-            accountKey: account.accountKey, data: data, now: now, from: from, early: early,
-            decoded: &decoded)
+        func file(_ label: String) -> Data? {
+            (try? reader.read(
+                folders: ReadingHistory.folders, name: ReadingHistory.fileName(label),
+                limit: ReadingHistory.readLimit))
+        }
+        let own = file(account.label)
+        // A rename of a login account leaves its lines in the old label's file, so the lines of
+        // its key in the other files join the read, as `history` joins them.
+        let moved = account.kind == Kind.login ? movedLines(of: account, context: context) : []
+        if moved.isEmpty {
+            return evaluate(
+                accountKey: account.accountKey, data: own, now: now, from: from, early: early,
+                decoded: &decoded)
+        }
+        var mine: [HistoryLine] = []
+        ReadingHistory.walkBack(
+            own ?? Data(), holding: keyBytes(account.accountKey), lineLimit: lineLimit
+        ) { line in
+            if let line, line.accountKey == account.accountKey { mine.append(line) }
+            return false
+        }
+        let lines = moved + mine.reversed()
+        // Newest last; lines of one time keep the order of their files.
+        let ordered = lines.enumerated().sorted {
+            ($0.element.at, $0.offset) < ($1.element.at, $1.offset)
+        }
+        .map(\.element)
+        decoded = ordered.count
+        return evaluate(accountKey: account.accountKey, lines: ordered, now: now, from: from)
+    }
+
+    /// The newest line of `account`'s key, in its own file and, for a login account, in the files
+    /// of other labels that a rename left behind.
+    static func lastLine(of account: Account, context: ToolContext) -> HistoryLine? {
+        var decoded = 0
+        let own = try? ReadingHistory(context: context).lastLine(
+            label: account.label, accountKey: account.accountKey, decoded: &decoded)
+        guard account.kind == Kind.login,
+            let moved = movedLines(of: account, context: context).max(by: { $0.at < $1.at })
+        else { return own }
+        guard let own else { return moved }
+        return moved.at > own.at ? moved : own
+    }
+
+    private static func keyBytes(_ accountKey: String) -> Data? {
+        try? EventLog.encoder().encode(accountKey)
+    }
+
+    /// The lines of `account`'s key in the history files of other labels, oldest first.
+    private static func movedLines(of account: Account, context: ToolContext) -> [HistoryLine] {
+        let reader = NoFollowReader(root: context.dataRoot)
+        guard let needle = keyBytes(account.accountKey),
+            let labels = try? ReadingHistory(context: context).labels()
+        else { return [] }
+        var found: [HistoryLine] = []
+        for label in labels where label != account.label {
+            guard
+                let data = try? reader.read(
+                    folders: ReadingHistory.folders, name: ReadingHistory.fileName(label),
+                    limit: ReadingHistory.readLimit),
+                data.range(of: needle) != nil
+            else { continue }
+            var mine: [HistoryLine] = []
+            ReadingHistory.walkBack(data, holding: needle, lineLimit: lineLimit) { line in
+                if let line, line.accountKey == account.accountKey { mine.append(line) }
+                return false
+            }
+            found += mine.reversed()
+        }
+        return found
     }
 
     /// What a check hands to `ReadingStore.record` for a pool account whose key is not set, so a
@@ -304,7 +389,9 @@ public enum NoLimitDetection {
         }
         let reading = try? ReadingStore(context: context).load(label: account.label)
         if let reading, reading.fiveHour != nil {
-            return "auto (not detected: the plan reports a 5-hour window)"
+            return reading.checkFailedAfterRead
+                ? "auto (not detected: the stored reading holds a 5-hour window; the last check failed)"
+                : "auto (not detected: the stored reading holds a 5-hour window)"
         }
         if let found = detected(
             account: account, reading: reading, context: context, now: now,

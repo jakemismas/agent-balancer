@@ -27,6 +27,10 @@ struct RefreshCommand: ParsableCommand {
         let started = Date()
         let context = try ToolContext.current()
         let full = try ConfigStore(context: context).loadRequired()
+        // An uninstall that ends while this refresh runs takes the data folder; no step after it
+        // may make the folder again.
+        let wasSetUp = ConfigStore(context: context).isSetUp
+        let folderHolds = { Refresher.setupHolds(wasSetUp: wasSetUp, context: context) }
         if let engine {
             guard EngineTable.spec(for: engine) != nil else {
                 let names = EngineTable.specs.map(\.engine).joined(separator: ", ")
@@ -59,7 +63,7 @@ struct RefreshCommand: ParsableCommand {
         if let engine { accounts = accounts.filter { $0.resolvedEngine == engine } }
         guard !accounts.isEmpty else {
             // `doctor` sends people here to delete a write's leftovers, with or without accounts.
-            Self.upkeep(context, config, recorded)
+            if folderHolds() { Self.upkeep(context, config, recorded) }
             print("No accounts to refresh.")
             return
         }
@@ -85,8 +89,10 @@ struct RefreshCommand: ParsableCommand {
         // The menu ends a refresh past its timeout with the terminate signal, which waits for a
         // rejection being kept.
         TerminateGate.shared.install()
-        let recorder = RefreshRecorder(context: context)
+        let recorder = RefreshRecorder(context: context, wasSetUp: wasSetUp)
         var refresher = Refresher(context: context, config: config)
+        // Made before the first check, so it knows that setup had run when the command began.
+        let codexReader = CodexReader(context: context, config: config)
         refresher.recorded = recorded
         refresher.keepsRejections = true
         let results = refresher.refresh(
@@ -112,7 +118,12 @@ struct RefreshCommand: ParsableCommand {
             case .probed: print("\(name): fable meter read")
             case .failed(let issue): print("\(name): fable " + Shared.line(issue))
             }
-            if result.failed { failed = true }
+            // A missing email waits for the person, not for a retry, as in the sign-in check below.
+            if case .failed(let issue) = result.status, issue.text == Messages.emailNotRecorded {
+                if case .failed = result.fable { failed = true }
+            } else if result.failed {
+                failed = true
+            }
         }
         for account in accounts + codexAccounts where ended.contains(account.label) {
             print("\(Display.safe(account.label)): not read: the account has ended")
@@ -121,7 +132,7 @@ struct RefreshCommand: ParsableCommand {
         let end = CommandDeadline.end(
             context: context, started: started, seconds: CommandDeadline.refreshSignInSeconds)
         let codexResults = ChildDeadline.within(until: end) {
-            CodexReader(context: context, config: config).refresh(
+            codexReader.refresh(
                 accounts: codexAccounts.filter { !ended.contains($0.label) }, force: force)
         }
         for result in codexResults {
@@ -142,7 +153,7 @@ struct RefreshCommand: ParsableCommand {
                 print("\(Display.safe(account.label)): \(Self.agyNotRead)")
             }
         }
-        Self.upkeep(context, config, recorded)
+        if folderHolds() { Self.upkeep(context, config, recorded) }
         var observations = StatusObservations()
         observations.add(recorder.unrecorded(results))
         // Every refresh checks the sign-in, which costs no usage, so a sign-in that is back clears
@@ -196,8 +207,11 @@ struct RefreshCommand: ParsableCommand {
         }
         if !cutOff.isEmpty { print("Warning: " + Messages.signInChecksCutOff(cutOff)) }
         // What the probes found is recorded however the refresh ends, after any plan is saved.
-        let plan = Result { try Shared.recordExpectedTiers(context: context, tiers: tiers) }
-        let outcome = Shared.rebuildStatus(context, observations: observations, warn: true)
+        let plan = Result {
+            try Shared.recordExpectedTiers(context: context, tiers: tiers, wasSetUp: wasSetUp)
+        }
+        let outcome = Shared.rebuildStatus(
+            context, observations: observations, warn: true, wasSetUp: wasSetUp)
         try plan.get()
         // The status is the purpose of a refresh, so one that could not save it fails.
         if case .notSaved(let cause) = outcome { throw ToolError(Messages.statusNotSaved(cause)) }
@@ -252,10 +266,12 @@ struct RefreshCommand: ParsableCommand {
 private final class RefreshRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private let context: ToolContext
+    private let wasSetUp: Bool
     private var recorded: [String: AccountRefresh] = [:]
 
-    init(context: ToolContext) {
+    init(context: ToolContext, wasSetUp: Bool) {
         self.context = context
+        self.wasSetUp = wasSetUp
     }
 
     /// Says whether a Fable probe in the result may count as tried: false only for a rejection
@@ -265,7 +281,10 @@ private final class RefreshRecorder: @unchecked Sendable {
         observations.add([result])
         guard let probe = observations.probe[result.label] else { return true }
         // A rebuild that saved no `state/current.json` leaves the result to the refresh's last one.
-        guard StatusBuilder.rebuildQuietly(context: context, observations: observations) else {
+        guard
+            StatusBuilder.rebuildQuietly(
+                context: context, observations: observations, wasSetUp: wasSetUp)
+        else {
             return probe.error?.code != .loginRejected
         }
         lock.lock()

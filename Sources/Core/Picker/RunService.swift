@@ -250,6 +250,9 @@ extension PickService {
             if skip.code == .loginRejected, account.kind == Kind.token {
                 throw ToolError(tokenRejectedText(label), code: .loginRejected)
             }
+            if skip.reason == "account ended" {
+                throw ToolError(Messages.accountEndedRun(account), code: skip.code)
+            }
             throw ToolError(skip.reason, code: skip.code)
         }
         // A run stopped during this wait leaves no launch file and no lease.

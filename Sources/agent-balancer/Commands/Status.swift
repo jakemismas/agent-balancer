@@ -20,11 +20,6 @@ struct StatusCommand: ParsableCommand {
     )
     var line = false
 
-    /// True only when `config.json` is absent: a damaged one is not a missing setup.
-    private static func setupHasNotRun(_ context: ToolContext) -> Bool {
-        do { return try ConfigStore(context: context).load() == nil } catch { return false }
-    }
-
     func run() throws {
         if line {
             guard !json && !cached else {
@@ -34,7 +29,7 @@ struct StatusCommand: ParsableCommand {
             let context = try ToolContext.current()
             let saved = StatusReader(context: context).load()
             // After an uninstall no status is saved either, and `status` says setup has not run.
-            if case .missing = saved, Self.setupHasNotRun(context) {
+            if case .missing = saved, !ConfigStore(context: context).isSetUp {
                 throw ToolError(Messages.notSetUp)
             }
             print(try OneLineStatus.text(saved, now: Date()))
@@ -67,7 +62,7 @@ struct StatusCommand: ParsableCommand {
         } else {
             Self.printTable(document)
             if StatusBuilder.tokenRejectionsUnreadable(context: context) {
-                print("Error: " + Messages.tokenRejectionsUnreadable)
+                print("Error: " + Messages.tokenRejectionsUnreadable(for: config))
             }
         }
     }

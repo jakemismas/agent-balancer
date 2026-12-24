@@ -17,10 +17,15 @@ struct ConfigCommand: ParsableCommand {
         func run() throws {
             let context = try ToolContext.current()
             let config = try ConfigStore(context: context).loadRequired()
-            print("schemaVersion: \(config.schemaVersion)")
-            print("sharedSource: \(Display.safe(config.sharedSource))")
-            print("probe.safeMode: \(config.probe.safeMode)")
-            print("refresh.backgroundMinutes: \(config.refresh.backgroundMinutes)")
+            let fresh = Config(accounts: [])
+            print("schemaVersion: \(config.schemaVersion) (default \(fresh.schemaVersion))")
+            print(
+                "sharedSource: \(Display.safe(config.sharedSource)) (default \(Display.safe(fresh.sharedSource)))"
+            )
+            print("probe.safeMode: \(config.probe.safeMode) (default \(fresh.probe.safeMode))")
+            print(
+                "refresh.backgroundMinutes: \(config.refresh.backgroundMinutes) (default \(fresh.refresh.backgroundMinutes))"
+            )
             print("menu.showFable: \(config.menu.showFable) (default false)")
             // Printed only while on, so a registry that never turned it on shows what it did.
             if config.antigravity.enabled {
@@ -47,7 +52,10 @@ struct ConfigCommand: ParsableCommand {
                     print("  ends: \(Display.safe(String(describing: ends)))")
                 }
                 if a.endingSoon == true { print("  ending-soon: true") }
-                if a.resolvedEngine == Engine.claude {
+                // The tool detects it for Claude Code only; a value the person set counts in a pick
+                // of every engine.
+                if a.resolvedEngine == Engine.claude || a.noLimit != nil || a.detectNoLimit == false
+                {
                     print("  no-limit: \(NoLimitDetection.summary(of: a, context: context))")
                 }
                 if let reserve = a.reserve { print("  reserve: \(reserve.summary)") }
@@ -192,22 +200,11 @@ struct ConfigCommand: ParsableCommand {
                 config set menu.showFable true|false
                 config set antigravity.enabled true|false
                 config set task.<name> claude,codex
-                An account keeps one end marker: `ends <date>` clears ending-soon, `ending-soon
-                true` clears the date, and `ends none` clears both. `no-limit five_hour` says the
-                account's plan has no 5-hour limit; `no-limit none` says it has one, so the tool
-                never guesses otherwise; `no-limit auto`, the default, lets the tool decide from
-                the readings of a pool account.
-                `plan <plan>` accepts a changed plan: name the plan of the last sign-in check, which
-                `config show --emails` prints beside the recorded one. The account expects that plan
-                from then on, and its stored reading is deleted, because the old plan gave it.
-                `plan none` forgets the recorded plan after a check that read no plan; the next
-                check that reads one records it.
-                `fable-launches true|false` says whether `pick` may give a Claude Code account a
-                Fable launch; with neither, the main account takes none and a pool account may.
-                Antigravity is not verified with a real account yet and is off until
-                `antigravity.enabled true`. `model-group <name>` names the model group of an
-                Antigravity account that `pick` judges, and `model-group none` judges the most used
-                group again.
+                An account keeps one end marker: `ends <date>` clears ending-soon, `ending-soon true` clears the date, and `ends none` clears both. `no-limit five_hour` says the account's plan has no 5-hour limit; `no-limit none` says it has one, so the tool never guesses otherwise; `no-limit auto`, the default, lets the tool decide from the readings of a pool account.
+                `plan <plan>` accepts a changed plan: name the plan of the last sign-in check, which `config show --emails` prints beside the recorded one. The account expects that plan from then on, and its stored reading is deleted, because the old plan gave it.
+                `plan none` forgets the recorded plan after a check that read no plan; the next refresh records the plan that it reads.
+                `fable-launches true|false` says whether `pick` may give a Claude Code account a Fable launch; with neither, the main account takes none and a pool account may.
+                Antigravity is not verified with a real account yet and is off until `antigravity.enabled true`. `model-group <name>` names the model group of an Antigravity account that `pick` judges, and `model-group none` judges the most used group again.
                 """)
 
         @Argument(parsing: .remaining) var words: [String] = []
@@ -516,22 +513,37 @@ struct ConfigCommand: ParsableCommand {
             }
             config.accounts[index] = account
             var lines = ["Updated \(field) for '\(Display.safe(label))'."]
+            if field == Self.plan {
+                lines.append("Run `agent-balancer refresh` to read the account again.")
+            }
             if let cleared {
                 lines.append("Also cleared \(cleared): an account keeps one end marker.")
             }
             if let forgotten {
+                let after =
+                    account.role == Role.main
+                    ? "The main account keeps its 5-hour guard."
+                    : "The tool decides it again from the readings of the new one."
                 lines.append(
-                    "Also cleared \(forgotten): it was set for the old sign-in. The tool decides it again from the readings of the new one."
-                )
+                    "Also cleared \(forgotten): it was set for the old sign-in. \(after)")
             }
             if field == Self.plan, account.noLimit != nil || account.detectNoLimit != nil {
                 let safe = Display.safe(label)
                 let command = "agent-balancer config set \(safe) no-limit"
-                lines.append(
-                    account.noLimit != nil
-                        ? "no-limit is still set for '\(safe)'. If the new plan has a 5-hour limit, run `\(command) none`, or `no-limit auto` to let the tool decide from the readings."
-                        : "no-limit is still none for '\(safe)'. If the new plan has no 5-hour limit, run `\(command) auto` to let the tool decide from the readings."
-                )
+                let main = account.role == Role.main
+                if account.noLimit != nil {
+                    lines.append(
+                        main
+                            ? "no-limit is still set for '\(safe)'. If the new plan has a 5-hour limit, run `\(command) auto` to bring the guard back. A main account with this setting has no 5-hour guard."
+                            : "no-limit is still set for '\(safe)'. If the new plan has a 5-hour limit, run `\(command) none`, or `no-limit auto` to let the tool decide from the readings."
+                    )
+                } else {
+                    lines.append(
+                        main
+                            ? "no-limit is still none for '\(safe)'. If the new plan has no 5-hour limit, run `\(command) auto` to bring back the advice. A main account keeps its 5-hour guard."
+                            : "no-limit is still none for '\(safe)'. If the new plan has no 5-hour limit, run `\(command) auto` to let the tool decide from the readings."
+                    )
+                }
             }
             return lines
         }

@@ -425,8 +425,8 @@ import Testing
         let branch = try #require(AppSurfaceTests.block(after: "if line", in: run))
         #expect(
             Self.calls(in: branch) == [
-                "ToolError", "ToolContext.current", "StatusReader", "load", "Self.setupHasNotRun",
-                "print", "OneLineStatus.text", "Date",
+                "ToolError", "ToolContext.current", "StatusReader", "load", "ConfigStore", "print",
+                "OneLineStatus.text", "Date",
             ])
         let line = try String(
             contentsOf: Support.root.appendingPathComponent(
@@ -434,7 +434,8 @@ import Testing
         #expect(
             Self.calls(in: line) == [
                 "text", "ToolError", "unreadable", "loaded", "shown", "percent",
-                "ConfigValidator.isValidLabel", "used.map", "MenuBuilder.trueAge",
+                "ConfigValidator.isValidLabel", "usedPercent.map", "Display.percent1",
+                "MenuBuilder.trueAge",
             ])
     }
 

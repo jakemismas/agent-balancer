@@ -585,19 +585,34 @@ enum Hunt {
         return nil
     }
 
+    /// True when the only failed check of an account is its probe and its reading is young, with no
+    /// window that has reset: a pick then asks nothing and takes the account.
+    static func readingOutlastsProbe(
+        _ entry: CurrentEntry?, of label: String, in w: World
+    ) -> Bool {
+        guard let entry, entry.authError == nil,
+            entry.probeError?.code == StateCode.checkFailed.rawValue,
+            let reading = w.readings[label]
+        else { return false }
+        return reading.isFresh(now: w.now, maxAgeMinutes: w.picker.maxReadingAgeMinutes)
+            && !PickService.windowReset(reading, now: w.now)
+    }
+
     /// 10.1: `next` names the account a pick would take, and an account a pick may take is not
     /// shown as blocked.
     static let nextAndRows = Rule(
         name: "next-launch-and-rows",
         sentence:
-            "10.1: next names what a pick takes; an account a pick may take is not shown as limited, ended or in error"
+            "10.1: next names what a pick takes; an account a pick may take is not shown as limited, ended or in error, but for a failed probe check that a young reading outlasts"
     ) { w in
         let built = w.build()
         let rows = Dictionary(uniqueKeysWithValues: built.document.accounts.map { ($0.label, $0) })
         for choice in [built.document.next.all, built.document.next.fable] {
             guard let label = choice.label else { continue }
             guard let row = rows[label] else { return "next names \(label), which has no row" }
-            if (row.state != "ok" || row.error != nil) && !Self.limitHasEnded(row, w.now) {
+            if (row.state != "ok" || row.error != nil) && !Self.limitHasEnded(row, w.now)
+                && !Self.readingOutlastsProbe(built.current.accounts[label], of: label, in: w)
+            {
                 return "next names \(label), whose row is \(row.state) \(row.error?.code ?? "")"
             }
         }

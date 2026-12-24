@@ -157,6 +157,9 @@ public struct Refresher: Sendable {
     private let runner: ClaudeRunner
     private let provider: ClaudeProvider
     private let writer: NoFollowWriter
+    /// Whether setup had run when this reader was made. Once an uninstall took it, no check starts
+    /// and none saves what it found.
+    private let wasSetUp: Bool
 
     static let fableInterval: TimeInterval = 86_400
 
@@ -179,6 +182,7 @@ public struct Refresher: Sendable {
         self.runner = seam.runner
         self.provider = seam.provider
         self.writer = NoFollowWriter(root: context.dataRoot)
+        self.wasSetUp = ConfigStore(context: context).isSetUp
         self.lockWaitSeconds = Double(config.probe.timeoutSeconds) + 5
         self.recorded = Upkeep.newestRecorded(
             context: context, labels: config.accounts.map(\.label))
@@ -366,7 +370,6 @@ public struct Refresher: Sendable {
             }
         }
 
-        let hadFolder = FileManager.default.fileExists(atPath: context.dataRoot.path)
         do {
             var now = clock()
             let early = try store.load(label: account.label)
@@ -380,8 +383,8 @@ public struct Refresher: Sendable {
             var held: FileLock?
             while held == nil {
                 // The lock makes its folder when it is missing, so an uninstall that removed the
-                // data folder meanwhile must stop the check first.
-                guard Self.dataFolderHolds(hadFolder: hadFolder, context: context) else {
+                // setup meanwhile must stop the check first.
+                guard Self.setupHolds(wasSetUp: wasSetUp, context: context) else {
                     return AccountRefresh(label: account.label, status: .notStarted, fable: .notRun)
                 }
                 let slice = min(Self.lockWaitSlice, max(0, waitEnds - awakeTime()))
@@ -440,10 +443,15 @@ public struct Refresher: Sendable {
                 }
                 let probeBegan = clock()
                 var checkedAfter: Date?
-                switch runProbe(
+                let outcome = runProbe(
                     account: account, probe: probe, fable: false,
                     identityFailedAt: { checkedAfter = $0 })
-                {
+                // An uninstall or a remove that ran during the probe took the setup or the account;
+                // a save would bring it back.
+                guard Self.maySave(account, wasSetUp: wasSetUp, context: context) else {
+                    return AccountRefresh(label: account.label, status: .notStarted, fable: .notRun)
+                }
+                switch outcome {
                 case .failed(let issue):
                     status = .failed(issue)
                     // Dated when the probe began, as a check is, so the two order the same way,
@@ -489,10 +497,13 @@ public struct Refresher: Sendable {
                 guard begin() else { return plain }
                 let tried = now
                 var fableCheckedAfter: Date?
-                switch runProbe(
+                let outcome = runProbe(
                     account: account, probe: probe, fable: true,
                     identityFailedAt: { fableCheckedAfter = $0 })
-                {
+                guard Self.maySave(account, wasSetUp: wasSetUp, context: context) else {
+                    return plain
+                }
+                switch outcome {
                 case .failed(let issue):
                     fableStatus = .failed(issue)
                     // Dated as a plain probe is, so a sign-in check orders against it by its start.
@@ -657,16 +668,28 @@ public struct Refresher: Sendable {
         Picker.endsAtEnd(account.endsAt).map { now >= $0 } ?? false
     }
 
-    /// False when the data folder was there at the start of a check and is gone now. Every lock of
-    /// a check makes its folder when it is missing, so each reader asks this before it takes one.
-    static func dataFolderHolds(hadFolder: Bool, context: ToolContext) -> Bool {
-        !hadFolder || FileManager.default.fileExists(atPath: context.dataRoot.path)
+    /// False when setup had run at the start of a check and is gone now. Every lock of a check
+    /// makes its folder when it is missing, so each reader asks this before it takes one.
+    public static func setupHolds(wasSetUp: Bool, context: ToolContext) -> Bool {
+        !wasSetUp || ConfigStore(context: context).isSetUp
+    }
+
+    /// True when a check that began with the setup and `account` in place may save what it
+    /// found: neither an uninstall nor a remove of the account came in between. A rename waits for
+    /// the check, whose lock it needs, and so does a new email of a login or folder account. The
+    /// email of a token account can change beside the check, which found the use of the same token.
+    static func maySave(_ account: Account, wasSetUp: Bool, context: ToolContext) -> Bool {
+        setupHolds(wasSetUp: wasSetUp, context: context)
+            && registryStillHolds(account, context: context, sameEmail: false)
     }
 
     /// False when a saved registry no longer holds `account` under its label: the same account
-    /// key, kind and email, the email compared without letter case. With no registry saved there
-    /// is nothing to compare with, and one that cannot be read counts as changed.
-    static func registryStillHolds(_ account: Account, context: ToolContext) -> Bool {
+    /// key, kind and, unless `sameEmail` is false, email, compared without letter case. With no
+    /// registry saved there is nothing to compare with, and one that cannot be read counts as
+    /// changed.
+    static func registryStillHolds(
+        _ account: Account, context: ToolContext, sameEmail: Bool = true
+    ) -> Bool {
         let saved: Config?
         do {
             saved = try ConfigStore(context: context).load()
@@ -675,14 +698,14 @@ public struct Refresher: Sendable {
         }
         guard let saved else { return true }
         guard let current = saved.account(account.label) else { return false }
-        return isSameAccount(current, account)
+        return isSameAccount(current, account, sameEmail: sameEmail)
     }
 
     /// True when two registry entries of one label stand for the same account: the same account
-    /// key, kind and email, the email compared without letter case.
-    static func isSameAccount(_ a: Account, _ b: Account) -> Bool {
+    /// key, kind and, unless `sameEmail` is false, email, compared without letter case.
+    static func isSameAccount(_ a: Account, _ b: Account, sameEmail: Bool = true) -> Bool {
         a.accountKey == b.accountKey && a.kind == b.kind
-            && a.email?.lowercased() == b.email?.lowercased()
+            && (!sameEmail || a.email?.lowercased() == b.email?.lowercased())
     }
 
     /// The first error that says a login or folder account is not signed in as its own account, or
@@ -719,6 +742,10 @@ public struct Refresher: Sendable {
     private func runProbeUnchecked(account: Account, probe: ProbeContext, fable: Bool)
         -> ProbeReadResult
     {
+        // The probe's own folder would make the data folder's part for it again.
+        guard Self.setupHolds(wasSetUp: wasSetUp, context: context) else {
+            return .failed(Issue(.checkFailed, .error, Messages.refreshNotChecked))
+        }
         let timeout = fable ? config.fable.probeTimeoutSeconds : config.probe.timeoutSeconds
         let folder: String
         let lock: FileLock

@@ -857,7 +857,7 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
         let result = try service.pick(PickRequest())
         #expect(result.label == nil)
-        #expect(result.candidates.allSatisfy { $0.reason == "no token saved" })
+        #expect(result.candidates.allSatisfy { $0.reason == Messages.tokenMissing($0.label) })
         #expect(launchFiles(t).isEmpty)
     }
 
@@ -865,7 +865,7 @@ import Testing
         let (t, service) = try setUp([token("pool-a")])
         let result = try service.pick(PickRequest())
         #expect(result.label == nil)
-        #expect(result.candidates.first?.reason == "no token saved")
+        #expect(result.candidates.first?.reason == Messages.tokenMissing("pool-a"))
         #expect(launchFiles(t).isEmpty)
     }
 
@@ -877,7 +877,7 @@ import Testing
         try FileManager.default.createSymbolicLink(at: file, withDestinationURL: real)
         let result = try service.pick(PickRequest())
         #expect(result.label == nil)
-        #expect(result.candidates.first?.reason == "no token saved")
+        #expect(result.candidates.first?.reason == Messages.tokenMissing("pool-a"))
         #expect(launchFiles(t).isEmpty)
     }
 
@@ -1252,6 +1252,30 @@ import Testing
         _ = try store.current(now: start, leaseMinutes: 10)
         try store.save([])
         #expect((store.newestTime() != nil) == codex)
+    }
+
+    /// The ended leases a pick counts were chosen against the reading it saw first. A probe by a
+    /// pick at the same moment may have stored a newer one since, which shows what those launches
+    /// used, so the reading needs no second probe.
+    @Test func aReadingStoredSinceTheEndedLeasesWereChosenIsNotProbedAgain() throws {
+        let (t, service) = try setUp([token("pool-a")])
+        let now = Date()
+        let lease = Lease(
+            id: "l-00000001", label: "pool-a", model: "x", at: now.addingTimeInterval(-700))
+        let reading = Reading(readAt: now, windows: [:])
+        try ReadingStore(context: t.context).save(reading, label: "pool-a")
+        var later = service
+        later.clock = { now }
+        let due = later.dueEarly(
+            [token("pool-a")], store: ReadingStore(context: t.context), within: 75,
+            picker: PickerSettings(), ended: [lease])
+        #expect(due.isEmpty)
+        // A launch made after that reading still asks for a newer one.
+        let after = Lease(id: "l-00000002", label: "pool-a", model: "x", at: now)
+        let asked = later.dueEarly(
+            [token("pool-a")], store: ReadingStore(context: t.context), within: 75,
+            picker: PickerSettings(), ended: [after])
+        #expect(Array(asked.keys) == ["pool-a"])
     }
 
     @Test func aLeaseDatedInTheFutureIsDropped() throws {

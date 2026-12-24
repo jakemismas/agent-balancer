@@ -277,7 +277,7 @@ import Testing
             #expect(unset.status == 2, "\(role)")
             #expect(
                 try object(unset)["reason"] as? String
-                    == "No account could be checked. main: stale reading, refresh failed: the reply had no 5-hour usage",
+                    == "No account could be checked. main: stale reading, refresh failed: the reply had no 5-hour usage. If the plan has no 5-hour limit, run `agent-balancer status` for the step.",
                 "\(role)")
             #expect(try store.load(label: "main")?.fiveHour?.usedPercent == 10, "\(role)")
             let error = try SignInState.row(cli, "main")["error"] as? [String: Any]
@@ -389,6 +389,24 @@ import Testing
         #expect(try saved(cli, "tok")["noLimit"] as? [String] == set)
     }
 
+    /// The tool never decides no-limit for a main account, so the sentence about a cleared setting
+    /// says the guard stays and not that the tool decides again.
+    @Test(arguments: ["five_hour", "none"]) func aMainAccountsClearedSettingKeepsItsGuard(
+        word: String
+    ) throws {
+        let cli = try setUp([login(role: Role.main)])
+        defer { cli.cleanup() }
+        let first = try cli.run(["config", "set", "main", "no-limit", word])
+        #expect(first.status == 0, "\(text(first.stderr))")
+        let out = try cli.run(["config", "set", "main", "email", "other@example.com"])
+        #expect(out.status == 0, "\(text(out.stderr))")
+        #expect(
+            text(out.stdout).hasPrefix(
+                "Updated email for 'main'.\nAlso cleared no-limit: it was set for the old sign-in. The main account keeps its 5-hour guard.\n"
+            ))
+        #expect(try saved(cli)["noLimit"] == nil && saved(cli)["detectNoLimit"] == nil)
+    }
+
     /// Only a new sign-in ends the setting. A refused email change, a rename and a new token for
     /// a token account leave it as it was.
     @Test func theSettingStaysAcrossARefusedEmailChangeARenameAndANewToken() throws {
@@ -431,6 +449,26 @@ import Testing
         #expect(lines.count > 10)
         for line in lines { #expect(line.count <= 80, "\(line.count): \(line)") }
         #expect(text(out.stdout).contains("no-limit five_hour"))
+    }
+
+    /// The paragraphs of the help of `config set` wrap at the screen's width: no line of a word or
+    /// two is followed by the rest of its sentence, as a source line broken early leaves behind.
+    @Test func theParagraphsOfConfigSetHelpWrapWithoutRaggedLines() throws {
+        let cli = try CLIHome()
+        defer { cli.cleanup() }
+        let shown = text(try cli.run(["config", "set", "--help"]).stdout)
+        let lines = shown.split(separator: "\n", omittingEmptySubsequences: false)
+        for (index, line) in lines.enumerated().dropLast() {
+            let next = lines[index + 1].drop { $0 == " " }
+            if (1...2).contains(line.split(separator: " ").count),
+                next.first?.isLowercase == true, !line.hasSuffix(":")
+            {
+                Issue.record("a ragged line: \(line)")
+            }
+        }
+        // One form per line stays.
+        #expect(shown.contains("config set <label> plan <plan>\n"))
+        #expect(shown.contains("config set menu.showFable true|false\n"))
     }
 
     // MARK: Detection
@@ -547,7 +585,84 @@ import Testing
         #expect(try picked() == "main")
     }
 
+    /// A login account whose history sits in the old label's file keeps its detection after the
+    /// real `config set <label> label <new>`, in `status`, `pick` and `config show`, while the new
+    /// label has no history file of its own.
+    @Test func aRenameByConfigSetKeepsTheDetectionOfALoginAccount() throws {
+        var account = login()
+        account.label = "old"
+        account.accountKey = "key-old"
+        let cli = try setUp([account])
+        defer { cli.cleanup() }
+        let context = ToolContext(home: cli.home, ambient: [:])
+        let now = Date()
+        try ReadingStore(context: context).save(
+            Reading(
+                readAt: now,
+                windows: [
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: 40, resetsAt: now.addingTimeInterval(86_400), readAt: now)
+                ]), label: "old")
+        for index in 0..<20 {
+            let share = Double(index) / 19
+            try ReadingHistory(context: context).append(
+                HistoryLine(
+                    accountKey: "key-old",
+                    at: now.addingTimeInterval(-4 * 86_400 * (1 - share) - 60),
+                    source: ReadingSource.probe, state: "ok",
+                    weekly: HistoryWindow(usedPercent: 10 + 30 * share, resetsAt: nil),
+                    fiveHour: nil, fable: nil), label: "old")
+        }
+        func state(_ label: String) throws -> (row: [String: Any], shown: String, reason: String?) {
+            try StatusBuilder.rebuild(context: context, now: Date(), lockWait: 5)
+            let row = try SignInState.row(cli, label)
+            let shown = text(try cli.run(["config", "show"]).stdout)
+            let pick = try object(try cli.run(["pick", "--json", "--dry-run"]))
+            let candidates = pick["candidates"] as? [[String: Any]]
+            let reason = candidates?.first { $0["label"] as? String == label }?["reason"] as? String
+            return (row, shown, reason)
+        }
+        let before = try state("old")
+        #expect(before.row["noLimitDetected"] as? [String] == ["five_hour"])
+        #expect(before.shown.contains("auto (detected: no 5-hour limit since"))
+
+        let renamed = try cli.run(["config", "set", "old", "label", "new"])
+        #expect(renamed.status == 0, "\(text(renamed.stderr))")
+        let names = (try? ReadingHistory(context: context).labels()) ?? []
+        #expect(names.contains("old"))
+        let after = try state("new")
+        #expect(after.row["noLimitDetected"] as? [String] == ["five_hour"])
+        #expect(
+            after.row["noLimitDetectedSince"] as? String
+                == before.row["noLimitDetectedSince"] as? String)
+        #expect(after.shown.contains("auto (detected: no 5-hour limit since"))
+        #expect(after.reason?.hasSuffix("5-hour use unknown.") != true)
+    }
+
     // MARK: Docs
+
+    @Test func theDocsKeepTheWordsOfTheLastAudit() throws {
+        let architecture = try ContractAndArchitectureTextTests.prose("docs/ARCHITECTURE.md")
+        for phrase in [
+            "until a window shows or the readings that prove it leave `history.retentionDays`.",
+            "whose person did not run `no-limit none` (a row has no key for that, so a null field can mean it).",
+            "The main account keeps its 5-hour guard.",
+        ] {
+            #expect(architecture.contains(phrase), "\(phrase)")
+        }
+        #expect(!architecture.contains("before it sets no 5-hour limit, the account's role"))
+        let contract = try ContractAndArchitectureTextTests.prose("docs/CONTRACT.md")
+        #expect(
+            contract.contains(
+                "whose person did not run `no-limit none` (a row has no key for that, so a null field can mean it)."
+            ))
+        let guide = try ContractAndArchitectureTextTests.prose("docs/GUIDE.md")
+        #expect(guide.contains("leave `history.retentionDays`"))
+        let window = try String(
+            contentsOf: Support.root.appendingPathComponent(
+                "Sources/Core/ViewModels/ManageCommand.swift"), encoding: .utf8)
+        #expect(!window.contains("`no-limit` is here"))
+    }
 
     @Test func theDocsDescribeNoLimit() throws {
         let config = try ContractAndArchitectureTextTests.section("### 7.1 Config", level: "###")
@@ -569,7 +684,7 @@ import Testing
             "A main account is never lifted by a guess: rule 9's guard stays, with the advice of 10.1 after 7 days, unless its person said `no-limit none`",
             "A history that keeps fewer than 3 days (`history.retentionDays` below 3) can never hold the rule, so detection is off then, and with 0 a refused reply writes no note.",
             "`pick` and the status `next` call one function.",
-            "from the end of the file backwards, and stops when the rule holds or a line with a window closes the count; a missing or unreadable file is not detected.",
+            "from the end of the file backwards, and stops at a line with a window, a line before the account's last new sign-in or the 100,000th line; a line of another key is passed over without being decoded, and a missing or unreadable file is not detected.",
             "A wrong guess costs one chat, which meets the limit, and the next reading with a window ends the guess.",
             "An account that had a window and stops reporting it is detected only when another Claude account of the config still shows a window at its last check, in a full reading of the last 3 days",
             "While its stored reading holds a 5-hour window, that window counts as for any account, until a reply comes without it: that reply is stored and the window goes (6.2).",

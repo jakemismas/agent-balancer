@@ -31,11 +31,14 @@ public enum OneLineStatus {
         if let label = next.all.label {
             let row = snapshot.accounts.first { $0.label == label }
             line +=
-                " week " + percent(row?.weekly?.usedPercent) + " 5h "
-                + percent(row?.fiveHour?.usedPercent)
+                " week " + percent(row?.weekly, now: now) + " 5h "
+                + percent(row?.fiveHour, now: now)
         }
         line += " | next for fable: " + (try shown(next.fable.label))
-        let age = MenuBuilder.trueAge(stored: 0, now: now, generatedAt: snapshot.generatedAt) ?? 0
+        let named = snapshot.accounts.first { $0.label == next.all.label }
+        let age =
+            MenuBuilder.trueAge(
+                stored: named?.readingsAge ?? 0, now: now, generatedAt: snapshot.generatedAt) ?? 0
         return age > oldAfterSeconds ? line + " | \(age / 3_600) h old" : line
     }
 
@@ -49,8 +52,12 @@ public enum OneLineStatus {
         return label
     }
 
-    /// The status reader already reads a percent outside 0 to 100 as missing.
-    static func percent(_ used: Double?) -> String {
-        used.map(Display.percent1) ?? "n/a"
+    /// The status reader already reads a percent outside 0 to 100 as missing. A window whose reset
+    /// has passed counts as empty, as it does when the next account is chosen.
+    static func percent(_ window: SnapshotWindow?, now: Date) -> String {
+        if let reset = window?.resetsAt, reset <= now, window?.usedPercent != nil {
+            return Display.percent1(0)
+        }
+        return window?.usedPercent.map(Display.percent1) ?? "n/a"
     }
 }

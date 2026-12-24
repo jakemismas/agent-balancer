@@ -145,10 +145,36 @@ public enum DoctorChecks {
             if let problem = writer.fileListProblem(folders: path, name: name) {
                 return Messages.doctorFileProblem(place, problem)
             }
-            return writer.lockFlags(folders: path, name: name).map {
-                Messages.doctorLocked(place, $0, folder: false)
+            if let flags = writer.lockFlags(folders: path, name: name) {
+                return Messages.doctorLocked(place, flags, folder: false)
             }
+            // The tool opens a lock file for reading and writing, so a mode that keeps it out, or
+            // a folder, a link or another user's file in its place, stops every pick, run and
+            // refresh.
+            if path == Layout.locksFolders, name.hasSuffix(".lock"),
+                let info = try? writer.info(folders: path, name: name)
+            {
+                if !info.isRegularFile || !info.ownedByUser {
+                    return Messages.notReplaceable(place)
+                }
+                if info.mode & 0o600 != 0o600 { return Messages.lockFileNotOpened(place) }
+            }
+            return nil
         }
+    }
+
+    /// The label of another Claude Code account that has this account's email, or nil. A pick
+    /// leaves out an account that has one and is not a main account, and it ignores the accounts of
+    /// other engines, so those cases name nothing. A main account is named before the others, since
+    /// removing another one does not bring this account back while the main one shares its email.
+    public static func duplicateOf(_ account: Account, in config: Config) -> String? {
+        guard account.resolvedEngine == Engine.claude, account.role != Role.main,
+            let email = account.email?.lowercased(), !email.isEmpty
+        else { return nil }
+        let others = config.claudeOnly.accounts.filter {
+            $0.label != account.label && $0.email?.lowercased() == email
+        }
+        return (others.first { $0.role == Role.main } ?? others.first)?.label
     }
 
     /// The launch files the tool holds, the age of the oldest, and the launch folders it cannot

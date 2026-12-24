@@ -338,4 +338,94 @@ extension TokenAccountsCLITests {
         let lab = try labInPick(cli, ["--caller", "launcher", "--exclude", "spare-a"])
         #expect(lab.eligible == true && lab.picked == "lab")
     }
+
+    /// What a command that runs in the background wrote, read when it has ended.
+    private final class Background: @unchecked Sendable {
+        var output: Support.Output?
+        let ended = DispatchSemaphore(value: 0)
+    }
+
+    /// The uninstall ends while the first sign-in check runs: no probe starts after it, and the
+    /// Codex account, whose turn comes later, is not read.
+    @Test func aRefreshWhoseSetupWentDuringASignInCheckStartsNothingMore() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try cli.installVendorFakes()
+        try tune(cli) {
+            $0.picker.deadlineSeconds = 600
+            var codex = Account(label: "cx", kind: Kind.login, role: Role.pool)
+            codex.engine = Engine.codex
+            $0.accounts.append(codex)
+        }
+        try cli.fake("hold-auth", "")
+        defer { try? cli.fake("go-auth", "") }
+        let refresh = Background()
+        Thread {
+            refresh.output = try? cli.run(["refresh", "--force"])
+            refresh.ended.signal()
+        }.start()
+        try #require(SignInRace.waitUntil { SignInRace.faked(cli, "held-auth") })
+        try UninstallScene.take(cli.dataRoot)
+        try cli.fake("go-auth", "")
+        try #require(refresh.ended.wait(timeout: .now() + 120) == .success)
+        let out = try #require(refresh.output)
+        let said = String(decoding: out.stdout + out.stderr, as: UTF8.self)
+        #expect(said.contains("cx: " + Messages.refreshNotChecked), "\(said)")
+        #expect(!cli.fakeRecord("codex-args.log").contains("app-server"))
+        #expect(UninstallScene.holds(cli.dataRoot))
+    }
+
+    @Test func aRefreshThatOutlivesAnUninstallLeavesTheDataFolderGone() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        // No plan is recorded yet, so the sign-in check places one and the refresh would save it.
+        try tune(cli) {
+            $0.picker.deadlineSeconds = 600
+            $0.accounts[0].expectedPlanTier = nil
+        }
+        try cli.fake("hold-default", "")
+        defer { try? cli.fake("go-default", "") }
+        let refresh = Background()
+        Thread {
+            refresh.output = try? cli.run(["refresh", "--force"])
+            refresh.ended.signal()
+        }.start()
+        try #require(heldProbe(cli, "default"))
+        // The uninstall took the data folder while the probe ran.
+        try UninstallScene.take(cli.dataRoot)
+        try cli.fake("go-default", "")
+        try #require(refresh.ended.wait(timeout: .now() + 120) == .success)
+        let out = try #require(refresh.output)
+        let said = String(decoding: out.stdout + out.stderr, as: UTF8.self)
+        #expect(!said.contains("Setup has not run"), "\(said)")
+        #expect(out.status == 0, "\(said)")
+        #expect(UninstallScene.holds(cli.dataRoot))
+    }
+
+    @Test func aSignInCheckThatOutlivesAnUninstallLeavesTheDataFolderGone() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try cli.fake("hold-auth", "")
+        defer { try? cli.fake("go-auth", "") }
+        let check = Background()
+        Thread {
+            check.output = try? cli.run(["signin-check"])
+            check.ended.signal()
+        }.start()
+        try #require(heldProbe(cli, "auth"))
+        // The uninstall took the data folder while the check ran.
+        try UninstallScene.take(cli.dataRoot)
+        try cli.fake("go-auth", "")
+        try #require(check.ended.wait(timeout: .now() + 120) == .success)
+        #expect(UninstallScene.holds(cli.dataRoot))
+    }
+
+    @Test func aRefreshBeforeInitStillSaysSetupHasNotRun() throws {
+        let cli = try CLIHome()
+        defer { cli.cleanup() }
+        let out = try cli.run(["refresh"])
+        #expect(out.status == 1)
+        #expect(String(decoding: out.stderr, as: UTF8.self).contains("Setup has not run"))
+        #expect(!FileManager.default.fileExists(atPath: cli.dataRoot.path))
+    }
 }

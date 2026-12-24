@@ -57,7 +57,8 @@ public enum ProbeReader {
                 guard let info = object["rate_limit_info"] as? [String: Any] else { continue }
                 let found: [(String, Any)]
                 if let unified = info["unifiedWindows"] as? [String: Any] {
-                    found = unified.map { ($0.key, $0.value) }
+                    // Name order, so one answer with two faults always names the same one.
+                    found = unified.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
                 } else if let kind = info["rateLimitType"] as? String {
                     found = [(kind, info)]
                 } else {

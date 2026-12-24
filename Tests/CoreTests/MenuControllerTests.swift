@@ -702,6 +702,35 @@ import Testing
         #expect(controller.refreshState == .idle)
     }
 
+    /// An engine click that times out after `init` ran keeps its own red line: the setup mark of
+    /// the older failure does not clear it.
+    @Test @MainActor func anEngineClickThatTimesOutAfterInitKeepsItsFailure() async throws {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.setupError)
+        var timing = MenuTiming()
+        timing.refreshTimeoutSeconds = 1
+        let controller = MenuController(context: fake.context, runner: fake.runner, timing: timing)
+        await controller.refreshNow()
+        #expect(controller.refreshState == .failed(Self.setupError))
+        try fake.writeConfig()
+        try fake.holdRefresh()
+        await controller.refreshEngine(Engine.antigravity)
+        #expect(controller.refreshState == .failed("Refresh timed out."))
+        controller.reload()
+        #expect(controller.refreshState == .failed("Refresh timed out."))
+    }
+
+    /// An engine click that works after `init` clears the setup failure and leaves no kept mark.
+    @Test @MainActor func anEngineSuccessAfterInitLeavesNoKeptMark() async throws {
+        let fake = try Fake(refreshExit: 1, refreshError: Self.setupError)
+        let controller = MenuController(context: fake.context, runner: fake.runner)
+        await controller.refreshNow()
+        try fake.writeConfig()
+        try fake.refreshSucceeds()
+        await controller.refreshEngine(Engine.antigravity)
+        #expect(controller.refreshState == .idle)
+        #expect(controller.refreshKeptFailure == false)
+    }
+
     @Test @MainActor func aStatusFileChangeAndAReloadNotifyAnObserverOfTheScreen() throws {
         let fake = try Fake()
         try fake.writeConfig()

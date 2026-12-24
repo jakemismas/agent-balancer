@@ -8,8 +8,14 @@ extension Messages {
         "'\(Display.typed(label, limit: 32))'"
     }
 
-    public static func noFolderAccount(_ label: String) -> String {
-        "No folder account is labelled \(quoted(label))."
+    /// What a command for Claude Code folder accounts says of an account that is not one: its
+    /// engine or kind, since a login or token account does exist.
+    public static func claudeFolderOnly(_ account: Account) -> String {
+        let what =
+            account.resolvedEngine == Engine.codex
+            ? "Codex" : account.kind == Kind.folder ? "folder" : account.kind
+        return
+            "\(quoted(account.label)) is a \(what) account. This command is for a Claude Code folder account only."
     }
 
     // MARK: Who may ask

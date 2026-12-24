@@ -76,12 +76,12 @@
   "generatedAt" : "2026-11-09T21:10:00Z",
   "next" : {
     "all" : {
-      "label" : null,
-      "reason" : "No account has room. main: Check failed: probe timed out after 60 s."
+      "label" : "main",
+      "reason" : "Soonest weekly reset: resets Wed 9:10 PM."
     },
     "fable" : {
-      "label" : null,
-      "reason" : "No account has room. main: Check failed: probe timed out after 60 s."
+      "label" : "main",
+      "reason" : "Soonest weekly reset: resets Wed 9:10 PM. Fable room guaranteed at 56% of cap."
     }
   },
   "schemaVersion" : 1,

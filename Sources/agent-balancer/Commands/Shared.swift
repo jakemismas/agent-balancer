@@ -6,9 +6,12 @@ enum Shared {
     /// sign-in. A plan already recorded is never changed, and a check made for another email or
     /// account (`AccountCheck.emailDigest`) records nothing.
     static func recordExpectedTiers(
-        context: ToolContext, tiers: [String: (tier: String, emailDigest: String?)]
+        context: ToolContext, tiers: [String: (tier: String, emailDigest: String?)],
+        wasSetUp: Bool = false
     ) throws {
-        guard !tiers.isEmpty else { return }
+        guard !tiers.isEmpty,
+            Refresher.setupHolds(wasSetUp: wasSetUp, context: context)
+        else { return }
         try TokenAccounts.updateConfig(context: context) { config in
             for (label, found) in tiers {
                 if let index = config.accounts.firstIndex(where: { $0.label == label }),
@@ -21,19 +24,13 @@ enum Shared {
         }
     }
 
-    /// What a command about a Claude Code folder account's links says of a Codex folder account,
-    /// which has none.
-    static func claudeFolderOnly(_ label: String) -> String {
-        "'\(Display.safe(label, limit: 32))' is a Codex account. This command is for a Claude Code folder account only."
-    }
-
     /// The Claude Code folder account a command was given, or its refusal.
     static func claudeFolderAccount(_ label: String, in config: Config) throws -> Account {
-        guard ConfigValidator.isValidLabel(label), let account = config.account(label),
-            account.kind == Kind.folder
-        else { throw ToolError(Messages.noFolderAccount(label)) }
-        guard account.resolvedEngine == Engine.claude else {
-            throw ToolError(claudeFolderOnly(label))
+        guard ConfigValidator.isValidLabel(label), let account = config.account(label) else {
+            throw ToolError(Messages.noAccountLabelled(label))
+        }
+        guard account.kind == Kind.folder, account.resolvedEngine == Engine.claude else {
+            throw ToolError(Messages.claudeFolderOnly(account))
         }
         return account
     }
@@ -130,9 +127,10 @@ enum Shared {
     @discardableResult
     static func rebuildStatus(
         _ context: ToolContext, observations: StatusObservations = StatusObservations(),
-        warn: Bool = false
+        warn: Bool = false, wasSetUp: Bool = false
     ) -> StatusBuilder.RebuildOutcome {
-        let outcome = StatusBuilder.rebuildOutcome(context: context, observations: observations)
+        let outcome = StatusBuilder.rebuildOutcome(
+            context: context, observations: observations, wasSetUp: wasSetUp)
         if warn && outcome == .lockBusy { print("Warning: " + Messages.statusNotRebuilt) }
         return outcome
     }

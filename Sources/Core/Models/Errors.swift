@@ -146,8 +146,6 @@ public enum Messages {
     /// A link change whose settings verdict failed or changed after the typed approval.
     public static let settingsMovedAfterApproval =
         "The default folder's settings changed after you approved, so nothing was changed."
-    public static let keyInSettings =
-        "Settings carry an API key or key helper. Every account is skipped."
     public static let notSetUp = "Setup has not run. Run `agent-balancer init`."
 
     public static func notLinked(_ label: String) -> String {

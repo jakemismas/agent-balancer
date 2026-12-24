@@ -61,6 +61,22 @@ import Testing
         #expect(rule(readings(count: 14, span: 3 * Self.day, rise: 0)) == nil)
     }
 
+    /// A true rise of exactly 10.0 points counts, although the sum of the Double steps is below it.
+    @Test func aRiseOfExactlyTenPointsCountsDespiteRounding() {
+        let series = [
+            12.4, 13.1, 14.3, 14.4, 16.0, 16.2, 18.0, 18.3, 19.5, 20.0, 20.0, 22.4,
+        ]
+        let lines = series.enumerated().map { index, weekly in
+            line(
+                ago: 3 * Self.day * Double(series.count - 1 - index) / Double(series.count - 1),
+                weekly: weekly)
+        }
+        var sum = 0.0
+        for (a, b) in zip(series, series.dropFirst()) where b > a { sum += b - a }
+        #expect(sum < 10.0)
+        #expect(rule(lines) != nil)
+    }
+
     @Test func theThreeNumbersAreEdges() {
         #expect(rule(readings(count: 12, span: 3 * Self.day, rise: 10)) != nil)
         #expect(rule(readings(count: 11, span: 3 * Self.day, rise: 40)) == nil)
@@ -183,6 +199,35 @@ import Testing
             accountKey: key, data: bytes(lines), now: now, early: false, decoded: &decoded)
         #expect(early?.since == lines[1].at)
         #expect(rule(lostWindowFile(notes: 60)) == nil)
+    }
+
+    /// A refused sign-in writes the stored reading at its own time and then the same window dated
+    /// when the refusal was found: neither starts the count over.
+    @Test func aRejectedSignInCopyDatedNowKeepsTheNotesBeforeIt() {
+        let five = HistoryWindow(usedPercent: 5, resetsAt: nil)
+        let notes = 74
+        let old = line(ago: Double(notes + 1) * 3_600, five: five)
+        var lines = [old]
+        for index in 1...notes {
+            lines.append(
+                line(ago: Double(notes + 1 - index) * 3_600, weekly: 10 + Double(index) / 4))
+        }
+        var showed = old
+        showed.state = "ok"
+        var written = old
+        written.state = "error"
+        written.at = now
+        lines += [showed, written]
+        #expect(rule(lines)?.since == lines[1].at)
+        var decoded = 0
+        #expect(
+            NoLimitDetection.evaluate(
+                accountKey: key, data: bytes(lines), now: now, early: false, decoded: &decoded)?
+                .since == lines[1].at)
+        // A different window dated now is a new window: the count starts over.
+        var other = written
+        other.fiveHour = HistoryWindow(usedPercent: 9, resetsAt: nil)
+        #expect(rule(Array(lines.dropLast()) + [other]) == nil)
     }
 
     @Test func aWindowlessLineAtTheWindowTimeAndAnOlderWindowLineStillEndTheRead() {
@@ -315,6 +360,42 @@ import Testing
             NoLimitDetection.evaluate(
                 accountKey: key, data: windowed, now: now, early: true, decoded: &stopped) == nil)
         #expect(stopped <= 2)
+    }
+
+    /// An account that is never detected: the lines of other keys are skipped before they are
+    /// decoded.
+    @Test func linesOfOtherKeysAreNotDecoded() {
+        let others = (0..<500).map { line(ago: Double($0 + 1) * 60, key: "key-other") }
+        var decoded = 0
+        #expect(
+            NoLimitDetection.evaluate(
+                accountKey: key, data: bytes(others), now: now, early: false, decoded: &decoded)
+                == nil)
+        #expect(decoded == 0)
+        var mixed = 0
+        let own = readings(count: 3, span: Self.day, rise: 1)
+        _ = NoLimitDetection.evaluate(
+            accountKey: key, data: bytes(others + own), now: now, early: false, decoded: &mixed)
+        #expect(mixed == 3)
+    }
+
+    /// The read of an account that is never detected stops at the limit of lines.
+    @Test func theReadGoesBackOnlyAsFarAsTheLimitOfLines() {
+        let idle = (0..<50).map { line(ago: Double($0 + 1) * 60, weekly: 10) }
+        var decoded = 0
+        #expect(
+            NoLimitDetection.evaluate(
+                accountKey: key, data: bytes(idle), now: now, early: false, decoded: &decoded,
+                lineLimit: 20) == nil)
+        #expect(decoded == 20)
+        // Lines of other keys count toward the limit too, so a file of them is cut short as well.
+        let others = (0..<50).map { line(ago: Double($0 + 1) * 60, key: "key-other") }
+        var mixed = 0
+        _ = NoLimitDetection.evaluate(
+            accountKey: key, data: bytes(idle + others), now: now, early: false, decoded: &mixed,
+            lineLimit: 20)
+        #expect(mixed == 0)
+        #expect(NoLimitDetection.lineLimit >= 20_000)
     }
 
     /// A long history that never reaches the rule is judged with a handful of asks, not one a line,

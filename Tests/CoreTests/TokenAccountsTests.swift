@@ -40,7 +40,7 @@ private func excluded(_ url: URL) -> Bool {
     }
 
     @Test func extractsTheTokenFromRawOutputWithTerminalCodes() throws {
-        for token in [Canaries.oauth(), Canaries.oauthRealShape()] {
+        for token in [Canaries.oauthRealShape()] {
             let raw =
                 "\u{1B}[2J\u{1B}[32mOpening browser\u{1B}[0m\r\nYour token is \u{1B}[1m\(token)\u{1B}[0m\r\nStore it safely.\n"
             #expect(TokenCapture.extract(from: Data(raw.utf8)) == token)
@@ -49,9 +49,27 @@ private func excluded(_ url: URL) -> Bool {
         #expect(TokenCapture.extract(from: Data(Canaries.apiKey().utf8)) == nil)
     }
 
+    /// A token that the terminal cut at a line break is never taken, whatever the width; the
+    /// whole one, with its text after a blank line or on the same line, still is.
+    @Test(arguments: [80, 60, 99, 107]) func refusesATokenCutAtALineBreak(width: Int) {
+        let token = Canaries.oauthRealShape()
+        let cut = token.index(token.startIndex, offsetBy: width)
+        for lineEnd in ["\n", "\r\n"] {
+            let first = String(token[..<cut])
+            let rest = String(token[cut...])
+            let raw =
+                "Your token is\(lineEnd)\(first)\(lineEnd)\(rest)\(lineEnd)\(lineEnd)Store it.\n"
+            #expect(TokenCapture.extract(from: Data(raw.utf8)) == nil, "\(width)")
+        }
+        let whole = "Your token is\r\n\(token)\r\n\r\nStore it safely.\n"
+        #expect(TokenCapture.extract(from: Data(whole.utf8)) == token)
+        let sameLine = "Your token is \(token)\nStore it safely.\n"
+        #expect(TokenCapture.extract(from: Data(sameLine.utf8)) == token)
+    }
+
     @Test func takesTheLastWellShapedCandidate() {
-        let first = Canaries.oauth()
-        let second = Canaries.oauth()
+        let first = Canaries.oauthRealShape()
+        let second = Canaries.oauthRealShape()
         let raw = "old \(first)\nnew \(second)\n"
         #expect(TokenCapture.extract(from: Data(raw.utf8)) == second)
     }
@@ -237,7 +255,7 @@ private func dataText(_ t: TestHome, skipping: URL) -> String {
     }
 
     @Test func capturesFromTheChildAndNeverShowsTheToken() throws {
-        for token in [Canaries.oauth(), Canaries.oauthRealShape()] {
+        for token in [Canaries.oauthRealShape()] {
             let t = try TestHome()
             try t.installFake()
             try t.fake("setup-token.out", "Visit the page to approve.\nYour token is \(token)\n")
@@ -386,6 +404,40 @@ private func dataText(_ t: TestHome, skipping: URL) -> String {
         #expect(try String(contentsOf: file, encoding: .utf8) == expected)
     }
 
+    /// A part of a token that the plain capture reads is refused with the paste form as the way
+    /// out. A piece too short to have the shape keeps the plain "no token" text.
+    @Test func aPartOfATokenInTheOutputIsRefusedAndNamesThePasteForm() throws {
+        let whole = Canaries.oauthRealShape()
+        let cut = whole.index(whole.startIndex, offsetBy: 60)
+        let wrapped = "Your token is\n\(whole[..<cut])\n\(whole[cut...])\n"
+        for output in ["Your token is \(whole.prefix(60))\n", wrapped] {
+            let t = try TestHome()
+            try t.installFake()
+            try t.fake("setup-token.out", output)
+            try register(t)
+            do {
+                _ = try run(t)
+                Issue.record("expected a refusal")
+            } catch let error as ToolError {
+                #expect(error.message == TokenCapture.partInTheOutput("pool-a"))
+                #expect(error.message.contains("`agent-balancer login pool-a --paste`"))
+                #expect(!error.message.contains(String(whole.prefix(20))))
+            }
+            let file = try TokenPaths.fileURL(context: t.context, label: "pool-a")
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+        }
+        let t = try TestHome()
+        try t.installFake()
+        try t.fake("setup-token.out", "Your token is \(whole.prefix(40))\n")
+        try register(t)
+        do {
+            _ = try run(t)
+            Issue.record("expected an error")
+        } catch let error as ToolError {
+            #expect(error.message.hasPrefix("No token was found"))
+        }
+    }
+
     @Test func noTokenInTheOutputIsAnErrorThatHoldsNoOutput() throws {
         let t = try TestHome()
         try t.installFake()
@@ -420,7 +472,7 @@ private func dataText(_ t: TestHome, skipping: URL) -> String {
     @Test func aProtectedVariableInTheParentNeverReachesTheChild() throws {
         let t = try TestHome()
         try t.installFake()
-        try t.fake("setup-token.out", Canaries.oauth() + "\n")
+        try t.fake("setup-token.out", Canaries.oauthRealShape() + "\n")
         try register(t)
         _ = try run(
             t,

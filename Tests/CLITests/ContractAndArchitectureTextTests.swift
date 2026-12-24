@@ -117,8 +117,43 @@ import Testing
             guide.contains(
                 "`agent-balancer refresh` shows the new number only on its daily Fable read"))
         #expect(
-            guide.contains(
+            !guide.contains(
                 "A Fable pick reads it again about 10 minutes after the last Fable probe."))
+        #expect(
+            guide.contains(
+                "A Fable pick reads it again when that reading is a day old, the Fable limit has reset or your weekly use has risen by 5 points, but not within 10 minutes of the last Fable probe."
+            ))
+    }
+
+    /// A removed account keeps its readings and events, so `--label` still finds them.
+    @Test func theGuideAndTheContractSayThatARemovedAccountsLinesStayReadable() throws {
+        let guide = try Self.prose("docs/GUIDE.md")
+        let contract = try Self.prose("docs/CONTRACT.md")
+        let sentence =
+            "`agent-balancer history --label <label>` and `agent-balancer events --label <label>` still answer for an account that you removed, because the tool keeps its readings and events until the history retention ends; they refuse only a label that no account and no stored line holds."
+        #expect(guide.contains(sentence))
+        #expect(contract.contains(sentence))
+    }
+
+    /// The guide names every kind of account that a changed hook stops, and says what a refresh
+    /// starts in a folder account that is not shared: no usage check, but the sign-in check.
+    @Test func theGuideSaysWhoStopsAndWhatARefreshStartsInAnUnsharedFolder() throws {
+        let guide = try Self.prose("docs/GUIDE.md")
+        #expect(!guide.contains("every folder account stops until you accept the hooks"))
+        #expect(
+            guide.contains(
+                "every account, login, token and folder, stops until you accept the hooks as they are."
+            ))
+        #expect(
+            !guide.contains("It starts nothing in a folder account whose settings are not linked"))
+        #expect(
+            guide.contains(
+                "It starts no usage check in a folder account whose settings are not linked or whose links are broken"
+            ))
+        #expect(guide.contains("still makes the free sign-in check there"))
+        #expect(!Messages.notSharedNoCheck("fb").contains("no check started"))
+        #expect(Messages.notSharedNoCheck("fb").contains("so no usage check started"))
+        #expect(Messages.notSharedNoCheck("fb", .broken("x")).contains("so no usage check started"))
     }
 
     /// The sign-in check runs with no proxy names whatever `probe.passProxyEnv` says, and the page
@@ -162,6 +197,7 @@ import Testing
             "`ToolContext.defaultClaudeFolder` spells it as a folder;",
             "`TokenCapture` spells the shape of a setup-token, `sk-ant-oat`, two digits and a dash;",
             "`FolderPaths.innerFolderName` spells the `.claude` folder inside a folder account;",
+            "`FolderPaths.mayHoldChats` spells `projects/`, the folder where Claude Code keeps each project's chats;",
             "`RenderOutput.toolFolders` lists `.claude` among the home folders a render may not write into.",
             "the generic session code takes the config folder variable from `ProtectedEnv.configDirVariable`.",
         ] {

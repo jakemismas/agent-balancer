@@ -371,6 +371,30 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(text(out.stdout).contains(Messages.notSharedNoCheck("spare")))
     }
 
+    @Test func aFolderAccountWithNoRecordedEmailRefreshesWithExitZeroAndKeepsItsStep() throws {
+        let cli = try setUp(login: false)
+        defer { cli.cleanup() }
+        try linked(cli)
+        let store = ConfigStore(context: context(cli))
+        var config = try store.loadRequired()
+        let index = try #require(config.accounts.firstIndex { $0.label == "spare" })
+        config.accounts[index].email = nil
+        try store.save(config)
+        for arguments in [["refresh"], ["refresh", "--label", "spare"]] {
+            let out = try cli.run(arguments)
+            #expect(out.status == 0, "\(text(out.stdout))")
+            #expect(text(out.stdout).contains(Messages.emailNotRecorded), "\(text(out.stdout))")
+        }
+    }
+
+    @Test func aFolderAccountWhoseSignInIsRejectedStillFailsTheRefresh() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try linked(cli)
+        try signedIn(cli, loggedIn: false)
+        #expect(try cli.run(["refresh", "--label", "spare", "--force"]).status == 1)
+    }
+
     // MARK: accept-source-change
 
     @Test func aRemovedHookFailsEveryAccountAndAllClearsThemWithOneBanner() throws {
@@ -990,7 +1014,7 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         let lines = text(renamed.stdout).split(separator: "\n").filter { $0.contains(place) }
         #expect(
             lines == [
-                "Warning: `\(place)` belongs to no account. A folder is left like this by `agent-balancer remove`, on purpose, with its chats and login. If you changed an account's label in config.json, change it back: the folder is named for the label. Delete the folder yourself once you no longer need it."
+                "Warning: `\(place)` belongs to no account. `agent-balancer remove` and `agent-balancer uninstall` leave a folder like this on purpose, with its chats and login. If you changed an account's label in config.json, change it back: the folder is named for the label. Delete the folder yourself once you no longer need it."
             ], "\(lines)")
         #expect(Gathered.found([canary], in: renamed.stdout + renamed.stderr).isEmpty)
         #expect(TreeSnapshot.take(folder.deletingLastPathComponent()) == snapshot)
@@ -1458,10 +1482,13 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         for args in [[], ["spare"], ["spare", "yes"], ["spare", "on", "--yes"], ["spare", "ON"]] {
             _ = try refusal(args, 64)
         }
-        for label in ["main", "nobody", "Bad"] {
-            #expect(
-                try refusal([label, "on"]) == "Error: No folder account is labelled '\(label)'.\n")
+        for label in ["nobody", "Bad"] {
+            #expect(try refusal([label, "on"]) == "Error: \(Messages.noAccountLabelled(label))\n")
         }
+        #expect(
+            try refusal(["main", "on"])
+                == "Error: 'main' is a login account. This command is for a Claude Code folder account only.\n"
+        )
         #expect(try cli.run(["add", "cf", "--engine", "codex", "--kind", "folder"]).status == 0)
         #expect(try refusal(["cf", "on"]).contains("'cf' is a Codex account."))
         #expect(try cli.run(["add", "gone", "--kind", "folder"]).status == 0)
@@ -2197,5 +2224,47 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         #expect(PickCLITests.textField(plain, "launch prefix") == prefix)
         let printed = try #require(PickCLITests.textField(plain, "launch args"))
         #expect(PickCLITests.leaseMasked(printed) == PickCLITests.leaseMasked(args))
+    }
+
+    @Test func verifyAndUnlinkNameAnUnknownLabelAndTheKindOfAnotherAccount() throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        #expect(try cli.run(["add", "tk", "--kind", "token"]).status == 0)
+        func refusal(_ args: [String]) throws -> String {
+            let out = try cli.runOnTerminal(args, typing: "x\n")
+            #expect(out.status == 1 && out.stdout.isEmpty, "\(args)")
+            return text(out.stderr)
+        }
+        for command in ["verify", "unlink"] {
+            #expect(
+                try refusal([command, "nope"]) == "Error: \(Messages.noAccountLabelled("nope"))\n")
+            #expect(
+                try refusal([command, "main"])
+                    == "Error: 'main' is a login account. This command is for a Claude Code folder account only.\n"
+            )
+            #expect(
+                try refusal([command, "tk"])
+                    == "Error: 'tk' is a token account. This command is for a Claude Code folder account only.\n"
+            )
+        }
+    }
+
+    @Test func aPlainLinkNamesOneCureWhenTheDefaultFolderCannotBeSearched() throws {
+        let cli = try setUp()
+        let folder = cli.home.appendingPathComponent(".claude").path
+        defer {
+            chmod(folder, 0o700)
+            cli.cleanup()
+        }
+        #expect(chmod(folder, 0o000) == 0)
+        for args in [["link", "spare"], ["link", "spare", "--repair"]] {
+            let out = try cli.runOnTerminal(args, typing: "spare\n")
+            let said = text(out.stdout) + text(out.stderr)
+            #expect(out.status == 1, "\(args)")
+            #expect(said.contains("cannot be searched"), "\(args): \(said)")
+            #expect(said.contains("chmod u+rx"), "\(args): \(said)")
+            #expect(!said.contains("chmod -h"), "\(args): \(said)")
+            #expect(!said.contains("Refused"), "\(args): \(said)")
+        }
     }
 }

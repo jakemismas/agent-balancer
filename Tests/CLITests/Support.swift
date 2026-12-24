@@ -331,3 +331,22 @@ extension LaunchFiles {
         return sample!.deletingLastPathComponent().deletingLastPathComponent()
     }
 }
+
+/// The data folder after `uninstall` with a folder account: the account's own folder stays, and so
+/// does the data folder around it.
+enum UninstallScene {
+    static func take(_ root: URL) throws {
+        let files = FileManager.default
+        try files.createDirectory(
+            at: root.appendingPathComponent("accounts/kept/.claude"),
+            withIntermediateDirectories: true)
+        for name in try files.contentsOfDirectory(atPath: root.path) where name != "accounts" {
+            try files.removeItem(at: root.appendingPathComponent(name))
+        }
+    }
+
+    /// True while no command has written into the data folder again.
+    static func holds(_ root: URL) -> Bool {
+        (try? FileManager.default.contentsOfDirectory(atPath: root.path)) == ["accounts"]
+    }
+}

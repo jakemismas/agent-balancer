@@ -424,9 +424,15 @@ public enum ManageBuilder {
         }
         panel.addMainRole = a.role == Role.pool ? AddMainRoleControl(enabled: canAct) : nil
         let noLimit = MenuBuilder.noFiveHourLimitIsSet(a)
-        panel.noGuardCommand =
-            panel.addMainRole != nil && noLimit && ConfigValidator.isValidLabel(label)
-            ? noLimitOffCommand(label) : nil
+        let detected = MenuBuilder.noFiveHourLimitDetectedSince(a) != nil
+        if panel.addMainRole != nil && ConfigValidator.isValidLabel(label) {
+            if noLimit {
+                panel.noGuardCommand = noLimitOffCommand(label)
+            } else if detected {
+                panel.noGuardCommand = FiveHourSuggestion.command(label: label)
+                panel.noGuardDetected = true
+            }
+        }
         panel.clearMainCommand = isMain ? terminalCommand("config clear-main", label) : nil
         panel.reserve = isMain ? reserveRow(a) : nil
         panel.usage = usage(a, now: now, limitedAt: limitedAt)

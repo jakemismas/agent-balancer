@@ -55,12 +55,13 @@ A recipe is returned only for an account that passed its checks at pick time.
 
 When the status rebuild at the end of a pick is skipped because another command holds the status lock, the answer carries a `warnings` list with one line saying so, and the text form prints it as a `Warning:` line. A pick waits up to 5 seconds for that lock; a pick that found a sign-in rejected waits up to 30 seconds, because only that rebuild keeps the finding. Neither wait runs past the 90 seconds that a caller waits for a pick: it takes what is left of them after the checks, the probes and the pick lock. The key is absent otherwise, and the exit code and the other fields do not change. A failed rebuild carries no warning, and a pick that exits 1 carries none either.
 
-`refresh` exits 1 and prints a line that names the file and the fix when the status rebuild at its end cannot write one, such as a locked `state/status.json` or an events file that is a folder, because the status is the purpose of a refresh. A pick stays silent in that case. It also exits 1 when a sign-in check fails or the service refuses a sign-in, but not for `plan_changed` or a login account with no recorded email, which wait for your decision in the row. A folder account with no recorded email still exits 1, from its usage check.
+`refresh` exits 1 and prints a line that names the file and the fix when the status rebuild at its end cannot write one, such as a locked `state/status.json` or an events file that is a folder, because the status is the purpose of a refresh. A pick stays silent in that case. It also exits 1 when a sign-in check fails or the service refuses a sign-in, but not for `plan_changed` or a login or folder account with no recorded email, which wait for your decision in the row. A usage check that fails for another reason still exits 1.
 
 A typed pick offers a `login` or `token` account only where your own session is shown to run in
 the default folder; from inside another folder it offers folder accounts, each with its own
 `launchPrefix`, or exits 2. The `reason` of an exit 2 begins `No account has room.`, or
-`No account could be checked.` when a check failed and no account was refused for its use; then
+`No account could be checked.` when a check failed and no account was refused for its use, and
+then, for a reply with no 5-hour usage, the step of running `agent-balancer status`; then
 pick again later.
 
 A folder account is offered only when its folder is shown to be its own: the sign-in must report
@@ -573,9 +574,11 @@ next: personal week 47.0% 5h 9.0% | next for fable: lab
 ```
 
 It holds the label of `next.all`, that account's weekly and five-hour `usedPercent` with one
-decimal (`n/a` when there is none), then the label of `next.fable`. A null label shows as none,
-with no use after it. When the file was saved more than two hours ago, the line ends with
-` | <n> h old`, with the whole hours since the save. It names an account by its label only, never by an email, token, account id
+decimal (`n/a` when there is none, and `0.0%` for a window whose `resetsAt` has passed, as the
+choice of `next` counts it), then the label of `next.fable`. A null label shows as none,
+with no use after it. When the readings of `next.all` are more than two hours old, counted from
+its `readingsAge` plus the time since the file was saved, the line ends with
+` | <n> h old`, with the whole hours of that age. It names an account by its label only, never by an email, token, account id
 or plan. It exits 1 with no line when the file is missing, cannot be read, is newer than the tool
 reads, has no `next`, or holds a label the tool could not have made, and when `--json` or
 `--cached` comes with it.
@@ -696,7 +699,10 @@ no model call. A `signIn` is also present, with `level` `error`, its `command` a
 `latestEndsAt` and `endsSource`, for a rejected or signed-out sign-in whose end was never read. So
 `signIn` is null only when no end is known and the sign-in is not in error. `signin-check` exits 1
 when `claude auth status` could not be run or read for any account, and says so on that account's
-line; a signed-out answer is a finished check and exits 0.
+line; a signed-out answer is a finished check and exits 0. It also exits 1 when an uninstall removed
+the setup while it ran. The line of an account whose folder
+holds another account's sign-in says so, and the line of an ended account says it ended, with no
+sign-in command.
 
 `agent-balancer signin-noted <label> --ends-at <instant>` records `<instant>` as the notice key of
 the sign-in a notice was given for. `--ends-at` is required and takes an ISO 8601 instant in the
@@ -727,7 +733,8 @@ Code prints, in every time zone; otherwise it is the local day. Once the later e
 its own error on the row instead. The event is written once for each earliest end day.
 
 `fiveHourSuggestion` is set for a main account whose stored readings span at least 7 days, none of
-them carried a 5-hour window, and whose `noLimit` does not already list `five_hour`. A pool
+them carried a 5-hour window, and whose `noLimit` does not already list `five_hour` and whose person did not run `no-limit none`
+(a row has no key for that, so a null field can mean it). A pool
 account has none: the tool decides it. Its `since` is the
 time of the first reading, and its `command` is
 `agent-balancer config set <label> no-limit five_hour`. Nothing sets the limit for the user: the
@@ -754,6 +761,8 @@ agent-balancer events --json [--after <cursor>] [--since <time>] [--label <label
                       [--type <type>] [--limit <n>]
 agent-balancer history --json [--label <label>] [--since <time>] [--limit <n>]
 ```
+
+`agent-balancer history --label <label>` and `agent-balancer events --label <label>` still answer for an account that you removed, because the tool keeps its readings and events until the history retention ends; they refuse only a label that no account and no stored line holds.
 
 `events` is the record of state changes. Keep the `cursor` of each answer and pass it back as
 `--after`. Call again at once while `more` is true. Treat `gap: true`, or a `recordId` you have not
@@ -1115,7 +1124,7 @@ An account whose plan changes shows `plan_changed`, whose text names the command
 plan, and `pick` skips it until a person accepts the new plan in their own terminal with
 `config set <label> plan <plan>`, where `<plan>` is the row's `planTier`. When the check read no
 plan, the text names `config set <label> plan none` instead, which forgets the recorded plan so that
-the next check records one; it works only after a check that stored `plan_changed` and read no
+the next refresh records one; it works only after a check that stored `plan_changed` and read no
 plan. While a probe's `check_failed` leaves `planTier` null,
 `config show --emails` still prints the plan that the last sign-in check saw. The command exits 1
 and changes nothing when that check saw another plan, no plan or another account, when the sign-in

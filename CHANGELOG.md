@@ -1,5 +1,93 @@
 # Changelog
 
+## 1.6.1
+
+- The status line shows 0.0% for the week or 5-hour window of the next account when that window has
+  reset, as the choice of the next account counts it. Its "h old" mark counts the age of that
+  account's readings plus the time since the status was saved, where it counted only the time since
+  the save. The mark shows when that age is more than two hours.
+- Status, the status line and the menu name no next account while the claude program is refused,
+  because `pick` refuses every account then. They name an account whose only problem is a failed
+  usage check when its stored reading is younger than the age limit and none of its windows has
+  reset, as a pick already does. An account whose sign-in was refused, or whose reading is old,
+  stays out.
+- In the menu, a Codex account at its limit shows "Limited until" and its reset time on its row, and
+  the menu no longer names it as the account that expires soonest. The row of a Codex account whose
+  end date has passed says "Account ended" and no longer tells you to refresh.
+- The running chats of a login account that you renamed stay counted under its new label.
+- An engine refresh that you start from the menu and that fails, times out or is rejected right
+  after a setup failure keeps its own red line, and the next read of the settings no longer clears
+  it.
+- When several picks start at the same moment, a pick no longer asks an account for an early check
+  because of a launch that ended before another pick saved a newer reading of that account.
+- A pick reason, a limit event and the warning of a limited Fable window that name a reset exactly
+  seven days from today now say the date, such as "Limited until Dec 30.", as `status` does, where
+  the weekday alone read as today.
+- A pick that checked no account because a reply carried no 5-hour usage now ends its reason with
+  the step: if the plan has no 5-hour limit, run `agent-balancer status`. `pick` names
+  `agent-balancer login <label>` when it leaves out a token account that has no saved token.
+- When a main account shares its email with another account, `status` shows the duplicate login
+  error on the other account only, and its text says that the main account stays. The refusal of
+  `add` and `config set <label> email` for an address that another account has says that a pick
+  leaves out every account that shares its email with another, unless it is a main account.
+- `doctor` names more of what keeps an account out of a pick. It names two accounts that share one
+  email only when a pick leaves an account out: a main account stays, and an account of another
+  engine does not count. It names a lock file that is a folder or a link, that another user owns, or
+  whose mode does not let you read and write it. While `state/token-rejections.json` cannot be read,
+  `doctor` no longer says that a token was rejected. `doctor`, `status` and the menu then name
+  `agent-balancer refresh --force` only when you have a token account. For a folder below
+  `accounts/` that belongs to no account, `doctor` names `uninstall` beside `remove` as the command
+  that leaves one.
+- When the default folder's settings carry a key, a key helper, an address or a credential name,
+  `doctor` names the settings file and the names of those settings, never a value. `status`, `init`
+  and `verify` warn in more exact words about the same settings.
+- `refresh` no longer exits 1 only because an account has no recorded email.
+- `login` saves no token when the output of `claude setup-token` holds only a part of a token, for
+  example one that the terminal cut at a line break. It says so and names `agent-balancer login
+  <label> --paste`.
+- `verify`, `unlink` and `share-sessions` say "No account is labelled ..." and name `agent-balancer
+  status` for a label that no account has, where they said "No folder account". For a Codex, login
+  or token account they, and `link`, say which kind it is and that the command is for a Claude Code
+  folder account only. A plain `link` now names the one cause and the cure when the default Claude
+  Code folder cannot be searched, as `link --repair` did.
+- `signin-check` says "another account is signed in here" when `claude auth status` finds another
+  account signed in in the account's own folder, and says "account ended" for an ended account where
+  it advised a sign-in. `run` refuses a Codex account whose end date has passed with "account
+  ended", as it does for a Claude Code account, also when the date is saved while the run waits. For
+  both it names the command that clears the date.
+- When an `agent-balancer uninstall` ends while `refresh` or `signin-check` checks the accounts, or
+  before `status` builds the status, the command writes nothing into the data folder after it, also
+  when the folders of your folder accounts stay there. Only a save in the very moment of the
+  uninstall can still leave a file. No further check starts, an account whose check was cut off
+  shows "not checked" in `refresh`, and `signin-check` says that the setup was removed and exits 1.
+  A refresh before the first setup still says "Setup has not run."
+- When you remove an account while `refresh` checks it, the check saves nothing more for it: no
+  reading, no history and no record of a refused token.
+- The detection of a plan with no 5-hour limit reads the history the same way in `pick` and
+  `status`, so one file gives one answer even when a 5-hour window line dated later stands earlier
+  in it. The read skips lines of other accounts without decoding them and goes back at most 100,000
+  lines of a file. The detection counts a weekly rise of exactly 10 points, keeps its count across a
+  rejected sign-in, and follows a login account through a rename, for its history lines, the start
+  of its advice and the check of its last line.
+- For a pool account that the tool detected as having no 5-hour limit, Manage accounts reminds you
+  under Add main role that the main role gives the account its 5-hour guard back, so it leaves picks
+  until a reading shows a 5-hour window, and shows the command that keeps it in picks.
+- After a plan change on a main account that still has `no-limit` set, `config set` no longer says
+  that the main account keeps its 5-hour guard; it says that the setting leaves it without one. The
+  line after an email change on a main account says that it keeps its guard.
+- `config set <label> plan <plan>` names `agent-balancer refresh` to read the account again. `config
+  show` gives the default beside `schemaVersion`, `sharedSource`, `probe.safeMode` and
+  `refresh.backgroundMinutes`, and the `no-limit` line names the stored reading when it holds a
+  5-hour window, and also stands under a Codex or Antigravity account on which you set it. `config
+  set --help` wraps its paragraphs at the screen width.
+- The guide now says that a changed hook stops login and token accounts and each folder account that
+  shares the settings. It says that a Fable pick reads the Fable meter again when that reading is a
+  day old, when the Fable limit has reset, or when weekly use has risen by 5 points, and not within
+  10 minutes of the last Fable check. It says that a refresh of a folder account whose settings are
+  not shared starts no usage check but still makes the sign-in check, and `refresh` words its line
+  that way. It says that `history` still answers for a removed account until the history retention
+  ends, and that `events` still answers with the newest event of a removed account after that.
+
 ## 1.6.0
 
 - Manage accounts sets up a folder account with no Terminal. The Add sheet opens on Folder and asks

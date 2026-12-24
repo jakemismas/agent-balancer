@@ -67,7 +67,7 @@ public struct CodexLimit: Equatable, Sendable {
                         [
                             draft(
                                 EventType.limited, limit.window.map(eventWindow), limit.resetsAt,
-                                "Limited until \(Picker.shortTime(limit.resetsAt)).")
+                                "Limited until \(Picker.shortTime(limit.resetsAt, now: now)).")
                         ], now: now)
                 } else if limit == nil, hit {
                     try log.append(

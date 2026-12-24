@@ -447,7 +447,7 @@ extension SignInChangeReadingCLITests {
         let out = String(decoding: second.value?.stdout ?? Data(), as: UTF8.self)
         #expect(
             out.contains(
-                "main: not checked: the account or the data folder changed while the check waited"))
+                "main: not checked: the account or the data folder changed meanwhile"))
         #expect(out.contains("lab: read"))
     }
 }

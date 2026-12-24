@@ -171,6 +171,22 @@ import Testing
         return (w, service)
     }
 
+    /// The run read the account before the date was saved and got the pick lock after it.
+    @Test func anEndDateSavedWhileARunWaitedRefusesItAndNamesTheCommandThatClearsIt() throws {
+        let (w, service) = try world()
+        var saved = w.config
+        saved.accounts[0].endsAt = "2020-01-01"
+        try ConfigStore(context: w.context).save(saved)
+        let error = #expect(throws: ToolError.self) {
+            try service.prepareCodexRun(account: w.account, config: w.config, printOnly: false)
+        }
+        #expect(
+            error?.message
+                == "account ended. Run `agent-balancer config set cx ends none` to use it again.")
+        #expect(
+            try LeaseStore(context: w.context).current(now: Date(), leaseMinutes: 60).isEmpty)
+    }
+
     @Test func aRunTakesALeaseAndNoLaunchFileAndHoldsNoArgument() throws {
         let (w, service) = try world()
         let launch = try service.prepareRun(label: "cx", arguments: [])

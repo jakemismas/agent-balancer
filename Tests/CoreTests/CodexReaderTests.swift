@@ -574,14 +574,68 @@ import Testing
         let result = w.reader {
             if removed.value == nil {
                 removed.value = true
-                try? FileManager.default.removeItem(at: root)
+                try? UninstallScene.take(root)
             }
             return Date()
         }.refresh(account: w.account, force: true)
         #expect(removed.value == true)
-        #expect(result.status == .unavailable(.timeout, note: nil))
-        #expect(!FileManager.default.fileExists(atPath: root.path))
+        #expect(
+            result.status
+                == .unavailable(.vendorChanged(field: "folder"), note: Messages.refreshNotChecked))
+        #expect(result.line == Messages.refreshNotChecked)
+        #expect(UninstallScene.holds(root))
         #expect(w.startsOfTheProgram() == 0)
+    }
+
+    /// An uninstall that ends while the program answers takes the data folder. Neither a reading,
+    /// nor a kept reason, nor a log line makes the folder again.
+    @Test(arguments: [true, false])
+    func aReadWhoseDataFolderWentWhileTheProgramAnsweredMakesNoFolder(signedOut: Bool) throws {
+        let w = try World()
+        if signedOut {
+            try w.stage(account: "{\"account\":null,\"userId\":null,\"requiresOpenaiAuth\":true}")
+        }
+        let root = w.context.dataRoot
+        let calls = Box<Int>()
+        let result = w.reader {
+            let seen = (calls.value ?? 0) + 1
+            calls.value = seen
+            // The first look is before the lock; the next one dates the answer.
+            if seen == 2 { try? UninstallScene.take(root) }
+            return Date()
+        }.refresh(account: w.account, force: true)
+        #expect((calls.value ?? 0) >= 2)
+        #expect(w.startsOfTheProgram() == 1)
+        #expect(
+            result.status
+                == .unavailable(.vendorChanged(field: "folder"), note: Messages.refreshNotChecked))
+        #expect(UninstallScene.holds(root))
+    }
+
+    /// A removal that ends while the program answers takes the account. Neither a reading nor a
+    /// kept reason comes back under its label.
+    @Test(arguments: [true, false])
+    func aReadWhoseAccountWasRemovedWhileTheProgramAnsweredSavesNothing(signedOut: Bool) throws {
+        let w = try World()
+        if signedOut {
+            try w.stage(account: "{\"account\":null,\"userId\":null,\"requiresOpenaiAuth\":true}")
+        }
+        let context = w.context
+        let calls = Box<Int>()
+        let result = w.reader {
+            let seen = (calls.value ?? 0) + 1
+            calls.value = seen
+            // The first look is before the lock; the next one dates the answer.
+            if seen == 2 { try? ConfigStore(context: context).save(Config(accounts: [])) }
+            return Date()
+        }.refresh(account: w.account, force: true)
+        #expect(w.startsOfTheProgram() == 1)
+        #expect(try ConfigStore(context: context).load()?.accounts.isEmpty == true)
+        #expect(
+            result.status
+                == .unavailable(.vendorChanged(field: "folder"), note: Messages.refreshNotChecked))
+        #expect(try Self.stored(w) == nil)
+        #expect(CodexFailure.code(context: context, label: "cx") == nil)
     }
 
     /// A full disk is the cause when the reading cannot be written, not a reply that did not match.

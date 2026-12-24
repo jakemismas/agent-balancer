@@ -62,6 +62,19 @@ import Testing
         #expect(presence("l-00000001") == .there)
     }
 
+    @Test func onlyALoginAccountsLaunchFileReadsAsALoginPick() throws {
+        let t = try TestHome()
+        _ = try TokenAccounts.install(context: t.context, label: "pool-a", token: Canaries.oauth())
+        _ = try make(t, "l-00000001", kind: Kind.login, label: "main")
+        _ = try make(t, "l-00000002")
+        func isLogin(_ label: String, _ id: String) -> Bool {
+            LaunchFiles.isLoginPick(context: t.context, ref: LaunchRef(label: label, leaseId: id))
+        }
+        #expect(isLogin("main", "l-00000001"))
+        #expect(!isLogin("pool-a", "l-00000002"))
+        #expect(!isLogin("main", "l-00000009"))
+    }
+
     @Test func aTokenSaveNamesEachLaunchFileItsRewritePassedByAndNotOneItRewrote() throws {
         let t = try TestHome()
         let old = Canaries.oauth()

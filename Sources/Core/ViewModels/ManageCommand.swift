@@ -33,8 +33,7 @@ public enum EndChoice: Equatable, Sendable {
 /// or `--paste`. The three `link` cases never change anything without a digest: each lists first,
 /// and only the yes of a sheet that shows that list holds its digest. `config set-main` is here because it gives an account the main role with
 /// its reserve and Fable default, and takes protection from no account; whatever shares hooks or
-/// moves protection keeps its typed consent in a terminal. `no-limit` is here with its one value
-/// because the window offers it for pool accounts only, where no 5-hour guard is lifted.
+/// moves protection keeps its typed consent in a terminal.
 /// `share-sessions` is the one command here that makes a link, and `remove` takes that link out
 /// with the account. It shares no hooks, and the window runs `share-sessions` only for a yes to a
 /// sheet that says what sharing lets chats do.

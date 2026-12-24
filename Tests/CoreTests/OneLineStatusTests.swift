@@ -71,6 +71,62 @@ import Testing
         #expect(try Self.line(savedAt: saved, now: base.addingTimeInterval(-3_600)) == plain)
     }
 
+    /// A row whose windows carry reset times (ISO text) and whose readings have the given age.
+    static func timedRow(
+        _ label: String, weekly: (Int, String?), five: (Int, String?), readingsAge: Int? = nil
+    ) -> String {
+        func window(_ w: (Int, String?)) -> String {
+            let reset = w.1.map { #", "resetsAt": "\#($0)""# } ?? ""
+            return #"{ "usedPercent": \#(w.0)\#(reset), "source": "probe" }"#
+        }
+        let age = readingsAge.map { #", "readingsAge": \#($0)"# } ?? ""
+        return #"{ "label": "\#(label)", "email": "\#(label)@example.com", "role": "pool", "#
+            + #""planTier": "max_20x", "accountKey": "key-\#(label)", "#
+            + #""weekly": \#(window(weekly)), "fiveHour": \#(window(five))\#(age) }"#
+    }
+
+    @Test func aWindowThatHasResetShowsAsEmptyLikeTheChoiceOfTheNextAccount() throws {
+        let saved = "2026-12-14T12:00:00Z"
+        let now = try #require(SnapshotDates.parse(saved))
+        let before = "2026-12-14T11:59:00Z"
+        let ahead = "2026-12-14T15:00:00Z"
+        func line(weekly: (Int, String?), five: (Int, String?)) throws -> String {
+            let rows = [Self.timedRow("main", weekly: weekly, five: five)]
+            let status = try Self.snapshot(
+                next: Self.next("main", nil), rows: rows, generatedAt: saved)
+            return try OneLineStatus.text(.loaded(status), now: now)
+        }
+        #expect(
+            try line(weekly: (50, ahead), five: (97, before))
+                == "next: main week 50.0% 5h 0.0% | next for fable: none")
+        #expect(
+            try line(weekly: (97, before), five: (20, ahead))
+                == "next: main week 0.0% 5h 20.0% | next for fable: none")
+        #expect(
+            try line(weekly: (50, ahead), five: (97, saved))
+                == "next: main week 50.0% 5h 0.0% | next for fable: none")
+        #expect(
+            try line(weekly: (50, ahead), five: (97, ahead))
+                == "next: main week 50.0% 5h 97.0% | next for fable: none")
+    }
+
+    @Test func theAgeMarkCountsTheAgeOfTheReadingsNotOnlyOfTheFile() throws {
+        let saved = "2026-12-14T12:00:00Z"
+        let now = try #require(SnapshotDates.parse(saved)).addingTimeInterval(60)
+        func line(readingsAge: Int?) throws -> String {
+            let rows = [
+                Self.timedRow("main", weekly: (41, nil), five: (18, nil), readingsAge: readingsAge)
+            ]
+            let status = try Self.snapshot(
+                next: Self.next("main", nil), rows: rows, generatedAt: saved)
+            return try OneLineStatus.text(.loaded(status), now: now)
+        }
+        let plain = "next: main week 41.0% 5h 18.0% | next for fable: none"
+        #expect(try line(readingsAge: 90_000) == plain + " | 25 h old")
+        #expect(try line(readingsAge: 7_000) == plain)
+        #expect(try line(readingsAge: nil) == plain)
+    }
+
     @Test func theLineNamesBothNextAccountsAndTheUseOfTheFirst() throws {
         let rows = [
             Self.row("main", weekly: "41", five: "18"),

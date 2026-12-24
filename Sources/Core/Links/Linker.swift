@@ -97,7 +97,7 @@ public enum Linker {
             throw ToolError(Messages.noAccountLabelled(label))
         }
         guard account.kind == Kind.folder else {
-            throw ToolError("'\(Display.safe(label, limit: 32))' is not a folder account.")
+            throw ToolError(Messages.claudeFolderOnly(account))
         }
         // Links share Claude Code's settings, so another engine's folder never gets one.
         guard account.resolvedEngine == Engine.claude else {
@@ -116,7 +116,7 @@ public enum Linker {
         let folders = FolderPaths.folders(label: label)
         let again = "agent-balancer link\(repair ? " --repair" : "") \(label)"
         // One cause for every item: a default folder that cannot be searched hides all of them.
-        if repair, access(source.path, X_OK) != 0, errno == EACCES {
+        if access(source.path, X_OK) != 0, errno == EACCES {
             throw ToolError(Messages.defaultFolderNotSearched(context.display(source)))
         }
 

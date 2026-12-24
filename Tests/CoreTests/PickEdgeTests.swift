@@ -158,23 +158,30 @@ extension PickerTests {
     // MARK: The last day of an account
 
     @Test func anAccountEndsAtTheLocalMidnightThatFollowsItsLastDay() throws {
-        let ends = try #require(Picker.endsAtEnd("2027-01-16"))
-        let parts = Calendar.current.dateComponents([.hour, .minute, .second], from: ends)
-        #expect(parts.hour == 0 && parts.minute == 0 && parts.second == 0)
-        for (offset, ended) in [(-1.0, false), (0, true), (1, true)] {
-            let at = ends.addingTimeInterval(offset)
-            var r = reading(week: 10)
-            r.readAt = at
-            for name in r.windows.keys {
-                r.windows[name]?.resetsAt = at.addingTimeInterval(3_600)
+        // Other tests set the zone of the whole process while this one runs.
+        let zone = try #require(TimeZone(identifier: "America/New_York"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        try LocalTime.$taskZone.withValue(zone) {
+            let ends = try #require(Picker.endsAtEnd("2027-01-16"))
+            let parts = calendar.dateComponents([.hour, .minute, .second], from: ends)
+            #expect(parts.hour == 0 && parts.minute == 0 && parts.second == 0)
+            for (offset, ended) in [(-1.0, false), (0, true), (1, true)] {
+                let at = ends.addingTimeInterval(offset)
+                var r = reading(week: 10)
+                r.readAt = at
+                for name in r.windows.keys {
+                    r.windows[name]?.resetsAt = at.addingTimeInterval(3_600)
+                }
+                var account = pool("a")
+                account.endsAt = "2027-01-16"
+                let d = Picker.decide(
+                    inputs: [PickInput(account: account, reading: r)], config: Config(),
+                    model: .other,
+                    openLeases: [:], now: at)
+                #expect(d.chosen == (ended ? nil : 0), "offset \(offset)")
+                #expect((d.candidates[0].reason == "Account ended.") == ended, "offset \(offset)")
             }
-            var account = pool("a")
-            account.endsAt = "2027-01-16"
-            let d = Picker.decide(
-                inputs: [PickInput(account: account, reading: r)], config: Config(), model: .other,
-                openLeases: [:], now: at)
-            #expect(d.chosen == (ended ? nil : 0), "offset \(offset)")
-            #expect((d.candidates[0].reason == "Account ended.") == ended, "offset \(offset)")
         }
     }
 

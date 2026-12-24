@@ -221,6 +221,16 @@ import Testing
         #expect(w.launchFileCount() == 0)
     }
 
+    @Test func aClosedEngineAccountWordsAResetSevenDaysAwayAsADate() throws {
+        let w = try two(tasks: ["t": [Self.alpha, Self.beta]])
+        try w.read("a1", weeklyReset: 7 * 86_400, allowed: false)
+        let result = try w.service.pick(PickRequest(task: "t"))
+        let line = try #require(result.candidates.first { $0.label == "a1" })
+        let date = TimeFormat.string(
+            w.now.addingTimeInterval(7 * 86_400), "MMM d", in: LocalTime.zone)
+        #expect(line.reason == "Limited until \(date).")
+    }
+
     @Test(arguments: [alpha, beta])
     func theControlFixturePassesSoEachFailureIsTheCause(engine: String) throws {
         let label = engine == Self.alpha ? "a1" : "b1"

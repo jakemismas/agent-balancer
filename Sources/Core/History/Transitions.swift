@@ -350,7 +350,11 @@ enum Transitions {
             add(.tokenMissing, input.tokenBlocked ?? Messages.tokenMissing(account.label))
         }
         if let other = input.duplicateOf {
-            add(.duplicateLogin, Messages.duplicateEmail(account.label, other: other))
+            add(
+                .duplicateLogin,
+                input.config.account(other)?.role == Role.main
+                    ? Messages.duplicateEmailMainStays(account.label, main: other)
+                    : Messages.duplicateEmail(account.label, other: other))
         }
         let order = errorOrder
         errors.sort {
@@ -419,7 +423,7 @@ enum Transitions {
             warnings.append(
                 Issue(
                     .fableLimited, .warning,
-                    "Fable limited until \(Picker.shortTime(fable.resetsAt))."))
+                    "Fable limited until \(Picker.shortTime(fable.resetsAt, now: now))."))
         }
         if account.kind == Kind.token, let other = input.possibleDuplicateOf {
             warnings.append(
@@ -486,7 +490,7 @@ enum Transitions {
         func limited() -> EventDraft {
             draft(
                 EventType.limited, window: e.limitedWindow, resetsAt: e.limitedUntil,
-                text: "Limited until \(Picker.shortTime(e.limitedUntil)).")
+                text: "Limited until \(Picker.shortTime(e.limitedUntil, now: now)).")
         }
         func cleared() -> EventDraft {
             draft(

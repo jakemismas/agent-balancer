@@ -429,6 +429,22 @@ import Testing
         #expect(r.windows["monthly_extra"]?.usedPercent == 50)
     }
 
+    /// The windows of an answer come from a dictionary, whose order changes from read to read.
+    @Test func anAnswerWithTwoFaultsNamesTheSameOneOnEveryRead() throws {
+        let answer =
+            #"{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"#
+            + #""five_hour":{"utilization":[0.5]},"seven_day":{"utilization":0.5},"#
+            + #""extra":{"utilization":0.1,"resetsAt":-5}}}}"#
+        for _ in 0..<200 {
+            guard case .failed(let issue) = ProbeReader.parse(answer, readAt: Date()) else {
+                Issue.record("the answer was read")
+                return
+            }
+            // "extra" comes before "five_hour".
+            #expect(issue.text == ProbeReader.badReset)
+        }
+    }
+
     @Test func aNullUsageFailsTheWholeReadingOnAKnownWindowAndAnUnknownOne() throws {
         let null = "{\"utilization\":null,\"resetsAt\":\(offset(3_600))}"
         let replies: [[(String, String)]] = [

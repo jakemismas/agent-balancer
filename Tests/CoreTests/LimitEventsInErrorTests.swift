@@ -248,4 +248,34 @@ extension HistoryTests {
         #expect(last.window == first.window && last.resetsAt == first.resetsAt)
         #expect(last.notBefore == events[3].notBefore)
     }
+
+    /// A reset exactly seven days on reads as its date in an event too, since the weekday alone
+    /// would read as today.
+    @Test func aLimitEventWithAResetSevenDaysOnNamesTheDate() throws {
+        let resets = now.addingTimeInterval(7 * 86_400)
+        let limited = build(
+            [account()],
+            reading: Reading(
+                readAt: now,
+                windows: [
+                    WindowName.sevenDay: WindowReading(
+                        usedPercent: 97, resetsAt: resets, readAt: now)
+                ]))
+        let text = try #require(limited.events.last { $0.type == "limited" }?.text)
+        #expect(text == "Limited until \(MenuFormat.when(resets, now: now)).")
+        #expect(text != "Limited until \(MenuFormat.when(resets)).")
+    }
+
+    @Test func aCodexLimitEventWithAResetSevenDaysOnNamesTheDate() throws {
+        let t = try TestHome()
+        let resets = now.addingTimeInterval(7 * 86_400)
+        CodexLimit.record(
+            account: Account(label: "cx", kind: Kind.token, role: Role.pool),
+            limit: CodexLimit(window: WindowName.sevenDay, resetsAt: resets),
+            context: t.context, now: now)
+        let events = try EventLog(context: t.context).answer(EventsQuery()).events
+        let text = try #require(events.first { $0.type == "limited" }?.text)
+        #expect(text == "Limited until \(MenuFormat.when(resets, now: now)).")
+        #expect(text != "Limited until \(MenuFormat.when(resets)).")
+    }
 }

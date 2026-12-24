@@ -214,7 +214,7 @@ public struct PickService: Sendable {
             fable: model == .fable ? .forPick : .none, deadline: remaining,
             reprobe: dueEarly(
                 checked, store: store, within: remaining + lockWaitSeconds, picker: config.picker,
-                ended: Set(endedCounting.map(\.label))),
+                ended: endedCounting),
             watch: watch)
         observations.add(results)
         func skipRejected(_ results: [AccountRefresh]) {
@@ -605,11 +605,12 @@ public struct PickService: Sendable {
     /// old within `seconds`, the longest this pick can take until it decides; that margin is never
     /// more than half the age limit, so a new reading always has time left. The other is an account
     /// with a lease that has ended but still counts, since a new reading shows what that launch
-    /// used. A reset time that comes in the wait is left alone, because a probe before it names the
-    /// same one.
+    /// used, judged against the reading loaded here, so a reading a pick at the same moment stored
+    /// since the leases were listed is not probed again. A reset time that comes in the wait is
+    /// left alone, because a probe before it names the same one.
     func dueEarly(
         _ accounts: [Account], store: ReadingStore, within seconds: TimeInterval,
-        picker: PickerSettings, ended: Set<String>
+        picker: PickerSettings, ended: [Lease]
     ) -> [String: Date] {
         let now = clock()
         let maxAge = picker.maxReadingAgeMinutes
@@ -617,7 +618,7 @@ public struct PickService: Sendable {
         var out: [String: Date] = [:]
         for account in accounts {
             guard let reading = try? store.load(label: account.label),
-                ended.contains(account.label)
+                ended.contains(where: { $0.label == account.label && $0.at >= reading.readAt })
                     || !reading.isFresh(now: later, maxAgeMinutes: maxAge),
                 !Self.failedRecently(reading, now: now)
             else { continue }
@@ -668,9 +669,9 @@ public struct PickService: Sendable {
     }
 
     /// Why a token account whose token cannot be used is left out: what keeps it from use when
-    /// that names a fix, such as a refused token folder, else `no token saved`.
+    /// that names a fix, such as a refused token folder, else the `token_missing` text.
     func noTokenReason(_ label: String) -> String {
-        TokenStore.blockedText(context: context, label: label) ?? "no token saved"
+        TokenStore.blockedText(context: context, label: label) ?? Messages.tokenMissing(label)
     }
 
     /// True for a launcher whose exclusions take accounts out of `labels` and leave one. Leases

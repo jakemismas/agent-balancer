@@ -55,8 +55,8 @@ import Testing
     }
 
     /// The release this tree builds and the one before it. A new version changes both.
-    static let release = "1.6.0"
-    static let previous = "1.5.0"
+    static let release = "1.6.1"
+    static let previous = "1.6.0"
 
     @Test func theVersionIsThisRelease() throws {
         #expect(Version.current == Self.release)
@@ -178,6 +178,9 @@ import Testing
         "1.5.0": Pin(
             bytes: 15723,
             sha256: "be6c121d52efed6585b9a5ea915302bcb54db67489c4c03a79ea4424ec7dfdfd"),
+        "1.6.0": Pin(
+            bytes: 18453,
+            sha256: "872c6ae05adae8dbffde8701981082d936ece3ab3d5fd16e93b1ab1a09cdacc1"),
     ]
 
     /// The SHA-256 of empty input, which a pipe into `shasum` prints when it read no notes.

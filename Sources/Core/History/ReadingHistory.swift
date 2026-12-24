@@ -112,9 +112,14 @@ public struct ReadingHistory: Sendable {
     }
 
     /// Calls `visit` for each non-empty line of `data`, newest first, with the decoded line or nil
-    /// when it does not parse. The walk ends when `visit` returns true.
-    static func walkBack(_ data: Data, visit: (HistoryLine?) -> Bool) {
+    /// when it does not parse. The walk ends when `visit` returns true. With `holding`, a line whose
+    /// bytes do not hold it is passed over before it is decoded. The walk ends after `lineLimit`
+    /// lines, passed-over ones included.
+    static func walkBack(
+        _ data: Data, holding: Data? = nil, lineLimit: Int = .max, visit: (HistoryLine?) -> Bool
+    ) {
         let decoder = EventLog.decoder()
+        var walked = 0
         data.withUnsafeBytes { whole in
             var end = whole.count
             while end > 0 {
@@ -122,6 +127,9 @@ public struct ReadingHistory: Sendable {
                 while start > 0 && whole[start - 1] != 0x0A { start -= 1 }
                 defer { end = max(0, start - 1) }
                 guard end > start else { continue }
+                walked += 1
+                if walked > lineLimit { return }
+                if let holding, !Self.holds(whole[start..<end], holding) { continue }
                 let decoded = try? BoundedJSON.decode(
                     HistoryLine.self,
                     from: Data(
@@ -131,6 +139,16 @@ public struct ReadingHistory: Sendable {
                         ).utf8), using: decoder)
                 if visit(decoded?.isSound == true ? decoded : nil) { return }
             }
+        }
+    }
+
+    /// Whether `line` holds the bytes `needle`.
+    static func holds(_ line: Slice<UnsafeRawBufferPointer>, _ needle: Data) -> Bool {
+        needle.withUnsafeBytes { wanted in
+            guard let base = line.base.baseAddress, let target = wanted.baseAddress else {
+                return false
+            }
+            return memmem(base + line.startIndex, line.count, target, wanted.count) != nil
         }
     }
 

@@ -241,6 +241,39 @@ private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self
         }
     }
 
+    /// The labels `status --json` names for the next launch, for any account and for Fable.
+    func nextLabels(_ cli: CLIHome) throws -> [String?] {
+        let out = try cli.run(["status", "--json"])
+        #expect(out.status == 0, "\(text(out.stderr))")
+        let root = try #require(
+            try JSONSerialization.jsonObject(with: out.stdout) as? [String: Any])
+        let next = try #require(root["next"] as? [String: Any])
+        return ["all", "fable"].map { key in
+            (next[key] as? [String: Any])?["label"] as? String
+        }
+    }
+
+    /// `status` names no next account while `pick` refuses every account because the binary is
+    /// refused, and names one again once the binary is fixed.
+    @Test func statusNamesNoNextAccountWhileTheBinaryIsRefused() throws {
+        let cli = try tokenHome()
+        defer { base.finish(cli) }
+        #expect(try cli.run(["pick"]).status == 0)
+        #expect(try nextLabels(cli).first == "pool-a")
+        let path = cli.home.appendingPathComponent(versions + "/2.1.0").path
+        #expect(try base.runTool("/bin/chmod", ["775", path]) == 0)
+        #expect(try cli.run(["pick"]).status == 1)
+        #expect(try nextLabels(cli) == [nil, nil])
+        let cached = try cli.run(["status", "--json", "--cached"])
+        let root = try #require(
+            try JSONSerialization.jsonObject(with: cached.stdout) as? [String: Any])
+        let all = ((root["next"] as? [String: Any])?["all"] as? [String: Any])
+        #expect(all?["label"] is NSNull || all?["label"] == nil)
+        #expect(try base.runTool("/bin/chmod", ["755", path]) == 0)
+        #expect(try nextLabels(cli).first == "pool-a")
+        #expect(try cli.run(["pick"]).status == 0)
+    }
+
     @Test func pickRefusesWhatTheRunnerRefusesBeforeItWritesALaunchFile() throws {
         try expectRefusedBeforeALaunchFile(
             first: ["pick"],

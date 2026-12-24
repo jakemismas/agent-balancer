@@ -95,6 +95,40 @@ extension TokenAccountsCLITests {
         try expectNoNewField(cli)
     }
 
+    /// The replacing token's own first check was rejected; the refresh that reads fine ends the
+    /// rejection, with or without `--force`.
+    @Test(arguments: [true, false])
+    func aRefreshThatReadsFineEndsTheRejectionOfTheReplacingTokensFirstCheck(forced: Bool) throws {
+        let cli = try setUp()
+        defer { cli.cleanup() }
+        try addLab(cli)
+        try loginLab(cli)
+        // The service rejects the old token, and then the token that replaces it.
+        try cli.fake("probe-for-lab.jsonl", try probeAnswer(cli, "auth_error.jsonl"))
+        #expect(try cli.run(["refresh", "--label", "lab", "--force"]).status == 1)
+        #expect(try cli.run(["status", "--json"]).status == 0)
+        // Times are kept in whole seconds, and a working probe in the second of a rejection does not
+        // end it, since an older probe that waited for a lock looks the same; a person's refresh
+        // comes later than this.
+        Thread.sleep(forTimeInterval: 1.2)
+        try cli.fake("setup-token.out", Canary.realShapeToken() + "\n")
+        #expect(try cli.run(["login", "lab"]).status == 1)
+        // The person looks at the state before the refresh the text names.
+        #expect(try cli.run(["status", "--json"]).status == 0)
+        _ = try cli.run(["doctor"])
+        _ = try cli.run(["pick", "--json", "--caller", "launcher"])
+        #expect(try recordedEntry(cli, "lab")?.probeError?.code == "login_rejected")
+        try cli.fake("probe-for-lab.jsonl", try probeText(cli, week: 450_000, five: 15_000))
+        Thread.sleep(forTimeInterval: 1.2)
+        let refresh = try cli.run(["refresh", "--label", "lab"] + (forced ? ["--force"] : []))
+        #expect(refresh.status == 0)
+        #expect(try cli.run(["status", "--cached", "--json"]).status == 0)
+        let entry = try recordedEntry(cli, "lab")
+        #expect(entry?.probeError?.code == nil)
+        #expect(labDurableRecord(cli) == nil)
+        try expectLabCompetesAgain(cli)
+    }
+
     @Test(arguments: ["refresh", "refresh saving no state", "pick", "check read ahead"])
     func aRejectionAProbeRecordsAfterTheNewTokensFirstCheckStillStands(how: String) throws {
         let cli = try setUp()

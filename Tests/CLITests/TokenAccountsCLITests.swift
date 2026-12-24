@@ -702,7 +702,7 @@ private final class Started: @unchecked Sendable {
         let list = try #require(try object(out)["candidates"] as? [[String: Any]])
         let lab = try #require(list.first { $0["label"] as? String == "lab" })
         #expect(lab["eligible"] as? Bool == false)
-        #expect(lab["reason"] as? String == "no token saved")
+        #expect(lab["reason"] as? String == Messages.tokenMissing("lab"))
     }
 
     @Test func removeNeverFollowsOrDeletesALinkPlantedAsTheTokenFile() throws {
@@ -2149,18 +2149,19 @@ private final class Started: @unchecked Sendable {
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
         var skipped = try lab()
         #expect(skipped["eligible"] as? Bool == false)
-        #expect(skipped["reason"] as? String == "no token saved")
+        #expect(skipped["reason"] as? String == Messages.tokenMissing("lab"))
         try FileManager.default.removeItem(at: file)
         skipped = try lab()
         #expect(skipped["eligible"] as? Bool == false)
-        #expect(skipped["reason"] as? String == "no token saved")
+        #expect(skipped["reason"] as? String == Messages.tokenMissing("lab"))
         for content in ["{}", "not json", "{\"env\":{}}"] {
             try content.write(to: file, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes(
                 [.posixPermissions: 0o600], ofItemAtPath: file.path)
             skipped = try lab()
             #expect(skipped["eligible"] as? Bool == false, "content: \(content)")
-            #expect(skipped["reason"] as? String == "no token saved", "content: \(content)")
+            #expect(
+                skipped["reason"] as? String == Messages.tokenMissing("lab"), "content: \(content)")
         }
         try FileManager.default.removeItem(at: file)
         try loginLab(cli)

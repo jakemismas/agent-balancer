@@ -1,6 +1,16 @@
 import Foundation
 
 extension Messages {
+    /// What `doctor` and `status` say of an unreadable `token-rejections.json`. With no token
+    /// account it keeps nothing out, and a refresh would not write it again.
+    public static func tokenRejectionsUnreadable(for config: Config) -> String {
+        guard !config.accounts.contains(where: { $0.kind == Kind.token }) else {
+            return tokenRejectionsUnreadable
+        }
+        return
+            "`\(tokenRejectionsPlace)` cannot be read. No account of yours is a token account, so it keeps nothing out of a pick. Move it out of `~/.agent-balancer`. If a newer version of the tool wrote it, moving it out drops that version's records."
+    }
+
     /// What `verify` and `doctor` say when the default folder has a `rules` folder and a linked
     /// folder account has none. Claude Code reads rules from the account's own folder only.
     public static func rulesNotShared(_ label: String) -> String {
@@ -151,11 +161,11 @@ extension Messages {
         "`\(place)` belongs to no account and may still hold a Codex sign-in, which this tool never opens or deletes. To sign it out, run `CODEX_HOME=\(place) codex logout` in Terminal, but only while that folder's `config.toml` holds `cli_auth_credentials_store = \"file\"`: without it, Codex may sign out a sign-in kept elsewhere. Or delete the folder yourself."
     }
 
-    /// What `doctor` says about a folder below `accounts/` that no account names. `remove` leaves
-    /// one on purpose, and so does a label changed by hand in config.json, so the line says that
+    /// What `doctor` says about a folder below `accounts/` that no account names. `remove` and
+    /// `uninstall` leave one on purpose, and so does a label changed by hand in config.json, so the line says that
     /// this is normal and names the way back for the second case.
     public static func doctorAccountsFolderWithoutAccount(_ place: String) -> String {
-        "`\(place)` belongs to no account. A folder is left like this by `agent-balancer remove`, on purpose, with its chats and login. If you changed an account's label in config.json, change it back: the folder is named for the label. Delete the folder yourself once you no longer need it."
+        "`\(place)` belongs to no account. `agent-balancer remove` and `agent-balancer uninstall` leave a folder like this on purpose, with its chats and login. If you changed an account's label in config.json, change it back: the folder is named for the label. Delete the folder yourself once you no longer need it."
     }
 
     /// What `doctor` says about a link, a file, another user's folder or an entry `lstat` cannot
@@ -214,6 +224,20 @@ extension Messages {
 
     /// The reason `next` names no account while the default folder's settings choose the sign-in.
     public static let keyInSettingsSkip = "settings carry an API key or key helper"
+
+    /// The warning of `status`, `init` and `verify` while the default folder's settings carry a
+    /// key, a key helper, an address or a credential name, which Claude Code reads before a sign-in.
+    public static let keyInSettings =
+        "The default folder's settings choose the sign-in or the address, so every account is skipped. Run `agent-balancer doctor` in Terminal to see which setting to remove."
+
+    /// What `doctor` says of those settings: the settings file and the names it holds, never a value.
+    public static func keyInSettingsFound(file: String, helper: Bool, names: [String]) -> String {
+        let found = (helper ? ["apiKeyHelper"] : []) + names.map(ProtectedEnv.displayName)
+        let shown = listed(found.map { "`" + $0 + "`" })
+        let each = found.count == 1 ? "it" : "each"
+        return
+            "`\(Display.safe(file, limit: 200))` sets \(shown), so every account is skipped. Remove \(each) from that file."
+    }
 
     /// The status banner while those settings skip every account; `doctor` names the setting.
     public static let keyInSettingsBanner =

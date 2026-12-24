@@ -862,7 +862,7 @@ extension FolderAccountsTests {
                 return .empty
             }
         }
-        #expect(text == "No folder account is labelled 'spare'." && reads == 1)
+        #expect(text == Messages.noAccountLabelled("spare") && reads == 1)
     }
 
     // MARK: A stop part way

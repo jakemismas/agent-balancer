@@ -443,6 +443,41 @@ extension ManageDetailViewTests {
         }
     }
 
+    /// A pool account the tool detected gets its 5-hour guard back with the main role, so its Role
+    /// row says so under Add main role, with the Terminal command that keeps it in picks without
+    /// the guard. A main account and an account with the limit show nothing.
+    @Test func aDetectedAccountsAddMainRoleSaysTheGuardComesBack() throws {
+        let line =
+            "The readings show no 5-hour limit. With the main role it gets its 5-hour guard back and is left out of picks until a reading shows a 5-hour window. To keep it in picks without the guard, run this in Terminal."
+        let detected =
+            #", "noLimitDetected": ["five_hour"], "noLimitDetectedSince": "2026-11-01T20:00:00Z""#
+        for role in [Role.pool, Role.main] {
+            for found in [true, false] {
+                let place = "\(role) \(found)"
+                let panel = try Self.panel(
+                    #""label": "lab", "role": "\#(role)", "kind": "token", "state": "ok""#
+                        + (found ? detected : ""))
+                let body = ManagePanelView(
+                    panel: panel, endsDate: .constant("2026-12-01"), actions: ManageActions(),
+                    removeEnabled: true
+                ).body
+                let shown = ViewTree.all(CommandField.self, in: body).filter {
+                    $0.command.contains("no-limit")
+                }
+                let order = Self.sequence(in: body)
+                guard role == Role.pool, found else {
+                    #expect(shown.isEmpty && !order.contains(line), "\(place)")
+                    continue
+                }
+                try #require(shown.count == 1, "\(place)")
+                #expect(shown[0].command == "agent-balancer config set lab no-limit five_hour")
+                let said = try #require(order.firstIndex(of: line), "\(place)")
+                let email = try #require(order.firstIndex(of: "Email"), "\(place)")
+                #expect(said < email)
+            }
+        }
+    }
+
     /// A pool account that the tool detected shows Detected in its No 5-hour limit row, the row
     /// of the setting shows On, and neither has a button.
     @Test func theNoLimitRowSaysDetectedAndHasNoButton() throws {

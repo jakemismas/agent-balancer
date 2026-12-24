@@ -21,13 +21,24 @@ extension Messages {
 }
 
 extension Messages {
-    /// What the row of an account says when another account has the same email. Both are left out
-    /// of every pick, so the text names the other label and the two ways to end it.
+    /// What the row of an account says when another account that is not a main account has the same
+    /// email. Both are left out of every pick, so the text names the other label and the two ways to end it.
     public static func duplicateEmail(_ label: String, other: String) -> String {
         let safe = Display.safe(label, limit: 32)
         let otherSafe = Display.safe(other, limit: 32)
         return
             "'\(otherSafe)' has the same email as '\(safe)', so both are left out of every pick. Run `agent-balancer remove \(otherSafe)` to keep '\(safe)', or `agent-balancer config set \(safe) email <address>` to give it its own."
+    }
+}
+
+extension Messages {
+    /// What `doctor` and the status row say of an account that shares its email with a main account: the main account
+    /// stays in every pick, this one does not.
+    public static func duplicateEmailMainStays(_ label: String, main: String) -> String {
+        let safe = Display.safe(label, limit: 32)
+        let mainSafe = Display.safe(main, limit: 32)
+        return
+            "'\(mainSafe)' is a main account with the same email as '\(safe)', so '\(safe)' is left out of every pick. Run `agent-balancer remove \(safe)`, or `agent-balancer config set \(safe) email <address>` to give it its own."
     }
 }
 

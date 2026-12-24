@@ -55,7 +55,7 @@ import Testing
     }
 
     func time(days: Double) -> String {
-        Picker.shortTime(Self.now.addingTimeInterval(days * 86_400))
+        Picker.shortTime(Self.now.addingTimeInterval(days * 86_400), now: Self.now)
     }
 
     // MARK: The pick

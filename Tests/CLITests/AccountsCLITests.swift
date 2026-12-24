@@ -595,6 +595,20 @@ private let refusal = "Run this in your own terminal, outside a Claude Code sess
         #expect(withEmails.contains("plan: max_20x"))
     }
 
+    /// The four settings that print first carry their default too, as the guide says.
+    @Test func configShowGivesTheFirstFourSettingsTheirDefault() throws {
+        let h = try ready()
+        defer { h.cleanup() }
+        let shown = text(try h.run(["config", "show"]).stdout)
+        for name in [
+            "schemaVersion", "sharedSource", "probe.safeMode", "refresh.backgroundMinutes",
+        ] {
+            let line = shown.split(separator: "\n").first { $0.hasPrefix("\(name): ") }
+            #expect(line?.contains(" (default ") == true, "\(name): \(line ?? "missing")")
+        }
+        #expect(shown.contains("refresh.backgroundMinutes: 60 (default 60)\n"), "\(shown)")
+    }
+
     /// Every saved setting has a line, with its default, so the file need not be read by hand.
     @Test func configShowListsEverySavedSettingWithItsDefault() throws {
         let h = try ready()

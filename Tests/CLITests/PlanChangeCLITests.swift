@@ -7,6 +7,7 @@ import Testing
 /// against the fake `claude`.
 @Suite struct PlanChangeCLITests {
     static let accept = ["config", "set", "main", "plan", "max_5x"]
+    static let readAgain = "Run `agent-balancer refresh` to read the account again."
 
     /// A home with a `login` account `main` that expects max_20x, whose last check saw max_5x.
     func setUp(checked: Bool = true, _ change: (inout Account) -> Void = { _ in }) throws -> CLIHome
@@ -64,7 +65,7 @@ import Testing
 
         let out = try cli.run(Self.accept)
         #expect(out.status == 0, "\(text(out.stderr))")
-        #expect(text(out.stdout) == "Updated plan for 'main'.\n")
+        #expect(text(out.stdout) == "Updated plan for 'main'.\n\(Self.readAgain)\n")
         #expect(text(out.stderr).isEmpty)
         var expected = before
         expected.expectedPlanTier = "max_5x"
@@ -102,7 +103,7 @@ import Testing
         // A caller with no terminal asks for it after the person confirmed the list.
         let done = try app.run(cli, Self.accept)
         #expect(done.status == 0, "\(text(done.stderr))")
-        #expect(text(done.stdout) == "Updated plan for 'main'.\n")
+        #expect(text(done.stdout) == "Updated plan for 'main'.\n\(Self.readAgain)\n")
         #expect(try SignInState.saved(cli, "main").expectedPlanTier == "max_5x")
     }
 
@@ -174,7 +175,7 @@ import Testing
         #expect(out.status == 0)
         #expect(
             text(out.stdout)
-                == "Updated plan for 'main'.\nError plan_changed: \(Messages.planChanged)\n"
+                == "Updated plan for 'main'.\n\(Self.readAgain)\nError plan_changed: \(Messages.planChanged)\n"
         )
         #expect(try SignInState.saved(cli, "main").expectedPlanTier == "max_5x")
         #expect(try SignInState.code(cli, "main") == "plan_changed")
@@ -251,7 +252,7 @@ import Testing
             #expect(try SignInState.code(cli, "main") == "plan_changed", "\(plan)")
             let out = try cli.run(["config", "set", "main", "plan", "none"])
             #expect(out.status == 0, "\(plan) \(text(out.stderr))")
-            #expect(text(out.stdout) == "Updated plan for 'main'.\n", "\(plan)")
+            #expect(text(out.stdout) == "Updated plan for 'main'.\n\(Self.readAgain)\n", "\(plan)")
             #expect(try SignInState.saved(cli, "main").expectedPlanTier == nil, "\(plan)")
             #expect(try SignInState.code(cli, "main") == nil, "\(plan)")
             #expect(try cli.run(["pick", "--json", "--dry-run"]).status == 0, "\(plan)")
@@ -512,6 +513,28 @@ import Testing
                 "\nno-limit is still none for 'main'. If the new plan has no 5-hour limit, run `agent-balancer config set main no-limit auto` to let the tool decide from the readings.\n"
             ))
         #expect(try SignInState.saved(cli, "main").detectNoLimit == false)
+    }
+
+    @Test func aMainAccountIsNotPromisedADecisionByTheTool() throws {
+        for (change, name) in [
+            ({ (a: inout Account) in a.noLimit = ["five_hour"] }, "set"),
+            ({ (a: inout Account) in a.detectNoLimit = false }, "none"),
+        ] as [((inout Account) -> Void, String)] {
+            let cli = try setUp {
+                $0.role = Role.main
+                change(&$0)
+            }
+            defer { cli.cleanup() }
+            let out = try cli.run(Self.accept)
+            #expect(out.status == 0, "\(name)")
+            let shown = text(out.stdout)
+            #expect(!shown.contains("let the tool decide"), "\(name)")
+            let guardLine =
+                name == "set"
+                ? "A main account with this setting has no 5-hour guard.\n"
+                : "A main account keeps its 5-hour guard.\n"
+            #expect(shown.hasSuffix(guardLine), "\(name)")
+        }
     }
 
     /// The accepted path, held to the leak matrix's own rule. The new plan is a planted name, and

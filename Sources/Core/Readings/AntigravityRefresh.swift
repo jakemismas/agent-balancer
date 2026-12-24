@@ -33,6 +33,9 @@ public struct AntigravityRefresh: Equatable, Sendable {
             return "read (" + groups.joined(separator: "; ") + ")"
         case .unavailable(.noTestedVersion, _):
             return Messages.antigravityWaits
+        case .unavailable(.vendorChanged(field: "folder"), let note?)
+        where note == Messages.refreshNotChecked:
+            return note
         case .unavailable(.vendorChanged(field: "files"), let note?)
         where note.hasPrefix("Could not write "):
             // The reply was fine; the write failed, and its text says why.
@@ -89,6 +92,9 @@ public struct AntigravityReader: Sendable {
     private let runner: AgyRunner
     private let provider = AntigravityProvider()
     private let writer: NoFollowWriter
+    /// Whether setup had run when this reader was made. Once an uninstall took it, no check starts
+    /// and none saves what it found.
+    private let wasSetUp: Bool
 
     /// Throws while Antigravity is off, so no reader exists then and `agy` cannot start.
     public init(context: ToolContext, config: Config, store: ReadingStore? = nil) throws {
@@ -109,6 +115,7 @@ public struct AntigravityReader: Sendable {
         self.window = window
         self.runner = AgyRunner(context: context, candidates: candidates)
         self.writer = NoFollowWriter(root: context.dataRoot)
+        self.wasSetUp = ConfigStore(context: context).isSetUp
     }
 
     /// The window a read keeps to: the engine table's, nil until a reply from a real account is
@@ -138,7 +145,6 @@ public struct AntigravityReader: Sendable {
         guard account.resolvedEngine == Engine.antigravity else {
             return result(.unavailable(.vendorChanged(field: "engine"), note: nil))
         }
-        let hadFolder = FileManager.default.fileExists(atPath: context.dataRoot.path)
         let plan = NoFollowWriter.Plan(
             step: "check",
             targets: [
@@ -154,7 +160,14 @@ public struct AntigravityReader: Sendable {
                 // The wait ends with the command's children; past that end the read is a timeout.
                 let wait = ChildDeadline.allowed(Self.lockWaitSeconds)
                 beforeLock()
-                guard wait > 0, Refresher.dataFolderHolds(hadFolder: hadFolder, context: context),
+                // The lock makes its folder when it is missing, so an uninstall that removed the
+                // setup meanwhile must stop the check first.
+                guard Refresher.setupHolds(wasSetUp: wasSetUp, context: context) else {
+                    return result(
+                        .unavailable(
+                            .vendorChanged(field: "folder"), note: Messages.refreshNotChecked))
+                }
+                guard wait > 0,
                     let lock = try writer.acquireLock(
                         folders: Layout.locksFolders, name: Layout.lockName(account.label),
                         wait: wait)
@@ -211,7 +224,8 @@ public struct AntigravityReader: Sendable {
         }
         switch outcome {
         case .failure(let error):
-            return try fail(account, .notInstalled, note: Display.safe(error.message, limit: 400))
+            return try fail(
+                account, .notInstalled, note: Display.safe(error.message, limit: 400))
         case .success(.refused(let reason)):
             return try fail(account, reason, note: nil)
         case .success(.answered(let version, let output)):
@@ -219,6 +233,9 @@ public struct AntigravityReader: Sendable {
             case .unavailable(let reason):
                 return try fail(account, reason, note: nil)
             case .reading(var reading):
+                guard Refresher.maySave(account, wasSetUp: wasSetUp, context: context) else {
+                    return Self.goneMeanwhile
+                }
                 reading.vendorVersion = version
                 try store.saveFromReader(reading, label: account.label)
                 return .read(reading)
@@ -226,9 +243,17 @@ public struct AntigravityReader: Sendable {
         }
     }
 
-    private func fail(_ account: Account, _ reason: Unavailable, note: String?) throws
-        -> AntigravityStatus
-    {
+    /// What a read says when the setup or the account went while the program ran: a save
+    /// would bring it back.
+    private static let goneMeanwhile = AntigravityStatus.unavailable(
+        .vendorChanged(field: "folder"), note: Messages.refreshNotChecked)
+
+    private func fail(
+        _ account: Account, _ reason: Unavailable, note: String?
+    ) throws -> AntigravityStatus {
+        guard Refresher.maySave(account, wasSetUp: wasSetUp, context: context) else {
+            return Self.goneMeanwhile
+        }
         try store.delete(label: account.label)
         return .unavailable(reason, note: note)
     }

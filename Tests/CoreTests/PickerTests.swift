@@ -515,6 +515,40 @@ import Testing
                 == "Limited until \(Picker.shortTime(Self.now.addingTimeInterval(2.5 * 3_600))).")
     }
 
+    @Test func aResetSevenDaysAwayReadsAsADateAndOneThisWeekKeepsItsWeekday() {
+        let week = Self.now.addingTimeInterval(7 * 86_400)
+        let date = TimeFormat.string(week, "MMM d", in: LocalTime.zone)
+        let limited = decide([
+            PickInput(account: pool("a"), reading: reading(week: 97, resetDays: 7))
+        ])
+        #expect(reason(limited, "a") == "Limited until \(date).")
+        #expect(limited.reason.contains("Limited until \(date)."))
+        let soon = decide([PickInput(account: pool("a"), reading: reading(week: 97, resetDays: 3))])
+        #expect(
+            reason(soon, "a")
+                == "Limited until \(Picker.shortTime(Self.now.addingTimeInterval(3 * 86_400))).")
+        let open = decide([PickInput(account: pool("a"), reading: reading(week: 10, resetDays: 7))])
+        #expect(open.reason.contains("resets \(date)") || open.reason.contains("Resets \(date)"))
+    }
+
+    @Test func aPickThatCheckedNothingForWantOfFiveHourUsageNamesTheStep() {
+        let why = "the reply had no 5-hour usage"
+        let old = reading(week: 10, readAge: 1_200)
+        let d = decide([PickInput(account: pool("a"), reading: old, checkFailure: why)])
+        #expect(d.unchecked)
+        #expect(d.reason.contains("`agent-balancer status`"))
+        let other = decide([
+            PickInput(account: pool("a"), reading: old, checkFailure: "no answer from the service")
+        ])
+        #expect(!other.reason.contains("agent-balancer status"))
+        let ended = decide([
+            PickInput(account: pool("a"), reading: old, checkFailure: why),
+            PickInput(account: pool("b"), reading: old, checkFailure: "Account ended."),
+        ])
+        #expect(!ended.reason.contains(".."))
+        #expect(ended.reason.contains("`agent-balancer status`"))
+    }
+
     @Test func aReasonNamesTheOpenPicksThatRaisedTheUse() {
         let one = decide(
             [PickInput(account: main(), reading: reading(week: 41, resetDays: 7))],

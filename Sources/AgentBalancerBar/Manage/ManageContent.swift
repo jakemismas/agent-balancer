@@ -434,7 +434,10 @@ struct ManagePanelView: View {
                 }
             }
             if let command = panel.clearMainCommand { inTerminal(Self.clearMainLine, command) }
-            if let command = panel.noGuardCommand { inTerminal(Self.noGuardLine, command) }
+            if let command = panel.noGuardCommand {
+                inTerminal(
+                    panel.noGuardDetected ? Self.detectedGuardLine : Self.noGuardLine, command)
+            }
             if let reserve = panel.reserve { detailRow(reserve) }
             detailRow(panel.account.email) {
                 if let tip = panel.emailTip { TipMark(text: tip, palette: palette) }
@@ -464,6 +467,11 @@ struct ManagePanelView: View {
     /// that setting takes a main account's guard off.
     static let noGuardLine =
         "While No 5-hour limit is on, the main role has no guard for 5-hour use the tool cannot read. To put the guard back, run this in Terminal."
+
+    /// The line under Add main role while the tool has detected that the plan has no five-hour
+    /// limit: the main role brings the guard back, which leaves the account out of picks.
+    static let detectedGuardLine =
+        "The readings show no 5-hour limit. With the main role it gets its 5-hour guard back and is left out of picks until a reading shows a 5-hour window. To keep it in picks without the guard, run this in Terminal."
 
     /// What only Terminal does to the Role row: a line under it and the command with Copy.
     private func inTerminal(_ line: String, _ command: String) -> some View {

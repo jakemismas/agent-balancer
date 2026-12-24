@@ -40,12 +40,14 @@ import Testing
     /// reset or read time leaves it out.
     static func codex(
         _ label: String, used: Double = 34, resetsIn: TimeInterval? = 3 * 86_400,
-        readBefore: TimeInterval? = 600, allowed: String = "true", unavailable: String = "null"
+        readBefore: TimeInterval? = 600, allowed: String = "true", unavailable: String = "null",
+        limited: String? = nil
     ) -> String {
+        let limit = limited.map { #""limited": \#($0), "# } ?? ""
         let read = dated("readAt", readBefore.map { written.addingTimeInterval(-$0) })
         let reset = dated("resetsAt", resetsIn.map { now.addingTimeInterval($0) })
         return """
-            { "label": "\(label)", "kind": "login", "signIn": "ok",
+            { "label": "\(label)", "kind": "login", "signIn": "ok", \(limit)
               "windows": [
                 { "name": "five_hour", "usedPercent": 12.0, "resetsAt": "\(stamp(now.addingTimeInterval(3_600)))", \(read)"source": "app_server" },
                 { "name": "seven_day", "usedPercent": \(used), \(reset)\(read)"source": "app_server" } ],
@@ -212,6 +214,53 @@ import Testing
     }
 
     // MARK: Expiring soon
+
+    @Test func aLimitedCodexAccountIsNotNamedAsExpiringAndItsRowSaysLimited() throws {
+        let soon = 5 * 3_600.0
+        let until = Self.now.addingTimeInterval(2 * 3_600)
+        let limited = #"{ "window": "fiveHour", "resetsAt": "\#(Self.stamp(until))" }"#
+        let row = Self.codex("cx", used: 60, resetsIn: soon, limited: limited)
+        let a = try #require(Self.screen(Self.status([Self.claude("main")], codex: [row])))
+        #expect(a.expiring.isEmpty)
+        let shown = try #require(Self.section(a, Engine.codex)?.rows.first)
+        let words = "Limited until " + MenuFormat.when(until, now: Self.now) + "."
+        #expect(shown.notes == [RowNote(text: words, style: .limit)])
+        guard case .meters = shown.body else {
+            Issue.record("the limited row lost its meters")
+            return
+        }
+        // Without a reset time the note has no time, and a value that is not an object is ignored.
+        let open = Self.codex("cx", used: 60, resetsIn: soon, limited: #"{ "window": "sevenDay" }"#)
+        let b = try #require(Self.screen(Self.status([Self.claude("main")], codex: [open])))
+        #expect(Self.section(b, Engine.codex)?.rows.first?.notes.map(\.text) == ["Limited."])
+        // A limit whose reset has passed since the file was written is over.
+        let over =
+            #"{ "window": "fiveHour", "resetsAt": "\#(Self.stamp(Self.now.addingTimeInterval(-60)))" }"#
+        let past = Self.codex("cx", used: 60, resetsIn: soon, limited: over)
+        let d = try #require(Self.screen(Self.status([Self.claude("main")], codex: [past])))
+        #expect(Self.named(d.expiring) == ["Codex cx"])
+        #expect(Self.section(d, Engine.codex)?.rows.first?.notes.isEmpty == true)
+        for bad in ["7", #""x""#, "[]", #"{ "window": 3 }"#] {
+            let odd = Self.codex("cx", used: 60, resetsIn: soon, limited: bad)
+            let c = try #require(Self.screen(Self.status([Self.claude("main")], codex: [odd])))
+            #expect(Self.named(c.expiring) == ["Codex cx"], "\(bad)")
+        }
+    }
+
+    @Test func theRowOfAnEndedCodexAccountSaysSoAndNamesNoRefresh() throws {
+        let ended = Self.unavailable("account_ended", "agent-balancer config set cx ends none")
+        let a = try #require(
+            Self.screen(
+                Self.status([Self.claude("main")], codex: [Self.codex("cx", unavailable: ended)])))
+        let row = try #require(Self.section(a, Engine.codex)?.rows.first)
+        guard case .error(let error) = row.body else {
+            Issue.record("no error body")
+            return
+        }
+        #expect(error.title == "Account ended")
+        #expect(error.text == "The end date of this account has passed.")
+        #expect(error.steps.steps.isEmpty && error.steps.command == nil)
+    }
 
     @Test func expiringSoonNamesAtMostTwoAccountsSoonestResetFirstInTheirOwnTerms() throws {
         let claude = [

@@ -347,6 +347,21 @@ public struct SnapshotUnavailable: Decodable, Equatable, Sendable {
     }
 }
 
+/// The `limited` key of an engine account: the window at the limit and when it resets. A value of
+/// another shape reads as missing.
+public struct EngineLimitedSnapshot: Decodable, Equatable, Sendable {
+    public var window: String
+    public var resetsAt: Date?
+
+    private enum CodingKeys: String, CodingKey { case window, resetsAt }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        window = try c.decode(String.self, forKey: .window)
+        resetsAt = (try? c.decodeIfPresent(Date.self, forKey: .resetsAt)) ?? nil
+    }
+}
+
 /// One account of an engine other than Claude (`engines.<engine>.accounts[]`). Only the fields the
 /// menu shows are read; a malformed one reads as missing, so the rest of the row loads.
 public struct EngineAccountSnapshot: Decodable, Equatable, Sendable {
@@ -354,11 +369,13 @@ public struct EngineAccountSnapshot: Decodable, Equatable, Sendable {
     public var windows: [SnapshotStoredWindow]
     public var allowed: Bool?
     public var unavailable: SnapshotUnavailable?
+    /// Set while a window is at the limit the pick leaves the account out at.
+    public var limited: EngineLimitedSnapshot?
     /// The model group whose windows `windows` holds, for an engine that reports per group.
     public var modelGroup: String?
 
     private enum CodingKeys: String, CodingKey {
-        case label, windows, allowed, unavailable, modelGroup
+        case label, windows, allowed, unavailable, limited, modelGroup
     }
 
     public init(from decoder: Decoder) throws {
@@ -370,7 +387,14 @@ public struct EngineAccountSnapshot: Decodable, Equatable, Sendable {
         allowed = (try? c.decodeIfPresent(Bool.self, forKey: .allowed)) ?? nil
         unavailable =
             (try? c.decodeIfPresent(SnapshotUnavailable.self, forKey: .unavailable)) ?? nil
+        limited = (try? c.decodeIfPresent(EngineLimitedSnapshot.self, forKey: .limited)) ?? nil
         modelGroup = (try? c.decodeIfPresent(String.self, forKey: .modelGroup)) ?? nil
+    }
+
+    /// Whether the status marks the account limited at `now`: a limit whose reset has passed is over.
+    public func isLimited(now: Date) -> Bool {
+        guard let limited else { return false }
+        return limited.resetsAt.map { $0 > now } ?? true
     }
 
     /// The stored window of this name, or nil.

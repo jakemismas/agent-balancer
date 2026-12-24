@@ -14,11 +14,13 @@ struct SignInCheckCommand: ParsableCommand {
         let started = Date()
         let context = try ToolContext.current()
         let config = try ConfigStore(context: context).loadRequired()
+        let wasSetUp = ConfigStore(context: context).isSetUp
         // The menu ends this command with the terminate signal; its children end first.
         TerminateGate.shared.install()
         var observations = StatusObservations()
         var failures: [String: String] = [:]
         var signedOut: Set<String> = []
+        var otherAccount: Set<String> = []
         let runner = ProviderSeam.make(context: context).runner
         // The checks share one end, earlier than the menu's, so the rebuild below still runs.
         let end = CommandDeadline.end(
@@ -45,12 +47,18 @@ struct SignInCheckCommand: ParsableCommand {
                     failures[account.label] = why
                 } else if SignInCheckReport.signedOut(observation) {
                     signedOut.insert(account.label)
+                } else if SignInCheckReport.otherAccount(observation) {
+                    otherAccount.insert(account.label)
                 }
             }
         }
-        guard let document = try StatusBuilder.rebuild(context: context, observations: observations)
+        // A folder that an uninstall took while the checks ran is not made again for a status.
+        guard
+            let document = try StatusBuilder.rebuild(
+                context: context, observations: observations, wasSetUp: wasSetUp)
         else { throw ToolError("status busy: another command is updating the status. Try again.") }
-        Self.printLines(document, failures: failures, signedOut: signedOut)
+        Self.printLines(
+            document, failures: failures, signedOut: signedOut, otherAccount: otherAccount)
         let code = SignInCheckReport.exitCode(failedCount: failures.count)
         if code != 0 { throw ExitCode(code) }
     }
@@ -59,7 +67,7 @@ struct SignInCheckCommand: ParsableCommand {
     /// named as an earlier check's result, never as a fresh one.
     static func printLines(
         _ document: StatusDocument, failures: [String: String] = [:],
-        signedOut: Set<String> = []
+        signedOut: Set<String> = [], otherAccount: Set<String> = []
     ) {
         if document.accounts.isEmpty { print("No accounts are set up.") }
         for a in document.accounts {
@@ -72,6 +80,17 @@ struct SignInCheckCommand: ParsableCommand {
                     stored.map { " Not checked now. Stored from an earlier check: \($0)." }
                     ?? " Not checked now. No earlier sign-in end is stored."
                 print(line)
+                continue
+            }
+            // An ended account is not signed in again, so no line advises it.
+            if a.state == "ended" {
+                print("\(name): account ended")
+                continue
+            }
+            if otherAccount.contains(a.label) {
+                print(
+                    "\(name): another account is signed in here."
+                        + (stored == nil ? "" : " The stored end is from an earlier sign-in."))
                 continue
             }
             if signedOut.contains(a.label) {

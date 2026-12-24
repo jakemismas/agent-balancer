@@ -6,10 +6,7 @@
       "email" : "same@example.com",
       "endingSoon" : false,
       "endsAt" : null,
-      "error" : {
-        "code" : "duplicate_login",
-        "text" : "'pool-a' has the same email as 'main', so both are left out of every pick. Run `agent-balancer remove pool-a` to keep 'main', or `agent-balancer config set main email <address>` to give it its own."
-      },
+      "error" : null,
       "fable" : {
         "guaranteedLeftPercentOfCap" : null,
         "possibleLeftPercentOfCap" : null,
@@ -34,12 +31,17 @@
       "loginExpiresSource" : null,
       "planTier" : null,
       "readingsAge" : null,
-      "reserve" : null,
-      "role" : "pool",
+      "reserve" : {
+        "daysLeft" : null,
+        "launchAllowed" : false,
+        "linePercent" : 50,
+        "marginPercent" : 5
+      },
+      "role" : "main",
       "sessionsShared" : null,
       "signIn" : null,
-      "state" : "error",
-      "stateSince" : "2026-11-09T21:10:00Z",
+      "state" : "ok",
+      "stateSince" : null,
       "warnings" : [
 
       ],
@@ -61,7 +63,7 @@
       "endsAt" : null,
       "error" : {
         "code" : "duplicate_login",
-        "text" : "'main' has the same email as 'pool-a', so both are left out of every pick. Run `agent-balancer remove main` to keep 'pool-a', or `agent-balancer config set pool-a email <address>` to give it its own."
+        "text" : "'main' is a main account with the same email as 'pool-a', so 'pool-a' is left out of every pick. Run `agent-balancer remove pool-a`, or `agent-balancer config set pool-a email <address>` to give it its own."
       },
       "fable" : {
         "guaranteedLeftPercentOfCap" : null,
@@ -119,11 +121,11 @@
   "next" : {
     "all" : {
       "label" : null,
-      "reason" : "No account has room. main: 'pool-a' has the same email as 'main', so both are left out of every pick. Run `agent-balancer remove pool-a` to keep 'main', or `agent-balancer config set main email <address>` to give it its own. pool-a: 'main' has the same email as 'pool-a', so both are left out of every pick. Run `agent-balancer remove main` to keep 'pool-a', or `agent-balancer config set pool-a email <address>` to give it its own."
+      "reason" : "No account has room. main: no weekly reading. pool-a: 'main' is a main account with the same email as 'pool-a', so 'pool-a' is left out of every pick. Run `agent-balancer remove pool-a`, or `agent-balancer config set pool-a email <address>` to give it its own."
     },
     "fable" : {
       "label" : null,
-      "reason" : "No account has room. main: 'pool-a' has the same email as 'main', so both are left out of every pick. Run `agent-balancer remove pool-a` to keep 'main', or `agent-balancer config set main email <address>` to give it its own. pool-a: 'main' has the same email as 'pool-a', so both are left out of every pick. Run `agent-balancer remove main` to keep 'pool-a', or `agent-balancer config set pool-a email <address>` to give it its own."
+      "reason" : "No account has room. main: no weekly reading. pool-a: 'main' is a main account with the same email as 'pool-a', so 'pool-a' is left out of every pick. Run `agent-balancer remove pool-a`, or `agent-balancer config set pool-a email <address>` to give it its own."
     }
   },
   "schemaVersion" : 1,

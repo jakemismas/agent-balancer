@@ -181,7 +181,7 @@ public enum Picker {
             }
             let unchecked = !refusedForUse && inputs.contains { $0.checkFailure != nil }
             let head = unchecked ? noneChecked : "No account has room."
-            let reason: String
+            var reason: String
             if !detail.isEmpty {
                 reason = head + " " + detail
             } else if config.hasOtherEngine || otherEngines {
@@ -189,14 +189,17 @@ public enum Picker {
             } else {
                 reason = noAccountConfigured
             }
+            if unchecked, inputs.contains(where: { $0.checkFailure == Messages.noFiveHourWhy }) {
+                reason += (reason.hasSuffix(".") ? " " : ". ") + Messages.noFiveHourStep
+            }
             return PickDecision(
                 chosen: nil, reason: Display.safe(reason, limit: reasonLimit),
                 candidates: candidates, unchecked: unchecked)
         }
         let head =
             best.expiryFromReset
-            ? "Soonest weekly reset: resets \(shortTime(best.weeklyReset))."
-            : "Soonest expiry: ends \(shortTime(best.expiry))."
+            ? "Soonest weekly reset: resets \(shortTime(best.weeklyReset, now: now))."
+            : "Soonest expiry: ends \(shortTime(best.expiry, now: now))."
         var reason = best.fableNote.map { head + " " + $0 } ?? head
         if !best.fiveHourKnown {
             reason += " " + fiveHourUnknown
@@ -250,7 +253,7 @@ public enum Picker {
             {
                 until = fiveReset
             }
-            return .no("Limited until \(shortTime(until)).")
+            return .no("Limited until \(shortTime(until, now: now)).")
         }
         // A plan set or detected as having no 5-hour limit has no window to read; one in the
         // reading counts. A main account is never lifted by a detection.
@@ -258,7 +261,7 @@ public enum Picker {
             five != nil || account.noLimit?.contains(WindowName.fiveHour) == true
             || (!isMain && input.noLimitDetected != nil)
         if let five, five.usedPercent >= limitedAt {
-            return .no("Limited until \(shortTime(five.resetsAt)).")
+            return .no("Limited until \(shortTime(five.resetsAt, now: now)).")
         }
 
         let bump = Double(leases * picker.expectedRunPercent)
@@ -361,7 +364,8 @@ public enum Picker {
             Eligible(
                 index: index, expiry: expiry, expiryFromReset: fromReset,
                 weeklyReset: weekly.resetsAt, room: room,
-                reason: "Resets \(shortTime(weekly.resetsAt))." + note, fableNote: fableNote,
+                reason: "Resets \(shortTime(weekly.resetsAt, now: now))." + note,
+                fableNote: fableNote,
                 fiveHourKnown: fiveHourKnown))
     }
 
@@ -402,7 +406,7 @@ public enum Picker {
             }
             let left = 100 - fableUsed
             if fableUsed >= Double(config.picker.limitedAtPercent) {
-                return .no("Fable limited until \(shortTime(f.resetsAt)).")
+                return .no("Fable limited until \(shortTime(f.resetsAt, now: now)).")
             }
             if left < Double(settings.minRoomPercentOfCap) {
                 return .no(
@@ -480,8 +484,10 @@ public enum Picker {
         return calendar.startOfDay(for: last.addingTimeInterval(86_400))
     }
 
-    static func shortTime(_ date: Date?) -> String {
+    /// A time as a pick words it. With `now`, a moment seven days on reads as its date, as the
+    /// status and the menu word it, since the weekday alone would read as today.
+    static func shortTime(_ date: Date?, now: Date? = nil) -> String {
         guard let date else { return "an unknown time" }
-        return TimeFormat.weekdayClock(date, in: LocalTime.zone)
+        return MenuFormat.when(date, now: now)
     }
 }

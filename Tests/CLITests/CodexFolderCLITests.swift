@@ -864,6 +864,53 @@ import Testing
 
     // MARK: Claude Code's folder commands leave it alone
 
+    @Test func runOfAnEndedClaudeAccountNamesTheCommandThatClearsTheDate() throws {
+        let cli = try setUp(claude: true)
+        defer { cli.cleanup() }
+        let context = ToolContext(home: cli.home, ambient: [:])
+        var config = try ConfigStore(context: context).loadRequired()
+        let index = try #require(config.accounts.firstIndex { $0.label == "main" })
+        config.accounts[index].endsAt = "2020-01-01"
+        try ConfigStore(context: context).save(config)
+        let out = try cli.run(["run", "main"])
+        #expect(out.status == 1, "\(text(out.stderr))")
+        #expect(
+            text(out.stderr).contains(
+                "account ended. Run `agent-balancer config set main ends none`"),
+            "\(text(out.stderr))")
+    }
+
+    /// A pick counts the value for an account of every engine, so `config show` names it.
+    @Test func noLimitThatAPersonSetOnACodexAccountShowsUntilItIsCleared() throws {
+        let cli = try setUp(claude: true)
+        defer { cli.cleanup() }
+        #expect(try cli.run(["add", "cx", "--engine", "codex"]).status == 0)
+        func shown() throws -> [String] {
+            let lines = text(try cli.run(["config", "show"]).stdout).components(separatedBy: "\n")
+            let start = try #require(lines.firstIndex { $0.contains("cx") })
+            return lines[start...].filter { $0.contains("no-limit:") }
+        }
+        #expect(try shown() == [])
+        #expect(try cli.run(["config", "set", "cx", "no-limit", "five_hour"]).status == 0)
+        #expect(try shown() == ["  no-limit: five_hour (set by you)"])
+        #expect(try cli.run(["config", "set", "cx", "no-limit", "auto"]).status == 0)
+        #expect(try shown() == [])
+    }
+
+    @Test func linkNamesTheKindOfAnAccountThatIsNotAClaudeFolderAccount() throws {
+        let cli = try setUp(claude: true)
+        defer { cli.cleanup() }
+        #expect(try cli.run(["add", "cx", "--engine", "codex"]).status == 0)
+        for (label, kind) in [("main", "login"), ("cx", "Codex")] {
+            let out = try cli.runOnTerminal(["link", label], typing: "\(label)\n")
+            #expect(out.status == 1, "\(label)")
+            #expect(
+                text(out.stdout + out.stderr).contains(
+                    "'\(label)' is a \(kind) account. This command is for a Claude Code folder account only."
+                ), "\(label): \(text(out.stdout + out.stderr))")
+        }
+    }
+
     @Test func linkVerifyUnlinkAndConfigEmailNeverTreatItAsAClaudeFolder() throws {
         let cli = try setUp(claude: true)
         defer { cli.cleanup() }

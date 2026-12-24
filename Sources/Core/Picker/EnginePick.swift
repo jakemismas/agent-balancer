@@ -129,7 +129,7 @@ public enum EnginePick {
         }
         // The vendor says ordinary use is closed, so the account counts as limited.
         if reading.allowed == false {
-            return "Limited until \(Picker.shortTime(reading.sevenDay?.resetsAt))."
+            return "Limited until \(Picker.shortTime(reading.sevenDay?.resetsAt, now: now))."
         }
         return nil
     }

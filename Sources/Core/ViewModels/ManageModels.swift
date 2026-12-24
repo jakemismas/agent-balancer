@@ -213,8 +213,13 @@ public struct ManagePanel: Equatable, Sendable {
     /// Add main role, on a pool account only.
     public var addMainRole: AddMainRoleControl? = nil
     /// On a pool account set as having no five-hour limit, the Terminal command that takes the
-    /// setting off, shown under Add main role: a main account would have no five-hour guard.
+    /// setting off, shown under Add main role: a main account would have no five-hour guard. On a
+    /// detected one, the command that sets the limit away for good, since the main role would
+    /// leave it out of picks.
     public var noGuardCommand: String? = nil
+    /// Whether `noGuardCommand` is for an account the tool detected, whose guard comes back by
+    /// itself with the main role, and not for one a person set.
+    public var noGuardDetected = false
     /// On a main account, the Terminal command that takes its main role off, which the window
     /// shows with a Copy button and never runs.
     public var clearMainCommand: String? = nil

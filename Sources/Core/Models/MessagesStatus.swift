@@ -1,6 +1,14 @@
 import Foundation
 
 extension Messages {
+    /// What `run` says of an account whose end date has passed: the words of a pick, then the
+    /// command that `status` gives to clear the date.
+    static func accountEndedRun(_ account: Account) -> String {
+        "account ended. Run `\(EngineStatus.endedCommand(account))` to use it again."
+    }
+}
+
+extension Messages {
     /// What `refresh` says when the status or its record of changes could not be written. The
     /// cause names the file and the fix. A pick says nothing: it runs for the launch.
     public static func statusNotSaved(_ cause: String) -> String {
@@ -9,10 +17,17 @@ extension Messages {
 }
 
 extension Messages {
-    /// What `refresh` prints for an account whose check never began: its sign-in changed, or the
-    /// data folder went (`uninstall`), while the check waited.
+    /// What a command that rebuilds the status says when the setup, there when it began, is gone:
+    /// `uninstall` removed it meanwhile, so nothing was saved.
+    public static let setupRemoved =
+        "The setup was removed while this command ran, so nothing was saved."
+}
+
+extension Messages {
+    /// What `refresh` prints for an account whose check never began or saved nothing: its sign-in
+    /// changed, `remove` took it, or `uninstall` took the data folder meanwhile.
     public static let refreshNotChecked =
-        "not checked: the account or the data folder changed while the check waited"
+        "not checked: the account or the data folder changed meanwhile"
 }
 
 extension Messages {

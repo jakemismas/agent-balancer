@@ -119,9 +119,12 @@ public struct SessionsLink: Sendable {
     /// The checks of `turnOn`, or nil when the account already shares.
     private func ready(_ label: String, _ sessions: () -> SessionsSnapshot) throws -> Ready? {
         let config = try ConfigStore(context: context).loadRequired()
-        guard let account = config.account(label), account.kind == Kind.folder,
-            account.resolvedEngine == Engine.claude
-        else { throw ToolError(Messages.noFolderAccount(label)) }
+        guard let account = config.account(label) else {
+            throw ToolError(Messages.noAccountLabelled(label))
+        }
+        guard account.kind == Kind.folder, account.resolvedEngine == Engine.claude else {
+            throw ToolError(Messages.claudeFolderOnly(account))
+        }
         if try isListed(label), isShared(label) { return nil }
         let target = try sharedFolder(config, for: label)
         let folders = FolderPaths.folders(label: label)

@@ -184,6 +184,16 @@ extension LaunchFiles {
     public static func presence(context: ToolContext, ref: LaunchRef) -> Presence {
         presence(context: context, label: ref.label, leaseId: ref.leaseId)
     }
+
+    /// Whether the named launch file is exactly what a pick of a `login` account writes under that
+    /// label: it holds no token, so a chat that started from it belongs to the login account.
+    public static func isLoginPick(context: ToolContext, ref: LaunchRef) -> Bool {
+        guard
+            let data = contents(
+                context: context, label: ref.label, name: fileName(leaseId: ref.leaseId))
+        else { return false }
+        return pickAsWritten(data, label: ref.label) != nil
+    }
 }
 
 extension LaunchFiles {

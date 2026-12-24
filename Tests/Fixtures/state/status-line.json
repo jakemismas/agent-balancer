@@ -78,7 +78,7 @@
       },
       "fiveHour" : {
         "readAt" : "2026-12-14T12:00:00Z",
-        "resetsAt" : "2026-12-14T16:00:00Z",
+        "resetsAt" : "2099-12-14T16:00:00Z",
         "source" : "probe",
         "usedPercent" : 9
       },
@@ -108,7 +108,7 @@
       ],
       "weekly" : {
         "readAt" : "2026-12-14T12:00:00Z",
-        "resetsAt" : "2026-12-19T10:00:00Z",
+        "resetsAt" : "2099-12-19T10:00:00Z",
         "source" : "probe",
         "usedPercent" : 47
       },

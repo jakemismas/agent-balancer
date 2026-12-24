@@ -196,6 +196,9 @@ extension MenuBuilder {
                 notes.append(
                     RowNote(text: "Limited: the vendor says ordinary use is closed.", style: .limit)
                 )
+            } else if a.isLimited(now: now) {
+                let until = a.limited?.resetsAt.map { " until " + MenuFormat.when($0, now: now) }
+                notes.append(RowNote(text: "Limited\(until ?? "").", style: .limit))
             }
             if let age, Double(age) > staleAfter {
                 dimmed = true
@@ -273,6 +276,11 @@ extension MenuBuilder {
         case "unknown":
             title = "Sign-in unknown"
             text = "The last read could not tell the sign-in."
+        case "account_ended":
+            title = "Account ended"
+            text = "The end date of this account has passed."
+            // A refresh never reads an ended account, so no step leads there.
+            last = []
         case "no_tested_version":
             title = "Not tested yet"
             text = "\(engine) waits for a tested version of its program."
@@ -324,7 +332,8 @@ extension MenuBuilder {
         }
         for entry in others {
             let staleAfter = staleAfterSeconds(entry.engine, snapshot: snapshot, inputs)
-            for a in entry.accounts where a.unavailable == nil && a.allowed != false {
+            for a in entry.accounts
+            where a.unavailable == nil && a.allowed != false && !a.isLimited(now: inputs.now) {
                 let weekly = a.window(WindowName.sevenDay)
                 consider(
                     entry.title, a.label, (weekly?.usedPercent, weekly?.resetsAt),

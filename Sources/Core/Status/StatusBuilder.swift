@@ -42,6 +42,8 @@ public enum StatusBuilder {
         config: Config, readings: [String: Reading], previous: CurrentFile,
         observations: StatusObservations, sessions: SessionsSnapshot, tokens: [String: TokenInfo],
         launchExists: (LaunchRef) -> Bool, launchUnchecked: (LaunchRef) -> Bool = { _ in false },
+        launchIsLoginPick: (LaunchRef) -> Bool = { _ in false },
+        programRefusal: String? = nil,
         now: Date, folders: [String: FolderInfo] = [:],
         suggestions: [String: FiveHourSuggestion] = [:],
         detections: [String: NoLimitDetected] = [:],
@@ -70,8 +72,7 @@ public enum StatusBuilder {
 
         // An entry follows its account key, so a renamed label keeps its history.
         let keys = Set(config.accounts.map(\.accountKey))
-        var byKey: [String: (label: String, entry: CurrentEntry)] = [:]
-        for (label, entry) in previous.accounts { byKey[entry.accountKey] = (label, entry) }
+        let byKey = Self.entriesByKey(previous)
         for (key, old) in byKey.sorted(by: { $0.value.label < $1.value.label })
         where !keys.contains(key) {
             // This key was read back from current.json, not from the config.
@@ -83,21 +84,19 @@ public enum StatusBuilder {
                     text: "Account removed."))
         }
 
-        var emails: [String: [String]] = [:]
-        for account in config.accounts {
-            if let email = account.email?.lowercased(), !email.isEmpty {
-                emails[email, default: []].append(account.label)
-            }
-        }
-
         var live: [String: [LiveSession]] = [:]
         let loginLabel = config.loginAccount?.label
+        let held = Set(config.accounts.map(\.label))
         for session in sessions.live {
-            var labels = Set(session.refs.map(\.label))
+            var labels = Set(session.refs.map(\.label)).intersection(held)
             // A session a folder account holds counts toward that account.
             if let owner = session.folderLabel {
                 labels = [owner]
-            } else if labels.isEmpty, let loginLabel {
+            } else if labels.isEmpty, let loginLabel,
+                session.refs.allSatisfy(launchIsLoginPick)
+            {
+                // A chat whose launch file sits under a label that no account holds any more,
+                // after a rename, belongs to the login account only when the file holds no token.
                 labels = [loginLabel]
             }
             for label in labels { live[label, default: []].append(session) }
@@ -135,19 +134,17 @@ public enum StatusBuilder {
                 token: Transitions.TokenSeen(stamp: tokens[account.label]?.stamp, reading: reading),
                 now: now)
             let token = tokens[account.label]
-            let duplicate = emails[account.email?.lowercased() ?? ""].flatMap { group in
-                group.count > 1 ? group.first { $0 != account.label } : nil
-            }
-            var evaluation = Transitions.evaluate(
-                Transitions.Input(
-                    account: account, reading: reading, entry: entry, settings: settings,
-                    duplicateOf: duplicate,
-                    possibleDuplicateOf: entry.possibleDuplicateOf.flatMap { other in
-                        config.account(other) == nil ? nil : other
-                    },
-                    tokenUsable: token?.usable ?? false, tokenBlocked: token?.blocked,
-                    tokenModified: token?.modified, config: config, now: now,
-                    folder: folders[account.label]?.facts, hooksOffText: hooksOffText))
+            let duplicate = DoctorChecks.duplicateOf(account, in: config)
+            let evaluated = Transitions.Input(
+                account: account, reading: reading, entry: entry, settings: settings,
+                duplicateOf: duplicate,
+                possibleDuplicateOf: entry.possibleDuplicateOf.flatMap { other in
+                    config.account(other) == nil ? nil : other
+                },
+                tokenUsable: token?.usable ?? false, tokenBlocked: token?.blocked,
+                tokenModified: token?.modified, config: config, now: now,
+                folder: folders[account.label]?.facts, hooksOffText: hooksOffText)
+            var evaluation = Transitions.evaluate(evaluated)
             if let count = missing[account.label], count > 0 {
                 let text =
                     count == 1
@@ -195,7 +192,7 @@ public enum StatusBuilder {
                 next.since = now
             }
             next.adviceFrom = Self.adviceFrom(
-                account: account, previous: previous, observations: observations,
+                account: account, previous: previous, config: config, observations: observations,
                 reading: reading, now: now)
             next.state = evaluation.state
             next.code = code
@@ -305,10 +302,16 @@ public enum StatusBuilder {
             rows.append(row)
 
             var skip: String?
-            if let error = evaluation.error {
+            if let error = evaluation.error,
+                !Self.probeFailedOnYoungReading(
+                    error, input: evaluated, reading: reading, config: config, now: now)
+            {
                 skip = error.text
             } else if settings.carriesKey {
                 skip = Messages.keyInSettingsSkip
+            } else if let programRefusal {
+                // `pick` refuses every account while the program is refused.
+                skip = programRefusal
             }
             let forPicker = reading.map { Self.forNext($0, now: now) }
             inputs.append(
@@ -355,6 +358,22 @@ public enum StatusBuilder {
         return LeaseStore.counts(open ?? [])
     }
 
+    /// True when the row's only error is a failed probe check and a young stored reading still
+    /// serves a pick, which then runs no check and takes the account.
+    static func probeFailedOnYoungReading(
+        _ error: Issue, input: Transitions.Input, reading: Reading?, config: Config, now: Date
+    ) -> Bool {
+        guard error.code == .checkFailed, input.entry.authError == nil,
+            input.entry.probeError?.code == StateCode.checkFailed.rawValue, let reading,
+            reading.isFresh(now: now, maxAgeMinutes: config.picker.maxReadingAgeMinutes),
+            !PickService.windowReset(reading, now: now)
+        else { return false }
+        // Without the probe's error the row shows no error, so no other one is hidden behind it.
+        var without = input
+        without.entry.probeError = nil
+        return Transitions.evaluate(without).error == nil
+    }
+
     /// The account the next launch takes, for any model and for Fable.
     static func nextStatus(
         inputs: [PickInput], config: Config, openLeases: [String: Int], now: Date
@@ -366,6 +385,14 @@ public enum StatusBuilder {
                 label: decision.chosen.map { config.accounts[$0].label }, reason: decision.reason)
         }
         return NextStatus(all: choice(.other), fable: choice(.fable))
+    }
+
+    static func entriesByKey(_ previous: CurrentFile) -> [String: (
+        label: String, entry: CurrentEntry
+    )] {
+        var byKey: [String: (label: String, entry: CurrentEntry)] = [:]
+        for (label, entry) in previous.accounts { byKey[entry.accountKey] = (label, entry) }
+        return byKey
     }
 
     /// An account's own entry when its key fits, else the entry of the account it was renamed
@@ -409,16 +436,24 @@ public enum StatusBuilder {
     /// drop of the same account, else nil. A drop takes the time of a reading that is still
     /// stored, else now, in whole seconds as the history keeps them.
     static func adviceFrom(
-        account: Account, previous: CurrentFile, observations: StatusObservations,
-        reading: Reading?, now: Date
+        account: Account, previous: CurrentFile, config: Config,
+        observations: StatusObservations, reading: Reading?, now: Date
     ) -> Date? {
         if observations.readingDropped.contains(account.label) {
             let at = reading?.readAt ?? now
             return Date(timeIntervalSince1970: at.timeIntervalSince1970.rounded(.down))
         }
-        guard let own = previous.accounts[account.label], own.accountKey == account.accountKey
-        else { return nil }
-        return own.adviceFrom
+        // Follows the key, so a renamed account keeps its time and a label that another account
+        // used before gives its time to nobody.
+        return pastEntry(
+            of: account, previous: previous, byKey: entriesByKey(previous), config: config)?
+            .adviceFrom
+    }
+
+    /// True when the newest history line of the account's key has no 5-hour window.
+    static func lastLineHadNoWindow(account: Account, context: ToolContext) -> Bool {
+        NoLimitDetection.lastLine(of: account, context: context).map { $0.fiveHour == nil }
+            ?? false
     }
 
     static func day(_ date: Date) -> String {
@@ -556,11 +591,12 @@ public enum StatusBuilder {
     @discardableResult
     public static func rebuild(
         context: ToolContext, observations: StatusObservations = StatusObservations(),
-        now: Date = Date(), lockWait: TimeInterval? = nil, registry: EngineRegistry = .standard
+        now: Date = Date(), lockWait: TimeInterval? = nil, registry: EngineRegistry = .standard,
+        wasSetUp: Bool = false
     ) throws -> StatusDocument? {
         try rebuilt(
             context: context, observations: observations, now: now, lockWait: lockWait,
-            registry: registry)?.document
+            registry: registry, wasSetUp: wasSetUp)?.document
     }
 
     /// `rebuild`, with whether it saved `state/current.json`. `afterRecordsRead` runs once the
@@ -569,9 +605,14 @@ public enum StatusBuilder {
     static func rebuilt(
         context: ToolContext, observations: StatusObservations, now: Date, lockWait: TimeInterval?,
         registry: EngineRegistry = .standard, afterRecordsRead: () -> Void = {},
-        onSaving: () -> Void = {}
+        onSaving: () -> Void = {}, wasSetUp: Bool = false
     ) throws -> (document: StatusDocument, savedState: Bool, eventsFailure: String?)? {
-        try NoFollowWriter.run(context.dataRoot, rebuildPlan(context: context)) {
+        // Each lock makes its folder when it is missing, so a missing setup stops the rebuild
+        // first: an uninstall took it, or it has not run.
+        guard ConfigStore(context: context).isSetUp else {
+            throw ToolError(wasSetUp ? Messages.setupRemoved : Messages.notSetUp)
+        }
+        return try NoFollowWriter.run(context.dataRoot, rebuildPlan(context: context)) {
             try rebuiltSteps(
                 context: context, observations: observations, now: now, lockWait: lockWait,
                 registry: registry, afterRecordsRead: afterRecordsRead, onSaving: onSaving)
@@ -657,7 +698,14 @@ public enum StatusBuilder {
         }
         let sessions = SessionsReader.read(context: context)
         var folders: [String: FolderInfo] = [:]
-        let provider = ProviderSeam.make(context: context, config: config).provider
+        let seam = ProviderSeam.make(context: context, config: config)
+        let provider = seam.provider
+        // A look at the file alone, as `pick` makes it, so `next` never names an account that a
+        // launch cannot start.
+        var programRefusal: String?
+        do { try seam.runner.checkFound() } catch let refusal as ToolError {
+            programRefusal = refusal.message
+        } catch {}
         for account in config.accounts where account.kind == Kind.folder {
             guard let dir = provider.homeFolder(of: account) else { continue }
             let facts = Verifier.linkFacts(context: context, label: account.label)
@@ -686,7 +734,7 @@ public enum StatusBuilder {
         var detections: [String: NoLimitDetected] = [:]
         for account in config.accounts where readings[account.label]?.fiveHour == nil {
             let from = Self.adviceFrom(
-                account: account, previous: previous, observations: observations,
+                account: account, previous: previous, config: config, observations: observations,
                 reading: readings[account.label], now: now)
             // A pool account has no advice: the tool decides it. A main account keeps its guard.
             if account.role == Role.main {
@@ -707,15 +755,12 @@ public enum StatusBuilder {
             sessions: sessions, tokens: tokens,
             launchExists: { presence($0) == .there },
             launchUnchecked: { presence($0) == .unchecked },
+            launchIsLoginPick: { LaunchFiles.isLoginPick(context: context, ref: $0) },
+            programRefusal: programRefusal,
             now: now, folders: folders, suggestions: suggestions,
             detections: detections, notices: SignInNoticeRecord(context: context).load(),
             openLeases: openPickCounts(context: context, config: config, now: now),
-            lastLineHadNoWindow: { account in
-                var decoded = 0
-                let last = try? ReadingHistory(context: context).lastLine(
-                    label: account.label, accountKey: account.accountKey, decoded: &decoded)
-                return last.map { $0.fiveHour == nil } ?? false
-            },
+            lastLineHadNoWindow: { Self.lastLineHadNoWindow(account: $0, context: context) },
             settingsFile: HookRecord.settingsShown(context))
 
         var document = built.document
@@ -1107,8 +1152,8 @@ public enum StatusBuilder {
         if tokenRejectionsUnreadable(context: context) {
             if document.banner == nil {
                 document.banner = StatusIssue(
-                    code: StateCode.loginRejected.rawValue, text: Messages.tokenRejectionsUnreadable
-                )
+                    code: StateCode.loginRejected.rawValue,
+                    text: Messages.tokenRejectionsUnreadable(for: config))
             }
             keptOut = Set(config.accounts.filter { $0.kind == Kind.token }.map(\.label))
             leaveOut()
@@ -1237,18 +1282,24 @@ public enum StatusBuilder {
     /// command's output or exit code. Returns whether `state/current.json` was saved.
     @discardableResult
     public static func rebuildQuietly(
-        context: ToolContext, observations: StatusObservations = StatusObservations()
+        context: ToolContext, observations: StatusObservations = StatusObservations(),
+        wasSetUp: Bool = false
     ) -> Bool {
-        rebuildOutcome(context: context, observations: observations) == .saved
+        rebuildOutcome(context: context, observations: observations, wasSetUp: wasSetUp)
+            == .saved
     }
 
     /// `rebuildQuietly`, saying why nothing was saved. `lockWait` is the most it waits for a lock,
     /// at most the usual wait.
     public static func rebuildOutcome(
         context: ToolContext, observations: StatusObservations = StatusObservations(),
-        lockWait: TimeInterval? = nil
+        lockWait: TimeInterval? = nil, wasSetUp: Bool = false
     ) -> RebuildOutcome {
-        NoFollowWriter.run(context.dataRoot, rebuildPlan(context: context)) {
+        // A folder that an uninstall took is not made again for a status.
+        guard Refresher.setupHolds(wasSetUp: wasSetUp, context: context) else {
+            return .failed
+        }
+        return NoFollowWriter.run(context.dataRoot, rebuildPlan(context: context)) {
             // A failure before the saves, such as no config, is no news to the command.
             var saving = false
             do {
@@ -1256,14 +1307,17 @@ public enum StatusBuilder {
                     context: context, observations: observations, now: Date(),
                     lockWait: min(
                         lockWait ?? lockWaitSeconds, CommandDeadline.statusLockWait(context)),
-                    onSaving: { saving = true })
+                    onSaving: { saving = true }, wasSetUp: wasSetUp)
                 if built?.savedState == true { return .saved }
                 if let why = built?.eventsFailure { return .notSaved(why) }
                 return .lockBusy
             } catch {
-                Self.log(
-                    context,
-                    "status rebuild failed: \((error as? ToolError)?.message ?? "unknown")")
+                // A log line would make the folder again after an uninstall took it.
+                if ConfigStore(context: context).isSetUp {
+                    Self.log(
+                        context,
+                        "status rebuild failed: \((error as? ToolError)?.message ?? "unknown")")
+                }
                 return saving ? .notSaved(ToolError.text(of: error)) : .failed
             }
         }

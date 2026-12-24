@@ -77,6 +77,13 @@ public struct ConfigStore: Sendable {
         return "config.json: `\(names.joined(separator: "."))` is missing or has the wrong type."
     }
 
+    /// False only when `config.json` is absent: setup has not run, or an uninstall took it. The data
+    /// folder says less, because an uninstall leaves the folders of folder accounts in it. A
+    /// registry that cannot be read is no missing setup.
+    public var isSetUp: Bool {
+        do { return try load() != nil } catch { return true }
+    }
+
     public func loadRequired() throws -> Config {
         guard let config = try load() else { throw ToolError(Messages.notSetUp) }
         return config

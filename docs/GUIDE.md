@@ -61,7 +61,8 @@ you upgrade it. From 1.3.0 on, both work.
    `agent-balancer config set <label> ending-soon true`, or use the Ends choice in Manage accounts.
    `agent-balancer login <label>` runs `claude setup-token` in Terminal, takes the token without
    showing it and saves it. Approve the token in the browser as the account you are adding: the
-   tool does not check which account a token belongs to.
+   tool does not check which account a token belongs to. When the terminal cuts the token at a
+   line break, the command saves nothing and names `agent-balancer login <label> --paste`.
    `agent-balancer login <label> --paste` is the fallback: you run `claude setup-token` and paste
    the token at a prompt that does not echo it.
 4. `agent-balancer status` shows the new account with its first reading.
@@ -93,10 +94,11 @@ you upgrade it. From 1.3.0 on, both work.
 
    In Manage accounts, Share settings (a step of the Add sheet, and a button on the account's
    panel) does the same: it lists what it will do, and nothing changes until you press its yes.
-   If you edit or remove a hook in your default settings, every folder account stops until you
-   accept the hooks as they are. The menu then shows a Review hooks button under its red banner.
-   It opens the same kind of list, hook by hook, and Accept hooks records exactly that list. The
-   `agent-balancer link --accept-source-change --all` command in Terminal does the same.
+   If you edit or remove a hook in your default settings, every account, login, token and folder,
+   stops until you accept the hooks as they are. The menu then shows a Review hooks button under
+   its red banner. It opens the same kind of list, hook by hook, and Accept hooks records exactly
+   that list. The `agent-balancer link --accept-source-change --all` command in Terminal does
+   the same.
 
    `agent-balancer status` and the menu show the result of the last check of your default settings
    and never read the file. After you save a change, `agent-balancer status` can still say ok while
@@ -290,7 +292,7 @@ The [limits](GUIDE.md#limits) say what the tool cannot stop.
    a rejected login, or while `~/.agent-balancer/state/token-rejections.json` cannot be read, which
    the status, the menu and `agent-balancer doctor` name with its fix; its email is a note that is never
    checked against the token. `agent-balancer add` and `agent-balancer config set <label> email <address>` refuse an
-   email that another account has, because a shared email leaves both accounts out of every pick.
+   email that another account has, because every pick leaves out an account that shares an email, unless that account is the main one.
 2. It keeps accounts with enough room in the weekly window (and the five-hour window when there is
    one), and keeps the main account only when it has a five-hour reading or you have set that its
    plan has no five-hour limit. For a Fable launch, it also needs room in the Fable allowance.
@@ -317,7 +319,8 @@ about two hours of the reset while the app runs. To see them sooner, run
 `agent-balancer refresh --force`, wait five minutes and run it again. The Fable meter is read about
 once a day. When only the Fable limit is reset, `agent-balancer refresh` shows the new number only on its
 daily Fable read, and `agent-balancer refresh --force` does not read it sooner. A Fable pick reads
-it again about 10 minutes after the last Fable probe. Each of these Fable checks costs about
+it again when that reading is a day old, the Fable limit has reset or your weekly use has risen by
+5 points, but not within 10 minutes of the last Fable probe. Each of these Fable checks costs about
 20 to 35 cents for each account. To stop them, set `fable.probe` to false in `config.json` in
 the tool's data folder; a Fable pick then judges by the weekly estimate. On a plan that has no
 Fable without usage credits, run `agent-balancer config set <label> fable-launches false`, so
@@ -330,7 +333,7 @@ then ranks by its weekly reset with the others.
 The menu says No 5-hour limit with a help tag that says since when; an account that had a
 five-hour window loses it only while another account still shows one at its last check.
 A wrong guess costs one chat that meets the limit, and the next reading with a five-hour window
-ends the guess.
+ends the guess. The guess also ends when the readings that prove it leave `history.retentionDays`.
 To decide yourself, run `agent-balancer config set <label> no-limit five_hour`, or
 `agent-balancer config set <label> no-limit none` when the plan has the limit and the tool must not
 guess, or `agent-balancer config set <label> no-limit auto` to hand the decision back; a new email
@@ -346,8 +349,9 @@ plan you changed from a mistake. To accept the new plan:
 1. Run `agent-balancer config show --emails` in your own terminal. It prints the recorded plan and,
    below it, the plan at the last sign-in check.
 2. Run `agent-balancer config set <label> plan <plan>` with the second one. The tool refuses a plan
-   its last sign-in check did not see. It deletes the usage it read on the old plan, and the next
-   pick reads the account again.
+   its last sign-in check did not see. It deletes the usage it read on the old plan, so the row
+   shows n/a until the next read; the answer names `agent-balancer refresh` for it, and the next
+   pick reads the account again too.
 3. If only one of the two plans has a five-hour limit, update that setting too: run
    `agent-balancer config set <label> no-limit five_hour` when the new plan has none, or
    `agent-balancer config set <label> no-limit none` when it has one. Without the first command, the
@@ -368,7 +372,7 @@ app by controlling your screen.
 
 If the error says that the last check read no plan, there is no plan to accept. If the account still
 has its plan, run `agent-balancer config set <label> plan none` in your own terminal. The tool
-forgets the recorded plan and records the next one that a check reads.
+forgets the recorded plan, and the next `agent-balancer refresh` records the plan that it reads.
 
 When the main account has had readings for at least seven days and none of them carried a
 five-hour window, `agent-balancer status` prints a line under its row that says so and names that
@@ -383,9 +387,9 @@ and No 5-hour limit once you set it or the tool detects it. The help tag of a de
 since when, and the command that corrects it. Manage accounts shows only a word in its No 5-hour
 limit row, On, Detected or Off, because the date and the command stay in the menu and in `agent-balancer status`.
 For the main account it shows the advice with the command and a Copy button. An account keeps your setting when you give it the main role, so Manage accounts
-reminds you under Add main role that nothing then guards five-hour use the tool cannot read; a
-detected account that gets the main role has its five-hour guard again and drops out of picks
-until its reading holds a window.
+reminds you under Add main role that nothing then guards five-hour use the tool cannot read. For a
+detected account it reminds you that the main role gives it its five-hour guard again, so it drops
+out of picks until its reading holds a window, and shows the command that keeps it in picks.
 
 ## Sign-in warnings
 
@@ -462,10 +466,11 @@ while you have not set it.
   whose probe did not fail, and prints the error it finds, such as a changed plan. It probes again
   an account whose five-hour or weekly limit has reset, or whose sign-in a probe found rejected, as
   the status records it, even when its reading is fresh. It does not probe an account whose last
-  day is over, unless you name it with `agent-balancer refresh --label <label>`. It starts nothing
+  day is over, unless you name it with `agent-balancer refresh --label <label>`. It starts no usage check
   in a folder account whose settings are not linked or whose links are broken, because Claude Code
   would run there with its own defaults, and a start can delete old chats. It says so and keeps the
-  stored numbers until you link the account again in Terminal.
+  stored numbers until you link the account again in Terminal. It still makes the free sign-in
+  check there.
   `agent-balancer pick` refreshes readings that are too old, then returns a recipe: the
   environment and arguments to launch `claude` with.
 - `agent-balancer run <label>` starts Claude Code on one account for you. The session has your
@@ -485,6 +490,9 @@ while you have not set it.
   out of `agent-balancer pick` and `agent-balancer run`. The menu and
   `agent-balancer status --json` name it with its fix, as do `agent-balancer status` and
   `agent-balancer run`, and `agent-balancer doctor` names it with its fix and exits 1.
+  `agent-balancer history --label <label>` and `agent-balancer events --label <label>` still
+  answer for an account that you removed, because the tool keeps its readings and events until the
+  history retention ends; they refuse only a label that no account and no stored line holds.
 - If you go back to version 1.5.0, it reads the events that this version wrote. It cannot read a
   log that still holds a Codex limit line that version 1.5.0 wrote itself, with the window named
   seven_day or five_hour, which this version keeps and reads. Version 1.5.0 then moves that log
@@ -567,10 +575,11 @@ Code settings, such as `~/.claude/settings.json`, yourself:
 
 The command prints one line: the
 account the next launch would use, with its weekly and five-hour use, then the account for a Fable
-launch, with none in place of an account when no account has room. When the saved status is more
-than two hours old, for example because the menu bar app is not running, the line ends with its age in
-hours, such as "26 h old". Settings hold one status line,
-so this replaces one you already have. To keep yours, have your own status line script run the
+launch, with none in place of an account when no account has room. A window that has reset since
+the last reading shows 0.0%. When the readings of that account are more than two hours old, for
+example because the menu bar app is not running or every refresh fails, the line ends with their
+age in hours, such as "26 h old". Settings hold one status line, so this replaces one you already
+have. To keep yours, have your own status line script run the
 same command as its last line: Claude Code shows each line a script prints as a row of its own.
 
 The command prints no line and exits 1 when it cannot show one: no status is saved yet, the tool

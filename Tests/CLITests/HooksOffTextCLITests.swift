@@ -282,14 +282,16 @@ private func said(_ out: Support.Output) -> String {
         (#"{"hooks":null}"#, "`hooks` must be an object of event lists"),
         (#"{"hooks":[]}"#, "`hooks` must be an object of event lists"),
         (#"{"hooks":"x"}"#, "`hooks` must be an object of event lists"),
-        (#"{"note":""# + String(repeating: "a", count: 1_100_000) + #""}"#, "larger than 1 MiB"),
+        (#"{"note":"LONG"}"#, "larger than 1 MiB"),
     ])
     func aSettingsFileOfTheWrongShapeOrSizeNamesItsCause(settings: String, cause: String) throws {
         let folders = FolderAccountsCLITests()
         let cli = try folders.setUp()
         defer { cli.cleanup() }
         try folders.linked(cli)
-        try cli.settings(settings)
+        // Made here, because the log prints each argument and CI reads a line of 1 MB for minutes.
+        let long = String(repeating: "a", count: 1_100_000)
+        try cli.settings(settings.replacingOccurrences(of: "LONG", with: long))
         let shown = said(try cli.run(["verify", "spare", "--no-reading"]))
         #expect(shown.contains(cause), "\(cause): \(shown.prefix(600))")
         #expect(!shown.contains("not valid JSON"), "\(shown.prefix(600))")

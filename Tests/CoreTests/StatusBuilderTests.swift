@@ -44,6 +44,7 @@ import Testing
         sessions: SessionsSnapshot = .empty, tokens: [String: TokenInfo] = [:],
         launchExists: @escaping (LaunchRef) -> Bool = { _ in true },
         launchUnchecked: @escaping (LaunchRef) -> Bool = { _ in false },
+        launchIsLoginPick: @escaping (LaunchRef) -> Bool = { _ in false },
         openLeases: [String: Int] = [:], tune: (inout Config) -> Void = { _ in }
     ) -> StatusBuild {
         var config = Config(accounts: accounts)
@@ -51,7 +52,8 @@ import Testing
         return StatusBuilder.build(
             config: config, readings: readings, previous: previous, observations: observations,
             sessions: sessions, tokens: tokens, launchExists: launchExists,
-            launchUnchecked: launchUnchecked, now: now, openLeases: openLeases,
+            launchUnchecked: launchUnchecked, launchIsLoginPick: launchIsLoginPick, now: now,
+            openLeases: openLeases,
             settingsFile: statusFileShown)
     }
 
@@ -137,16 +139,51 @@ import Testing
         try golden("wrong-account", built.document)
     }
 
-    @Test func duplicateLoginShowsOnBothAccounts() throws {
+    @Test func aMainAccountBesideAPoolAccountOfOneEmailStaysAndOnlyThePoolAccountIsLeftOut() throws
+    {
         let built = build(
             [
-                account("main", email: "same@example.com"),
+                account("main", role: Role.main, email: "same@example.com"),
                 account("pool-a", kind: Kind.token, email: "SAME@example.com"),
             ], tokens: ["pool-a": TokenInfo(usable: true, modified: now)])
-        #expect(row(built, 0).error?.code == "duplicate_login")
+        #expect(row(built, 0).error?.code != "duplicate_login")
         #expect(row(built, 1).error?.code == "duplicate_login")
-        #expect(row(built, 0).error?.text.contains("pool-a") == true)
+        #expect(
+            row(built, 1).error?.text == Messages.duplicateEmailMainStays("pool-a", main: "main"))
         try golden("duplicate-login", built.document)
+    }
+
+    @Test func twoPoolAccountsOfOneEmailAreBothLeftOut() throws {
+        let built = build(
+            [
+                account("pool-a", kind: Kind.token, email: "same@example.com"),
+                account("pool-b", kind: Kind.token, email: "SAME@example.com"),
+            ],
+            tokens: [
+                "pool-a": TokenInfo(usable: true, modified: now),
+                "pool-b": TokenInfo(usable: true, modified: now),
+            ])
+        #expect(row(built, 0).error?.text == Messages.duplicateEmail("pool-a", other: "pool-b"))
+        #expect(row(built, 1).error?.text == Messages.duplicateEmail("pool-b", other: "pool-a"))
+    }
+
+    @Test func aSharedEmailNamesTheMainAccountWhereverItStands() throws {
+        let built = build(
+            [
+                account("pool-a", kind: Kind.token, email: "same@example.com"),
+                account("pool-b", kind: Kind.token, email: "same@example.com"),
+                account("main", role: Role.main, email: "same@example.com"),
+            ],
+            tokens: [
+                "pool-a": TokenInfo(usable: true, modified: now),
+                "pool-b": TokenInfo(usable: true, modified: now),
+            ])
+        for (index, label) in ["pool-a", "pool-b"].enumerated() {
+            #expect(
+                row(built, index).error?.text
+                    == Messages.duplicateEmailMainStays(label, main: "main"))
+        }
+        #expect(row(built, 2).error?.code != "duplicate_login")
     }
 
     @Test func settingsChangedShowsOneBanner() throws {
@@ -212,6 +249,51 @@ import Testing
         let built = build([account()], readings: ["main": reading()], observations: obs)
         #expect(row(built).error?.code == "check_failed")
         try golden("check-failed", built.document)
+    }
+
+    @Test func anUnreadableProbeLeavesAYoungReadingInNextAsAPickTakesIt() {
+        let failed = "Check failed: the probe reply could not be read."
+        func built(_ error: Core.Issue, age: Double = 4, auth: Bool = false) -> StatusBuild {
+            var obs = StatusObservations()
+            if auth {
+                obs.auth["main"] = AuthObservation(
+                    error: error, planTier: "max_20x", loginExpiresAt: nil, signedIn: true)
+            } else {
+                obs.probe["main"] = ProbeObservation(error: error)
+            }
+            return build(
+                [account(), account("spare")],
+                readings: ["main": reading(ageMinutes: age), "spare": reading(weekly: 60)],
+                observations: obs)
+        }
+        let unreadable = built(Issue(.checkFailed, .error, failed))
+        #expect(row(unreadable).error?.code == "check_failed")
+        #expect(unreadable.document.next.all.label == "main")
+        #expect(unreadable.document.next.fable.label == "main")
+        // A reading older than the age limit is not served without a check, so the account stays out.
+        let old = built(Issue(.checkFailed, .error, failed), age: 20)
+        #expect(old.document.next.all.label == "spare")
+        // A refused sign-in and a failed sign-in check stay out as before.
+        let refused = built(Issue(.loginRejected, .error, Messages.probeLoginRejected))
+        #expect(refused.document.next.all.label == "spare")
+        let authFailed = built(Issue(.checkFailed, .error, failed), auth: true)
+        #expect(authFailed.document.next.all.label == "spare")
+        // A folder that a pick refuses stays out, though its probe failed with the same code.
+        var obs = StatusObservations()
+        obs.probe["main"] = ProbeObservation(error: Core.Issue(.checkFailed, .error, failed))
+        let folder = StatusBuilder.build(
+            config: Config(accounts: [account(kind: Kind.folder), account("spare")]),
+            readings: ["main": reading(), "spare": reading(weekly: 60)], previous: CurrentFile(),
+            observations: obs, sessions: .empty, tokens: [:], launchExists: { _ in true },
+            now: now,
+            folders: [
+                "main": FolderInfo(
+                    facts: FolderFacts(
+                        verdict: .refused("Check failed: the folder is refused."),
+                        sharesSettings: false),
+                    display: "~/x", sessions: .off)
+            ], settingsFile: statusFileShown)
+        #expect(folder.document.next.all.label == "spare")
     }
 
     @Test func accountEndedByDate() throws {
@@ -948,6 +1030,27 @@ import Testing
         #expect(text.contains("\"unknown\" : true"))
     }
 
+    @Test func aRenamedLoginAccountKeepsTheCountOfChatsStartedUnderItsOldLabel() throws {
+        let ref = LaunchRef(label: "main", leaseId: "l-0123abcd")
+        let sessions = SessionsSnapshot(
+            clean: true, live: [LiveSession(id: "s-1", name: "chat", refs: [ref])], named: [ref])
+        // The launch file of a login account's pick holds no token, so the chat is the login's.
+        let built = build(
+            [account("personal")], sessions: sessions, launchIsLoginPick: { _ in true })
+        #expect(row(built).inUse.count == 1)
+        // A launch file with a token, or one that cannot be read, is not.
+        #expect(row(build([account("personal")], sessions: sessions)).inUse.count == 0)
+        // A label that an account still holds keeps its own count.
+        let held = LaunchRef(label: "pool-a", leaseId: "l-0a0a0a0a")
+        let both = SessionsSnapshot(
+            clean: true, live: [LiveSession(id: "s-2", name: "w", refs: [held])], named: [held])
+        let other = build(
+            [account("personal"), account("pool-a", kind: Kind.token)], sessions: both,
+            tokens: ["pool-a": TokenInfo(usable: true, modified: now)],
+            launchIsLoginPick: { _ in true })
+        #expect(row(other, 0).inUse.count == 0 && row(other, 1).inUse.count == 1)
+    }
+
     @Test func aSessionNamingAnUnconfiguredLabelCountsNowhere() throws {
         let ref = LaunchRef(label: "gone", leaseId: "l-0a0a0a0a")
         let sessions = SessionsSnapshot(
@@ -1133,5 +1236,27 @@ extension StatusBuilderTests {
             #expect(built?.savedState == false)
         }
         #expect(Date().timeIntervalSince(started) < 30)
+    }
+
+    /// The text a rebuild throws, or nil when it does not throw.
+    private func refusal(_ context: ToolContext, wasSetUp: Bool) -> String? {
+        do {
+            _ = try StatusBuilder.rebuild(context: context, now: now, wasSetUp: wasSetUp)
+            return nil
+        } catch {
+            return ToolError.text(of: error)
+        }
+    }
+
+    @Test func aRebuildWhoseDataFolderIsGoneMakesNoLockAndNamesTheRemoval() throws {
+        let t = try TestHome()
+        try ConfigStore(context: t.context).save(Config(accounts: [account()]))
+        try UninstallScene.take(t.context.dataRoot)
+        #expect(refusal(t.context, wasSetUp: true) == Messages.setupRemoved)
+        // With no folder at the start, it is setup that has not run.
+        #expect(refusal(t.context, wasSetUp: false) == Messages.notSetUp)
+        // A quiet rebuild has nothing to say, and its log line would make the folder.
+        #expect(StatusBuilder.rebuildOutcome(context: t.context) == .failed)
+        #expect(UninstallScene.holds(t.context.dataRoot))
     }
 }

@@ -45,7 +45,7 @@
       "warnings" : [
         {
           "code" : "key_in_settings",
-          "text" : "Settings carry an API key or key helper. Every account is skipped."
+          "text" : "The default folder's settings choose the sign-in or the address, so every account is skipped. Run `agent-balancer doctor` in Terminal to see which setting to remove."
         }
       ],
       "weekly" : {

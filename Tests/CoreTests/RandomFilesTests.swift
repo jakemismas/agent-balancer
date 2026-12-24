@@ -1199,10 +1199,16 @@ struct DamageCase: Sendable, CustomStringConvertible {
 }
 
 enum DamageRun {
-    nonisolated(unsafe) static var spent: [String: Double] = [:]
+    /// Read and written under `spentLock`: several tests run states at the same time.
+    nonisolated(unsafe) private static var spent: [String: Double] = [:]
+    private static let spentLock = NSLock()
+    static var spentText: String { spentLock.withLock { "\(spent)" } }
     static func timed<T>(_ name: String, _ body: () -> T) -> T {
         let start = Date()
-        defer { spent[name, default: 0] += Date().timeIntervalSince(start) }
+        defer {
+            let seconds = Date().timeIntervalSince(start)
+            spentLock.withLock { spent[name, default: 0] += seconds }
+        }
         return body()
     }
     /// The files a person made, relative to the data folder; the token file's place comes from the tool.
@@ -1681,7 +1687,7 @@ enum RaceRun {
         FilesHunt.run(
             Self.damage, make: DamageRun.make, check: DamageRun.run, simpler: DamageRun.simpler)
         if ProcessInfo.processInfo.environment["RANDOM_FILES_STATS"] != nil {
-            print("STATS \(DamageRun.spent)")
+            print("STATS \(DamageRun.spentText)")
         }
     }
 

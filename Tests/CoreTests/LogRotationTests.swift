@@ -260,6 +260,8 @@ import Testing
 
     @Test func aToolLogLineOutsideTheHistoryLockNeverMovesTheLog() throws {
         let t = try TestHome()
+        // A rebuild takes no lock and logs nothing before setup has run.
+        try ConfigStore(context: t.context).save(Config(accounts: []))
         let folders = Layout.logsFolders
         let copy = url(t, folders, NoFollowWriter.olderCopy(of: Layout.logName))
         try writer(t).append(Self.filler(Self.cap), folders: folders, name: Layout.logName)
@@ -271,7 +273,9 @@ import Testing
                 folders: Layout.locksFolders, name: StatusBuilder.lockName, wait: 5))
         #expect(try StatusBuilder.rebuild(context: t.context, lockWait: 0) == nil)
         held.release()
-        // A rebuild that fails logs it once it let the lock go: there is no config.
+        // A rebuild that fails logs it once it let the lock go: the config cannot be read.
+        try Data("{".utf8).write(
+            to: t.context.dataRoot.appendingPathComponent(ConfigStore.fileName))
         #expect(StatusBuilder.rebuildOutcome(context: t.context) == .failed)
         #expect(!exists(copy))
         let text = String(decoding: try read(t, folders, Layout.logName), as: UTF8.self)

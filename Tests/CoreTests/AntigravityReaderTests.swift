@@ -264,13 +264,60 @@ import Testing
         var reader = try w.reader()
         reader.beforeLock = {
             removed.value = true
-            try? FileManager.default.removeItem(at: root)
+            try? UninstallScene.take(root)
         }
         let result = reader.refresh(account: try #require(w.config.account("ag")))
         #expect(removed.value == true)
-        #expect(result.status == .unavailable(.timeout, note: nil))
-        #expect(!FileManager.default.fileExists(atPath: root.path))
+        #expect(
+            result.status
+                == .unavailable(.vendorChanged(field: "folder"), note: Messages.refreshNotChecked))
+        #expect(result.line == Messages.refreshNotChecked)
+        #expect(UninstallScene.holds(root))
         #expect(w.starts().isEmpty)
+    }
+
+    /// An uninstall that ends while the program answers takes the data folder. Neither a reading
+    /// nor the end of a failed read makes the folder again.
+    @Test(arguments: [true, false])
+    func aReadWhoseDataFolderWentWhileTheProgramAnsweredMakesNoFolder(readable: Bool) throws {
+        let w = try World()
+        if !readable { try w.stage(reply: "[{\"model_group\":\"x\"}]") }
+        let root = w.context.dataRoot
+        let calls = Box<Int>()
+        var reader = try w.reader()
+        reader.clock = {
+            calls.value = (calls.value ?? 0) + 1
+            try? UninstallScene.take(root)
+            return Date()
+        }
+        let result = reader.refresh(account: try #require(w.config.account("ag")))
+        #expect(calls.value == 1)
+        #expect(w.starts() == ["--version", "usage --json"])
+        #expect(
+            result.status
+                == .unavailable(.vendorChanged(field: "folder"), note: Messages.refreshNotChecked))
+        #expect(UninstallScene.holds(root))
+    }
+
+    /// A removal that ends while the program answers takes the account. No reading comes back
+    /// under its label, and a failed read says the same.
+    @Test(arguments: [true, false])
+    func aReadWhoseAccountWasRemovedWhileTheProgramAnsweredSavesNothing(readable: Bool) throws {
+        let w = try World()
+        if !readable { try w.stage(reply: "[{\"model_group\":\"x\"}]") }
+        let context = w.context
+        var reader = try w.reader()
+        reader.clock = {
+            try? ConfigStore(context: context).save(Config(accounts: []))
+            return Date()
+        }
+        let result = reader.refresh(account: try #require(w.config.account("ag")))
+        #expect(w.starts() == ["--version", "usage --json"])
+        #expect(try ConfigStore(context: context).load()?.accounts.isEmpty == true)
+        #expect(
+            result.status
+                == .unavailable(.vendorChanged(field: "folder"), note: Messages.refreshNotChecked))
+        #expect(try w.store.load(label: "ag") == nil)
     }
 
     /// The child gets the allowlist and no profile variable: no Gemini or Google key, no other

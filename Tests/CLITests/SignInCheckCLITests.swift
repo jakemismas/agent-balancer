@@ -282,6 +282,29 @@ import Testing
         #expect(sign["command"] as? String == "claude auth login")
     }
 
+    @Test func anotherAccountsSignInIsNotReportedAsTheStoredEnd() throws {
+        let cli = try checkedOnce()
+        defer { cli.cleanup() }
+        try cli.fakeFixture("wrong_account")
+        let out = try cli.run(["signin-check"])
+        #expect(out.status == 0, "\(text(out))")
+        #expect(
+            text(out)
+                == "main: another account is signed in here. The stored end is from an earlier sign-in.\n",
+            "\(text(out))")
+    }
+
+    @Test func anEndedAccountIsToldItEndedAndGetsNoLoginAdvice() throws {
+        var ended = login()
+        ended.endsAt = "2020-01-01"
+        let cli = try setUp([ended])
+        defer { cli.cleanup() }
+        try cli.fakeFixture("logged_out", exit: 1)
+        let out = try cli.run(["signin-check"])
+        #expect(out.status == 0, "\(text(out))")
+        #expect(text(out) == "main: account ended\n", "\(text(out))")
+    }
+
     @Test func aSignedOutAnswerWithNoKnownEndStillGivesTheLevelAndCommand() throws {
         let cli = try setUp([login()])
         defer { cli.cleanup() }
@@ -423,5 +446,22 @@ import Testing
         #expect(hops(cli) == 2)
         let seen = (try? String(contentsOf: cli.home.appendingPathComponent("seen.log"))) ?? ""
         #expect(!seen.contains("starts agent-balancer again"), "\(seen)")
+    }
+
+    @Test func aCheckWhoseDataFolderWentWhileItRanNamesTheRemovalAndMakesNoFolder() throws {
+        let cli = try setUp([login()])
+        defer { cli.cleanup() }
+        try cli.fake("hold-auth", "")
+        defer { try? cli.fake("go-auth", "") }
+        let check = SignInRace.started(cli, ["signin-check"])
+        try #require(SignInRace.waitUntil { SignInRace.faked(cli, "held-auth") })
+        // As `uninstall` removes it, while the first check is held.
+        try UninstallScene.take(cli.dataRoot)
+        try cli.fake("go-auth", "")
+        try #require(SignInRace.waitUntil { check.isDone })
+        let out = try #require(check.value)
+        #expect(out.status == 1)
+        #expect(String(decoding: out.stderr, as: UTF8.self).contains(Messages.setupRemoved))
+        #expect(UninstallScene.holds(cli.dataRoot))
     }
 }

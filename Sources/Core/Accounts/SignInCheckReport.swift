@@ -22,4 +22,10 @@ public enum SignInCheckReport {
     public static func signedOut(_ observation: AuthObservation) -> Bool {
         observation.seen == .signedOut
     }
+
+    /// True when `claude auth status` found another account signed in, in the account's own
+    /// folder.
+    public static func otherAccount(_ observation: AuthObservation) -> Bool {
+        observation.seen == .otherAccount
+    }
 }

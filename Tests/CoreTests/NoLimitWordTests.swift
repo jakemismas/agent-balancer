@@ -45,6 +45,29 @@ import Testing
         #expect(FiveHourSuggestion.load(account: none, context: t.context, now: now) == nil)
     }
 
+    @Test func configShowNamesTheStoredReadingNotThePlan() throws {
+        let t = try TestHome()
+        var stored = Reading(
+            readAt: now.addingTimeInterval(-3_600),
+            windows: [
+                WindowName.sevenDay: WindowReading(
+                    usedPercent: 10, resetsAt: now.addingTimeInterval(Self.day), readAt: now),
+                WindowName.fiveHour: WindowReading(
+                    usedPercent: 5, resetsAt: now.addingTimeInterval(3_600), readAt: now),
+            ])
+        let pool = account(role: Role.pool)
+        try ReadingStore(context: t.context).save(stored, label: "main")
+        #expect(
+            NoLimitDetection.summary(of: pool, context: t.context, now: now)
+                == "auto (not detected: the stored reading holds a 5-hour window)")
+        stored.plainFailedAt = now
+        try ReadingStore(context: t.context).save(stored, label: "main")
+        #expect(
+            NoLimitDetection.summary(of: pool, context: t.context, now: now)
+                == "auto (not detected: the stored reading holds a 5-hour window; the last check failed)"
+        )
+    }
+
     @Test func theListWinsOverTheKeyAndAutoHasNeither() {
         #expect(account(role: Role.pool).toolDecidesNoLimit)
         #expect(account(role: Role.pool, detect: true).toolDecidesNoLimit)

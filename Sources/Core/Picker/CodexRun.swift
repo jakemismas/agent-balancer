@@ -32,6 +32,10 @@ extension PickService {
         guard account.kind == Kind.login || account.kind == Kind.folder else {
             throw ToolError("A Codex account must be a login or folder account.")
         }
+        // The same refusal a Claude Code account gets by name.
+        if let ends = Picker.endsAtEnd(account.endsAt), clock() >= ends {
+            throw ToolError(Messages.accountEndedRun(account))
+        }
         // The person's shell holds what a typed line cannot remove.
         if printOnly,
             let name = ChildEnvironment.typedRefusedNames(for: spec).first(where: {
@@ -55,6 +59,12 @@ extension PickService {
             throw ToolError(
                 "The account labelled '\(Display.safe(label, limit: 32))' changed while this run waited, so nothing was started. Try again."
             )
+        }
+        // An end date saved while the run waited counts as well.
+        if let held = try? ConfigStore(context: context).loadRequired().account(label),
+            let ends = Picker.endsAtEnd(held.endsAt), now >= ends
+        {
+            throw ToolError(Messages.accountEndedRun(account))
         }
         let leaseStore = LeaseStore(context: context)
         var leases = try leaseStore.current(now: now, leaseMinutes: config.picker.leaseMinutes)
@@ -125,6 +135,6 @@ extension PickService {
             return nil
         }
         return
-            "'\(Display.safe(label, limit: 32))' is limited until \(Picker.shortTime(limit.resetsAt))."
+            "'\(Display.safe(label, limit: 32))' is limited until \(Picker.shortTime(limit.resetsAt, now: clock()))."
     }
 }

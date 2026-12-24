@@ -45,13 +45,13 @@ import Testing
         var config = Config(accounts: [login()])
         config.fable.probe = false
         let root = t.context.dataRoot
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try ConfigStore(context: t.context).save(config)
         let removed = Box<Bool>()
         var r = Refresher(context: t.context, config: config)
         r.clock = {
             if removed.value == nil {
                 removed.value = true
-                try? FileManager.default.removeItem(at: root)
+                try? UninstallScene.take(root)
             }
             return Self.start
         }
@@ -61,8 +61,41 @@ import Testing
             Issue.record("expected no check, got \(result.status)")
             return
         }
-        #expect(!FileManager.default.fileExists(atPath: root.path))
+        #expect(UninstallScene.holds(root))
         #expect(!t.fakeLines("args.log").contains { $0.hasPrefix("-p") })
+    }
+
+    /// An uninstall that ends while a probe runs takes the data folder away. What the probe read is
+    /// not saved, and no file or folder of the tool is made again.
+    @Test func aProbeThatEndsAfterTheDataFolderWentSavesNothingAndMakesNoFolder() throws {
+        let t = try setUp()
+        let pool = token("pool-a")
+        var config = Config(accounts: [pool])
+        _ = try t.makeTokenFile(label: "pool-a", secret: Canaries.oauth())
+        config.fable.probe = false
+        let root = t.context.dataRoot
+        try ConfigStore(context: t.context).save(config)
+        try t.fake("hold-pool-a", "")
+        defer { try? t.fake("go-pool-a", "") }
+        let ended = DispatchSemaphore(value: 0)
+        let result = Box<AccountRefresh>()
+        let context = t.context
+        let saved = config
+        Thread {
+            var r = Refresher(context: context, config: saved)
+            r.clock = { Self.start }
+            result.value = r.refresh(account: pool, force: true)
+            ended.signal()
+        }.start()
+        try #require(waitUntil { held(t, "pool-a") })
+        try UninstallScene.take(root)
+        try t.fake("go-pool-a", "")
+        #expect(ended.wait(timeout: .now() + 120) == .success)
+        guard let got = result.value, case .notStarted = got.status else {
+            Issue.record("expected no result, got \(String(describing: result.value?.status))")
+            return
+        }
+        #expect(UninstallScene.holds(root))
     }
 
     @Test func theProbeRunsExactlyTheDocumentedFlagsFromAFreshFolder() throws {
@@ -2004,6 +2037,90 @@ import Testing
         stored.fable?.lowerSince = Self.start.addingTimeInterval(-60)
         stored.fableProbedAt = Self.start.addingTimeInterval(-120)
         #expect(!r.fableDue(stored, now: Self.start, mode: .daily))
+    }
+
+    /// Checks the token account `pool` with its probe of `model` held, saves `registry` while it
+    /// is held, and returns what the check gave.
+    func checkWhileTheRegistryChanges(
+        _ t: TestHome, _ pool: Account, holding model: String, registry: Config
+    ) throws -> AccountRefresh {
+        _ = try t.makeTokenFile(label: pool.label, secret: Canaries.oauth())
+        let config = Config(accounts: [pool])
+        try ConfigStore(context: t.context).save(config)
+        try t.fake("hold-pool-a-\(model)", "")
+        defer { try? t.fake("go-pool-a-\(model)", "") }
+        let ended = DispatchSemaphore(value: 0)
+        let result = Box<AccountRefresh>()
+        let context = t.context
+        Thread {
+            var r = Refresher(context: context, config: config)
+            r.clock = { Self.start }
+            // As `refresh` and `pick` set it.
+            r.keepsRejections = true
+            result.value = r.refresh(account: pool, force: true)
+            ended.signal()
+        }.start()
+        try #require(waitUntil { held(t, "pool-a-\(model)") })
+        try ConfigStore(context: t.context).save(registry)
+        try t.fake("go-pool-a-\(model)", "")
+        #expect(ended.wait(timeout: .now() + 120) == .success)
+        return try #require(result.value)
+    }
+
+    /// An account removed while its probe runs gets no reading, no history line and no Fable
+    /// reading.
+    @Test(arguments: ["haiku", ProbeForm.fableModel])
+    func aProbeOfAnAccountRemovedMeanwhileSavesNothing(model: String) throws {
+        let t = try setUp()
+        try t.fakeProbe("fable.jsonl", model: ProbeForm.fableModel, now: Self.start)
+        let result = try checkWhileTheRegistryChanges(
+            t, token("pool-a"), holding: model, registry: Config(accounts: []))
+        let stored = try ReadingStore(context: t.context).load(label: "pool-a")
+        #expect(result.fable == .notRun)
+        if model == ProbeForm.fableModel {
+            // The plain reading was saved while the account was there; no probed Fable reading is.
+            guard case .probed = result.status else {
+                Issue.record("expected the plain result, got \(result.status)")
+                return
+            }
+            #expect(stored != nil && stored?.fable?.usedPercent == nil)
+        } else {
+            #expect(result.status == .notStarted)
+            #expect(stored == nil)
+            #expect(try ReadingHistory(context: t.context).labels().isEmpty)
+        }
+    }
+
+    /// The email of a token account can change beside its check, and what the check found stays
+    /// true: a reading is saved and a refusal is recorded.
+    @Test(arguments: [false, true])
+    func aCheckBesideANewEmailOfItsTokenAccountKeepsWhatItFound(refused: Bool) throws {
+        let t = try setUp()
+        if refused { try t.fakeProbe("auth_error.jsonl", model: "haiku", now: Self.start) }
+        let pool = token("pool-a")
+        var edited = pool
+        edited.email = "new@example.com"
+        let result = try checkWhileTheRegistryChanges(
+            t, pool, holding: "haiku", registry: Config(accounts: [edited]))
+        let stored = try ReadingStore(context: t.context).load(label: "pool-a")
+        let records = t.context.dataRoot.appendingPathComponent(
+            "state/" + StatusBuilder.rejectionsName)
+        #expect(FileManager.default.fileExists(atPath: records.path) == refused)
+        #expect((stored != nil) == !refused)
+        #expect(result.failed == refused)
+        #expect(result.status != .notStarted)
+    }
+
+    /// The refusal of a token whose account was removed meanwhile leaves no record of it.
+    @Test func aRefusedTokenOfAnAccountRemovedMeanwhileLeavesNoRecord() throws {
+        let t = try setUp()
+        try t.fakeProbe("auth_error.jsonl", model: "haiku", now: Self.start)
+        let result = try checkWhileTheRegistryChanges(
+            t, token("pool-a"), holding: "haiku", registry: Config(accounts: []))
+        #expect(result.status == .notStarted)
+        let records = t.context.dataRoot.appendingPathComponent(
+            "state/" + StatusBuilder.rejectionsName)
+        #expect(!FileManager.default.fileExists(atPath: records.path))
     }
 }
 

@@ -48,7 +48,10 @@ struct DoctorCommand: ParsableCommand {
     /// What a token account's stored state says: a rejection the service gave, or a token that is
     /// not saved. Nil when neither stands.
     static func tokenProblemLine(_ account: Account, context: ToolContext) -> String? {
-        if StatusBuilder.probeRejection(context: context, account: account) != nil {
+        // An unreadable file stands for every token, so no line says that this one was rejected.
+        if !StatusBuilder.tokenRejectionsUnreadable(context: context),
+            StatusBuilder.probeRejection(context: context, account: account) != nil
+        {
             return Shared.line(
                 Issue(.loginRejected, .error, Messages.doctorTokenRejected(account.label)))
         }
@@ -130,6 +133,15 @@ struct DoctorCommand: ParsableCommand {
                 // An ended account is left out of every pick, so its sign-in is not asked about.
                 print("  account ended \(Display.safe(ends)), not checked")
                 continue
+            }
+            // Every pick leaves this account out, whatever the sign-in of either says.
+            if let other = DoctorChecks.duplicateOf(account, in: config) {
+                let text =
+                    config.account(other)?.role == Role.main
+                    ? Messages.duplicateEmailMainStays(account.label, main: other)
+                    : Messages.duplicateEmail(account.label, other: other)
+                print("  " + Shared.line(Issue(.duplicateLogin, .error, text)))
+                failed = true
             }
             if account.resolvedEngine != Engine.claude {
                 // Another engine's sign-in is the vendor's own: its read says what it is.
@@ -266,7 +278,7 @@ struct DoctorCommand: ParsableCommand {
         }
 
         if StatusBuilder.tokenRejectionsUnreadable(context: context) {
-            print("Error: " + Messages.tokenRejectionsUnreadable)
+            print("Error: " + Messages.tokenRejectionsUnreadable(for: config))
             failed = true
         }
 
@@ -348,7 +360,13 @@ struct DoctorCommand: ParsableCommand {
                 if added > 0 { print(Messages.hooksAddedNotGuarded(added)) }
             }
             if facts.carriesKey {
-                print(Shared.line(Issue(.keyInSettings, .warning, Messages.keyInSettings)))
+                print(
+                    Shared.line(
+                        Issue(
+                            .keyInSettings, .warning,
+                            Messages.keyInSettingsFound(
+                                file: HookRecord.settingsShown(context),
+                                helper: facts.apiKeyHelperPresent, names: facts.keyEnvNames))))
             }
         } catch {
             print(

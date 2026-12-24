@@ -36,6 +36,9 @@ public struct CodexRefresh: Equatable, Sendable {
         where note.hasPrefix("Could not write "):
             // The reply was fine; the write failed, and its text says why.
             return "unavailable (" + note + ")"
+        case .unavailable(.vendorChanged(field: "folder"), let note?)
+        where note == Messages.refreshNotChecked:
+            return note
         case .unavailable(.vendorChanged(field: "folder"), let note):
             // The folder text is the same words a pick and a run give, not a vendor reply.
             return "unavailable: " + (note ?? "the folder cannot be used")
@@ -79,6 +82,9 @@ public struct CodexReader: Sendable {
     private let runner: CodexRunner
     private let provider: CodexProvider
     private let writer: NoFollowWriter
+    /// Whether setup had run when this reader was made. Once an uninstall took it, no check starts
+    /// and none saves what it found.
+    private let wasSetUp: Bool
 
     /// Seconds to wait for another read of the same account: the longest that read holds the
     /// account's lock, its `--version` child and its exchange with the graces after it, and 5
@@ -100,6 +106,7 @@ public struct CodexReader: Sendable {
         self.runner = CodexRunner(context: context, candidates: candidates)
         self.provider = CodexProvider(context: context)
         self.writer = NoFollowWriter(root: context.dataRoot)
+        self.wasSetUp = ConfigStore(context: context).isSetUp
     }
 
     /// Reads each Codex account of `accounts`, one after another, and leaves the rest alone.
@@ -113,7 +120,6 @@ public struct CodexReader: Sendable {
         func result(_ status: CodexStatus) -> CodexRefresh {
             CodexRefresh(label: account.label, status: status, kind: account.kind)
         }
-        let hadFolder = FileManager.default.fileExists(atPath: context.dataRoot.path)
         // A folder account's read also opens its own folder, through the folder checks.
         let own: [NoFollowWriter.Target] =
             account.kind == Kind.folder
@@ -142,7 +148,14 @@ public struct CodexReader: Sendable {
                 }
                 // The wait ends with the command's children; past that end the read is a timeout.
                 let wait = ChildDeadline.allowed(Self.lockWait(config))
-                guard wait > 0, Refresher.dataFolderHolds(hadFolder: hadFolder, context: context),
+                // The lock makes its folder when it is missing, so an uninstall that removed the
+                // setup meanwhile must stop the check first.
+                guard Refresher.setupHolds(wasSetUp: wasSetUp, context: context) else {
+                    return result(
+                        .unavailable(
+                            .vendorChanged(field: "folder"), note: Messages.refreshNotChecked))
+                }
+                guard wait > 0,
                     let lock = try writer.acquireLock(
                         folders: Layout.locksFolders, name: Layout.lockName(account.label),
                         wait: wait)
@@ -181,7 +194,8 @@ public struct CodexReader: Sendable {
         do {
             version = Self.version(of: try runner.version(home: home))
         } catch let error as ToolError {
-            return try fail(account, .notInstalled, note: Display.safe(error.message, limit: 400))
+            return try fail(
+                account, .notInstalled, note: Display.safe(error.message, limit: 400))
         }
         let output: RunOutput
         do {
@@ -189,13 +203,17 @@ public struct CodexReader: Sendable {
                 command, home: home, passProxyEnv: config.probe.passProxyEnv,
                 timeout: Double(config.probe.timeoutSeconds))
         } catch let error as ToolError {
-            return try fail(account, .notInstalled, note: Display.safe(error.message, limit: 400))
+            return try fail(
+                account, .notInstalled, note: Display.safe(error.message, limit: 400))
         }
         let stored = try store.load(label: account.label)
         switch provider.parse(output, for: account, now: clock()) {
         case .unavailable(let reason):
             return try fail(account, reason, note: nil)
         case .reading(var reading):
+            guard Refresher.maySave(account, wasSetUp: wasSetUp, context: context) else {
+                return Self.goneMeanwhile
+            }
             reading.vendorVersion = version
             // A vendor's "no answer" never lifts a limit it reported before.
             if reading.allowed == nil, stored?.allowed == false { reading.allowed = false }
@@ -208,9 +226,17 @@ public struct CodexReader: Sendable {
         }
     }
 
-    private func fail(_ account: Account, _ reason: Unavailable, note: String?) throws
-        -> CodexStatus
-    {
+    /// What a read says when the setup or the account went while the program ran: a save
+    /// would bring it back.
+    private static let goneMeanwhile = CodexStatus.unavailable(
+        .vendorChanged(field: "folder"), note: Messages.refreshNotChecked)
+
+    private func fail(
+        _ account: Account, _ reason: Unavailable, note: String?
+    ) throws -> CodexStatus {
+        guard Refresher.maySave(account, wasSetUp: wasSetUp, context: context) else {
+            return Self.goneMeanwhile
+        }
         try store.delete(label: account.label)
         // A signed-out account keeps its reason and the time of the check where a reading was, so
         // the status can name the step while a reading would still count. It is no reading:
